@@ -405,7 +405,7 @@ export function createPlatformSandboxBackend(
 			async prepare(input) {
 				const root = await realpath(input.workspaceRoot);
 				const cwd = await realpath(input.cwd);
-				if (input.networkHosts.length)
+				if (input.networkHosts?.length)
 					throw new Error(
 						"bubblewrap sandbox cannot enforce a host allowlist; network remains denied",
 					);
@@ -490,7 +490,7 @@ export function createPlatformSandboxBackend(
 				"sandbox-exec is deprecated by Apple and may be absent on future macOS releases",
 			async prepare(input) {
 				const root = await realpath(input.workspaceRoot);
-				if (input.networkHosts.length)
+				if (input.networkHosts?.length)
 					throw new Error(
 						"macOS sandbox cannot enforce a host allowlist; network remains denied",
 					);
@@ -547,8 +547,11 @@ export function createPlatformSandboxBackend(
 						"--cwd",
 						cwd,
 						"--network",
-						input.networkHosts.length ? "allowlist" : "none",
-						...input.networkHosts.flatMap((host) => ["--allow-host", host]),
+						input.networkHosts?.length ? "allowlist" : "none",
+						...(input.networkHosts ?? []).flatMap((host) => [
+							"--allow-host",
+							host,
+						]),
 						"--profile",
 						input.profile,
 						...input.writablePaths.flatMap((path) => ["--write-path", path]),

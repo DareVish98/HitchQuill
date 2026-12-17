@@ -1,5 +1,7 @@
 node_modules/
 **/bin/
+# The editor sources keep real scripts in bin/ folders.
+!vendor/code-oss/**/bin/
 **/obj/
 /dist/
 /bin/
@@ -40,7 +42,7 @@ coverage/
 data/
 validation-artifacts/
 artifacts/
-logs/
+/logs/
 release/
 hitchquill-code-*.zip
 *.db

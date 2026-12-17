@@ -69,6 +69,12 @@ test("copies the extension's storage once, and never over existing files", () =>
 	const legacy = path.join(user, "globalStorage", "tandem-dev.tandem");
 	mkdirSync(legacy, { recursive: true });
 	writeFileSync(path.join(legacy, "scheduled-tasks.json"), "[1]");
+	// Tandem's own downloaded updates and updater state stay behind.
+	mkdirSync(path.join(legacy, "updates", "3.4.0"), { recursive: true });
+	writeFileSync(path.join(legacy, "updates", "3.4.0", "install.log"), "x");
+	writeFileSync(path.join(legacy, "update-state.json"), "{}");
+	mkdirSync(path.join(legacy, "usage-audit"), { recursive: true });
+	writeFileSync(path.join(legacy, "usage-audit", "a.jsonl"), "{}");
 	const target = path.join(
 		mkdtempSync(path.join(tmpdir(), "hq-gs-")),
 		"hitchquill-dev.hitchquill",
@@ -78,6 +84,9 @@ test("copies the extension's storage once, and never over existing files", () =>
 		readFileSync(path.join(target, "scheduled-tasks.json"), "utf8"),
 		"[1]",
 	);
+	assert.equal(existsSync(path.join(target, "updates")), false);
+	assert.equal(existsSync(path.join(target, "update-state.json")), false);
+	assert.equal(existsSync(path.join(target, "usage-audit", "a.jsonl")), true);
 	writeFileSync(path.join(legacy, "scheduled-tasks.json"), "[2]");
 	assert.equal(m.copyLegacyGlobalStorage(target, user), false);
 	assert.equal(

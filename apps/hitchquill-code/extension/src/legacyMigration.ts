@@ -1,6 +1,6 @@
 import { cpSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 
 /**
  * HitchQuill was called Tandem, and Tandem Code was a separate app with its own
@@ -33,6 +33,13 @@ export function legacyUserDir(
 }
 
 /**
+ * What is not copied: Tandem's own downloaded app updates (every version it
+ * ever fetched, often many gigabytes) and its updater's state. They belong to
+ * Tandem's updater, and copying them blocked HitchQuill's first start.
+ */
+const SKIPPED = new Set(["updates", "update-state.json"]);
+
+/**
  * Copies Tandem's extension storage into HitchQuill's when HitchQuill's is
  * missing or empty. Synchronous, so it is done before anything reads it.
  */
@@ -45,7 +52,14 @@ export function copyLegacyGlobalStorage(
 		if (!existsSync(legacy)) return false;
 		if (existsSync(globalStoragePath) && readdirSync(globalStoragePath).length)
 			return false;
-		cpSync(legacy, globalStoragePath, { recursive: true, force: false });
+		cpSync(legacy, globalStoragePath, {
+			recursive: true,
+			force: false,
+			filter: (from) => {
+				const top = relative(legacy, from).split(sep)[0];
+				return !SKIPPED.has(top);
+			},
+		});
 		return true;
 	} catch {
 		return false;

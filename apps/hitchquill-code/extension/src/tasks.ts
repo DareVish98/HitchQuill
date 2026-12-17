@@ -2,11 +2,7 @@ import * as vscode from "vscode";
 import type { AgentEvent } from "./rpc";
 
 export type TaskState =
-	| "running"
-	| "waiting"
-	| "complete"
-	| "failed"
-	| "cancelled";
+	"running" | "waiting" | "complete" | "failed" | "cancelled";
 
 export interface TaskRecord {
 	id: string;

@@ -1,5 +1,5 @@
 {
-	"$schema": "https://biomejs.dev/schemas/2.5.5/schema.json",
+	"$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
 	"files": {
 		"includes": [
 			"**",
@@ -26,7 +26,16 @@
 	"linter": {
 		"enabled": true,
 		"rules": {
-			"preset": "recommended"
+			"preset": "recommended",
+			"correctness": {
+				"noComponentHookFactories": "warn"
+			},
+			"style": {
+				"noDescendingSpecificity": "warn"
+			},
+			"suspicious": {
+				"noExplicitAny": "warn"
+			}
 		}
 	},
 	"assist": {

@@ -51,12 +51,7 @@ export type CloudBundle = {
 /** How hard the model thinks on each turn: the ReasoningEffort values of
  * `@hitchquill/protocol`. */
 export type CloudReasoningEffort =
-	| "none"
-	| "low"
-	| "medium"
-	| "high"
-	| "xhigh"
-	| "max";
+	"none" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export type CloudTaskInput = {
 	/** The repository the task runs on, the files it brings (`bundleId`, from
@@ -278,11 +273,7 @@ export type CloudScheduledWebhookFilter = "any" | "gitlab-merge-request-opened";
 
 /** How a scheduled run came to start. */
 export type CloudScheduledTrigger =
-	| "schedule"
-	| "catch-up"
-	| "manual"
-	| "webhook"
-	| "retry";
+	"schedule" | "catch-up" | "manual" | "webhook" | "retry";
 
 /** A scheduled task's webhook, shown once when it is made or replaced. */
 export type CloudScheduledWebhook = {

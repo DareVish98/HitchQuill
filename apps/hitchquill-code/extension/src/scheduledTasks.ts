@@ -25,11 +25,7 @@ export type TaskPermissions = "read-only" | "trusted";
 export type ChatMode = "new" | "existing" | "none";
 export type TaskPlace = "computer" | "cloud";
 export type RunStatus =
-	| "running"
-	| "completed"
-	| "failed"
-	| "skipped"
-	| "waiting";
+	"running" | "completed" | "failed" | "skipped" | "waiting";
 export type RunKind =
 	| "scheduled"
 	| "catch-up"

@@ -7221,11 +7221,7 @@ function draftRowTitle(draftTitle: string, saved: Session | undefined): string {
 }
 
 type OrchestrationStepAction =
-	| "accept"
-	| "continue"
-	| "nudge"
-	| "restart"
-	| "retry";
+	"accept" | "continue" | "nudge" | "restart" | "retry";
 
 /** What a failed step action was trying to do, for its error message. */
 const STEP_ACTION_WORDS: Record<OrchestrationStepAction, string> = {

@@ -1,9 +1,5 @@
 export type StopOutcome =
-	| "stopped"
-	| "idle"
-	| "force-stopped"
-	| "unreachable"
-	| "stuck";
+	"stopped" | "idle" | "force-stopped" | "unreachable" | "stuck";
 
 export type StopOptions = {
 	/** The UI's own sign that the run ended, when it has one. */

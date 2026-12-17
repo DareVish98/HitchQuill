@@ -5,10 +5,7 @@
  */
 
 export type PlanStatus =
-	| "proposed"
-	| "approved"
-	| "sent back"
-	| "edited and approved";
+	"proposed" | "approved" | "sent back" | "edited and approved";
 
 /** Characters a file name cannot hold on common platforms. */
 export function planFileName(title: string, id: string): string {

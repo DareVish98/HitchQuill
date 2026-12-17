@@ -213,11 +213,7 @@ export class BrowserSessionManager {
 }
 
 export type BrowserArtifactKind =
-	| "screenshot"
-	| "video"
-	| "log"
-	| "trace"
-	| "accessibility";
+	"screenshot" | "video" | "log" | "trace" | "accessibility";
 
 export class BrowserArtifactStore {
 	private readonly artifacts = new Map<string, RunArtifact>();

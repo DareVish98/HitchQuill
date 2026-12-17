@@ -210,6 +210,7 @@ export function offerRows(form: EditionForm): OfferRow[] {
 	const sizes = amounts as string[];
 	const base = BigInt(starting);
 	const line = BigInt(ceiling);
+	// biome-ignore lint/complexity/useMathMinMax: BigInt values; Math.min throws on them.
 	const step = sizes.map(BigInt).reduce((a, b) => (a < b ? a : b));
 	// The highest limit reachable in whole steps that is still at most the line.
 	const top = line >= base ? base + ((line - base) / step) * step : base;

@@ -166,11 +166,7 @@ export function configuredSubagentModelPolicy(): SubagentModelPolicy {
 }
 
 export type DefaultPermissionMode =
-	| "review"
-	| "acceptEdits"
-	| "sandbox"
-	| "allowlist"
-	| "unrestricted";
+	"review" | "acceptEdits" | "sandbox" | "allowlist" | "unrestricted";
 
 export const DEFAULT_PERMISSION_MODES: readonly DefaultPermissionMode[] = [
 	"review",

@@ -35,12 +35,7 @@ import { documentKind, extractDocumentUnits } from "./documentText";
 import type { DaemonClient } from "./rpc";
 
 export type ContextEntryKind =
-	| "file"
-	| "folder"
-	| "symbol"
-	| "selection"
-	| "terminal"
-	| "codebase";
+	"file" | "folder" | "symbol" | "selection" | "terminal" | "codebase";
 
 export interface PinnedContext {
 	attachment: ContextAttachment;

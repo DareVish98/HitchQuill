@@ -1,0 +1,2416 @@
+/* Review panel (secondary side bar). Ported from the Layout A / D mock's
+   right pane: .rh tabs, .file rows, .box sections. */
+html,
+body {
+	margin: 0;
+	padding: 0;
+	min-height: 100%;
+	background: var(--t-surface-1);
+}
+body {
+	color: var(--t-fg);
+	font-family: var(--t-font);
+	font-size: var(--t-text-md);
+	line-height: var(--t-leading);
+	-webkit-font-smoothing: antialiased;
+}
+* {
+	box-sizing: border-box;
+}
+button {
+	font: inherit;
+	color: inherit;
+}
+code {
+	font-family: var(--t-font-code);
+	font-size: var(--t-text-code);
+	background: var(--t-surface-2);
+	border-radius: var(--t-radius-sm);
+	padding: 0 4px;
+}
+
+#review {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+/* Tabs: Changes | Files | Terminal | Details */
+.rv-tabs {
+	display: flex;
+	gap: 1px;
+	padding: 8px 10px 4px;
+	min-width: 0;
+	/* Narrow panel: the tabs wrap onto a second row, so every one stays in
+	   reach (a hidden scroll strip left Files, Terminal and Details unfindable). */
+	flex-wrap: wrap;
+}
+.rv-tab {
+	flex: none;
+}
+.rv-tab {
+	border: 0;
+	border-radius: 5px;
+	padding: 3px 7px;
+	background: transparent;
+	color: var(--t-muted);
+	font-weight: var(--t-weight-medium);
+	white-space: nowrap;
+	cursor: pointer;
+	transition:
+		background-color var(--t-fast) var(--t-ease),
+		color var(--t-fast) var(--t-ease);
+}
+.rv-tab:hover {
+	color: var(--t-fg);
+}
+.rv-tab[aria-selected="true"] {
+	background: var(--t-surface-2);
+	color: var(--t-fg);
+}
+
+/* One column that may shrink: a long address used to widen the whole grid,
+ * and the button with it. */
+.rv-browser {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--t-space-2);
+	padding: var(--t-space-2) 0;
+}
+
+.rv-browser-open {
+	justify-self: start;
+	gap: var(--t-space-2);
+	height: 28px;
+	padding: 0 var(--t-space-3);
+}
+
+.rv-browser-links {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--t-space-2);
+}
+
+.rv-browser-label {
+	margin: var(--t-space-2) 0 0;
+	font-size: var(--t-text-xs, 0.85em);
+	font-weight: var(--t-weight-medium, 500);
+	color: var(--t-muted);
+}
+
+.rv-browser-item {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-1);
+	border-top: 1px solid var(--t-line);
+}
+
+.rv-browser-remove {
+	flex: none;
+	opacity: 0.6;
+}
+
+.rv-browser-item:hover .rv-browser-remove,
+.rv-browser-remove:focus-visible {
+	opacity: 1;
+}
+
+.rv-browser-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--t-space-2);
+	flex: 1;
+	min-width: 0;
+	margin: 0;
+	padding: var(--t-space-2) 0;
+	border: 0;
+	background: none;
+	color: var(--t-fg);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.rv-browser-row:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 2px;
+}
+
+.rv-browser-row > .t-icon {
+	color: var(--t-muted);
+}
+
+.rv-browser-text {
+	display: grid;
+	flex: 1;
+	min-width: 0;
+}
+
+.rv-browser-url,
+.rv-browser-command {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* The address, and whether anything is listening there. */
+.rv-browser-top {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	min-width: 0;
+}
+
+.rv-browser-top .rv-browser-url {
+	min-width: 0;
+}
+
+.rv-browser-status {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	color: var(--t-muted);
+	font-size: var(--t-text-meta);
+}
+
+.rv-browser-status::before {
+	content: "";
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: currentColor;
+}
+
+.rv-browser-status[data-status="running"] {
+	color: #5cc87a;
+}
+
+.rv-browser-status[data-status="stopped"] {
+	color: #8b8d96;
+}
+
+.rv-browser-row[data-stopped] .rv-browser-url {
+	color: var(--t-muted);
+}
+
+.rv-browser-row:hover .rv-browser-url {
+	text-decoration: underline;
+}
+
+.rv-identity {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	min-width: 0;
+	margin: 0;
+	border: 0;
+	border-bottom: 1px solid var(--t-line);
+	padding: 9px 12px 8px;
+	background: transparent;
+	text-align: start;
+	cursor: pointer;
+	transition: background-color var(--t-fast) var(--t-ease);
+}
+.rv-identity:hover {
+	background: var(--t-surface-2);
+}
+.rv-identity:focus-visible {
+	outline: 1px solid var(--t-focus);
+	outline-offset: -1px;
+}
+.rv-identity-text {
+	display: grid;
+	min-width: 0;
+}
+.rv-identity-line {
+	display: flex;
+	min-width: 0;
+	white-space: nowrap;
+}
+.rv-identity-title {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font-size: 13px;
+	font-weight: var(--t-weight-strong);
+}
+.rv-identity-folder {
+	flex: none;
+	max-width: 45%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--t-muted);
+}
+.rv-identity-kicker {
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+}
+/* A code file is active: still the last chat, but visibly not "this one". */
+.rv-identity[data-inactive="true"] .t-dot,
+.rv-identity[data-inactive="true"] .rv-identity-line {
+	opacity: 0.6;
+}
+
+.rv-panel,
+.rv-changes {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+/* Rows: .file in the mock */
+.rv-file {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 8px;
+	padding: 5px 12px;
+	font-size: var(--t-text-tab);
+	min-width: 0;
+}
+.rv-summary {
+	color: var(--t-muted);
+}
+.rv-files {
+	display: flex;
+	flex-direction: column;
+}
+/* Hundreds of changed files must not stretch the tab: the list scrolls. */
+.rv-changes-list {
+	max-height: min(50vh, 420px);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+.rv-review-row:not(:empty) {
+	padding: 4px 12px 8px;
+}
+.rv-review-btn {
+	width: 100%;
+	border: 1px solid var(--t-border, currentColor);
+	border-radius: 6px;
+	padding: 5px 10px;
+	background: transparent;
+	color: inherit;
+	font-size: var(--t-text-tab);
+	cursor: pointer;
+	transition: background-color var(--t-fast) var(--t-ease);
+}
+.rv-review-btn:hover,
+.rv-review-btn:focus-visible {
+	background: var(--t-hover);
+}
+.rv-files > .rv-file {
+	position: relative;
+	padding: 0;
+	display: block;
+}
+.rv-file-open {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 8px;
+	width: 100%;
+	border: 0;
+	padding: 5px 12px;
+	background: transparent;
+	text-align: left;
+	font-size: var(--t-text-tab);
+	cursor: pointer;
+	transition: background-color var(--t-fast) var(--t-ease);
+}
+.rv-file-open:hover,
+.rv-file-open:focus-visible {
+	background: var(--t-hover);
+}
+.rv-plain {
+	min-width: 0;
+}
+.rv-path {
+	background: none;
+	padding: 0;
+	color: var(--t-fg);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	min-width: 0;
+}
+.rv-totals {
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+.rv-add {
+	color: var(--t-diff-add-text);
+}
+.rv-del {
+	color: var(--t-diff-del-text);
+}
+.rv-muted {
+	color: var(--t-muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* Per-file tools appear on hover or keyboard focus, over the totals. */
+.rv-file-tools {
+	position: absolute;
+	inset: 0 6px 0 auto;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	padding-left: 6px;
+	background: var(--t-hover);
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity var(--t-fast) var(--t-ease);
+}
+.rv-files > .rv-file:hover .rv-file-tools,
+.rv-files > .rv-file:focus-within .rv-file-tools {
+	opacity: 1;
+	pointer-events: auto;
+}
+.rv-tool {
+	width: 22px;
+	height: 22px;
+}
+
+/* Scope: "2 files · last turn ▾" */
+.rv-scope {
+	position: relative;
+	min-width: 0;
+}
+.rv-scope-toggle {
+	list-style: none;
+	display: block;
+	width: fit-content;
+	max-width: 100%;
+	border-radius: var(--t-radius-sm);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	cursor: pointer;
+}
+.rv-scope-toggle::-webkit-details-marker {
+	display: none;
+}
+.rv-scope-toggle:hover {
+	color: var(--t-fg);
+}
+.rv-menu {
+	position: absolute;
+	top: calc(100% + 4px);
+	left: -4px;
+	display: grid;
+	min-width: 160px;
+}
+.rv-menu-item {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	padding: 4px 8px;
+	background: transparent;
+	color: var(--vscode-menu-foreground, var(--t-fg));
+	font-size: var(--t-text-md);
+	text-align: left;
+	cursor: pointer;
+}
+.rv-menu-item:hover,
+.rv-menu-item:focus-visible {
+	background: var(--vscode-menu-selectionBackground, var(--t-selected));
+}
+.rv-menu-pad {
+	width: 14px;
+	flex: none;
+}
+
+/* Boxes: Branch, Ship, Terminal, Details */
+.rv-box {
+	margin: 8px 10px;
+	background: var(--t-surface-0);
+	border-radius: 8px;
+	padding: 9px 11px;
+	display: grid;
+	gap: 5px;
+	min-width: 0;
+}
+.rv-box h5 {
+	margin: 0;
+	font-size: var(--t-text-xs);
+	color: var(--t-muted);
+	font-weight: var(--t-weight-strong);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.rv-box > div {
+	min-width: 0;
+}
+.rv-branch {
+	display: inline-block;
+	max-width: 100%;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	vertical-align: bottom;
+}
+.rv-link {
+	color: inherit;
+	text-decoration: none;
+}
+.rv-mr-head {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	width: 100%;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--t-fg);
+	font: inherit;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.rv-mr-head:focus-visible,
+.rv-mr-more:focus-visible,
+.rv-mr-title:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 2px;
+	border-radius: 4px;
+}
+
+.rv-mr-count {
+	color: var(--t-muted);
+	font-weight: 400;
+	margin-right: auto;
+}
+
+.rv-mrs {
+	display: grid;
+	gap: var(--t-space-3);
+	margin: var(--t-space-3) 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.rv-mr {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto auto;
+	align-items: start;
+	gap: var(--t-space-2);
+}
+
+.rv-mr-approval {
+	--ap: #e5b94e;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	color: var(--ap);
+	font-weight: 500;
+	vertical-align: bottom;
+}
+
+.rv-mr-approval[data-approved="true"] {
+	--ap: #5cc87a;
+}
+
+.rv-mr-approval .t-icon {
+	width: 12px;
+	height: 12px;
+}
+
+.rv-ci {
+	position: relative;
+	display: inline-flex;
+}
+
+.rv-ci-pill {
+	--ci: #8b8d96;
+	--ci-bg: rgba(139, 141, 150, 0.12);
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 20px;
+	padding: 0 8px 0 6px;
+	border-radius: 999px;
+	background: var(--ci-bg);
+	color: var(--ci);
+	font-size: 11.5px;
+	font-weight: 500;
+	text-decoration: none;
+	white-space: nowrap;
+}
+
+.rv-ci-pill .t-icon,
+.rv-ci-job .t-icon {
+	width: 12px;
+	height: 12px;
+}
+
+.rv-ci-pill[data-status="passed"] {
+	--ci: #5cc87a;
+	--ci-bg: rgba(92, 200, 122, 0.12);
+}
+
+.rv-ci-pill[data-status="failed"] {
+	--ci: #ef6b6b;
+	--ci-bg: rgba(239, 107, 107, 0.13);
+}
+
+.rv-ci-pill[data-status="running"],
+.rv-ci-pill[data-status="warnings"] {
+	--ci: #e5b94e;
+	--ci-bg: rgba(229, 185, 78, 0.13);
+}
+
+.rv-ci-pill:focus-visible,
+.rv-ci-open:focus-visible,
+.rv-ci-jobs:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 2px;
+}
+
+.rv-ci-pill[data-status="running"] .t-icon {
+	animation: rv-ci-spin 1.1s linear infinite;
+}
+
+@keyframes rv-ci-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.rv-ci-pill[data-status="running"] .t-icon {
+		animation: none;
+	}
+}
+
+/* The card is placed by review.js (fixed, so the panel's scrolling cannot clip
+ * it): under the pill or over it, wherever there is room, kept inside the
+ * panel. The strip on the pill's side bridges the gap so the pointer can
+ * reach the card. */
+.rv-ci-tip {
+	display: none;
+	position: fixed;
+	z-index: 20;
+	flex-direction: column;
+	width: 272px;
+	padding: 10px 12px;
+	border: 1px solid #34353d;
+	border-radius: 9px;
+	background: #202127;
+	box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+	color: #e6e7ea;
+	font-size: 12px;
+	line-height: 1.45;
+}
+
+.rv-ci[data-open] .rv-ci-tip {
+	display: flex;
+}
+
+.rv-ci-tip::before {
+	content: "";
+	position: absolute;
+	right: 0;
+	left: 0;
+	height: 8px;
+}
+
+.rv-ci-tip[data-placement="below"]::before {
+	top: -8px;
+}
+
+.rv-ci-tip[data-placement="above"]::before {
+	bottom: -8px;
+}
+
+.rv-ci-tip-head {
+	display: flex;
+	flex: none;
+	justify-content: space-between;
+	gap: 12px;
+	margin-bottom: 6px;
+	font-weight: 600;
+}
+
+.rv-ci-tip-head span {
+	color: #8b8d96;
+	font-weight: 400;
+}
+
+/* About seven rows show; more scroll. */
+.rv-ci-jobs {
+	flex: 1 1 auto;
+	min-height: 0;
+	max-height: 152px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+}
+
+.rv-ci-job {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	padding: 2px 0;
+	color: #e6e7ea;
+}
+
+.rv-ci-job[data-status="failed"] {
+	color: #ef6b6b;
+}
+
+.rv-ci-job-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.rv-ci-job-state {
+	margin-left: auto;
+	flex: none;
+	padding-left: 8px;
+	color: #8b8d96;
+}
+
+.rv-ci-more {
+	padding: 2px 0;
+	color: #8b8d96;
+}
+
+/* The pipeline graph: one column per stage, joined by short connector lines
+ * (a stub out of each job and into the next column's). It scrolls sideways
+ * when the stages do not fit, and down when the card is short. */
+.rv-ci-graph {
+	--ci-gap: 22px;
+	display: flex;
+	flex: 1 1 auto;
+	align-items: flex-start;
+	gap: var(--ci-gap);
+	min-height: 0;
+	padding: 2px 2px 6px;
+	overflow: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+}
+
+.rv-ci-graph:focus-visible,
+.rv-ci-gjob:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 1px;
+}
+
+.rv-ci-stage {
+	--ci: #8b8d96;
+	position: relative;
+	flex: 0 0 224px;
+	display: flex;
+	flex-direction: column;
+	max-height: var(--ci-col-max, none);
+	min-width: 0;
+	border: 1px solid #34353d;
+	border-radius: 8px;
+	background: #1a1b20;
+}
+
+.rv-ci-stage[data-status="passed"] {
+	--ci: #5cc87a;
+}
+
+.rv-ci-stage[data-status="failed"] {
+	--ci: #ef6b6b;
+}
+
+.rv-ci-stage[data-status="running"],
+.rv-ci-stage[data-status="warning"] {
+	--ci: #e5b94e;
+}
+
+.rv-ci-stage-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 7px 9px;
+	border-bottom: 1px solid #34353d;
+	border-radius: 8px 8px 0 0;
+	background: #26272e;
+	font-weight: 600;
+}
+
+.rv-ci-stage-head .t-icon {
+	flex: none;
+	width: 12px;
+	height: 12px;
+	color: var(--ci);
+}
+
+.rv-ci-stage-name {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.rv-ci-stage-count {
+	margin-left: auto;
+	flex: none;
+	color: #8b8d96;
+	font-weight: 400;
+	font-variant-numeric: tabular-nums;
+}
+
+/* The line that joins a stage's header to the one before it. */
+.rv-ci-stage + .rv-ci-stage::before {
+	content: "";
+	position: absolute;
+	top: 17px;
+	left: calc(var(--ci-gap) * -1 - 1px);
+	width: var(--ci-gap);
+	height: 2px;
+	background: #34353d;
+}
+
+.rv-ci-stage-jobs {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	margin: 0;
+	padding: 7px;
+	list-style: none;
+}
+
+.rv-ci-gjob-item {
+	position: relative;
+}
+
+.rv-ci-stage + .rv-ci-stage .rv-ci-gjob-item::before,
+.rv-ci-stage:has(+ .rv-ci-stage) .rv-ci-gjob-item::after {
+	content: "";
+	position: absolute;
+	top: 50%;
+	width: 8px;
+	height: 2px;
+	background: #34353d;
+}
+
+.rv-ci-stage + .rv-ci-stage .rv-ci-gjob-item::before {
+	left: -8px;
+}
+
+.rv-ci-stage:has(+ .rv-ci-stage) .rv-ci-gjob-item::after {
+	right: -8px;
+}
+
+/* A job row with its Retry or Play button beside it. */
+.rv-ci-gjob-item {
+	display: flex;
+	align-items: flex-start;
+	gap: 4px;
+	padding-right: 4px;
+	border: 1px solid #34353d;
+	border-radius: 14px;
+	background: #202127;
+}
+
+.rv-ci-gjob-item[data-status="failed"] {
+	border-color: rgba(239, 107, 107, 0.5);
+}
+
+.rv-ci-gjob-item[data-status="running"] {
+	border-color: rgba(229, 185, 78, 0.5);
+}
+
+.rv-ci-gjob-item > .rv-ci-gjob {
+	flex: 1 1 auto;
+	min-width: 0;
+	border: 0;
+	border-radius: 14px;
+	background: transparent;
+}
+
+a.rv-ci-gjob:hover {
+	background: rgba(255, 255, 255, 0.05);
+}
+
+.rv-ci-gjob-act {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	margin-top: 3px;
+	padding: 2px 8px;
+	border: 1px solid #4a4b55;
+	border-radius: 999px;
+	background: #26272e;
+	color: #e6e7ea;
+	font: inherit;
+	cursor: pointer;
+}
+
+.rv-ci-gjob-act .t-icon {
+	width: 12px;
+	height: 12px;
+}
+
+.rv-ci-gjob-act[data-op="play"] {
+	border-color: rgba(124, 131, 245, 0.6);
+	color: #aab0ff;
+}
+
+.rv-ci-gjob-act:hover:not(:disabled) {
+	background: #34353d;
+}
+
+.rv-ci-gjob-act:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 1px;
+}
+
+.rv-ci-gjob-act:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+
+.rv-ci-downstream .rv-ci-gjob-item::before,
+.rv-ci-downstream .rv-ci-gjob-item::after {
+	display: none;
+}
+
+/* Child and downstream pipelines: a wider column of stacked pipelines. */
+.rv-ci-stage.rv-ci-downstream {
+	flex-basis: 290px;
+}
+
+.rv-ci-stage > .rv-ci-stage-head {
+	flex: none;
+}
+
+.rv-ci-stage > .rv-ci-stage-jobs,
+.rv-ci-stage > .rv-ci-ds-list {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+}
+
+.rv-ci-ds-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 7px;
+}
+
+.rv-ci-ds {
+	--ci: #8b8d96;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 6px;
+	border: 1px solid #34353d;
+	border-radius: 8px;
+	background: #202127;
+}
+
+.rv-ci-ds[data-status="passed"] {
+	--ci: #5cc87a;
+}
+
+.rv-ci-ds[data-status="failed"] {
+	--ci: #ef6b6b;
+}
+
+.rv-ci-ds[data-status="running"],
+.rv-ci-ds[data-status="warning"] {
+	--ci: #e5b94e;
+}
+
+.rv-ci-ds[data-status="manual"] {
+	--ci: #7c83f5;
+}
+
+.rv-ci-ds-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	color: #e6e7ea;
+	font-weight: 600;
+	text-decoration: none;
+}
+
+a.rv-ci-ds-head:hover .rv-ci-ds-id {
+	text-decoration: underline;
+}
+
+.rv-ci-ds-head .t-icon {
+	flex: none;
+	width: 12px;
+	height: 12px;
+	color: var(--ci);
+}
+
+.rv-ci-ds-name {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.rv-ci-ds-id {
+	margin-left: auto;
+	flex: none;
+	color: #8b8d96;
+	font-weight: 400;
+	font-variant-numeric: tabular-nums;
+}
+
+.rv-ci-ds-stage-name {
+	padding: 2px 2px 3px;
+	color: #8b8d96;
+	font-size: 0.92em;
+}
+
+.rv-ci-ds .rv-ci-stage-jobs {
+	padding: 0;
+}
+
+.rv-ci-ds-nested {
+	margin-left: 10px;
+	padding-left: 8px;
+	border-left: 2px solid #34353d;
+}
+
+.rv-ci-gjob {
+	--ci: #8b8d96;
+	display: flex;
+	align-items: flex-start;
+	gap: 7px;
+	padding: 5px 8px;
+	border: 1px solid #34353d;
+	border-radius: 999px;
+	background: #202127;
+	color: #e6e7ea;
+	text-decoration: none;
+}
+
+a.rv-ci-gjob:hover {
+	border-color: #4a4b55;
+	background: #2a2b33;
+}
+
+.rv-ci-gjob .t-icon {
+	flex: none;
+	width: 12px;
+	height: 12px;
+	margin-top: 3px;
+	color: var(--ci);
+}
+
+.rv-ci-gjob[data-status="passed"] {
+	--ci: #5cc87a;
+}
+
+.rv-ci-gjob[data-status="failed"] {
+	--ci: #ef6b6b;
+	border-color: rgba(239, 107, 107, 0.5);
+}
+
+.rv-ci-gjob[data-status="running"],
+.rv-ci-gjob[data-status="warning"] {
+	--ci: #e5b94e;
+}
+
+.rv-ci-gjob[data-status="running"] {
+	border-color: rgba(229, 185, 78, 0.5);
+}
+
+.rv-ci-gjob[data-status="skipped"],
+.rv-ci-gjob[data-status="canceled"],
+.rv-ci-gjob[data-status="created"] {
+	color: #8b8d96;
+}
+
+.rv-ci-gjob[data-status="manual"] {
+	--ci: #7c83f5;
+}
+
+/* Full names: they wrap (at a break, or anywhere for a long unbroken one). */
+.rv-ci-gjob-name {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+.rv-ci-gjob .rv-ci-gjob-open {
+	margin-left: auto;
+	color: #8b8d96;
+	opacity: 0;
+}
+
+a.rv-ci-gjob:hover .rv-ci-gjob-open,
+a.rv-ci-gjob:focus-visible .rv-ci-gjob-open {
+	opacity: 1;
+}
+
+.rv-ci-gjob[data-status="running"] .t-icon:first-child {
+	animation: rv-ci-spin 1.1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.rv-ci-gjob[data-status="running"] .t-icon:first-child {
+		animation: none;
+	}
+}
+
+.rv-ci-foot {
+	flex: none;
+	margin-top: 7px;
+	padding-top: 7px;
+	border-top: 1px solid #34353d;
+	color: #8b8d96;
+}
+
+.rv-ci-open {
+	color: #7c83f5;
+	text-decoration: none;
+}
+
+.rv-ci-open:hover {
+	text-decoration: underline;
+}
+
+.rv-mr-icon {
+	display: inline-flex;
+	margin-top: 1px;
+	color: var(--t-muted);
+}
+
+.rv-mr-icon[data-state="open"] {
+	color: var(--t-ok);
+}
+
+.rv-mr-icon[data-state="draft"] {
+	color: var(--t-muted);
+}
+
+.rv-mr-icon[data-state="merged"] {
+	color: #b392f0;
+}
+
+.rv-mr-icon[data-state="closed"] {
+	color: var(--t-fail);
+}
+
+.rv-mr-text {
+	display: grid;
+	min-width: 0;
+}
+
+.rv-mr-title {
+	overflow: hidden;
+	color: var(--t-fg);
+	text-decoration: none;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.rv-mr-title:hover {
+	text-decoration: underline;
+}
+
+.rv-mr-sub {
+	overflow: hidden;
+	color: var(--t-muted);
+	font-size: var(--t-text-md);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.rv-mr-more {
+	display: block;
+	text-align: left;
+	margin-top: var(--t-space-3);
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--t-muted);
+	font: inherit;
+	cursor: pointer;
+}
+
+.rv-mr-more:hover {
+	color: var(--t-fg);
+}
+
+.rv-link:hover {
+	color: var(--t-fg);
+	text-decoration: underline;
+}
+
+.rv-row {
+	display: flex;
+	gap: 6px;
+	align-items: center;
+	flex-wrap: wrap;
+}
+
+.rv-term {
+	display: grid;
+	font-family: var(--t-font-code);
+	font-size: var(--t-text-code);
+	color: var(--t-muted);
+}
+.rv-term-line {
+	display: flex;
+	gap: 1ch;
+	border: 0;
+	padding: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.rv-term-line:hover {
+	color: var(--t-fg);
+}
+.rv-term-label {
+	min-width: 8ch;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.rv-details {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 4px 10px;
+	margin: 0;
+	font-size: var(--t-text-tab);
+}
+.rv-details dt {
+	color: var(--t-muted);
+}
+.rv-details dd {
+	margin: 0;
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.rv-details dd code {
+	background: none;
+	padding: 0;
+}
+
+.rv-empty {
+	margin: 0;
+	padding: 10px 12px;
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.rv-tab,
+	.rv-file-open,
+	.rv-file-tools {
+		transition: none;
+	}
+}
+
+/* ---------- Made for you ---------- */
+
+.rv-made-title-bar {
+	display: flex;
+	align-items: baseline;
+	gap: var(--t-space-2);
+	padding: 12px 14px 4px;
+	font-size: var(--t-text-sm, 0.8125rem);
+	font-weight: var(--t-weight-medium);
+}
+
+.rv-made-title-bar .rv-muted {
+	font-weight: 400;
+}
+
+.rv-made {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	padding: 6px 10px 14px;
+}
+
+.rv-made-group h5 {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	margin: 0 0 6px;
+	padding: 0 4px;
+	font-size: 0.6875rem;
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--t-muted);
+}
+
+.rv-made-group h5 span {
+	font-weight: 400;
+	letter-spacing: 0;
+}
+
+.rv-made-row {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	margin-bottom: 4px;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-1);
+}
+
+.rv-made-row:hover,
+.rv-made-row:focus-within {
+	background: var(--t-surface-2);
+}
+
+.rv-made-open {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	align-items: center;
+	gap: 10px;
+	padding: 8px 6px 8px 8px;
+	border: 0;
+	border-radius: var(--t-radius-md);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.rv-made-icon {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 30px;
+	height: 30px;
+	border-radius: 8px;
+	background: var(--t-accent-soft);
+	color: var(--t-accent);
+}
+
+.rv-made-icon[data-kind="spreadsheet"] {
+	background: color-mix(in srgb, var(--t-ok) 16%, transparent);
+	color: var(--t-ok);
+}
+
+.rv-made-icon[data-kind="document"],
+.rv-made-icon[data-kind="pdf"] {
+	background: color-mix(in srgb, var(--t-attn) 16%, transparent);
+	color: var(--t-attn);
+}
+
+.rv-made-icon[data-kind="image"],
+.rv-made-icon[data-kind="canvas"] {
+	background: color-mix(in srgb, var(--t-fg) 10%, transparent);
+	color: var(--t-fg);
+}
+
+.rv-made-text {
+	display: flex;
+	min-width: 0;
+	flex-direction: column;
+	gap: 1px;
+}
+
+.rv-made-title {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: var(--t-weight-medium);
+}
+
+/* The reveal button is a quiet icon that appears with the row's attention. */
+.rv-made-show {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	margin-right: 4px;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--t-muted);
+	cursor: pointer;
+	opacity: 0;
+}
+
+/* A changed file's Publish update is always shown, not only on hover. */
+.rv-made-update {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 6px;
+	height: 28px;
+	margin-right: 4px;
+	padding: 0 10px;
+	border: 0;
+	border-radius: 6px;
+	background: color-mix(in srgb, var(--t-accent) 16%, transparent);
+	color: var(--t-accent);
+	font: inherit;
+	font-size: 12px;
+	font-weight: var(--t-weight-medium);
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.rv-made-update:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--t-accent) 26%, transparent);
+}
+
+.rv-made-update:disabled {
+	cursor: progress;
+}
+
+.rv-made-row:hover .rv-made-show,
+.rv-made-row:focus-within .rv-made-show,
+.rv-made-show:focus-visible {
+	opacity: 1;
+}
+
+.rv-made-show:hover {
+	background: var(--t-surface-sunk);
+	color: var(--t-fg);
+}
+
+@media (hover: none) {
+	.rv-made-show {
+		opacity: 1;
+	}
+}
+
+.rv-made-del:hover {
+	background: var(--t-fail-soft);
+	color: var(--t-fail);
+}
+
+/* Asking before a delete, in the row's place. */
+.rv-made-confirm {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin-bottom: 4px;
+	padding: 12px;
+	border-radius: var(--t-radius-md);
+	background: var(--t-fail-soft);
+	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t-fail) 35%, transparent);
+}
+
+.rv-made-q {
+	font-weight: var(--t-weight-medium);
+}
+
+.rv-made-why {
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+}
+
+.rv-made-check,
+.rv-made-choice {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	font-size: var(--t-text-xs);
+	cursor: pointer;
+}
+
+.rv-made-choice {
+	padding: 8px 10px;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-1);
+}
+
+.rv-made-choice:has(input:checked) {
+	background: var(--t-accent-soft);
+	box-shadow: inset 0 0 0 1px var(--t-accent);
+}
+
+.rv-made-choice > span {
+	display: flex;
+	flex-direction: column;
+}
+
+.rv-made-check input,
+.rv-made-choice input {
+	margin: 2px 0 0;
+	accent-color: var(--t-accent);
+}
+
+.rv-made-confirm-actions {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 8px;
+}
+
+.rv-made-link {
+	margin-right: auto;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--t-accent);
+	font: inherit;
+	font-size: var(--t-text-xs);
+	cursor: pointer;
+}
+
+.rv-made-link:hover {
+	text-decoration: underline;
+}
+
+.rv-made-danger {
+	background: var(--t-fail);
+	color: var(--vscode-editor-background, #1b1b1f);
+	font-weight: var(--t-weight-medium);
+}
+
+.rv-made-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	padding: 28px 18px;
+	text-align: center;
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+}
+
+.rv-made-empty strong {
+	color: var(--t-fg);
+	font-weight: var(--t-weight-medium);
+	font-size: var(--t-text-sm, 0.8125rem);
+}
+
+/* ---------- Files and Terminal tabs ---------- */
+
+.rv-group {
+	display: block;
+	min-width: 0;
+	margin: 0 0 var(--t-space-2, 8px);
+}
+.rv-group-title {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	margin: 0;
+	padding: 10px 12px 4px;
+	font-size: var(--t-text-xs);
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--t-muted);
+	cursor: default;
+}
+summary.rv-group-title {
+	cursor: pointer;
+	list-style: none;
+}
+summary.rv-group-title::-webkit-details-marker {
+	display: none;
+}
+summary.rv-group-title::before {
+	content: "▸";
+	display: inline-block;
+	width: 1ch;
+	transition: transform var(--t-fast) var(--t-ease);
+}
+details[open] > summary.rv-group-title::before {
+	transform: rotate(90deg);
+}
+.rv-group-count {
+	font-weight: 400;
+	font-variant-numeric: tabular-nums;
+}
+
+/* "Files changed" fold at the bottom of the Changes tab. */
+.rv-files-fold {
+	display: block;
+	min-width: 0;
+	margin-top: var(--t-space-2, 8px);
+}
+.rv-files-fold-title .rv-totals {
+	margin-left: auto;
+	text-transform: none;
+	letter-spacing: 0;
+}
+
+/* A file: what happened, its name, and the folder it is in. */
+.rv-entry {
+	display: grid;
+	grid-template-columns: 4.6rem minmax(0, 1fr);
+	align-items: start;
+	gap: 8px;
+}
+.rv-reason {
+	align-self: start;
+	justify-self: start;
+	padding: 1px 6px;
+	border-radius: 999px;
+	font-size: var(--t-text-xs);
+	line-height: 1.5;
+	background: color-mix(in srgb, var(--t-muted) 14%, transparent);
+	color: var(--t-muted);
+}
+.rv-reason-created {
+	background: color-mix(in srgb, var(--t-added) 16%, transparent);
+	color: var(--t-added);
+}
+.rv-reason-edited {
+	background: var(--t-accent-soft);
+	color: var(--t-accent);
+}
+.rv-reason-deleted {
+	background: color-mix(in srgb, var(--t-removed) 16%, transparent);
+	color: var(--t-removed);
+}
+.rv-entry-text {
+	display: grid;
+	min-width: 0;
+}
+.rv-entry-name {
+	color: var(--t-fg);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.rv-entry-dir {
+	/* Shorten from the left so the end of the folder path stays readable. */
+	direction: rtl;
+	text-align: left;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--t-text-xs);
+	color: var(--t-muted);
+}
+
+/* A process: a status dot, the command in one line, how it ended. */
+.rv-procs {
+	display: flex;
+	flex-direction: column;
+}
+.rv-proc-head {
+	display: grid;
+	grid-template-columns: 8px minmax(0, 1fr) auto 16px;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	border: 0;
+	padding: 6px 12px;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	font-size: var(--t-text-tab);
+	text-align: left;
+	cursor: pointer;
+	transition: background-color var(--t-fast) var(--t-ease);
+}
+.rv-proc-head:hover,
+.rv-proc-head:focus-visible {
+	background: var(--t-hover);
+}
+.rv-proc-dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--t-muted);
+}
+.rv-proc-running .rv-proc-dot {
+	background: var(--t-live);
+	box-shadow: 0 0 0 3px var(--t-live-halo);
+}
+.rv-proc-failed .rv-proc-dot {
+	background: var(--t-removed);
+}
+.rv-proc-done .rv-proc-dot {
+	background: var(--t-added);
+}
+.rv-proc-cmd {
+	background: none;
+	padding: 0;
+	color: var(--t-fg);
+	font-family: var(--t-font-code);
+	font-size: var(--t-text-code);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.rv-proc-status {
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+	white-space: nowrap;
+}
+.rv-proc-failed .rv-proc-status {
+	color: var(--t-removed);
+}
+.rv-proc-chevron {
+	display: inline-flex;
+	color: var(--t-muted);
+}
+.rv-proc-body {
+	margin: 0 12px 8px 28px;
+}
+.rv-proc-full {
+	margin: 0;
+	padding: 8px 10px;
+	max-height: 14em;
+	overflow: auto;
+	border-radius: var(--t-radius-sm, 6px);
+	background: color-mix(in srgb, var(--t-fg) 6%, transparent);
+	font-family: var(--t-font-code);
+	font-size: var(--t-text-code);
+	color: var(--t-fg);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	user-select: text;
+}
+.rv-proc-actions {
+	display: flex;
+	gap: 8px;
+	margin-top: 6px;
+}
+.rv-proc-action {
+	border: 0;
+	padding: 2px 8px;
+	border-radius: var(--t-radius-sm, 6px);
+	background: transparent;
+	color: var(--t-muted);
+	font: inherit;
+	font-size: var(--t-text-xs);
+	cursor: pointer;
+}
+.rv-proc-action:hover,
+.rv-proc-action:focus-visible {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+.rv-proc-primary {
+	color: var(--t-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.rv-proc-head,
+	summary.rv-group-title::before {
+		transition: none;
+	}
+}
+
+/* ---------- Changes: expandable files with their diff ---------- */
+.rv-change {
+	border-top: 1px solid var(--t-line);
+}
+.rv-change:first-child {
+	border-top: 0;
+}
+.rv-change.rv-selected {
+	background: color-mix(in srgb, var(--t-link) 5%, transparent);
+}
+.rv-change-row {
+	padding: 0;
+	align-items: center;
+}
+.rv-change-open {
+	grid-template-columns: minmax(0, 1fr) auto auto;
+	align-items: center;
+	padding: 7px 4px 7px 10px;
+}
+.rv-change-who {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+.rv-change-who .rv-path {
+	flex: none;
+	max-width: 100%;
+	font-weight: var(--t-weight-strong);
+}
+.rv-change-dir {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--t-faint);
+	font-size: var(--t-text-xs);
+	direction: rtl;
+	text-align: left;
+}
+.rv-caret {
+	flex: none;
+	width: 10px;
+	color: var(--t-muted);
+	font-size: 10px;
+}
+.rv-status {
+	flex: none;
+	width: 16px;
+	height: 16px;
+	border-radius: 4px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 10px;
+	font-weight: var(--t-weight-strong);
+	background: color-mix(in srgb, var(--t-link) 16%, transparent);
+	color: var(--t-link);
+}
+.rv-status-A {
+	background: var(--t-diff-add-bg);
+	color: var(--t-diff-add-text);
+}
+.rv-status-D {
+	background: var(--t-diff-del-bg);
+	color: var(--t-diff-del-text);
+}
+.rv-bar {
+	display: inline-flex;
+	gap: 1px;
+	margin-left: 8px;
+}
+.rv-bar i {
+	width: 5px;
+	height: 8px;
+	border-radius: 1px;
+	background: var(--t-line);
+}
+.rv-bar i.rv-bar-add {
+	background: var(--t-diff-add);
+}
+.rv-bar i.rv-bar-del {
+	background: var(--t-diff-del);
+}
+.rv-change .rv-file-tools {
+	opacity: 1;
+	padding-right: 6px;
+}
+.rv-change .rv-tool {
+	opacity: 0.55;
+}
+.rv-change-row:hover .rv-tool,
+.rv-change-row:focus-within .rv-tool {
+	opacity: 1;
+}
+
+/* ---------- The diff itself ---------- */
+.rv-diff {
+	margin: 0 8px 10px;
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-sunk);
+	overflow: hidden;
+}
+.rv-diff-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 8px;
+	border-bottom: 1px solid var(--t-line);
+}
+.rv-diff-path {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	direction: rtl;
+	text-align: left;
+	background: none;
+	padding: 0;
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+}
+.rv-seg {
+	display: inline-flex;
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	overflow: hidden;
+}
+.rv-seg-button {
+	border: 0;
+	padding: 2px 8px;
+	background: transparent;
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+	cursor: pointer;
+}
+.rv-seg-button[aria-pressed="true"] {
+	background: color-mix(in srgb, var(--t-fg) 10%, transparent);
+	color: var(--t-fg);
+}
+.rv-diff-none {
+	margin: 0;
+	padding: 10px;
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+}
+.rv-link {
+	border: 0;
+	padding: 0;
+	background: none;
+	color: var(--t-link);
+	font: inherit;
+	cursor: pointer;
+}
+.rv-link:hover {
+	text-decoration: underline;
+}
+
+/* ---------- Files tab ---------- */
+.rv-entry-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+}
+.rv-entry-row .rv-file-tools {
+	opacity: 1;
+	padding-right: 6px;
+}
+.rv-entry-row .rv-tool {
+	opacity: 0.55;
+}
+.rv-entry-row:hover .rv-tool,
+.rv-entry-row:focus-within .rv-tool {
+	opacity: 1;
+}
+.rv-entry-row .rv-entry {
+	grid-template-columns: auto minmax(0, 1fr);
+	align-items: center;
+}
+
+/* The per-row tools sit in the row here, not over it. */
+.rv-change-row .rv-file-tools,
+.rv-entry-row .rv-file-tools {
+	position: static;
+	inset: auto;
+	background: transparent;
+	pointer-events: auto;
+}
+
+/* Branch and shipping, one quiet block under the files. */
+.rv-strip {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	margin: 10px 10px 0;
+	padding: 8px 10px;
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	font-size: var(--t-text-xs);
+}
+.rv-strip-line {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	color: var(--t-muted);
+}
+.rv-strip-branch {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	direction: rtl;
+	text-align: left;
+	background: none;
+	padding: 0;
+	color: var(--t-fg);
+}
+.rv-strip-facts {
+	flex-wrap: wrap;
+	column-gap: 12px;
+}
+.rv-strip-ok,
+.rv-strip-warn {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+.rv-strip-ok {
+	color: var(--t-diff-add-text);
+}
+.rv-strip-warn {
+	color: var(--t-attn);
+}
+
+/* ---------- Cloud ---------- */
+
+.rv-tab-count {
+	margin-left: 5px;
+	padding: 0 5px;
+	border-radius: 999px;
+	background: var(--t-live-halo);
+	color: var(--t-fg);
+	font-size: var(--t-text-xs);
+	font-variant-numeric: tabular-nums;
+}
+.rv-proc-stopped .rv-proc-dot {
+	background: var(--t-muted);
+}
+.rv-cloud-head {
+	align-items: start;
+}
+.rv-cloud-head .rv-proc-dot {
+	margin-top: 5px;
+}
+.rv-cloud-text {
+	display: grid;
+	min-width: 0;
+	gap: 1px;
+}
+.rv-cloud-title {
+	color: var(--t-fg);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.rv-cloud-sub {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	min-width: 0;
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.rv-cloud-chip {
+	flex: none;
+	padding: 0 6px;
+	border-radius: 999px;
+	background: var(--t-accent-soft);
+	color: var(--t-accent);
+}
+.rv-cloud-chip-attn {
+	background: var(--t-attn-soft);
+	color: var(--t-attn);
+}
+.rv-cloud-body {
+	margin-left: 28px;
+}
+.rv-cloud-log {
+	margin: 0;
+	padding: 6px 0;
+	list-style: none;
+	/* Bounded, with its own scroll: a long list must not push the rest of the
+	   panel away, and scrolling it must not scroll the page behind it. */
+	max-height: min(10em, 30vh);
+	overflow: auto;
+	overscroll-behavior: contain;
+	border-left: 1px solid var(--t-line);
+	font-size: var(--t-text-xs);
+	color: var(--t-fg);
+}
+.rv-cloud-log li {
+	display: grid;
+	grid-template-columns: 3.4rem minmax(0, 1fr);
+	gap: 6px;
+	padding: 1px 0 1px 10px;
+	overflow-wrap: anywhere;
+}
+.rv-cloud-logview {
+	display: flex;
+	flex-direction: column;
+	gap: var(--t-space-1);
+	margin: var(--t-space-1) 0;
+}
+.rv-cloud-logsearch {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--t-space-1);
+	align-items: center;
+}
+.rv-cloud-loginput {
+	flex: 1 1 10em;
+	min-width: 0;
+	font: inherit;
+	font-size: var(--t-text-xs);
+	padding: 3px 6px;
+	color: var(--t-fg);
+	background: var(--t-surface-sunk);
+	border: 1px solid var(--t-line);
+	border-radius: 4px;
+}
+.rv-cloud-loginput:focus-visible {
+	outline: 2px solid var(--t-accent);
+	outline-offset: 1px;
+}
+.rv-cloud-logtext {
+	margin: 0;
+	padding: 6px 0;
+	max-height: min(16em, 40vh);
+	overflow: auto;
+	overscroll-behavior: contain;
+	font-family: var(--t-font-mono, ui-monospace, monospace);
+	font-size: var(--t-text-xs);
+	color: var(--t-fg);
+	background: var(--t-surface-sunk);
+	border-left: 1px solid var(--t-line);
+}
+.rv-cloud-logline {
+	display: grid;
+	grid-template-columns: 5.2rem minmax(0, 1fr);
+	gap: 8px;
+	padding: 0 8px;
+}
+.rv-cloud-logtime {
+	color: var(--t-muted);
+	font-variant-numeric: tabular-nums;
+	user-select: none;
+	white-space: nowrap;
+}
+.rv-cloud-logtext-line {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.rv-cloud-logpick {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--t-space-1);
+}
+.rv-cloud-logpick .rv-proc-action[aria-pressed="true"] {
+	color: var(--t-fg);
+	background: var(--t-surface-2);
+}
+.rv-cloud-time {
+	color: var(--t-muted);
+	font-variant-numeric: tabular-nums;
+}
+.rv-cloud-model {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 8px;
+	margin: 2px 0 6px;
+	font-size: var(--t-text-xs);
+}
+.rv-cloud-model-label {
+	color: var(--t-muted);
+}
+.rv-cloud-model-name {
+	overflow-wrap: anywhere;
+}
+.rv-cloud-model-select {
+	max-width: 100%;
+	min-width: 0;
+	padding: 2px 6px;
+	border: 1px solid var(--t-border, transparent);
+	border-radius: var(--t-radius-sm, 6px);
+	background: var(--t-surface, transparent);
+	color: inherit;
+	font: inherit;
+}
+.rv-cloud-model .rv-proc-action:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+.rv-cloud-quiet {
+	margin: 4px 0;
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+}
+.rv-cloud-error {
+	margin: 4px 0 6px;
+	color: var(--t-removed);
+	font-size: var(--t-text-xs);
+	overflow-wrap: anywhere;
+}
+.rv-cloud-confirm {
+	margin-top: 6px;
+	padding: 8px 10px;
+	border-radius: var(--t-radius-sm, 6px);
+	background: color-mix(in srgb, var(--t-removed) 10%, transparent);
+	font-size: var(--t-text-xs);
+}
+/* Each control on one line; the row wraps when the panel is narrow. */
+.rv-cloud-body .rv-proc-actions {
+	flex-wrap: wrap;
+}
+.rv-cloud-body .rv-proc-action {
+	white-space: nowrap;
+}
+
+/* A running task that has gone quiet: said in the warning colour. */
+.rv-cloud-stalled {
+	color: var(--t-attn);
+}
+
+.rv-cloud-approval-what {
+	display: block;
+	margin: var(--t-space-1) 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* What the task is doing now, what it has done so far, what it last said. */
+.rv-cloud-now {
+	margin: var(--t-space-1) 0 var(--t-space-2);
+	padding: 4px 10px;
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-1);
+	font-size: var(--t-text-xs);
+}
+.rv-cloud-nowline {
+	display: grid;
+	grid-template-columns: 4.6rem minmax(0, 1fr);
+	gap: 8px;
+	padding: 3px 0;
+}
+.rv-cloud-nowkey {
+	color: var(--t-faint);
+	font-size: var(--t-text-meta);
+	padding-top: 1px;
+}
+.rv-cloud-nowval {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.rv-cloud-nowcode {
+	font-family: var(--t-font-code);
+	font-size: var(--t-text-code-lg);
+}
+.rv-cloud-nowsub {
+	color: var(--t-muted);
+	font-size: var(--t-text-meta);
+}
+.rv-cloud-nowwarn {
+	color: var(--t-attn);
+}
+
+/* Jira tickets: a row like a merge request's, with the status as its pill. */
+.rv-tk {
+	position: relative;
+}
+
+.rv-tk[data-open] .rv-ci-tip {
+	display: flex;
+}
+
+.rv-tk-dot {
+	width: 10px;
+	height: 10px;
+	margin-top: 5px;
+	border-radius: 50%;
+	background: var(--t-muted);
+}
+
+.rv-tk-dot[data-category="inprogress"],
+.rv-tk-status[data-category="inprogress"] {
+	--ci: #6c9eff;
+	--ci-bg: rgba(108, 158, 255, 0.14);
+	background-color: var(--ci-bg);
+}
+
+.rv-tk-dot[data-category="inprogress"] {
+	background: #6c9eff;
+}
+
+.rv-tk-dot[data-category="done"] {
+	background: var(--t-ok);
+}
+
+.rv-tk-status[data-category="done"] {
+	--ci: #5cc87a;
+	--ci-bg: rgba(92, 200, 122, 0.12);
+}
+
+.rv-tk-status {
+	max-width: 120px;
+	overflow: hidden;
+	padding: 0 8px;
+	text-overflow: ellipsis;
+}
+
+.rv-tk-card-title {
+	margin-bottom: 6px;
+	overflow-wrap: anywhere;
+}
+
+.rv-tk-facts {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 2px 10px;
+	margin: 0;
+}
+
+.rv-tk-facts dt {
+	color: #8b8d96;
+}
+
+.rv-tk-facts dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.rv-tk-desc {
+	display: -webkit-box;
+	margin: 8px 0 0;
+	overflow: hidden;
+	color: #b4b6bd;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 6;
+	white-space: pre-line;
+}
+
+.rv-ci-expand {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: #7c83f5;
+	font: inherit;
+	cursor: pointer;
+}
+
+.rv-ci-expand:hover {
+	text-decoration: underline;
+}
+
+.rv-ci-expand:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 1px;
+}
+
+.rv-tk {
+	grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+
+.rv-tk-edit {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: none;
+	color: var(--t-muted);
+	cursor: pointer;
+}
+
+.rv-tk-edit:hover {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+
+.rv-mr-remove {
+	opacity: 0;
+}
+
+.rv-mr:hover .rv-mr-remove,
+.rv-mr-remove:focus-visible {
+	opacity: 1;
+}
+
+.rv-tk-edit:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 1px;
+}
+
+/* ---------- Plan ---------- */
+
+.rv-plan {
+	padding: 12px 14px;
+	line-height: 1.55;
+	overflow-wrap: anywhere;
+}
+.rv-plan .markdown > :first-child {
+	margin-top: 0;
+}
+.rv-plan .markdown p,
+.rv-plan .markdown ul,
+.rv-plan .markdown ol {
+	margin: 0 0 10px;
+}
+.rv-plan .markdown ul,
+.rv-plan .markdown ol {
+	padding-left: 20px;
+}
+.rv-plan .markdown h1,
+.rv-plan .markdown h2,
+.rv-plan .markdown h3 {
+	margin: 14px 0 6px;
+	font-size: 1.05em;
+	font-weight: var(--t-weight-strong, 600);
+}
+.rv-plan .markdown code {
+	font-family: var(--vscode-editor-font-family, monospace);
+	font-size: 0.92em;
+}
+.rv-plan-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-top: 14px;
+	padding-top: 10px;
+	border-top: 1px solid var(--t-border, var(--vscode-panel-border));
+}
+
+/* "Background" box: sub-agents and background processes of this chat. */
+.rv-worker {
+	display: grid;
+	gap: var(--t-space-2);
+}
+.rv-worker-row {
+	grid-template-columns: auto minmax(0, 1fr) auto 22px;
+	align-items: center;
+}
+.rv-worker-icon {
+	color: var(--t-muted);
+}
+.rv-worker-text {
+	display: grid;
+	min-width: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.rv-worker-text:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 2px;
+	border-radius: 4px;
+}
+.rv-worker-mono {
+	font-family: var(--t-font-code);
+	font-size: var(--t-text-code-lg);
+}
+.rv-worker-gap {
+	width: 22px;
+}
+.rv-worker-detail {
+	display: grid;
+	gap: var(--t-space-2);
+	margin-left: 24px;
+	padding: 6px 8px;
+	background: var(--t-surface-sunk);
+	border-radius: 6px;
+}
+.rv-worker-actions {
+	flex-wrap: nowrap;
+}

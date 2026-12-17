@@ -1,0 +1,8 @@
+{
+	"docs/releasing.md": "Release provenance documentation for the pinned upstream source.",
+	"docs/macos-credentials.md": "Compatibility API name in credential-storage documentation.",
+	"scripts/code-oss-stage.mjs": "Build-only upstream source and diagnostics.",
+	"scripts/code-oss-merge-product.mjs": "Build-only upstream product overlay utility.",
+	"apps/hitchquill-code/test/product.test.mjs": "Tests intentionally use forbidden brands as negative fixtures.",
+	"apps/hitchquill-code/test/user-facing-brand.test.mjs": "The scanner defines the forbidden strings it detects."
+}

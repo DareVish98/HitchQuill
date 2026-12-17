@@ -1,0 +1,609 @@
+{
+	"version": 2,
+	"note": "category = business task type used for routing; general = the general chain it also informs. Categories with too few tasks are not chosen.",
+	"tasks": [
+		{
+			"id": "qa-01",
+			"category": "quick-answer",
+			"prompt": "What is the difference between gross margin and operating margin? Answer in three sentences for a non-finance reader.",
+			"rubric": "Correct definitions; gross margin excludes operating expenses; clear and short.",
+			"general": "exploration"
+		},
+		{
+			"id": "qa-02",
+			"category": "quick-answer",
+			"prompt": "Our team meets weekly. Suggest a 30-minute agenda that makes sure decisions get made.",
+			"rubric": "Concrete timed agenda with a decisions step; no padding.",
+			"general": "exploration"
+		},
+		{
+			"id": "qa-03",
+			"category": "quick-answer",
+			"prompt": "What does 'net 30' mean on an invoice?",
+			"rubric": "Payment due 30 days after invoice date; mentions it is a term, not a discount.",
+			"general": "exploration"
+		},
+		{
+			"id": "qa-04",
+			"category": "quick-answer",
+			"prompt": "Explain what a cookie banner has to do under GDPR in plain English, in under 120 words.",
+			"rubric": "Consent before non-essential cookies, clear options, easy withdrawal; under 120 words.",
+			"general": "exploration"
+		},
+		{
+			"id": "qa-05",
+			"category": "quick-answer",
+			"prompt": "Which is better for a 200-person company's all-hands: a long email or a 10-minute video? Give a reasoned recommendation.",
+			"rubric": "Takes a position with trade-offs; considers reach, retention, effort.",
+			"general": "exploration"
+		},
+		{
+			"id": "qa-07",
+			"category": "quick-answer",
+			"prompt": "What is the difference between a PO and an invoice?",
+			"rubric": "Purchase order = buyer's request to buy; invoice = seller's request for payment.",
+			"general": "exploration"
+		},
+		{
+			"id": "qa-09",
+			"category": "quick-answer",
+			"prompt": "Explain what 'attribution window' means in digital advertising in two sentences.",
+			"rubric": "Period after an ad exposure/click during which a conversion is credited to the ad.",
+			"general": "exploration"
+		},
+		{
+			"id": "qa-11",
+			"category": "quick-answer",
+			"prompt": "Summarise the pros and cons of working from home for a manager deciding on a policy, as a short table.",
+			"rubric": "A table with balanced pros/cons and no fluff.",
+			"general": "exploration"
+		},
+		{
+			"id": "qa-12",
+			"category": "quick-answer",
+			"prompt": "What does YoY growth mean and how do I calculate it? Use an example.",
+			"rubric": "(this year - last year)/last year with a correct worked example.",
+			"general": "exploration"
+		},
+		{
+			"id": "qa-13",
+			"category": "quick-answer",
+			"prompt": "Draft a one-line out-of-office message for someone back on Monday 3 November.",
+			"rubric": "One line, polite, names return date and says replies are delayed.",
+			"general": "exploration"
+		},
+		{
+			"id": "write-01",
+			"category": "document",
+			"prompt": "Write a friendly 120-word reply to a customer whose delivery is three days late. Offer a 10% credit. Do not make excuses.",
+			"rubric": "Apologetic, specific, includes credit, about 120 words, no excuses.",
+			"general": "documentation"
+		},
+		{
+			"id": "write-02",
+			"category": "document",
+			"prompt": "Rewrite this to be clearer and shorter: 'At this point in time we are not in a position to be able to confirm the exact date on which the project might potentially be completed.'",
+			"rubric": "Concise: e.g. 'We cannot confirm the completion date yet.' Preserves meaning.",
+			"general": "documentation"
+		},
+		{
+			"id": "write-03",
+			"category": "document",
+			"prompt": "Summarise the following meeting notes in five bullets and list owners for each action.\n\nNotes: Priya will send the revised budget by Friday. We agreed to pause the Berlin campaign until June. Tom raised concerns about the supplier delay; Dana will call them Monday. Next review is 14 November. Launch date remains 1 December unless the supplier slips past 20 November.",
+			"rubric": "Five accurate bullets; owners Priya/Dana correct; dates correct; nothing invented.",
+			"general": "documentation"
+		},
+		{
+			"id": "write-05",
+			"category": "document",
+			"prompt": "Turn these bullet points into a polite email to the finance team: invoice 4471 unpaid 45 days; need status; vendor threatening to pause service; need answer by Wednesday.",
+			"rubric": "Polite and firm; includes all four facts; clear ask and deadline.",
+			"general": "documentation"
+		},
+		{
+			"id": "write-07",
+			"category": "document",
+			"prompt": "Edit this paragraph for grammar and tone, then list what you changed: 'Their going to launch the product next week, but me and John haven't finished the testing yet, so it maybe delayed.'",
+			"rubric": "Fixes their/they're, John and I, it may be; lists changes.",
+			"general": "documentation"
+		},
+		{
+			"id": "write-08",
+			"category": "document",
+			"prompt": "Write release notes for non-technical users: added dark mode, fixed a bug where exports failed on large files, improved search speed by 2x.",
+			"rubric": "Plain language, three items, user benefit focus.",
+			"general": "documentation"
+		},
+		{
+			"id": "write-09",
+			"category": "document",
+			"prompt": "Summarise this policy excerpt in three sentences: 'Employees may work remotely up to three days per week with manager approval. Remote work from another country requires HR and Legal approval and is limited to 20 days per year. Equipment is provided by the company; home internet costs are not reimbursed.'",
+			"rubric": "Three accurate sentences covering all three rules.",
+			"general": "documentation"
+		},
+		{
+			"id": "write-10",
+			"category": "document",
+			"prompt": "Write an apology message to a team after we missed a deadline because of my planning error. Under 100 words, accountable, no blame.",
+			"rubric": "Owns the mistake, states next step, under 100 words.",
+			"general": "documentation"
+		},
+		{
+			"id": "write-12",
+			"category": "document",
+			"prompt": "Rewrite this for a CEO: 'The Q3 numbers were bad because lots of things went wrong with ads and the sales team had issues and we also lost two big clients.' Keep it honest but constructive.",
+			"rubric": "Executive tone, structured causes, constructive, no fabricated numbers.",
+			"general": "documentation"
+		},
+		{
+			"id": "write-14",
+			"category": "document",
+			"prompt": "Summarise in two sentences: 'The committee reviewed three vendors. Vendor A was cheapest but lacked the required security certification. Vendor B met all requirements at 18% higher cost. Vendor C declined to bid. The committee recommends Vendor B, subject to contract review by Legal.'",
+			"rubric": "Two accurate sentences with recommendation and legal condition.",
+			"general": "documentation"
+		},
+		{
+			"id": "longdoc-01",
+			"category": "document",
+			"prompt": "Read the document. List every deadline mentioned, in date order, and flag any that conflict.",
+			"rubric": "All deadlines in the generated document, correctly ordered; conflicts identified.",
+			"needs": {
+				"document": "policy"
+			},
+			"general": "planning"
+		},
+		{
+			"id": "longdoc-02",
+			"category": "document",
+			"prompt": "Read the document. What are the three most important risks and the evidence for each?",
+			"rubric": "Risks supported by quotes/sections; no invention.",
+			"needs": {
+				"document": "policy"
+			},
+			"general": "planning"
+		},
+		{
+			"id": "longdoc-04",
+			"category": "document",
+			"prompt": "Read the contract. Summarise the termination rights of each party and any notice periods.",
+			"rubric": "Accurate termination rights and notice periods per party.",
+			"needs": {
+				"document": "contract"
+			},
+			"general": "planning"
+		},
+		{
+			"id": "longdoc-05",
+			"category": "document",
+			"prompt": "Read the contract. Are there any inconsistencies between the payment terms in section 4 and the schedule? Explain.",
+			"rubric": "Identifies the planted inconsistency (net 45 vs net 30).",
+			"needs": {
+				"document": "contract"
+			},
+			"general": "planning"
+		},
+		{
+			"id": "longdoc-06",
+			"category": "document",
+			"prompt": "Read the report. Produce a one-page executive summary with a recommendation and its main assumption.",
+			"rubric": "Accurate, structured, recommendation matches report.",
+			"needs": {
+				"document": "report"
+			},
+			"general": "planning"
+		},
+		{
+			"id": "longdoc-07",
+			"category": "document",
+			"prompt": "Read the report. Which figures in the summary table do not match the details later in the report?",
+			"rubric": "Finds the planted mismatch between summary and detail.",
+			"needs": {
+				"document": "report"
+			},
+			"general": "planning"
+		},
+		{
+			"id": "longdoc-08",
+			"category": "document",
+			"prompt": "Read the report. Draft five questions the board should ask before approving.",
+			"rubric": "Insightful questions grounded in the report.",
+			"needs": {
+				"document": "report"
+			},
+			"general": "planning"
+		},
+		{
+			"id": "longdoc-12",
+			"category": "document",
+			"prompt": "Read the report. Summarise the change in each metric between the first and last quarter, with direction and size.",
+			"rubric": "Correct changes from the planted tables.",
+			"needs": {
+				"document": "report"
+			},
+			"general": "planning"
+		},
+		{
+			"id": "analysis-01",
+			"category": "spreadsheet",
+			"prompt": "Here is monthly revenue (k$): Jan 120, Feb 135, Mar 128, Apr 150, May 162, Jun 158. Calculate the month-over-month growth percentages, the average, and say which month is the strongest. Show your working.",
+			"rubric": "MoM growth +12.5%, -5.2%, +17.2%, +8.0%, -2.5%; average 142.17k; strongest growth April (+17.2%), highest revenue May.",
+			"needs": "inline",
+			"general": "implementation"
+		},
+		{
+			"id": "analysis-03",
+			"category": "spreadsheet",
+			"prompt": "Write an Excel formula to count rows where column B is 'Open' and column C is before today. Explain it.",
+			"rubric": "COUNTIFS(B:B,\"Open\",C:C,\"<\"&TODAY()) or equivalent; explanation.",
+			"general": "implementation"
+		},
+		{
+			"id": "analysis-04",
+			"category": "spreadsheet",
+			"prompt": "I have two lists of email addresses, one with 1,200 and one with 900. How do I find the addresses in both lists using only a spreadsheet? Give exact steps.",
+			"rubric": "Correct method (MATCH/COUNTIF/XLOOKUP or Remove Duplicates trick); exact steps.",
+			"general": "implementation"
+		},
+		{
+			"id": "analysis-09",
+			"category": "spreadsheet",
+			"prompt": "Compute compound growth: a metric grew from 2,000 to 3,500 over 4 years. What is the CAGR? Show the formula.",
+			"rubric": "(3500/2000)^(1/4) - 1 is about 15.0% per year.",
+			"general": "implementation"
+		},
+		{
+			"id": "analysis-10",
+			"category": "spreadsheet",
+			"prompt": "Here are survey responses (1-5): 5,4,4,3,5,2,4,5,3,4. Give mean, median, mode, and the share scoring 4 or above.",
+			"rubric": "Mean 3.9; median 4; mode 4; 70 percent (7 of 10) scored 4 or above.",
+			"needs": "inline",
+			"general": "implementation"
+		},
+		{
+			"id": "analysis-13",
+			"category": "spreadsheet",
+			"prompt": "Explain how to build a pivot table that shows revenue by month and product category from a flat sales export, step by step.",
+			"rubric": "Correct pivot steps; fields in rows/columns/values; date grouping.",
+			"general": "implementation"
+		},
+		{
+			"id": "sheet-07",
+			"category": "spreadsheet",
+			"general": "implementation",
+			"prompt": "Column A has order dates as text like '2025-03-14' and column B has amounts. Give the exact Excel formulas to build a monthly total table for 2025 without a pivot table.",
+			"rubric": "SUMPRODUCT or SUMIFS on date-converted values (DATEVALUE/TEXT/LEFT), one row per month, formulas correct and explained."
+		},
+		{
+			"id": "sheet-08",
+			"category": "spreadsheet",
+			"general": "implementation",
+			"prompt": "I have 3,000 rows of ad spend by day and channel. I need the 7-day rolling average spend per channel in Excel. Give exact steps and the formula.",
+			"rubric": "AVERAGEIFS with date window or AVERAGE of offset rows after sorting by channel/date; handles first 6 days; steps clear."
+		},
+		{
+			"id": "sheet-09",
+			"category": "spreadsheet",
+			"general": "implementation",
+			"prompt": "Explain how to merge two sheets by customer ID when some IDs have trailing spaces and different capitalisation, and how to check nothing was lost.",
+			"rubric": "TRIM/UPPER helper columns, XLOOKUP/VLOOKUP or Power Query merge, row-count and unmatched checks."
+		},
+		{
+			"id": "sheet-10",
+			"category": "spreadsheet",
+			"general": "implementation",
+			"prompt": "Here are weekly leads: 120, 135, 128, 150, 162, 158, 170, 165. Compute the 3-week moving average for weeks 3 to 8 and the overall linear trend per week (slope). Show the working.",
+			"rubric": "MA: 127.67,137.67,146.67,156.67,163.33,164.33; least-squares slope about 7.05 leads per week (x=1..8)."
+		},
+		{
+			"id": "analysis-02",
+			"category": "script",
+			"prompt": "Write a Python snippet that reads a CSV with columns date, region, sales and prints total sales per region sorted descending. Explain how to run it.",
+			"rubric": "Correct pandas or csv code; sorted descending; runnable instructions.",
+			"general": "implementation"
+		},
+		{
+			"id": "analysis-07",
+			"category": "script",
+			"prompt": "Write a SQL query to find the top 5 customers by total order value in 2025 from tables customers(id,name) and orders(id,customer_id,total,created_at).",
+			"rubric": "Join, filter 2025, group, sum, order desc, limit 5; correct syntax.",
+			"general": "implementation"
+		},
+		{
+			"id": "analysis-11",
+			"category": "script",
+			"prompt": "Write a script outline that renames 500 PDF files from 'scan_001.pdf' to 'Invoice-<vendor>-<date>.pdf' using a lookup spreadsheet. Include safety checks.",
+			"rubric": "Dry run, backup, collision handling, logging, lookup join.",
+			"general": "implementation"
+		},
+		{
+			"id": "analysis-14",
+			"category": "script",
+			"prompt": "Given a JSON list of 3 orders [{\"id\":1,\"total\":40},{\"id\":2,\"total\":15.5},{\"id\":3,\"total\":99.99}], write code to sum totals and format as currency, and state the result.",
+			"rubric": "Sum 155.49; code correct.",
+			"general": "implementation"
+		},
+		{
+			"id": "script-05",
+			"category": "script",
+			"general": "implementation",
+			"prompt": "Write a Google Apps Script that emails me a list of rows in a sheet where column D (status) is 'Overdue' every Monday at 9am. Include how to set the trigger.",
+			"rubric": "Correct Apps Script: getRange values, filter, MailApp.sendEmail, time-driven trigger setup steps."
+		},
+		{
+			"id": "script-06",
+			"category": "script",
+			"general": "implementation",
+			"prompt": "Write a Python script to read all .xlsx files in a folder, combine the first sheet of each into one DataFrame with a column for the source file name, and save as combined.csv.",
+			"rubric": "pandas read_excel loop, source column, concat, to_csv; runs as written."
+		},
+		{
+			"id": "script-07",
+			"category": "script",
+			"general": "implementation",
+			"prompt": "Write a SQL query that returns, for each campaign, spend, conversions and CPA for the last 30 days, excluding campaigns with fewer than 10 conversions. Tables: spend(campaign_id, day, cost), conversions(campaign_id, day, n).",
+			"rubric": "Aggregates separately or via safe join to avoid double counting, HAVING n>=10, CPA = cost/conversions, date filter."
+		},
+		{
+			"id": "script-08",
+			"category": "script",
+			"general": "implementation",
+			"prompt": "Write a regular expression that matches UK-style phone numbers like 020 7946 0958 or +44 20 7946 0958, and explain each part.",
+			"rubric": "Reasonable regex handling optional +44/0, spacing, explained; notes limits."
+		},
+		{
+			"id": "camp-01",
+			"category": "campaign-review",
+			"general": "planning",
+			"prompt": "Campaign A: spend $20,000, impressions 4,000,000, clicks 8,000, conversions 400. Campaign B: spend $15,000, impressions 2,500,000, clicks 7,500, conversions 450. Compute CPM, CTR, CPC, CVR and CPA for each, and say which is more efficient and why.",
+			"rubric": "A: CPM 5.00, CTR 0.20%, CPC 2.50, CVR 5.0%, CPA 50.00. B: CPM 6.00, CTR 0.30%, CPC 2.00, CVR 6.0%, CPA 33.33. B is more efficient on CPC/CPA; A cheaper CPM."
+		},
+		{
+			"id": "camp-02",
+			"category": "campaign-review",
+			"general": "planning",
+			"prompt": "A line item has a $60,000 flight budget over 30 days. After 12 days it has spent $27,000. Is it pacing ahead or behind, by how much, and what daily spend is needed to finish on budget?",
+			"rubric": "Expected by day 12: 24,000; spent 27,000 so ahead by 3,000 (12.5%). Remaining 33,000 over 18 days = 1,833/day; original 2,000/day."
+		},
+		{
+			"id": "camp-03",
+			"category": "campaign-review",
+			"general": "planning",
+			"prompt": "Revenue attributed to a campaign was $96,000 on $24,000 spend, and the client's gross margin is 35%. What are ROAS and profit after media spend? Would you recommend scaling? Explain.",
+			"rubric": "ROAS 4.0; gross profit 33,600; minus spend 24,000 = 9,600 profit; scale cautiously with diminishing-returns caveat."
+		},
+		{
+			"id": "camp-04",
+			"category": "campaign-review",
+			"general": "planning",
+			"prompt": "Three channels: Search spend $10k, 500 conversions; Social spend $10k, 300 conversions; CTV spend $10k, 150 conversions but a view-through rate of 40% of its audience seeing it for the first time. Recommend how to reallocate $30k next month and what you would test.",
+			"rubric": "CPAs: search 20, social 33.33, CTV 66.67; shift towards search/social with test design; notes CTV assist value and attribution caveat."
+		},
+		{
+			"id": "camp-05",
+			"category": "campaign-review",
+			"general": "planning",
+			"prompt": "A client says 'your campaign isn't working, CTR is only 0.12%'. Write a short, confident but honest reply that puts CTR in context for display and CTV and suggests better measures.",
+			"rubric": "Context that CTR is a weak display/CTV metric; propose conversions, reach, view-through; honest, not defensive."
+		},
+		{
+			"id": "camp-06",
+			"category": "campaign-review",
+			"general": "planning",
+			"prompt": "Compare week 1 and week 2: impressions 1.0M to 1.2M, spend $8,000 to $11,000, conversions 200 to 210. Calculate the change in CPM and CPA and explain the likely issue and what to check.",
+			"rubric": "CPM 8.00 to 9.17 (+14.6%); CPA 40.00 to 52.38 (+31%); conversion volume flat while cost grew; check targeting changes, bid, creative fatigue, tracking."
+		},
+		{
+			"id": "camp-07",
+			"category": "campaign-review",
+			"general": "planning",
+			"prompt": "List the ten checks you would do before sending a campaign performance report to a client's CMO.",
+			"rubric": "Sensible list: data freshness, tracking validity, definitions, comparisons, anomalies, attribution window, budget reconciliation, etc."
+		},
+		{
+			"id": "camp-08",
+			"category": "campaign-review",
+			"general": "planning",
+			"prompt": "The frequency cap is 10 per user per week and average frequency is 14. Explain what might be happening and how to investigate.",
+			"rubric": "Average above cap indicates cross-device/ID resolution gaps, multiple partners, cap not applied across line items; investigation steps."
+		},
+		{
+			"id": "camp-09",
+			"category": "campaign-review",
+			"general": "planning",
+			"prompt": "Draft talking points (6 bullets) for explaining to a client why their CPA rose 22% in a seasonally expensive quarter without making excuses.",
+			"rubric": "Six honest, client-ready bullets: seasonality, auction pressure, what was done, outlook, next steps; no excuses."
+		},
+		{
+			"id": "camp-10",
+			"category": "campaign-review",
+			"general": "planning",
+			"prompt": "Given a campaign with a $50 CPA target, current CPA $64, and 30% of spend going to the best-performing 10% of placements, propose a three-step optimisation plan with expected effect.",
+			"rubric": "Steps: shift budget from poor placements, bid/creative changes, exclusion lists; effect quantified plausibly and consistent with 64 to 50 target."
+		},
+		{
+			"id": "longdoc-15",
+			"category": "plan",
+			"prompt": "Read the report. Plan a 4-week rollout of its recommendation, with milestones, owners and risks.",
+			"rubric": "Coherent plan linked to report content.",
+			"needs": {
+				"document": "report"
+			},
+			"general": "planning"
+		},
+		{
+			"id": "plan-02",
+			"category": "plan",
+			"general": "planning",
+			"prompt": "Create a 90-day go-to-market plan for launching a new measurement product to existing enterprise clients. Include goals, audience segments, messaging, channels, owners and metrics.",
+			"rubric": "Complete plan with measurable goals, segments, messaging, owners, metrics, timeline; realistic."
+		},
+		{
+			"id": "plan-03",
+			"category": "plan",
+			"general": "planning",
+			"prompt": "Plan the preparation for a quarterly business review with a major client: what to gather, who does what, and a 2-week timeline.",
+			"rubric": "Clear task list, owners, dates, dependencies; practical."
+		},
+		{
+			"id": "plan-04",
+			"category": "plan",
+			"general": "planning",
+			"prompt": "Design a 30-60-90 day onboarding plan for a new account manager in a media business.",
+			"rubric": "Distinct phases with learning, relationships, deliverables, success measures."
+		},
+		{
+			"id": "plan-05",
+			"category": "plan",
+			"general": "planning",
+			"prompt": "We want to test whether a new creative improves conversion. Write a test plan: hypothesis, design, sample size considerations, duration, success criteria and risks.",
+			"rubric": "Sound hypothesis, control/variant, significance and power considerations, duration, guardrails."
+		},
+		{
+			"id": "plan-06",
+			"category": "plan",
+			"general": "planning",
+			"prompt": "Break down a two-week project to migrate team reporting from spreadsheets to a dashboard into tasks, risks and a communication plan.",
+			"rubric": "Task breakdown, risks with mitigations, stakeholder comms; realistic scope."
+		},
+		{
+			"id": "plan-07",
+			"category": "plan",
+			"general": "planning",
+			"prompt": "Prepare a plan for handling a client escalation about under-delivery of a campaign. Include immediate actions, analysis, communication and follow-up.",
+			"rubric": "Sequenced steps, ownership, honest communication, root cause, remediation."
+		},
+		{
+			"id": "plan-08",
+			"category": "plan",
+			"general": "planning",
+			"prompt": "Write a one-page strategy for using the company's public data tool to win back a client that is reducing budget.",
+			"rubric": "Insight-driven strategy with clear actions, evidence to gather, value story; no invented facts."
+		},
+		{
+			"id": "deck-01",
+			"category": "presentation",
+			"general": "documentation",
+			"prompt": "Outline a 10-slide quarterly business review deck for a retail advertiser. For each slide give the title, the key message and the data or visual it needs.",
+			"rubric": "Ten slides with titles, messages and visuals; logical narrative; includes recommendations and next steps."
+		},
+		{
+			"id": "deck-02",
+			"category": "presentation",
+			"general": "documentation",
+			"prompt": "Write the copy for a single slide that makes the case for our company's value proposition to a CMO in under 60 words, plus speaker notes of about 100 words.",
+			"rubric": "Under 60 words slide copy; clear value, outcome focus; notes complementary; no unverifiable claims."
+		},
+		{
+			"id": "deck-03",
+			"category": "presentation",
+			"general": "documentation",
+			"prompt": "Here is slide text that is too dense: 'Our solution leverages cross-device identity resolution to enable advertisers to reach audiences with increased precision, thereby driving incremental reach and improved performance outcomes across channels while maintaining privacy compliance.' Rewrite it as a headline plus three short bullets.",
+			"rubric": "Headline plus three concise bullets preserving meaning; plain language."
+		},
+		{
+			"id": "deck-04",
+			"category": "presentation",
+			"general": "documentation",
+			"prompt": "Suggest a storyline for a 15-minute pitch deck to a prospect who currently spends heavily on search only. List the slide sequence and the one point each must land.",
+			"rubric": "Coherent narrative arc; problem, insight, solution, proof, ask; tailored."
+		},
+		{
+			"id": "deck-05",
+			"category": "presentation",
+			"general": "documentation",
+			"prompt": "Critique this deck structure and suggest improvements: 1 Agenda, 2 About us, 3 Our history, 4 Our team, 5 Our products, 6 Our clients, 7 Results, 8 Pricing, 9 Thank you.",
+			"rubric": "Identifies that it is about us not the client; reorders to client-first, results earlier, adds next steps."
+		},
+		{
+			"id": "deck-06",
+			"category": "presentation",
+			"general": "documentation",
+			"prompt": "Turn these results into a results slide: spend $240k, conversions 6,000, CPA $40 vs target $45, reach 3.2M, frequency 4.1. Give the headline, a chart recommendation and two takeaways.",
+			"rubric": "Headline states the win; CPA 11% under target; appropriate chart; takeaways accurate."
+		},
+		{
+			"id": "deck-07",
+			"category": "presentation",
+			"general": "documentation",
+			"prompt": "Write speaker notes for a slide titled 'Why CTV complements search' for a 2-minute talk track.",
+			"rubric": "About 250-300 words; clear logic; examples; transitions; no invented stats."
+		},
+		{
+			"id": "deck-08",
+			"category": "presentation",
+			"general": "documentation",
+			"prompt": "I have 25 slides and a 20-minute slot. Tell me how to cut it down and what to keep.",
+			"rubric": "Gives a principled approach (message-driven, appendix, 8-12 slides) and concrete cuts."
+		},
+		{
+			"id": "deck-09",
+			"category": "presentation",
+			"general": "documentation",
+			"prompt": "Create an executive summary slide for a campaign that exceeded its conversion goal but missed its reach goal. Be honest and constructive.",
+			"rubric": "Balanced message; states both facts; next steps; concise."
+		},
+		{
+			"id": "deck-10",
+			"category": "presentation",
+			"general": "documentation",
+			"prompt": "Suggest a consistent visual style guide for a sales deck in ten bullet points (colours, type, charts, imagery, density).",
+			"rubric": "Practical, consistent rules; chart guidance; accessibility."
+		},
+		{
+			"id": "dash-01",
+			"category": "dashboard",
+			"general": "implementation",
+			"prompt": "Design a one-page dashboard for an account manager who reviews five campaigns weekly. List the KPIs, charts, filters and layout from top to bottom.",
+			"rubric": "Sensible KPIs (spend, pacing, CPA, conversions, reach), chart types, filters, layout hierarchy."
+		},
+		{
+			"id": "dash-02",
+			"category": "dashboard",
+			"general": "implementation",
+			"prompt": "For a CMO dashboard, which five metrics would you show and how would you define each precisely to avoid disputes?",
+			"rubric": "Five metrics with precise definitions; avoids ambiguity."
+		},
+		{
+			"id": "dash-03",
+			"category": "dashboard",
+			"general": "implementation",
+			"prompt": "Review this dashboard description and list problems: 14 pie charts, red/green colours only, no dates, a table of 60 columns, and CPA shown without targets.",
+			"rubric": "Identifies chart choice, colour blindness, missing context, overload, missing targets; gives fixes."
+		},
+		{
+			"id": "dash-04",
+			"category": "dashboard",
+			"general": "implementation",
+			"prompt": "What chart would you use for: (a) spend vs conversions over time, (b) share of spend by channel, (c) CPA by campaign ranked, (d) pacing against budget? Explain each choice.",
+			"rubric": "Line/dual-axis or two lines; stacked bar or treemap; sorted bar; bullet/gauge or line vs plan; justified."
+		},
+		{
+			"id": "dash-05",
+			"category": "dashboard",
+			"general": "implementation",
+			"prompt": "Write the SQL to power a daily pacing chart: table spend(campaign_id, day, cost) and budgets(campaign_id, total_budget, start_date, end_date). Output cumulative spend and cumulative planned spend per day.",
+			"rubric": "Window function for cumulative; planned spend = budget/days elapsed; joins correct."
+		},
+		{
+			"id": "dash-06",
+			"category": "dashboard",
+			"general": "implementation",
+			"prompt": "Explain how to set alert thresholds on a dashboard so account managers are told about problems but not flooded.",
+			"rubric": "Thresholds with tolerance, severity levels, ownership, time windows, dedupe."
+		},
+		{
+			"id": "dash-07",
+			"category": "dashboard",
+			"general": "implementation",
+			"prompt": "A stakeholder wants 'everything on one screen'. Write a polite reply proposing a layered dashboard and what each layer shows.",
+			"rubric": "Respectful; proposes summary/detail/drilldown; rationale."
+		},
+		{
+			"id": "dash-08",
+			"category": "dashboard",
+			"general": "implementation",
+			"prompt": "Choose five data quality checks to run before a dashboard refresh goes live and say what each catches.",
+			"rubric": "Row counts, freshness, duplicates, null rates, reconciliation to source; explains impact."
+		}
+	]
+}

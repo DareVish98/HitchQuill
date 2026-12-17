@@ -1,0 +1,29 @@
+packages:
+  - apps/*
+  - packages/*
+
+overrides:
+  # GHSA-ghv9-86vm-4v8m and GHSA-w3gc-668g-rf8f: Windows command injection;
+  # reached through @opencode-ai/sdk. Keep the patched release (7.1.1 or later)
+  # in the runtime graph.
+  cross-spawn: "7.1.2"
+  fast-uri: ">=4.2.3"
+  nanoid: "3.3.18"
+  source-map-js: "1.2.2"
+  # Dev-only, but pnpm audit --audit-level high gates CI: GHSA-p4f5-76q4-ffq7
+  # (network-exposed dev server) is fixed in vite 8.3.7.
+  vite: "^8.3.7"
+  # GHSA ReDoS in node-semver, fixed in 7.8.6.
+  semver@>=7.0.0 <7.8.6: "^7.8.6"
+
+# picomatch <=4.0.7: ReDoS (GHSA-fc5q-39xc-vjpf), high. Reached only through
+# dev tooling (vitest, vite, tinyglobby), never shipped. Fixed in 4.0.8, which was
+# not on the registry yet when this was added: remove this entry once it is
+# (add a picomatch override to >=4.0.8 and re-lock), so the audit gates again.
+auditConfig:
+  ignoreGhsas:
+    - GHSA-fc5q-39xc-vjpf
+
+allowBuilds:
+  esbuild: true
+  node-pty: true

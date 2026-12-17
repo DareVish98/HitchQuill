@@ -1,0 +1,191 @@
+TAP version 13
+# Subtest: mean
+ok 1 - mean
+  ---
+  duration_ms: 0.420417
+  type: 'test'
+  ...
+# Subtest: median odd numeric sort
+not ok 2 - median odd numeric sort
+  ---
+  duration_ms: 0.434
+  type: 'test'
+  location: '/work/test/all.test.js:11:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    100 !== 10
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 10
+  actual: 100
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///work/test/all.test.js:11:46)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1047:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+    Test.postRun (node:internal/test_runner/test:1173:19)
+    Test.run (node:internal/test_runner/test:1101:12)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+  ...
+# Subtest: median even numeric sort
+ok 3 - median even numeric sort
+  ---
+  duration_ms: 0.046292
+  type: 'test'
+  ...
+# Subtest: slugify
+ok 4 - slugify
+  ---
+  duration_ms: 0.108334
+  type: 'test'
+  ...
+# Subtest: titleCase
+ok 5 - titleCase
+  ---
+  duration_ms: 0.055
+  type: 'test'
+  ...
+# Subtest: discount
+ok 6 - discount
+  ---
+  duration_ms: 0.045792
+  type: 'test'
+  ...
+# Subtest: cartTotal tax applies after discount, rounds once
+ok 7 - cartTotal tax applies after discount, rounds once
+  ---
+  duration_ms: 0.054917
+  type: 'test'
+  ...
+# Subtest: addDays across month
+ok 8 - addDays across month
+  ---
+  duration_ms: 0.688625
+  type: 'test'
+  ...
+# Subtest: daysBetween across DST-free utc
+ok 9 - daysBetween across DST-free utc
+  ---
+  duration_ms: 0.236709
+  type: 'test'
+  ...
+# Subtest: daysBetween negative rounds toward zero
+not ok 10 - daysBetween negative rounds toward zero
+  ---
+  duration_ms: 0.331709
+  type: 'test'
+  location: '/work/test/all.test.js:21:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    -4 !== -3
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: -3
+  actual: -4
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///work/test/all.test.js:21:62)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1047:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+    Test.postRun (node:internal/test_runner/test:1173:19)
+    Test.run (node:internal/test_runner/test:1101:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: csv quoted comma
+ok 11 - csv quoted comma
+  ---
+  duration_ms: 0.415334
+  type: 'test'
+  ...
+# Subtest: csv escaped quote
+not ok 12 - csv escaped quote
+  ---
+  duration_ms: 0.443375
+  type: 'test'
+  location: '/work/test/all.test.js:23:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly deep-equal:
+    + actual - expected
+    
+      [
+        'a',
+    +   'say hi',
+    -   'say "hi"',
+        'c'
+      ]
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+    0: 'a'
+    1: 'say "hi"'
+    2: 'c'
+  actual:
+    0: 'a'
+    1: 'say hi'
+    2: 'c'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///work/test/all.test.js:23:40)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1047:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+    Test.postRun (node:internal/test_runner/test:1173:19)
+    Test.run (node:internal/test_runner/test:1101:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: lowStock inclusive
+not ok 13 - lowStock inclusive
+  ---
+  duration_ms: 0.1705
+  type: 'test'
+  location: '/work/test/all.test.js:24:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly deep-equal:
+    + actual - expected
+    
+    + []
+    - [
+    -   'a'
+    - ]
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+    0: 'a'
+  actual:
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///work/test/all.test.js:24:41)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1047:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+    Test.postRun (node:internal/test_runner/test:1173:19)
+    Test.run (node:internal/test_runner/test:1101:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: stockValue
+ok 14 - stockValue
+  ---
+  duration_ms: 0.044125
+  type: 'test'
+  ...
+1..14
+# tests 14
+# suites 0
+# pass 10
+# fail 4
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 60.1635

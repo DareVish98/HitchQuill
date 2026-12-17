@@ -1,0 +1,51 @@
+{
+	"$schema": "https://biomejs.dev/schemas/2.5.5/schema.json",
+	"files": {
+		"includes": [
+			"**",
+			"!**/dist",
+			"!**/build",
+			"!**/bin",
+			"!**/obj",
+			"!**/node_modules",
+			"!vendor",
+			"!apps/hitchquill-code/.build",
+			"!apps/hitchquill-code/extension/daemon",
+			"!apps/hitchquill-code/extension/out",
+			"!apps/hitchquill-code/extension/media/canvas/runtime.js",
+			"!apps/hitchquill-code/extension/media/canvas/worker.js",
+			"!.claude/worktrees",
+			"!.hitchquill",
+			"!release"
+		]
+	},
+	"formatter": {
+		"enabled": true,
+		"indentStyle": "tab"
+	},
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"preset": "recommended"
+		}
+	},
+	"assist": {
+		"actions": {
+			"source": {
+				"organizeImports": "on"
+			}
+		}
+	},
+	"overrides": [
+		{
+			"includes": ["apps/hitchquill-code/preview/*.html"],
+			"linter": {
+				"rules": {
+					"a11y": {
+						"useSemanticElements": "off"
+					}
+				}
+			}
+		}
+	]
+}

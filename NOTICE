@@ -1,0 +1,15 @@
+HitchQuill
+Copyright 2026 Darvesh Singh
+
+This distribution includes Code - OSS source from
+https://github.com/microsoft/vscode, licensed under the MIT License.
+The upstream license is preserved at vendor/code-oss/LICENSE.txt and upstream
+third-party notices are preserved at vendor/code-oss/ThirdPartyNotices.txt.
+
+HitchQuill is not affiliated with Microsoft, Visual Studio Code, Cursor, or
+JetBrains. Microsoft, Visual Studio, Visual Studio Code, Cursor, JetBrains, and
+Rider are trademarks of their respective owners.
+
+Bundled extensions and release artifacts must be audited individually before
+distribution. HitchQuill uses Open VSX and does not use Microsoft Marketplace
+services.

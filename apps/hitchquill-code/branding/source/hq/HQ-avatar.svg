@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 384" role="img" aria-labelledby="title">
+  <title id="title">HitchQuill — Home HQ avatar</title>
+  <rect x="0" y="0" width="384" height="384" rx="0" fill="#0C0C10"/>
+  <g transform="translate(32 92) scale(1)">
+  <path fill="#FFFEFC" fill-rule="evenodd" d="M8 75L69 31V91H113V31L174 75V175H120V128H62V175H8Z"/>
+  <path fill="#FFFEFC" fill-rule="evenodd" d="M264 168A81 81 0 1 1 295 144L311 184Z M235 140A45 45 0 1 0 235 50A45 45 0 1 0 235 140Z"/>
+  <rect x="212" y="79" width="14" height="30" rx="7" fill="#FF3915"/>
+  <rect x="244" y="79" width="14" height="30" rx="7" fill="#FF3915"/>
+  </g>
+</svg>

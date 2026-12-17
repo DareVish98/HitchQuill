@@ -1,0 +1,10 @@
+{
+	"repository": "https://github.com/microsoft/vscode",
+	"tag": "1.130.0",
+	"releaseDate": "2026-07-22",
+	"archiveUrl": "https://github.com/microsoft/vscode/archive/refs/tags/1.130.0.tar.gz",
+	"archiveSha256": "4ae0a5ffbfe669582991e737afdcbd04a4ee37e568fcb1f49f169239d0e112f1",
+	"importedAt": "2026-07-27",
+	"license": "MIT",
+	"notes": "Imported as a source snapshot because the parent repository has no committed baseline. Convert to a Git subtree after the initial HitchQuill commit if upstream history is required."
+}

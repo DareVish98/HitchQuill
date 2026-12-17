@@ -1,0 +1,580 @@
+body {
+	margin: 0;
+	background: var(--t-surface-0);
+	color: var(--t-fg);
+	font-family: var(--t-font);
+	font-size: var(--t-text-md);
+}
+main {
+	max-width: 1100px;
+	margin: 0 auto;
+	padding: var(--t-space-5) var(--t-space-5) var(--t-space-6);
+}
+.empty,
+.orch-muted {
+	color: var(--t-muted);
+	font-size: var(--t-text-sm);
+}
+.orch-head {
+	margin-bottom: var(--t-space-5);
+}
+.orch-title-row,
+.orch-summary,
+.orch-card-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--t-space-3);
+}
+.orch-title-row {
+	align-items: flex-start;
+}
+.orch-heading {
+	min-width: 0;
+}
+.orch-title {
+	margin: 0;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+	font-size: var(--t-text-xl);
+	font-weight: var(--t-weight-strong);
+}
+.orch-objective {
+	margin: var(--t-space-1) 0 0;
+	max-width: 70ch;
+	color: var(--t-muted);
+	font-size: var(--t-text-sm);
+	line-height: var(--t-leading);
+	overflow-wrap: anywhere;
+}
+.orch-objective.clamped {
+	display: -webkit-box;
+	-webkit-line-clamp: 3;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+/* Open: the plan rendered as markdown, scrolling inside its own box so the
+   children stay reachable below it. */
+.orch-objective-open {
+	max-height: 60vh;
+	overflow-y: auto;
+	padding: var(--t-space-2) var(--t-space-3);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-sunk);
+	color: var(--t-fg);
+	line-height: var(--t-leading-read);
+}
+.orch-objective-open table {
+	display: block;
+	overflow-x: auto;
+}
+.orch-more {
+	margin-top: var(--t-space-1);
+}
+.orch-cost {
+	margin: var(--t-space-2) 0 0;
+	font-size: var(--t-text-sm);
+}
+.orch-cost-chip {
+	color: var(--t-muted);
+	font-variant-numeric: tabular-nums;
+}
+.orch-summary {
+	margin-top: var(--t-space-4);
+}
+.orch-bar {
+	height: 6px;
+	margin-top: var(--t-space-3);
+	border-radius: 3px;
+	background: var(--t-surface-sunk);
+	overflow: hidden;
+}
+.orch-bar i {
+	display: block;
+	height: 100%;
+	background: var(--t-accent);
+}
+.orch-columns {
+	display: grid;
+	grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+	gap: var(--t-space-5);
+}
+@media (max-width: 760px) {
+	.orch-columns {
+		grid-template-columns: 1fr;
+	}
+}
+.orch-label {
+	margin: var(--t-space-4) 0 var(--t-space-2);
+	color: var(--t-faint);
+	font-size: var(--t-text-xs);
+	font-weight: var(--t-weight-medium);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+.orch-list > .orch-label:first-child,
+.orch-detail > .orch-label:first-child {
+	margin-top: 0;
+}
+.orch-card {
+	margin-bottom: var(--t-space-2);
+	padding: var(--t-space-3);
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-1);
+}
+.orch-child {
+	cursor: pointer;
+}
+.orch-child:hover {
+	background: var(--t-hover);
+}
+.orch-child:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 1px;
+}
+.orch-child.selected,
+.orch-parent {
+	border-color: var(--t-accent);
+}
+.orch-name {
+	display: inline-flex;
+	align-items: center;
+	min-width: 0;
+	font-weight: var(--t-weight-medium);
+}
+.orch-card-row.orch-muted {
+	margin-top: var(--t-space-1);
+}
+.orch-card-row.orch-muted > span:first-child {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.orch-planned {
+	border-style: dashed;
+	color: var(--t-muted);
+}
+
+.orch-question {
+	display: grid;
+	gap: var(--t-space-2);
+	margin-top: var(--t-space-2);
+	padding: var(--t-space-2) var(--t-space-3);
+	border: 1px solid var(--t-attn, var(--t-line));
+	border-radius: var(--t-radius-md);
+}
+
+.orch-question[data-sent="true"] {
+	opacity: 0.6;
+}
+
+.orch-question-text {
+	margin: 0;
+	color: var(--t-fg);
+}
+
+.orch-question-options {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--t-space-2);
+}
+
+.orch-question-other {
+	display: flex;
+	gap: var(--t-space-2);
+	align-items: flex-end;
+}
+
+/* Closed until "Other…" is pressed: display: flex would show it anyway. */
+.orch-question-other[hidden] {
+	display: none;
+}
+
+.orch-question-other textarea {
+	flex: 1;
+}
+
+.orch-card-actions,
+.orch-actions {
+	display: flex;
+	gap: var(--t-space-2);
+	margin-top: var(--t-space-2);
+}
+.orch-actions {
+	margin-top: 0;
+}
+.orch-confirm {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--t-space-2);
+}
+.orch-dot {
+	flex: none;
+	width: 8px;
+	height: 8px;
+	margin-right: var(--t-space-2);
+	border-radius: 50%;
+	background: var(--t-faint);
+}
+.orch-dot.running {
+	background: var(--t-live);
+}
+.orch-dot.done {
+	background: var(--t-ok);
+}
+.orch-dot.waiting {
+	background: var(--t-attn);
+}
+.orch-dot.failed {
+	background: var(--t-fail);
+}
+.orch-pill,
+.orch-chip {
+	flex: none;
+	padding: 1px var(--t-space-2);
+	border-radius: var(--t-radius-pill);
+	font-size: var(--t-text-xs);
+	white-space: nowrap;
+}
+.orch-chip {
+	border: 1px solid var(--t-line);
+	color: var(--t-muted);
+}
+.orch-pill {
+	background: var(--t-surface-sunk);
+	color: var(--t-muted);
+}
+.orch-pill.running {
+	background: var(--t-accent-soft);
+	color: var(--t-accent);
+}
+.orch-pill.done {
+	color: var(--t-ok);
+}
+.orch-pill.waiting {
+	background: var(--t-attn-soft);
+	color: var(--t-attn);
+}
+.orch-pill.failed {
+	background: var(--t-fail-soft);
+	color: var(--t-fail);
+}
+.orch-pill.cancelled,
+.orch-pill.stopping,
+.orch-pill.incomplete {
+	background: var(--t-attn-soft);
+	color: var(--t-attn);
+}
+.orch-facts {
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr);
+	gap: var(--t-space-1) var(--t-space-3);
+	margin: 0;
+	font-size: var(--t-text-sm);
+}
+.orch-facts dt {
+	color: var(--t-muted);
+}
+.orch-facts dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+/* The selected child: a card of its own, with its report rendered as the
+   chat renders it (headings, lists, code), not as raw markdown. */
+.orch-detail {
+	padding: var(--t-space-4);
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-lg);
+	background: var(--t-surface-1);
+	align-self: start;
+}
+.orch-sel-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--t-space-3);
+}
+.orch-sel-title {
+	display: flex;
+	flex-direction: column;
+	gap: var(--t-space-1);
+	min-width: 0;
+}
+.orch-sel-name {
+	margin: 0;
+	font-size: var(--t-text-lg);
+	font-weight: var(--t-weight-strong);
+	line-height: 1.25;
+}
+.orch-sel-actions {
+	margin-bottom: var(--t-space-3);
+}
+.orch-detail .orch-facts {
+	margin-top: var(--t-space-3);
+}
+.orch-report {
+	max-height: 360px;
+	overflow-y: auto;
+	padding: var(--t-space-3) var(--t-space-4);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-sunk);
+	font-size: var(--t-text-sm);
+	line-height: var(--t-leading-read);
+	overflow-wrap: anywhere;
+}
+:is(.orch-report, .orch-objective) > :first-child {
+	margin-top: 0;
+}
+:is(.orch-report, .orch-objective) > :last-child {
+	margin-bottom: 0;
+}
+:is(.orch-report, .orch-objective) p,
+:is(.orch-report, .orch-objective) ul,
+:is(.orch-report, .orch-objective) ol {
+	margin: 0 0 var(--t-space-2);
+}
+:is(.orch-report, .orch-objective) ul,
+:is(.orch-report, .orch-objective) ol {
+	padding-left: var(--t-space-5);
+}
+:is(.orch-report, .orch-objective) h1,
+:is(.orch-report, .orch-objective) h2,
+:is(.orch-report, .orch-objective) h3,
+:is(.orch-report, .orch-objective) h4 {
+	margin: var(--t-space-3) 0 var(--t-space-1);
+	font-size: var(--t-text-md);
+	font-weight: var(--t-weight-strong);
+	text-transform: none;
+	letter-spacing: 0;
+	color: var(--t-fg);
+}
+:is(.orch-report, .orch-objective) code {
+	padding: 0 4px;
+	border-radius: var(--t-radius-sm);
+	background: var(--t-surface-2);
+	font-family: var(--t-font-code);
+	font-size: var(--t-text-code-lg);
+}
+:is(.orch-report, .orch-objective) pre {
+	margin: 0 0 var(--t-space-2);
+	padding: var(--t-space-2) var(--t-space-3);
+	overflow-x: auto;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-2);
+}
+:is(.orch-report, .orch-objective) pre code {
+	padding: 0;
+	background: none;
+}
+:is(.orch-report, .orch-objective) a {
+	color: var(--t-link);
+}
+:is(.orch-report, .orch-objective) table {
+	border-collapse: collapse;
+	margin: 0 0 var(--t-space-2);
+	font-size: var(--t-text-xs);
+}
+:is(.orch-report, .orch-objective) th,
+:is(.orch-report, .orch-objective) td {
+	padding: 2px var(--t-space-2);
+	border: 1px solid var(--t-line);
+	text-align: left;
+}
+
+.orch-steer {
+	margin: var(--t-space-2) 0 0;
+	padding-left: var(--t-space-3);
+	border-left: 2px solid var(--t-accent);
+	font-size: var(--t-text-sm);
+	line-height: var(--t-leading);
+}
+.orch-tell {
+	display: flex;
+	flex-direction: column;
+	gap: var(--t-space-2);
+}
+.orch-tell-row {
+	display: flex;
+	align-items: flex-end;
+	gap: var(--t-space-2);
+}
+.orch-tell-row .t-btn {
+	flex: none;
+}
+.orch-tell-input {
+	flex: 1;
+	min-width: 0;
+	box-sizing: border-box;
+	padding: var(--t-space-2);
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-sunk);
+	color: var(--t-fg);
+	font: inherit;
+	font-size: var(--t-text-sm);
+	line-height: var(--t-leading-read);
+	min-height: 112px;
+	resize: vertical;
+}
+.orch-error {
+	margin: 0;
+	color: var(--t-fail);
+	font-size: var(--t-text-sm);
+}
+
+/* "Needs you": one tab per chat waiting on the person, the open one's
+   question or decision below it. */
+.orch-needs {
+	margin-bottom: var(--t-space-4);
+}
+.orch-needs > .orch-card-row .orch-label {
+	margin: 0 0 var(--t-space-2);
+}
+.orch-needs-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px;
+	border-bottom: 1px solid var(--t-line);
+}
+.orch-needs-tab {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	margin-bottom: -1px;
+	padding: 6px 12px;
+	border: 1px solid transparent;
+	border-bottom: 0;
+	border-radius: var(--t-radius-md) var(--t-radius-md) 0 0;
+	background: transparent;
+	color: var(--t-muted);
+	font: inherit;
+	font-size: var(--t-text-tab);
+	white-space: nowrap;
+	cursor: pointer;
+}
+.orch-needs-tab:hover {
+	color: var(--t-fg);
+}
+.orch-needs-tab[aria-selected="true"] {
+	border-color: var(--t-line);
+	background: var(--t-surface-1);
+	color: var(--t-fg);
+}
+.orch-needs-tab:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: -2px;
+}
+.orch-needs-dot {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--t-attn);
+	flex: none;
+}
+.orch-needs-kind {
+	color: var(--t-attn);
+	font-size: var(--t-text-meta);
+}
+.orch-needs-pane {
+	display: grid;
+	gap: var(--t-space-2);
+	padding: var(--t-space-3);
+	border: 1px solid var(--t-line);
+	border-top: 0;
+	border-radius: 0 0 var(--t-radius-md) var(--t-radius-md);
+	background: var(--t-surface-1);
+}
+.orch-needs-name {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	min-width: 0;
+}
+.orch-needs-pane .orch-question {
+	margin-top: 0;
+	border: 0;
+	padding: 0;
+}
+.orch-needs-pane .orch-card-actions {
+	margin-top: 0;
+}
+.orch-needs-pane p {
+	margin: 0;
+}
+.orch-remains {
+	padding: var(--t-space-2) var(--t-space-3);
+	border-radius: var(--t-radius-md);
+	background: var(--t-attn-soft);
+	color: var(--t-attn);
+}
+.orch-needs-report {
+	line-height: var(--t-leading);
+}
+.orch-needs-pane .orch-tell-input {
+	min-height: 0;
+	height: auto;
+}
+.orch-stalled {
+	padding: var(--t-space-2) var(--t-space-3);
+	border-radius: var(--t-radius-md);
+	background: var(--t-fail-soft);
+	color: var(--t-fail);
+}
+.orch-clash {
+	margin-top: var(--t-space-1);
+	color: var(--t-fail);
+	font-size: var(--t-text-xs);
+}
+.orch-wave {
+	margin-bottom: var(--t-space-3);
+	padding-left: var(--t-space-2);
+	border-left: 2px solid var(--t-line);
+}
+.orch-wave-label {
+	margin: 0 0 var(--t-space-1);
+	color: var(--t-faint);
+	font-size: var(--t-text-xs);
+}
+.orch-summary-card {
+	margin-top: var(--t-space-3);
+}
+.orch-summary-counts {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--t-space-3);
+	margin-top: var(--t-space-2);
+}
+.orch-summary-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--t-space-3);
+	padding: var(--t-space-1) 0;
+	border-top: 1px solid var(--t-line);
+}
+.orch-summary-right {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	font-variant-numeric: tabular-nums;
+}
+.orch-summary-open {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--t-space-3);
+	margin-bottom: var(--t-space-2);
+}
+.orch-summary-open .orch-remains {
+	flex: 1;
+	margin: 0;
+}
+.orch-link {
+	color: var(--t-accent);
+	cursor: pointer;
+}

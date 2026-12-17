@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="preview-theme.css">
+<link rel="stylesheet" href="../extension/media/tokens.css">
+<link rel="stylesheet" href="../extension/media/dialog.css">
+<title>Dialog preview</title></head>
+<body data-markdown="/extension/media/chat-ui.mjs">
+<main class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+<h1 id="dlg-title">HitchQuill</h1>
+<p id="dlg-prompt" class="dlg-prompt" hidden></p>
+<form id="dlg-form" novalidate>
+<div id="dlg-field" class="dlg-field"></div>
+<p id="dlg-message" class="dlg-message" role="status" aria-live="polite"></p>
+<div class="dlg-actions"><button type="button" id="dlg-cancel" class="t-btn t-ghost">Cancel</button><button type="submit" id="dlg-ok" class="t-btn t-primary">OK</button></div>
+</form>
+</main>
+<script src="vscode-stub.js"></script>
+<script src="../extension/media/dialog.js"></script>
+<script src="dialog-fixture.js"></script>
+</body></html>

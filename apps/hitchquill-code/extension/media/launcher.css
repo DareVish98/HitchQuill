@@ -1,0 +1,1149 @@
+/* Chats sidebar (and the full-tab main view). Sizes, paddings and weights
+ * follow the Layout A mock; colours come from tokens.css. */
+
+* {
+	box-sizing: border-box;
+}
+
+html,
+body {
+	height: 100%;
+}
+
+body {
+	margin: 0;
+	display: flex;
+	flex-direction: column;
+	background: var(--t-surface-1);
+	color: var(--t-fg);
+	/* Set explicitly: the sidebar does not inherit the editor's 13px. */
+	font: 12.5px / 1.45 var(--t-font);
+	overflow: hidden;
+}
+
+button,
+input,
+select {
+	font: inherit;
+	color: inherit;
+}
+
+button {
+	cursor: pointer;
+}
+
+summary {
+	list-style: none;
+	cursor: pointer;
+}
+
+summary::-webkit-details-marker {
+	display: none;
+}
+
+h1 {
+	margin: 0;
+}
+
+/* -------------------------------------------------------------- header */
+
+.chats-head {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 6px;
+	padding: 10px 12px 6px;
+}
+
+.chats-title {
+	font-size: 13px;
+	font-weight: var(--t-weight-strong);
+	line-height: inherit;
+}
+
+.chats-head .sp {
+	flex: 1;
+}
+
+.head-btn.t-btn {
+	gap: 0;
+	border-radius: var(--t-radius-md);
+	padding: 3px 9px;
+	font-size: 12.5px;
+	line-height: inherit;
+}
+
+.head-more.t-btn {
+	color: var(--t-muted);
+}
+
+.new-more[open] > .head-more.t-btn {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+
+/* The chevron sits on the text baseline, as an inline icon in the mock. */
+.head-more.t-btn {
+	display: block;
+}
+
+.chats-head .t-icon {
+	width: 14px;
+	height: 14px;
+	vertical-align: baseline;
+}
+
+details.new-more {
+	position: relative;
+}
+
+/* ------------------------------------------------ daemon row, search */
+
+.connection {
+	flex: none;
+}
+
+.connection:empty {
+	display: none;
+}
+
+.daemon-row {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	margin: 0 10px 6px;
+	padding: 4px 4px 4px 9px;
+	border-radius: var(--t-radius-md);
+	background: var(--t-fail-soft);
+	color: var(--t-fg);
+	font-size: 11.5px;
+}
+
+.daemon-row[data-state="reconnecting"] {
+	background: var(--t-surface-2);
+	color: var(--t-muted);
+	padding-block: 5px;
+}
+
+.daemon-row > .t-icon {
+	width: 14px;
+	height: 14px;
+	color: var(--t-fail);
+}
+
+.daemon-text {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.daemon-row .t-btn {
+	padding: 1px 8px;
+	font-size: 11.5px;
+}
+
+.find {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	margin: 2px 10px 6px;
+	padding: 4px 9px;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-2);
+	color: var(--t-faint);
+	cursor: text;
+}
+
+.find .t-icon {
+	width: 14px;
+	height: 14px;
+}
+
+.find:focus-within {
+	outline: 1px solid var(--t-focus);
+	outline-offset: -1px;
+}
+
+.find input {
+	flex: 1;
+	min-width: 0;
+	height: auto;
+	border: 0;
+	padding: 0;
+	background: transparent;
+	color: var(--t-fg);
+	font: inherit;
+	outline: none;
+}
+
+.find input::placeholder {
+	color: var(--t-faint);
+	opacity: 1;
+}
+
+.find input::-webkit-search-cancel-button {
+	display: none;
+}
+
+.find kbd {
+	margin-left: auto;
+	font: 10.5px var(--t-font);
+	color: var(--t-faint);
+	white-space: nowrap;
+}
+
+.find:focus-within kbd {
+	visibility: hidden;
+}
+
+/* --------------------------------------------------------------- menus */
+
+.menu {
+	position: absolute;
+	display: grid;
+	min-width: 184px;
+	gap: 1px;
+}
+
+.menu button,
+.menu label {
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	padding: 4px 10px;
+	background: transparent;
+	color: inherit;
+	font-size: 12.5px;
+	text-align: left;
+	white-space: nowrap;
+}
+
+.menu button:hover:not(:disabled),
+.menu button:focus-visible {
+	background: var(--t-hover);
+}
+
+.menu button:disabled {
+	color: var(--t-faint);
+	cursor: default;
+}
+
+.menu .danger {
+	color: var(--t-fail);
+}
+
+.menu .radio {
+	padding-left: 24px;
+	position: relative;
+}
+
+.menu .radio[aria-checked="true"]::before {
+	content: "";
+	position: absolute;
+	left: 10px;
+	top: 50%;
+	width: 6px;
+	height: 6px;
+	margin-top: -3px;
+	border-radius: 50%;
+	background: var(--t-accent);
+}
+
+.menu-sep {
+	height: 1px;
+	margin: 3px 6px;
+	background: var(--t-line);
+}
+
+.new-more .menu {
+	right: 0;
+	top: calc(100% + var(--t-space-1));
+}
+
+.folder-context-menu {
+	position: fixed;
+	max-height: 70vh;
+	overflow-y: auto;
+}
+
+.menu kbd {
+	float: right;
+	margin-left: var(--t-space-4);
+	color: var(--t-faint);
+	font: inherit;
+	font-size: var(--t-text-xs);
+}
+
+/* ---------------------------------------------------------------- list */
+
+.navigator-content {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+}
+
+#sessions {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 0 0 var(--t-space-2);
+}
+
+.list-loading,
+.folder-empty {
+	margin: 0;
+	padding: 3px 12px 3px calc(26px + var(--depth, 0) * 14px);
+	color: var(--t-faint);
+	font-size: 11.5px;
+}
+
+.list-loading {
+	padding: var(--t-space-4) 12px;
+}
+
+/* Group headers: "Waiting for you 2", "Quick replies 8", "Recent 13". */
+
+.group-row {
+	display: flex;
+	align-items: stretch;
+	min-width: 0;
+	color: var(--t-muted);
+	font-size: 11.5px;
+	font-weight: var(--t-weight-strong);
+}
+
+.group-row.am {
+	color: var(--t-attn);
+}
+
+.group-row > .row-main,
+.group-row > .group-label {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	border: 0;
+	padding: 9px 0 3px calc(12px + var(--depth, 0) * 14px);
+	background: transparent;
+	color: inherit;
+	font-weight: inherit;
+	text-align: left;
+}
+
+.group-row > .row-main:hover,
+.group-row > .row-main:focus-visible {
+	color: var(--t-fg);
+}
+
+.group-row .t-icon {
+	width: 14px;
+	height: 14px;
+}
+
+.group-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.branch-pill {
+	align-self: flex-start;
+	max-width: 100%;
+	overflow: hidden;
+	padding: 0 6px;
+	border-radius: 8px;
+	font-size: 10px;
+	line-height: 15px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.branch-pill-blue {
+	background: color-mix(in srgb, var(--vscode-charts-blue) 18%, transparent);
+	color: var(--vscode-charts-blue);
+}
+
+.branch-pill-amber {
+	background: color-mix(in srgb, var(--vscode-charts-yellow) 20%, transparent);
+	color: var(--vscode-charts-yellow);
+}
+
+.group-row .n {
+	flex: none;
+	color: var(--t-faint);
+	font-weight: var(--t-weight-medium);
+	font-variant-numeric: tabular-nums;
+}
+
+.orch-icon[data-state="waiting"] {
+	color: var(--t-attn);
+}
+
+.orch-icon[data-state="failed"] {
+	color: var(--t-fail);
+}
+
+.orch-icon[data-state="incomplete"] {
+	color: var(--t-attn);
+}
+
+.group-trail {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 2px;
+	padding: 9px 12px 3px 6px;
+}
+
+.group-trail:empty {
+	display: none;
+}
+
+.group-toggle {
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	padding: 0;
+	background: transparent;
+	color: var(--t-faint);
+	font-weight: var(--t-weight-medium);
+	white-space: nowrap;
+	transition: color var(--t-fast) var(--t-ease);
+}
+
+.group-toggle:hover,
+.group-toggle:focus-visible {
+	color: var(--t-fg);
+}
+
+/* Hover actions on a group header (new subfolder, more, open the board)
+ * float over the corner so they take no room at rest. */
+.group-row {
+	position: relative;
+}
+
+.group-actions {
+	position: absolute;
+	right: 8px;
+	bottom: 0;
+	display: flex;
+	gap: 1px;
+	padding-left: var(--t-space-1);
+	background: var(--t-surface-1);
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity var(--t-fast) var(--t-ease);
+}
+
+/* Recent's "+" (new folder) stays visible, like a file explorer's. */
+.unfiled-chats .group-actions {
+	position: static;
+	opacity: 1;
+	pointer-events: auto;
+	background: transparent;
+}
+
+.group-row:hover .group-actions,
+.group-row:focus-within .group-actions {
+	opacity: 1;
+	pointer-events: auto;
+}
+
+.group-actions .t-icon-btn {
+	width: 22px;
+	height: 22px;
+}
+
+.group-actions .t-icon-btn:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+
+/* Chat rows: dot · title / second line · meta. */
+
+.row {
+	position: relative;
+}
+
+.chat-row {
+	--row-bg: transparent;
+	content-visibility: auto;
+	contain-intrinsic-size: auto 44px;
+}
+
+.chat-row:hover,
+.chat-row:focus-within {
+	--row-bg: var(--t-hover);
+}
+
+.chat-row.selected {
+	--row-bg: var(--t-selected);
+}
+
+.chat-row > .row-main {
+	display: grid;
+	grid-template-columns: 9px minmax(0, 1fr) auto;
+	gap: 7px;
+	align-items: start;
+	width: 100%;
+	border: 0;
+	border-radius: 0;
+	padding: 5px 10px 5px calc(12px + var(--depth, 0) * 14px);
+	background: var(--row-bg);
+	color: var(--t-fg);
+	text-align: left;
+	transition: background-color var(--t-fast) var(--t-ease);
+}
+
+.chat-row.selected > .row-main {
+	color: var(--t-selected-fg);
+}
+
+/* A chat that has forks: a small fork icon, their count and a fold arrow. */
+.fork-toggle {
+	position: absolute;
+	right: 8px;
+	bottom: 4px;
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	padding: 0 3px;
+	background: transparent;
+	color: var(--t-faint);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	cursor: pointer;
+}
+
+.fork-toggle:hover,
+.fork-toggle:focus-visible {
+	background: var(--t-surface-2);
+	color: var(--t-fg);
+}
+
+.chat-row.has-forks > .row-main {
+	padding-bottom: 20px;
+}
+
+.fork-children {
+	position: relative;
+}
+
+/* A fork is a little further in, so it reads as part of the chat above it. */
+.chat-row.fork-row > .row-main {
+	padding-left: calc(20px + var(--depth, 0) * 14px);
+}
+
+.chat-row.child > .row-main {
+	padding-left: calc(26px + var(--depth, 0) * 14px);
+}
+
+.chat-row > .row-main:focus-visible {
+	outline-offset: -1px;
+}
+
+/* State dots, the mock's recipes: ring = settled, filled = live. */
+.chat-row .t-dot {
+	margin-top: 4px;
+	box-shadow: inset 0 0 0 1.5px var(--t-faint);
+	animation: none;
+}
+
+.chat-row .t-dot[data-state="running"] {
+	background: var(--t-live);
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--t-live) 18%, transparent);
+}
+
+.chat-row .t-dot[data-state="waiting"] {
+	background: var(--t-attn);
+	box-shadow: none;
+}
+
+.chat-row .t-dot[data-state="failed"] {
+	background: var(--t-fail);
+	box-shadow: none;
+}
+
+.chat-row .t-dot[data-state="done"] {
+	box-shadow: inset 0 0 0 1.5px var(--t-ok);
+}
+
+.row-text {
+	display: grid;
+	min-width: 0;
+}
+
+.row-title {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: var(--t-weight-medium);
+}
+
+.row-sub {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--t-muted);
+	font-size: 11.5px;
+}
+
+.row-sub.attn {
+	color: var(--t-attn);
+}
+
+.row-sub.fail {
+	color: var(--t-fail);
+}
+
+.row-meta {
+	color: var(--t-faint);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.row-meta .add {
+	color: var(--t-added);
+}
+
+.row-meta .del {
+	color: var(--t-removed);
+}
+
+.wt-tag {
+	border-radius: var(--t-radius-sm);
+	padding: 0 5px;
+	background: var(--t-surface-2);
+	color: var(--t-accent);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.more-btn {
+	border: 0;
+	padding: 3px 12px 3px calc(28px + var(--depth, 0) * 14px);
+	background: transparent;
+	color: var(--t-muted);
+	font-size: 11.5px;
+	border-radius: 0;
+}
+
+.more-btn:hover,
+.more-btn:focus-visible {
+	color: var(--t-fg);
+}
+
+.drop-target,
+.drop-target > .row-main {
+	background: var(--t-accent-soft);
+}
+
+.dragging {
+	opacity: 0.5;
+}
+
+/* Delete confirmation in place of the row */
+
+.confirm {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 5px 10px 5px 12px;
+	background: var(--t-fail-soft);
+}
+
+.confirm-text {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.confirm .t-btn {
+	padding: 1px 8px;
+	font-size: 11.5px;
+}
+
+.confirm .t-btn.danger {
+	background: var(--t-fail);
+	color: var(--t-surface-0);
+}
+
+/* Empty and search states */
+
+.empty,
+.search-empty {
+	padding: var(--t-space-5) 12px;
+	color: var(--t-muted);
+}
+
+.search-empty {
+	padding-top: var(--t-space-2);
+}
+
+.empty h2 {
+	margin: 0 0 var(--t-space-1);
+	color: var(--t-fg);
+	font-size: 13px;
+	font-weight: var(--t-weight-strong);
+	text-wrap: balance;
+}
+
+.empty p,
+.search-empty p {
+	margin: 0 0 var(--t-space-3);
+	font-size: 11.5px;
+	max-width: 40ch;
+}
+
+.empty-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--t-space-2);
+}
+
+.empty-actions .t-btn,
+.search-empty .t-btn {
+	padding: 3px 9px;
+	font-size: 12.5px;
+}
+
+@media (forced-colors: active) {
+	.chat-row:hover > .row-main,
+	.chat-row:focus-within > .row-main,
+	.chat-row.selected > .row-main {
+		outline: 1px solid CanvasText;
+	}
+}
+
+[hidden] {
+	display: none !important;
+}
+
+/* ------------------------------------------------------ inline editing */
+
+/* A folder or chat being named in place: the name is a text field. */
+.editing-main {
+	cursor: default;
+}
+
+.group-row > .editing-main {
+	align-items: flex-start;
+	padding-top: 6px;
+	padding-right: 12px;
+	padding-bottom: 2px;
+	color: var(--t-fg);
+}
+
+.chat-row > .row-main.editing-main {
+	--row-bg: var(--t-hover);
+}
+
+.group-row > .editing-main > .chevron,
+.group-row > .editing-main > .n {
+	margin-top: 4px;
+}
+
+.inline-edit {
+	display: grid;
+	flex: 1;
+	gap: 2px;
+	min-width: 0;
+}
+
+.inline-input {
+	width: 100%;
+	min-width: 0;
+	margin: -2px 0;
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	padding: 2px 6px;
+	background: var(--t-surface-2);
+	box-shadow: inset 0 0 0 1px var(--t-focus);
+	color: var(--t-fg);
+	font: inherit;
+	font-weight: var(--t-weight-medium);
+}
+
+.inline-input:focus-visible {
+	outline: none;
+}
+
+.inline-input[aria-invalid="true"] {
+	box-shadow: inset 0 0 0 1px var(--t-fail);
+}
+
+.inline-error {
+	color: var(--t-fail);
+	font-size: var(--t-text-xs);
+	font-weight: var(--t-weight-medium);
+	white-space: normal;
+}
+
+/* A folder just created, until the host confirms it. */
+.folder-row.pending {
+	opacity: 0.7;
+}
+
+/* Telling chats apart: stronger folder headers, an idle line saying what the
+   chat was last about, an accent bar on the open chat, and pinned chats. */
+.group-row {
+	color: var(--t-fg);
+	font-size: 12px;
+}
+
+.group-row > .row-main,
+.group-row > .group-label {
+	padding-top: 12px;
+}
+
+.section + .section > .group-row,
+.section ~ .section > .group-row {
+	border-top: 1px solid var(--t-line);
+	margin-top: 6px;
+}
+
+.group-row .n {
+	border-radius: 999px;
+	padding: 0 6px;
+	background: var(--t-surface-2);
+	font-size: 11px;
+	line-height: 16px;
+}
+
+.group-row .folder-icon,
+.group-row .pin-icon {
+	color: var(--t-accent);
+}
+
+.group-row.am,
+.group-row.am .t-icon {
+	color: var(--t-attn);
+}
+
+.chat-row > .row-main {
+	padding-block: 6px;
+}
+
+.chat-row.selected > .row-main {
+	box-shadow: inset 2px 0 0 var(--t-accent);
+}
+
+.row-sub.preview {
+	color: var(--t-faint);
+}
+
+.pin-mark {
+	display: inline-block;
+	width: 11px;
+	height: 11px;
+	margin-right: 4px;
+	vertical-align: -1px;
+	color: var(--t-accent);
+}
+
+.pinned-section {
+	padding-bottom: 2px;
+}
+
+/* The business Menu button and the developer menu swap on `hidden`. */
+.chats-head [hidden] {
+	display: none !important;
+}
+
+/* Chats | Orchestrations */
+.nav-tabs {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	min-width: 0;
+}
+.nav-tab {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 0 0 4px;
+	border: 0;
+	border-bottom: 2px solid transparent;
+	background: none;
+	color: var(--t-muted);
+	font: inherit;
+	font-size: 13px;
+	cursor: pointer;
+	white-space: nowrap;
+}
+.nav-tab.active {
+	border-bottom-color: var(--t-accent);
+	color: var(--t-fg);
+	font-weight: var(--t-weight-strong);
+}
+.nav-tab:focus-visible {
+	outline: 1px solid var(--t-focus);
+	outline-offset: 2px;
+}
+.nav-count {
+	padding: 0 6px;
+	border-radius: var(--t-radius-pill);
+	background: var(--t-surface-sunk);
+	color: var(--t-muted);
+	font-size: 10.5px;
+	font-weight: normal;
+}
+.nav-count.hot {
+	background: var(--t-attn-soft);
+	color: var(--t-attn);
+}
+.nav-count[hidden] {
+	display: none;
+}
+
+.orch-filters {
+	display: flex;
+	gap: 6px;
+	margin: 2px 12px 8px;
+}
+.orch-filter {
+	padding: 0 9px;
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-pill);
+	background: none;
+	color: var(--t-muted);
+	font: inherit;
+	font-size: 11px;
+	cursor: pointer;
+}
+.orch-filter.on {
+	background: var(--t-surface-sunk);
+	color: var(--t-fg);
+}
+
+.orch-card {
+	margin: 0 8px 8px;
+	padding: 8px 10px;
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-1);
+}
+.orch-card[data-state="waiting"],
+.orch-card[data-state="incomplete"] {
+	border-color: var(--t-attn);
+}
+.orch-card-main {
+	display: block;
+	width: 100%;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.orch-card-main:focus-visible {
+	outline: 1px solid var(--t-focus);
+	outline-offset: 2px;
+}
+.orch-card-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--t-space-2);
+}
+.orch-card-title {
+	min-width: 0;
+	overflow: hidden;
+	font-weight: var(--t-weight-strong);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.orch-pill {
+	flex: none;
+	padding: 0 8px;
+	border-radius: var(--t-radius-pill);
+	background: var(--t-surface-sunk);
+	color: var(--t-muted);
+	font-size: 10.5px;
+	white-space: nowrap;
+}
+.orch-pill-running {
+	background: var(--t-accent-soft);
+	color: var(--t-accent);
+}
+.orch-pill-waiting {
+	background: var(--t-attn-soft);
+	color: var(--t-attn);
+}
+.orch-pill-failed {
+	background: var(--t-fail-soft);
+	color: var(--t-fail);
+}
+.orch-pill-incomplete {
+	background: var(--t-attn-soft);
+	color: var(--t-attn);
+}
+.orch-pill-done {
+	color: var(--t-ok);
+}
+.orch-bar {
+	height: 4px;
+	margin: 6px 0;
+	border-radius: 2px;
+	background: var(--t-surface-sunk);
+	overflow: hidden;
+}
+.orch-bar i {
+	display: block;
+	height: 100%;
+	background: var(--t-accent);
+}
+.orch-card-line {
+	color: var(--t-muted);
+	font-size: 11px;
+}
+.orch-kids {
+	margin-top: 6px;
+	padding-top: 4px;
+	border-top: 1px solid var(--t-line);
+}
+.orch-kid {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	width: 100%;
+	padding: 2px 0;
+	border: 0;
+	background: none;
+	color: var(--t-fg);
+	font: inherit;
+	font-size: 11.5px;
+	text-align: left;
+	cursor: pointer;
+}
+.orch-kid:hover {
+	background: var(--t-hover);
+}
+.orch-kid-title {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* ------------------------------------------------- scrolling folders */
+
+/* A folder's own chats scroll inside it; subfolders stay outside. */
+.folder-chats {
+	max-height: min(360px, 45vh);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+}
+
+/* ---------------------------------------------------- multi-select */
+
+.chat-row .row-main {
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+.chat-row.picked {
+	--row-bg: var(--t-accent-soft);
+}
+
+.pick-box {
+	display: inline-grid;
+	place-items: center;
+	width: 13px;
+	height: 13px;
+	margin-top: 1px;
+	border: 1px solid var(--t-muted);
+	border-radius: 3px;
+	background: transparent;
+	color: var(--t-accent);
+	font-size: 10px;
+	line-height: 1;
+}
+
+.chat-row.picked .pick-box {
+	border-color: var(--t-accent);
+}
+
+.find-select {
+	flex: none;
+	border: 0;
+	border-radius: var(--t-radius-sm, 4px);
+	padding: 1px 6px;
+	background: transparent;
+	color: var(--t-muted);
+	font: 11px var(--t-font);
+	cursor: pointer;
+}
+
+.find-select:hover,
+.find-select:focus-visible,
+.find-select.on {
+	color: var(--t-fg);
+	background: var(--t-hover);
+}
+
+.find:focus-within .find-select {
+	visibility: visible;
+}
+
+.select-bar {
+	display: flex;
+	flex: none;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+	margin: 0 10px 6px;
+	padding: 3px 6px;
+	border-radius: var(--t-radius-md);
+	background: var(--t-accent-soft);
+	font-size: 11.5px;
+}
+
+.select-bar[hidden] {
+	display: none;
+}
+
+.select-count {
+	margin-right: auto;
+	color: var(--t-fg);
+	font-variant-numeric: tabular-nums;
+}
+
+.select-act {
+	border: 0;
+	border-radius: var(--t-radius-sm, 4px);
+	padding: 2px 7px;
+	background: transparent;
+	color: var(--t-fg);
+	font: inherit;
+	cursor: pointer;
+}
+
+.select-act:hover:not(:disabled),
+.select-act:focus-visible {
+	background: var(--t-hover);
+}
+
+.select-act:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.select-act.danger:not(:disabled) {
+	color: var(--t-danger, #e5534b);
+}

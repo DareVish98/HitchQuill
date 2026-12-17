@@ -1,0 +1,27 @@
+{
+	"name": "@hitchquill/harness-sdk",
+	"version": "0.1.0",
+	"type": "module",
+	"files": [
+		"dist",
+		"schema",
+		"examples",
+		"python"
+	],
+	"exports": {
+		".": {
+			"types": "./src/index.ts",
+			"development": "./src/index.ts",
+			"import": "./dist/index.js"
+		}
+	},
+	"types": "./src/index.ts",
+	"scripts": {
+		"build": "tsc -p tsconfig.json",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"test": "vitest run"
+	},
+	"dependencies": {
+		"zod": "^4.6.6"
+	}
+}

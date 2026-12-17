@@ -1,0 +1,966 @@
+// The cloud task detail tab: one task's progress and output in full, in an
+// editor tab. The host (src/cloudTaskView.ts) sends the task's state and answers
+// log reads; this page draws them. Everything is drawn with textContent: a log
+// is text from a pod and is never treated as markup. The one exception is the
+// agent's own words, drawn as Markdown by renderMarkdown, which escapes every
+// character of markup first; its links and copy buttons are made inert.
+
+import { formatDuration, renderMarkdown } from "./chat-ui.mjs";
+import {
+	quietExplanation,
+	quietLine,
+	quietMinutes,
+	subAgentLine,
+} from "./cloud-quiet.mjs";
+import {
+	clockSeconds,
+	elapsedLine,
+	feedChunk,
+	latestAt,
+	newTimeline,
+	OUTPUT_SHOWN_LINES,
+	rawLines,
+	statusPill,
+	summarizeSteps,
+} from "./cloud-task-parse.mjs";
+import { installUiSnapshot } from "./ui-snapshot.mjs";
+
+const vscode = acquireVsCodeApi();
+installUiSnapshot(vscode);
+
+/** How far from the bottom still counts as "at the bottom". */
+const STICK_PX = 24;
+/** How often a running task's open log is looked at again. */
+const POLL_MS = 3_000;
+/** Chunks asked for at a time. */
+const PAGE = 100;
+/** Lines kept in the pod output view; older ones are dropped from the top. */
+const MAX_RAW_LINES = 2_000;
+/** Longest a result preview is shown. */
+const MAX_RESULT_CHARS = 4_000;
+
+function el(tag, className, text) {
+	const node = document.createElement(tag);
+	if (className) node.className = className;
+	if (text !== undefined) node.textContent = text;
+	return node;
+}
+
+function button(label, onClick, className = "ct-btn") {
+	const node = el("button", className, label);
+	node.type = "button";
+	node.addEventListener("click", onClick);
+	return node;
+}
+
+// ------------------------------------------------------------------- state
+
+/** undefined until the host has said; null when the task is not in the list. */
+let task;
+let wasLive = false;
+let needFinal = false;
+let confirmCancel = false;
+let current = "activity";
+
+const STREAM_LABELS = { activity: "Progress", pod: "Pod output" };
+const STREAM_HINTS = {
+	activity:
+		"What the agent did: its words, each step it took, and what its commands printed.",
+	pod: "What the pod itself wrote to its output, as kubectl logs shows it: the worker's and the daemon's messages.",
+};
+
+function makeView(stream) {
+	const scroll = el("div", "ct-scroll");
+	scroll.id = `panel-${stream}`;
+	scroll.setAttribute("role", "tabpanel");
+	scroll.setAttribute("aria-labelledby", `tab-${stream}`);
+	scroll.tabIndex = 0;
+	const dropNote = el("p", "ct-quiet");
+	dropNote.hidden = true;
+	const status = el("p", "ct-quiet", "Reading the log…");
+	const feed = el("div", "ct-feed");
+	feed.setAttribute("role", "log");
+	feed.setAttribute("aria-label", STREAM_LABELS[stream]);
+	const matches = el("div", "ct-matches");
+	matches.hidden = true;
+	scroll.append(dropNote, status, feed, matches);
+	return {
+		stream,
+		scroll,
+		feed,
+		matches,
+		status,
+		dropNote,
+		timeline: newTimeline(),
+		nodes: new Map(),
+		run: undefined,
+		loaded: false,
+		busy: false,
+		error: "",
+		next: 0,
+		truncated: false,
+		minSeq: Number.POSITIVE_INFINITY,
+		lastAt: "",
+		lines: 0,
+		droppedLines: 0,
+		lastLabel: "",
+		stick: true,
+		top: 0,
+		unseen: 0,
+	};
+}
+
+const views = { activity: makeView("activity"), pod: makeView("pod") };
+
+// ------------------------------------------------------------ shell and bar
+
+const root = document.getElementById("app");
+root.replaceChildren();
+const head = el("header", "ct-head");
+const bar = el("div", "ct-bar");
+const tabs = el("div", "ct-tabs");
+tabs.setAttribute("role", "tablist");
+tabs.setAttribute("aria-label", "Which log");
+const tabButtons = {};
+for (const stream of ["activity", "pod"]) {
+	const tab = el("button", "ct-tab", STREAM_LABELS[stream]);
+	tab.type = "button";
+	tab.id = `tab-${stream}`;
+	tab.setAttribute("role", "tab");
+	tab.setAttribute("aria-controls", `panel-${stream}`);
+	tab.title = STREAM_HINTS[stream];
+	tab.addEventListener("click", () => showView(stream));
+	tab.addEventListener("keydown", (event) => {
+		if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+		event.preventDefault();
+		const other = stream === "activity" ? "pod" : "activity";
+		showView(other);
+		tabButtons[other].focus();
+	});
+	tabButtons[stream] = tab;
+	tabs.append(tab);
+}
+const search = el("form", "ct-search");
+const input = el("input", "ct-input");
+input.type = "search";
+input.maxLength = 200;
+input.setAttribute("aria-label", "Search this log");
+const submit = el("button", "ct-btn", "Search");
+submit.type = "submit";
+search.append(input, submit);
+bar.append(tabs, search);
+const latest = button(
+	"Jump to latest",
+	() => {
+		const view = views[current];
+		view.stick = true;
+		view.unseen = 0;
+		scrollToBottom(view);
+		updatePill();
+	},
+	"ct-latest",
+);
+latest.hidden = true;
+root.append(head, bar, views.activity.scroll, views.pod.scroll, latest);
+
+// -------------------------------------------------------- host conversation
+
+const pending = new Map();
+let nextRequest = 0;
+
+/** Asks the host for part of a log; resolves with its reply (or an error). */
+function request(stream, options) {
+	return new Promise((resolve) => {
+		const id = ++nextRequest;
+		const timer = setTimeout(() => {
+			pending.delete(id);
+			resolve({ error: "The log did not answer in time." });
+		}, 30_000);
+		pending.set(id, (reply) => {
+			clearTimeout(timer);
+			resolve(reply);
+		});
+		vscode.postMessage({ type: "readLog", reqId: id, stream, ...options });
+	});
+}
+
+window.addEventListener("message", (event) => {
+	const message = event.data;
+	if (!message || typeof message !== "object") return;
+	if (message.type === "task") onTask(message.task);
+	else if (
+		message.type === "logPage" ||
+		message.type === "logMatches" ||
+		message.type === "logError"
+	) {
+		const done = pending.get(message.reqId);
+		pending.delete(message.reqId);
+		done?.(message.type === "logError" ? { error: message.error } : message);
+	}
+});
+
+// ------------------------------------------------------------------ header
+
+function renderHead() {
+	head.replaceChildren();
+	if (task === undefined) {
+		head.append(el("p", "ct-quiet", "Loading…"));
+		return;
+	}
+	const pill = statusPill(task);
+	const titleRow = el("div", "ct-titlerow");
+	const title = el("h1", "ct-title", task ? task.title : "Cloud task");
+	if (task) title.title = task.title;
+	const status = el("span", "ct-pill", pill.text);
+	status.dataset.state = pill.state;
+	titleRow.append(title, status);
+	head.append(titleRow);
+	if (!task) {
+		head.append(
+			el(
+				"p",
+				"ct-quiet",
+				"This task is not in your list any more (it may be old, or you signed out). Its log is still shown if the server kept it.",
+			),
+		);
+		return;
+	}
+	const meta = el("div", "ct-meta");
+	const add = (text, className) => {
+		if (text) meta.append(el("span", className ?? "ct-chip", text));
+	};
+	if (task.branch) {
+		const branch = el("span", "ct-chip");
+		branch.append("Branch ", el("code", "ct-code", task.branch));
+		meta.append(branch);
+	}
+	add(task.model ? `Model ${task.model}` : "");
+	add(task.spend);
+	add(elapsedLine(task), "ct-chip ct-elapsed");
+	const quiet = quietMinutes({
+		live: task.live,
+		cancelling: task.cancelling,
+		updatedAt: task.updatedAt,
+		createdAt: task.createdAt,
+		activity: [
+			{
+				at: latestAt(views.activity.lastAt, task.activity?.at(-1)?.at),
+			},
+		],
+	});
+	const subLine = task.live ? subAgentLine(task.subAgents) : "";
+	add(subLine, task.subAgents?.waiting > 0 ? "ct-chip ct-attn" : "ct-chip");
+	if (quiet) add(quietLine(quiet), "ct-chip ct-attn");
+	head.append(meta);
+	if (quiet && task.subAgents?.waiting > 0)
+		head.append(
+			el("p", "ct-quiet ct-attn", quietExplanation(quiet, task.subAgents)),
+		);
+	if (task.error) head.append(el("p", "ct-error", task.error));
+	if (task.approval && task.live) head.append(approvalBlock(task.approval));
+	const actions = el("div", "ct-actions");
+	if (confirmCancel && task.live && !task.cancelling) {
+		actions.append(
+			el(
+				"span",
+				"ct-confirm",
+				"Cancel it? Its work so far stays on its branch.",
+			),
+			button(
+				"Cancel task",
+				() => {
+					confirmCancel = false;
+					vscode.postMessage({ type: "act", kind: "cancel" });
+					renderHead();
+				},
+				"ct-btn ct-primary",
+			),
+			button("Keep it running", () => {
+				confirmCancel = false;
+				renderHead();
+			}),
+		);
+	} else {
+		if (task.mergeRequestUrl)
+			actions.append(
+				button("Open merge request", () =>
+					vscode.postMessage({ type: "act", kind: "openMergeRequest" }),
+				),
+			);
+		if (task.branchUrl)
+			actions.append(
+				button("Open branch", () =>
+					vscode.postMessage({ type: "act", kind: "openBranch" }),
+				),
+			);
+		if (task.live && !task.cancelling)
+			actions.append(
+				button("Cancel…", () => {
+					confirmCancel = true;
+					renderHead();
+				}),
+			);
+	}
+	head.append(actions);
+}
+
+function approvalBlock(approval) {
+	const box = el("div", "ct-approval");
+	box.append(el("strong", "", "Waiting for your approval"));
+	box.append(el("code", "ct-code ct-approval-what", approval.summary));
+	const row = el("div", "ct-actions");
+	const answer = (kind) => vscode.postMessage({ type: "act", kind });
+	row.append(
+		button("Approve", () => answer("approve"), "ct-btn ct-primary"),
+		...(approval.always
+			? [button(`Always: ${approval.always}`, () => answer("always"))]
+			: []),
+		button("Deny", () => answer("deny")),
+	);
+	box.append(row);
+	return box;
+}
+
+function onTask(next) {
+	const live = Boolean(next?.live);
+	if (wasLive && !live) {
+		// It ended: read what it wrote last, once.
+		needFinal = true;
+		void refreshView(views[current]);
+	}
+	wasLive = live;
+	task = next;
+	if (!live && !next?.cancelling) confirmCancel = false;
+	renderHead();
+	for (const view of Object.values(views)) updateStatus(view);
+}
+
+// ------------------------------------------------------------------ scrolling
+
+function atBottom(scroll) {
+	return (
+		scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < STICK_PX
+	);
+}
+
+function scrollToBottom(view) {
+	requestAnimationFrame(() => {
+		view.scroll.scrollTop = view.scroll.scrollHeight;
+	});
+}
+
+for (const view of Object.values(views))
+	view.scroll.addEventListener("scroll", () => {
+		if (view.scroll.hidden) return;
+		view.top = view.scroll.scrollTop;
+		view.stick = atBottom(view.scroll);
+		if (view.stick) view.unseen = 0;
+		if (views[current] === view) updatePill();
+	});
+
+function updatePill() {
+	const view = views[current];
+	latest.hidden = view.stick || view.unseen === 0;
+	latest.textContent =
+		view.unseen > 0 ? `Jump to latest (${view.unseen} new)` : "Jump to latest";
+}
+
+/** After rows were added: follow the bottom if the reader is there, otherwise
+ * stay where they are and say there is more. */
+function afterAdd(view, added) {
+	if (view.stick) {
+		view.unseen = 0;
+		scrollToBottom(view);
+	} else if (added > 0) view.unseen += added;
+	if (views[current] === view) updatePill();
+}
+
+function showView(stream) {
+	const before = views[current];
+	before.top = before.scroll.scrollTop;
+	current = stream;
+	for (const [name, view] of Object.entries(views)) {
+		view.scroll.hidden = name !== stream;
+		tabButtons[name].setAttribute("aria-selected", String(name === stream));
+		tabButtons[name].tabIndex = name === stream ? 0 : -1;
+	}
+	const view = views[stream];
+	input.placeholder = `Search ${STREAM_LABELS[stream].toLowerCase()}`;
+	requestAnimationFrame(() => {
+		view.scroll.scrollTop = view.stick ? view.scroll.scrollHeight : view.top;
+		updatePill();
+	});
+	void refreshView(view);
+}
+
+// -------------------------------------------------------------- reading logs
+
+function updateStatus(view) {
+	if (view.error) {
+		view.status.hidden = false;
+		view.status.textContent = view.error;
+		view.status.classList.add("ct-error");
+		return;
+	}
+	view.status.classList.remove("ct-error");
+	if (!view.loaded) {
+		view.status.hidden = false;
+		view.status.textContent = "Reading the log…";
+		return;
+	}
+	const empty = view.feed.childElementCount === 0;
+	view.status.hidden = !empty;
+	if (empty)
+		view.status.textContent = task?.live
+			? "Nothing yet. New text shows up here every few seconds."
+			: "Nothing was kept for this log. Logs exist only for tasks started on a worker that keeps them, the administrator can switch them off, and they expire after a few days.";
+	view.dropNote.hidden = !(view.truncated || droppedCount(view) > 0);
+	view.dropNote.textContent =
+		"This log is long: the start is not shown, to keep the newest part.";
+}
+
+const droppedCount = (view) =>
+	view.stream === "activity" ? view.timeline.dropped : view.droppedLines;
+
+/** Reads what is new (or, the first time, the newest part) and adds it. */
+async function refreshView(view) {
+	if (view.busy) return;
+	view.busy = true;
+	try {
+		if (!view.loaded) {
+			const page = await request(view.stream, { tail: true, limit: PAGE });
+			if (page.error) {
+				view.error = page.error;
+			} else {
+				view.error = "";
+				view.truncated = Boolean(page.truncated);
+				ingest(view, page.chunks);
+				view.next = page.next;
+				view.loaded = true;
+			}
+		} else {
+			for (;;) {
+				const page = await request(view.stream, {
+					after: view.next,
+					limit: PAGE,
+				});
+				if (page.error) {
+					view.error = page.error;
+					break;
+				}
+				view.error = "";
+				ingest(view, page.chunks);
+				view.next = page.next;
+				if (page.chunks.length < PAGE) break;
+			}
+		}
+	} finally {
+		view.busy = false;
+		updateStatus(view);
+	}
+}
+
+function ingest(view, chunks) {
+	let added = 0;
+	for (const chunk of chunks) {
+		view.minSeq = Math.min(view.minSeq, chunk.seq);
+		view.lastAt = chunk.at;
+		added +=
+			view.stream === "activity"
+				? applyOps(view, feedChunk(view.timeline, chunk))
+				: appendRaw(view, chunk);
+	}
+	if (chunks.length > 0) afterAdd(view, added);
+}
+
+// -------------------------------------------------------------- pod output
+
+function appendRaw(view, chunk) {
+	let added = 0;
+	for (const line of rawLines(chunk)) {
+		const label = line.first ? clockSeconds(line.at) : "";
+		const row = el("div", "ct-line");
+		row.dataset.seq = String(line.seq);
+		// A time is shown when it changes, so a run of lines in one second
+		// carries it once.
+		const shown = label && label !== view.lastLabel ? label : "";
+		if (label) view.lastLabel = label;
+		row.append(el("span", "ct-time", shown), el("span", "ct-ltext", line.text));
+		view.feed.append(row);
+		added++;
+		if (++view.lines > MAX_RAW_LINES) {
+			view.feed.firstElementChild?.remove();
+			view.lines--;
+			view.droppedLines++;
+		}
+	}
+	return added;
+}
+
+// ------------------------------------------------------------ the timeline
+
+function applyOps(view, ops) {
+	let added = 0;
+	for (const op of ops) {
+		if (op.op === "drop") {
+			const node = view.nodes.get(op.id);
+			node?.el.remove();
+			view.nodes.delete(op.id);
+		} else if (op.op === "add" && !view.nodes.has(op.row.id)) {
+			addRow(view, op.row);
+			added++;
+		} else updateRow(view, op.row);
+	}
+	return added;
+}
+
+function timeCell(row) {
+	return el("span", "ct-time", clockSeconds(row.at));
+}
+
+function addRow(view, row) {
+	let node;
+	if (row.kind === "text") node = buildText(row);
+	else if (row.kind === "thinking") node = buildThinking(row);
+	else if (row.kind === "step") node = buildStep(row);
+	else if (row.kind === "subagent") node = buildSubAgent(row);
+	else node = buildNote(row);
+	node.el.dataset.seq = String(row.seq);
+	view.nodes.set(row.id, node);
+	place(view, row, node);
+	updateRow(view, row);
+}
+
+/** Where a row goes: the agent's words, its thinking and its sub-agents
+ * stand alone (a sub-agent folded into a step group hid what it was doing);
+ * steps (and the notes between them) fold into a group once there are two in
+ * a row. */
+function place(view, row, node) {
+	if (
+		row.kind === "text" ||
+		row.kind === "thinking" ||
+		row.kind === "subagent"
+	) {
+		view.run = undefined;
+		view.feed.append(node.el);
+		return;
+	}
+	if (row.kind === "step") {
+		node.step = row;
+		if (!view.run) {
+			view.run = { nodes: [node.el], steps: [row], group: undefined };
+			node.run = view.run;
+			view.feed.append(node.el);
+			return;
+		}
+		const run = view.run;
+		run.steps.push(row);
+		node.run = run;
+		if (!run.group) {
+			run.group = buildGroup();
+			view.feed.insertBefore(run.group.el, run.nodes[0]);
+			for (const earlier of run.nodes) run.group.body.append(earlier);
+		}
+		run.nodes.push(node.el);
+		run.group.body.append(node.el);
+		return;
+	}
+	if (view.run) {
+		view.run.nodes.push(node.el);
+		(view.run.group ? view.run.group.body : view.feed).append(node.el);
+	} else view.feed.append(node.el);
+}
+
+function updateRow(view, row) {
+	const node = view.nodes.get(row.id);
+	if (!node) return;
+	if (row.kind === "text") fillText(node, row);
+	else if (row.kind === "thinking") fillThinking(node, row);
+	else if (row.kind === "subagent") fillSubAgent(node, row);
+	else if (row.kind === "step") {
+		fillStep(node, row);
+		if (node.run?.group) fillGroup(node.run);
+	}
+}
+
+// ---------------------------------------------------------------- sub-agents
+
+/** A sub-agent the agent handed work to: its name, whether it is running, what
+ * it is doing now, and (opened) what it thought and did, as in a chat. */
+function buildSubAgent(row) {
+	const details = el("details", "ct-row ct-subagent");
+	const summary = el("summary", "ct-subsum");
+	const glyph = el("span", "ct-subglyph");
+	glyph.setAttribute("aria-hidden", "true");
+	const body = el("span", "ct-subbody");
+	const state = el("span", "ct-substate");
+	body.append(
+		el("strong", "ct-subtitle", row.title),
+		state,
+		el("span", "ct-subnow"),
+	);
+	summary.append(timeCell(row), glyph, body);
+	const feed = el("div", "ct-subfeed");
+	details.append(summary, feed);
+	return {
+		el: details,
+		glyph,
+		state,
+		now: body.lastElementChild,
+		feed,
+		drawn: 0,
+		items: [],
+	};
+}
+
+function fillSubAgent(node, row) {
+	node.el.dataset.state = row.state;
+	node.glyph.textContent =
+		row.state === "done" ? "✓" : row.state === "failed" ? "✕" : "●";
+	node.state.textContent =
+		row.state === "running"
+			? " · running"
+			: row.state === "done"
+				? " · done"
+				: " · failed";
+	node.now.textContent =
+		row.state === "running"
+			? row.latest
+				? ` — ${row.latest}`
+				: " — working"
+			: row.state === "done"
+				? ""
+				: row.error
+					? ` — ${row.error}`
+					: "";
+	const children = row.children ?? [];
+	// New entries are added at the end and finished steps updated in place, so
+	// a thought the person has opened stays open.
+	for (let i = node.drawn; i < children.length; i++) {
+		const child = children[i];
+		if (child.kind === "thinking") {
+			const thought = el("details", "ct-row ct-thinking ct-subthought");
+			const sum = el("summary", "ct-thinksum");
+			const first = child.text.trim();
+			sum.append(
+				timeCell(child),
+				el(
+					"span",
+					"ct-thinklabel",
+					first
+						? `Thought — ${first.length > 120 ? `${first.slice(0, 119)}…` : first}`
+						: "Thought",
+				),
+			);
+			thought.append(sum, el("div", "ct-thinkbody", child.text));
+			node.feed.append(thought);
+			node.items.push({ el: thought });
+		} else {
+			const line = el("div", "ct-row ct-substep");
+			const glyph = el("span", "ct-subglyph");
+			glyph.setAttribute("aria-hidden", "true");
+			line.append(
+				timeCell(child),
+				glyph,
+				el("span", "ct-substeptext", child.text),
+			);
+			node.feed.append(line);
+			node.items.push({ el: line, glyph });
+		}
+	}
+	node.drawn = children.length;
+	children.forEach((child, i) => {
+		const item = node.items[i];
+		if (child.kind !== "step" || !item) return;
+		item.el.dataset.state = child.state;
+		item.glyph.textContent = child.state === "done" ? "✓" : "●";
+	});
+	// Nothing to open when it has not said or done anything yet.
+	node.el.classList.toggle("ct-subempty", children.length === 0);
+}
+
+// ------------------------------------------------------------ agent's words
+
+function buildText() {
+	const wrap = el("div", "ct-row ct-text");
+	const prose = el("div", "ct-prose markdown");
+	wrap.append(el("span", "ct-time", ""), prose);
+	return { el: wrap, prose, time: wrap.firstElementChild, drawn: -1 };
+}
+
+function fillText(node, row) {
+	if (node.drawn === row.lines.length) return;
+	node.drawn = row.lines.length;
+	node.time.textContent = clockSeconds(row.at);
+	// Tables, lists, bold and code read as they do in the chat.
+	node.prose.innerHTML = renderMarkdown(row.lines.join("\n"));
+	for (const button of node.prose.querySelectorAll(".code-copy"))
+		button.remove();
+	for (const link of node.prose.querySelectorAll("a"))
+		link.removeAttribute("href");
+}
+
+// ------------------------------------------------------------------ thinking
+
+/** The model's thinking, folded like the chat's: "Thought", open to read. */
+function buildThinking(row) {
+	const details = el("details", "ct-row ct-thinking");
+	const summary = el("summary", "ct-thinksum");
+	summary.append(timeCell(row), el("span", "ct-thinklabel", "Thought"));
+	const body = el("div", "ct-thinkbody");
+	details.append(summary, body);
+	return { el: details, body, label: summary.lastElementChild, drawn: -1 };
+}
+
+function fillThinking(node, row) {
+	if (node.drawn === row.lines.length) return;
+	node.drawn = row.lines.length;
+	const first = row.lines.find((line) => line.trim()) ?? "";
+	node.label.textContent = first
+		? `Thought — ${first.length > 120 ? `${first.slice(0, 119)}…` : first}`
+		: "Thought";
+	node.body.textContent = row.lines.join("\n");
+}
+
+// --------------------------------------------------------------------- notes
+
+function buildNote(row) {
+	const wrap = el("div", `ct-row ct-note ct-note-${row.kind}`);
+	const label =
+		row.kind === "approval" ? "Approval" : row.kind === "error" ? "Error" : "";
+	wrap.append(timeCell(row));
+	const body = el("span", "ct-notetext");
+	if (label) body.append(el("strong", "ct-notelabel", `${label} `));
+	body.append(row.text);
+	wrap.append(body);
+	return { el: wrap };
+}
+
+// --------------------------------------------------------------------- steps
+
+function buildStep(row) {
+	const details = el("details", "ct-step");
+	const summary = el("summary", "ct-stepsum");
+	const time = timeCell(row);
+	const glyph = el("span", "ct-glyph");
+	glyph.setAttribute("aria-hidden", "true");
+	const title = el("span", "ct-steptitle");
+	if (row.command !== undefined)
+		title.append(el("code", "ct-code", row.command));
+	else {
+		title.append(el("strong", "ct-tool", row.tool));
+		if (row.target) title.append(" ", el("code", "ct-code", row.target));
+		if (row.orphan) title.textContent = row.title;
+	}
+	title.title = row.title;
+	const duration = el("span", "ct-dur");
+	summary.append(time, glyph, title, duration);
+	const body = el("div", "ct-stepbody");
+	const out = el("pre", "ct-out capped");
+	out.hidden = true;
+	const more = button(
+		"",
+		() => {
+			const open = out.classList.toggle("expanded");
+			out.classList.toggle("capped", !open);
+			more.textContent = open
+				? "Show fewer lines"
+				: `Show all ${node.total} lines`;
+		},
+		"ct-more",
+	);
+	more.hidden = true;
+	const result = el("div", "ct-result");
+	result.hidden = true;
+	body.append(out, more, result);
+	details.append(summary, body);
+	const node = {
+		el: details,
+		duration,
+		out,
+		more,
+		result,
+		total: 0,
+		dropped: 0,
+	};
+	return node;
+}
+
+function fillStep(node, row) {
+	node.el.dataset.state = row.state;
+	const total = row.outputDropped + row.output.length;
+	if (total !== node.total || row.outputDropped !== node.dropped) {
+		const stuck =
+			node.out.scrollHeight - node.out.scrollTop - node.out.clientHeight < 8;
+		if (row.outputDropped !== node.dropped) {
+			// The oldest lines went: draw this block again.
+			node.out.textContent = `${row.output.join("\n")}\n`;
+		} else {
+			const fresh = row.output.slice(row.output.length - (total - node.total));
+			node.out.append(document.createTextNode(`${fresh.join("\n")}\n`));
+		}
+		node.total = total;
+		node.dropped = row.outputDropped;
+		node.out.hidden = total === 0;
+		if (stuck) node.out.scrollTop = node.out.scrollHeight;
+		node.more.hidden = total <= OUTPUT_SHOWN_LINES;
+		if (!node.more.hidden)
+			node.more.textContent = node.out.classList.contains("expanded")
+				? "Show fewer lines"
+				: `Show all ${total} lines`;
+	}
+	if (row.result !== undefined) {
+		node.result.hidden = false;
+		node.result.textContent =
+			row.result.length > MAX_RESULT_CHARS
+				? `${row.result.slice(0, MAX_RESULT_CHARS)}…`
+				: row.result;
+	}
+	node.duration.textContent =
+		row.durationMs !== undefined ? formatDuration(row.durationMs) : "";
+	node.started = Date.parse(row.at);
+	node.running = row.state === "running";
+}
+
+// -------------------------------------------------------------------- groups
+
+function buildGroup() {
+	const details = el("details", "ct-group");
+	const summary = el("summary", "ct-groupsum");
+	const glyph = el("span", "ct-glyph");
+	glyph.setAttribute("aria-hidden", "true");
+	const text = el("span", "ct-grouptitle");
+	const meta = el("span", "ct-groupmeta");
+	summary.append(glyph, text, meta);
+	const body = el("div", "ct-groupbody");
+	details.append(summary, body);
+	return { el: details, body, text, meta };
+}
+
+function fillGroup(run) {
+	const group = run.group;
+	if (!group) return;
+	const summary = summarizeSteps(run.steps);
+	group.text.textContent = summary.text;
+	const running = [...run.steps].reverse().find((s) => s.state === "running");
+	group.el.dataset.state = running
+		? "running"
+		: summary.failed
+			? "failed"
+			: "done";
+	const parts = [];
+	if (running)
+		parts.push(`running ${shorten(running.command ?? running.title)}`);
+	if (summary.durationMs) parts.push(formatDuration(summary.durationMs));
+	group.meta.textContent = parts.join(" · ");
+}
+
+const shorten = (text, max = 60) =>
+	text.length > max ? `${text.slice(0, max - 1)}…` : text;
+
+// ---------------------------------------------------------------- live times
+
+/** Running steps count up, and the header's elapsed time moves, between reads. */
+setInterval(() => {
+	for (const view of Object.values(views))
+		for (const node of view.nodes.values())
+			if (node.running && Number.isFinite(node.started))
+				node.duration.textContent = formatDuration(
+					Math.max(0, Date.now() - node.started),
+				);
+}, 1_000);
+setInterval(() => {
+	if (task) renderHead();
+}, 15_000);
+
+/** A running task's open log is looked at every few seconds, but not while the
+ * tab is hidden. */
+setInterval(() => {
+	if (document.hidden) return;
+	if (task?.live || needFinal) {
+		needFinal = false;
+		void refreshView(views[current]);
+	}
+}, POLL_MS);
+
+// -------------------------------------------------------------------- search
+
+search.addEventListener("submit", async (event) => {
+	event.preventDefault();
+	const view = views[current];
+	const q = input.value.trim();
+	if (!q) {
+		closeMatches(view);
+		return;
+	}
+	const reply = await request(view.stream, { q, limit: 100 });
+	showMatches(view, q, reply);
+});
+
+function closeMatches(view) {
+	view.matches.hidden = true;
+	view.matches.replaceChildren();
+	view.feed.hidden = false;
+}
+
+function showMatches(view, q, reply) {
+	view.matches.replaceChildren();
+	view.feed.hidden = true;
+	view.matches.hidden = false;
+	const top = el("div", "ct-matchbar");
+	top.append(
+		el(
+			"span",
+			"ct-quiet",
+			reply.error
+				? reply.error
+				: reply.matches.length
+					? `${reply.matches.length}${reply.truncated ? "+" : ""} lines match “${q}”`
+					: `Nothing matches “${q}”.`,
+		),
+		button("Back to the log", () => closeMatches(view)),
+	);
+	view.matches.append(top);
+	for (const match of reply.matches ?? []) {
+		const row = button("", () => jumpTo(view, match.seq), "ct-match");
+		row.append(
+			el("span", "ct-time", clockSeconds(match.at)),
+			el("span", "ct-ltext", match.line),
+		);
+		view.matches.append(row);
+	}
+}
+
+/** Shows the line in the log, opening whatever it is folded inside. */
+function jumpTo(view, seq) {
+	closeMatches(view);
+	if (!(seq >= view.minSeq)) {
+		view.status.hidden = false;
+		view.status.textContent =
+			"That line is older than what is loaded here (the start of this log is not shown).";
+		return;
+	}
+	let target;
+	for (const node of view.feed.querySelectorAll("[data-seq]")) {
+		if (Number(node.dataset.seq) <= seq) target = node;
+		else break;
+	}
+	target ??= view.feed.querySelector("[data-seq]");
+	if (!target) return;
+	for (
+		let up = target.parentElement;
+		up && up !== view.feed;
+		up = up.parentElement
+	)
+		if (up.tagName === "DETAILS") up.open = true;
+	view.stick = false;
+	target.scrollIntoView({ block: "center" });
+	target.classList.add("ct-flash");
+	setTimeout(() => target.classList.remove("ct-flash"), 1_600);
+	updatePill();
+}
+
+// ---------------------------------------------------------------------- start
+
+showView("activity");
+vscode.postMessage({ type: "ready" });

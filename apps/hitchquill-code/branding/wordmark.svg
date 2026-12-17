@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 665 122" role="img" aria-label="HitchQuill">
+  <path transform="translate(8 10)" fill="#0C0C10" fill-rule="evenodd" d="M0 0H24V38H61V0H85V100H61V60H24V100H0Z"/>
+  <path transform="translate(106 10)" fill="#0C0C10" fill-rule="evenodd" d="M0 0H23V19H0Z M0 27H23V100H0Z"/>
+  <path transform="translate(137 10)" fill="#0C0C10" fill-rule="evenodd" d="M11 8H34V27H51V46H34V73Q34 81 43 81H51V100H38Q11 100 11 75V46H0V27H11Z"/>
+  <path transform="translate(193 10)" fill="#0C0C10" fill-rule="evenodd" d="M75 55H52C50 48 45 45 38 45C28 45 22 53 22 63.5S28 82 38 82C45 82 50 79 52 72H75C72 90 58 102 38 102C16 102 0 86 0 63.5S16 25 38 25C58 25 72 37 75 55Z"/>
+  <path transform="translate(278 10)" fill="#0C0C10" fill-rule="evenodd" d="M0 0H23V36C28 29 36 25 45 25C62 25 72 37 72 56V100H49V60C49 50 45 45 37 45C28 45 23 51 23 61V100H0Z"/>
+  <path transform="translate(359 10)" fill="#0C0C10" fill-rule="evenodd" d="M53 -2C83 -2 106 20 106 50C106 64 101 75 93 84L112 104H81L74 98C68 101 61 102 53 102C23 102 0 80 0 50S23 -2 53 -2Z M53 20C36 20 24 33 24 50S36 80 53 80Q56 80 59 79L44 63H73L77 67Q82 60 82 50C82 33 70 20 53 20Z"/>
+  <path transform="translate(477 10)" fill="#0C0C10" fill-rule="evenodd" d="M0 27H23V67C23 77 27 82 35 82C44 82 49 76 49 66V27H72V100H49V91C44 98 36 102 27 102C10 102 0 90 0 71Z"/>
+  <path transform="translate(562 10)" fill="#0C0C10" fill-rule="evenodd" d="M0 0H23V19H0Z M0 27H23V100H0Z"/>
+  <path transform="translate(598 10)" fill="#0C0C10" fill-rule="evenodd" d="M0 0H23V100H0Z"/>
+  <path transform="translate(634 10)" fill="#0C0C10" fill-rule="evenodd" d="M0 0H23V100H0Z"/>
+</svg>

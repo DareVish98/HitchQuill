@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Library sidebar preview</title>
+<link rel="stylesheet" href="preview-theme.css">
+<link rel="stylesheet" href="../extension/media/tokens.css">
+<style>
+	/* The Library list is the editor's own tree, not a webview: this page
+	   redraws it (22px rows, icon, label, dimmed description) in the app's
+	   colours so the new row can be judged next to the others. */
+	body {
+		margin: 0;
+		padding: 28px;
+		background: #11181d;
+		color: var(--vscode-foreground);
+		font: 13px/1.4 var(--vscode-font-family);
+	}
+	h1 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+	.lede { margin: 0 0 22px; color: var(--vscode-descriptionForeground); }
+	.panes { display: flex; gap: 28px; align-items: flex-start; flex-wrap: wrap; }
+	figure { margin: 0; }
+	figcaption { margin: 0 0 8px; color: var(--vscode-descriptionForeground); }
+	.pane {
+		width: 320px;
+		background: var(--vscode-sideBar-background);
+		border-radius: 8px;
+		overflow: hidden;
+	}
+	.pane-title {
+		padding: 10px 16px 8px;
+		font-size: 11px;
+		font-weight: 600;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+		color: var(--vscode-sideBarTitle-foreground);
+	}
+	ul { list-style: none; margin: 0; padding: 0 0 10px; }
+	li {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: 22px;
+		padding: 0 16px;
+		white-space: nowrap;
+		overflow: hidden;
+	}
+	li:hover { background: var(--vscode-list-hoverBackground); }
+	li.new { background: var(--vscode-list-activeSelectionBackground); }
+	svg { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--vscode-icon-foreground); stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+	.label { flex: none; }
+	.desc { color: var(--vscode-descriptionForeground); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+	.tag {
+		margin-left: auto;
+		flex: none;
+		font-size: 10px;
+		padding: 1px 6px;
+		border-radius: 8px;
+		background: var(--vscode-badge-background);
+		color: var(--vscode-badge-foreground);
+	}
+	.dialog { margin-top: 36px; }
+	iframe { border: 0; width: 520px; height: 280px; border-radius: 8px; background: var(--vscode-editor-background); }
+</style>
+</head>
+<body>
+<h1>Library sidebar: Sign out</h1>
+<p class="lede">The last row, below Send feedback, in both views. It appears only while someone is signed in. The highlighted row is the new one.</p>
+
+<div class="panes">
+	<figure>
+		<figcaption>Developer</figcaption>
+		<div class="pane">
+			<div class="pane-title">Library</div>
+			<ul id="developer"></ul>
+		</div>
+	</figure>
+	<figure>
+		<figcaption>Business</figcaption>
+		<div class="pane">
+			<div class="pane-title">Library</div>
+			<ul id="business"></ul>
+		</div>
+	</figure>
+</div>
+
+<figure class="dialog">
+	<figcaption>After clicking Sign out</figcaption>
+	<iframe title="Sign out confirmation" src="dialog.html?signout"></iframe>
+</figure>
+
+<script>
+	// Same order and wording as extension/src/librarySections.ts.
+	const ICONS = {
+		hubot: '<rect x="3" y="5" width="10" height="7" rx="2"/><path d="M8 2v3M6 8.5v.5M10 8.5v.5"/>',
+		lightbulb: '<path d="M6 12h4M6.5 14h3M8 2a4 4 0 0 0-2 7.4V11h4V9.4A4 4 0 0 0 8 2z"/>',
+		extensions: '<path d="M2.5 6.5h4v-4h-4zM9.5 6.5h4v-4h-4zM2.5 13.5h4v-4h-4zM9.5 13.5h4v-4h-4z"/>',
+		preview: '<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 6.5h12"/>',
+		graph: '<path d="M2.5 13.5h11M4.5 11V8M8 11V4M11.5 11V6.5"/>',
+		pulse: '<path d="M1.5 8h3l2-4.5 3 9 2-4.5h3"/>',
+		history: '<path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.1M2.5 3v3h3M8 5v3.2l2 1.3"/>',
+		comment: '<path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/>',
+		link: '<path d="M7 3.5H3.5v9h9V9M9.5 2.5h4v4M13.5 2.5 7.5 8.5"/>',
+		signout: '<path d="M6.5 2.5h-3v11h3M6 8h7.5M11 5.5 13.5 8 11 10.5"/>',
+	};
+	const row = (icon, label, description, isNew) =>
+		`<li${isNew ? ' class="new"' : ""}><svg viewBox="0 0 16 16" aria-hidden="true">${ICONS[icon]}</svg>` +
+		`<span class="label">${label}</span><span class="desc">${description}</span>${isNew ? '<span class="tag">new</span>' : ""}</li>`;
+	const developer = [
+		["hubot", "Agents", "Custom agents and sub-agents"],
+		["lightbulb", "Skills", "Installed and workspace skills"],
+		["extensions", "Connectors", "Tools your team and you have connected"],
+		["preview", "Canvases &amp; artifacts", "Canvases and published pages"],
+		["graph", "Usage", "Tokens and spend"],
+		["pulse", "Activity", "Agent tasks, processes and approvals"],
+		["history", "History", "Saved conversations"],
+		["comment", "Send feedback", "Tell the team what to improve"],
+	];
+	const business = [
+		["extensions", "Connectors", "Switch tools on or off"],
+		["lightbulb", "Skills", "Things HitchQuill knows how to do"],
+		["preview", "Canvases", "Pages and documents HitchQuill made"],
+		["graph", "Usage", "What you have used"],
+		["link", "Dashboard", "Opens in your browser"],
+		["comment", "Send feedback", "Tell the team what to improve"],
+	];
+	const signOut = ["signout", "Sign out", "Sign out of HitchQuill on this computer"];
+	for (const [id, rows] of [["developer", developer], ["business", business]])
+		document.getElementById(id).innerHTML =
+			rows.map((r) => row(...r)).join("") + row(...signOut, true);
+</script>
+</body>
+</html>

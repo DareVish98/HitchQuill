@@ -1,0 +1,28 @@
+/* Preview only: the scenario switcher above the real chat. */
+#scenario-bar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding: 8px 16px;
+	border-bottom: 1px solid var(--t-line);
+	background: var(--t-bg-raised, var(--vscode-sideBar-background));
+	font-size: 12px;
+}
+
+#scenario-bar a {
+	padding: 3px 10px;
+	border: 1px solid var(--t-line);
+	border-radius: 999px;
+	color: var(--t-muted);
+	text-decoration: none;
+}
+
+#scenario-bar a[aria-current="page"] {
+	border-color: var(--t-accent);
+	color: var(--t-fg);
+}
+
+#scenario-bar .scenario-note {
+	flex-basis: 100%;
+	color: var(--t-muted);
+}

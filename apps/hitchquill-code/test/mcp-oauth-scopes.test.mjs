@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+
+const root = path.resolve(
+	path.dirname(fileURLToPath(import.meta.url)),
+	"../../..",
+);
+const require = createRequire(import.meta.url);
+const output = await build({
+	entryPoints: [
+		path.join(root, "apps/hitchquill-code/extension/src/mcpOAuth.ts"),
+	],
+	bundle: true,
+	platform: "node",
+	format: "cjs",
+	external: ["vscode"],
+	write: false,
+});
+const module = { exports: {} };
+new Function("require", "module", "exports", output.outputFiles[0].text)(
+	(name) => (name === "vscode" ? {} : require(name)),
+	module,
+	module.exports,
+);
+const { requestedScopes } = module.exports;
+
+test("a refresh token is requested whenever the authorization server offers one", () => {
+	const url = new URL("https://mcp.example.com/mcp");
+	assert.deepEqual(
+		requestedScopes(url, [], null, undefined, ["openid", "offline_access"]),
+		["offline_access"],
+	);
+	// Nothing to ask for when the server does not offer it.
+	assert.deepEqual(requestedScopes(url, [], null, undefined, ["openid"]), []);
+	// A scope the MCP server's own list does not allow is never added.
+	assert.deepEqual(
+		requestedScopes(url, [], null, { scopes_supported: ["mcp"] }, [
+			"offline_access",
+		]),
+		["mcp"],
+	);
+	assert.deepEqual(
+		requestedScopes(url, ["mcp"], null, undefined, ["offline_access"]),
+		["mcp", "offline_access"],
+	);
+});
+
+test("servers in the user's own config are trusted, and sign-in is tried once", () => {
+	const extension = readFileSync(
+		path.join(root, "apps/hitchquill-code/extension/src/extension.ts"),
+		"utf8",
+	);
+	assert.match(
+		extension,
+		/trusted: vscode\.workspace\.isTrusted \|\| scope === "user"/,
+	);
+	assert.match(
+		extension,
+		/if \(automaticMcpSignInAttempts\.has\(key\)\) return;/,
+	);
+	assert.doesNotMatch(extension, /AUTOMATIC_MCP_SIGN_IN_COOLDOWN_MS/);
+});

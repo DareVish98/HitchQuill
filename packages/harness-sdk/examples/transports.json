@@ -1,0 +1,33 @@
+{
+	"executable": {
+		"type": "executable",
+		"executable": "/opt/acme/bin/acme-harness",
+		"args": ["serve", "--stdio"]
+	},
+	"container": {
+		"type": "container",
+		"image": "registry.example/acme/harness",
+		"digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"args": ["serve", "--stdio"]
+	},
+	"loopbackHttp": {
+		"type": "socket",
+		"url": "http://127.0.0.1:43119",
+		"credentialRef": "os-keychain:hitchquill/acme-loopback"
+	},
+	"unixDomainSocket": {
+		"type": "socket",
+		"url": "unix:///Users/example/Library/Application%20Support/HitchQuill/acme.sock",
+		"credentialRef": "os-keychain:hitchquill/acme-unix"
+	},
+	"windowsNamedPipe": {
+		"type": "socket",
+		"url": "npipe://hitchquill/acme-harness",
+		"credentialRef": "password-safe:hitchquill/acme-pipe"
+	},
+	"remoteHttps": {
+		"type": "https",
+		"url": "https://harness.example/rpc",
+		"credentialRef": "team-secret:hitchquill/acme-remote"
+	}
+}

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chat and Changes tab preview</title>
+<style>
+	html, body { margin: 0; height: 100%; background: #1e1d1c; color: #cfcdca; font: 12px -apple-system, system-ui, sans-serif; }
+	main { display: grid; grid-template-rows: 34px minmax(0, 1fr); height: 100%; }
+	.tabs { display: flex; align-items: stretch; background: #181716; border-bottom: 1px solid #3a3836; }
+	.tab { display: flex; align-items: center; gap: 8px; padding: 0 14px; border: 0; border-right: 1px solid #3a3836; background: transparent; color: #8d8a86; font: inherit; cursor: pointer; }
+	.tab[aria-selected="true"] { background: #1e1d1c; color: #e6e4e1; box-shadow: inset 0 -2px 0 #7b8cff; }
+	.tabwrap { display: flex; align-items: stretch; border-right: 1px solid #3a3836; }
+	.tabwrap .tab { border-right: 0; padding-right: 6px; }
+	.tabwrap:has(#tab-changes[aria-selected="true"]) { background: #1e1d1c; box-shadow: inset 0 -2px 0 #7b8cff; }
+	.x { align-self: center; margin-right: 8px; border: 0; background: transparent; color: #8d8a86; padding: 0 5px; border-radius: 3px; font: inherit; cursor: pointer; }
+	.x:hover { background: #3a3836; color: #fff; }
+	[hidden] { display: none !important; }
+	.panes { position: relative; min-height: 0; }
+	iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #1e1d1c; }
+	iframe[hidden] { display: none; }
+</style>
+</head>
+<!-- The chat in an editor tab. "Review changes" on its end-of-turn card (an
+     openChanges message) opens a Changes tab beside it, the way the extension
+     does. Preview harness only; nothing here is packaged. -->
+<body>
+<main>
+	<div class="tabs" role="tablist">
+		<button type="button" class="tab" id="tab-chat" role="tab" aria-selected="true">Enable Pinned Prompts</button>
+		<span class="tabwrap" id="wrap" hidden>
+			<button type="button" class="tab" id="tab-changes" role="tab" aria-selected="false">Changes · Enable Pinned Prompts</button>
+			<button type="button" class="x" id="close" aria-label="Close Changes tab">×</button>
+		</span>
+	</div>
+	<div class="panes">
+		<iframe id="chat" title="Chat" src="chat.html?done=1"></iframe>
+		<iframe id="changes" title="Changes" src="changes.html" hidden></iframe>
+	</div>
+</main>
+<script>
+	const chat = document.getElementById("chat");
+	const changes = document.getElementById("changes");
+	const tabChat = document.getElementById("tab-chat");
+	const tabChanges = document.getElementById("tab-changes");
+	const wrap = document.getElementById("wrap");
+	const select = (which) => {
+		const onChanges = which === "changes";
+		chat.hidden = onChanges;
+		changes.hidden = !onChanges;
+		tabChat.setAttribute("aria-selected", String(!onChanges));
+		tabChanges.setAttribute("aria-selected", String(onChanges));
+	};
+	tabChat.addEventListener("click", () => select("chat"));
+	tabChanges.addEventListener("click", () => select("changes"));
+	document.getElementById("close").addEventListener("click", () => {
+		wrap.hidden = true;
+		select("chat");
+	});
+	const attach = () =>
+		chat.contentWindow.addEventListener("hitchquill-preview-post", (event) => {
+			if (event.detail?.type !== "openChanges") return;
+			wrap.hidden = false;
+			select("changes");
+		});
+	if (chat.contentDocument?.readyState === "complete") attach();
+	else chat.addEventListener("load", attach, { once: true });
+</script>
+</body>
+</html>

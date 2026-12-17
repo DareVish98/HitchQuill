@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Review preview</title>
+<link rel="stylesheet" href="preview-theme.css">
+<link rel="stylesheet" href="../extension/media/tokens.css">
+<link rel="stylesheet" href="../extension/media/diff-render.css">
+<link rel="stylesheet" href="../extension/media/review.css">
+</head>
+<!-- Mirrors ReviewView.html(): the page is only #review. ?mode=follow shows
+     the grid's "Following: …" variant; ?mode=empty the no-chat state. -->
+<body><main id="review" aria-label="Review" aria-live="polite"></main>
+<script src="vscode-stub.js"></script>
+<script type="module" src="../extension/media/review.js"></script>
+<script type="module" src="review-fixture.js"></script>
+</body>
+</html>

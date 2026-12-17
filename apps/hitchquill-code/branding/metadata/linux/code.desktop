@@ -1,0 +1,18 @@
+[Desktop Entry]
+Name=@@NAME_LONG@@
+Comment=Local-first AI development environment
+GenericName=Integrated Development Environment
+Exec=@@EXEC@@ %F
+Icon=@@ICON@@
+Type=Application
+StartupNotify=true
+StartupWMClass=@@NAME_SHORT@@
+Categories=TextEditor;Development;IDE;
+MimeType=application/x-@@NAME@@-workspace;
+Actions=new-empty-window;
+Keywords=hitchquill;code;development;ide;ai;
+
+[Desktop Action new-empty-window]
+Name=New Empty Window
+Exec=@@EXEC@@ --new-window %F
+Icon=@@ICON@@

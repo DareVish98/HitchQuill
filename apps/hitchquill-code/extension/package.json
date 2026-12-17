@@ -1,0 +1,3844 @@
+{
+	"name": "hitchquill",
+	"displayName": "HitchQuill",
+	"description": "HitchQuill coding agent for the HitchQuill Code desktop product.",
+	"version": "0.1.0",
+	"publisher": "hitchquill-dev",
+	"license": "Apache-2.0",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/DareVish98/HitchQuill.git"
+	},
+	"files": [
+		"daemon/**",
+		"media/**",
+		"!media/.hitchquill/**",
+		"out/extension.js",
+		"out/pdf.mjs",
+		"out/pdf.worker.mjs",
+		"out/standard_fonts/**",
+		"config.json",
+		"update-trusted-keys.json",
+		"LICENSE",
+		"README.md"
+	],
+	"engines": {
+		"vscode": "^1.130.0"
+	},
+	"categories": [
+		"AI",
+		"Machine Learning",
+		"Other"
+	],
+	"icon": "media/icon.png",
+	"main": "./out/extension.js",
+	"enabledApiProposals": [
+		"defaultChatParticipant",
+		"chatSessionsProvider",
+		"chatParticipantPrivate",
+		"chatParticipantAdditions",
+		"chatReferenceBinaryData",
+		"workspaceTrust"
+	],
+	"activationEvents": [
+		"onView:hitchquill.chat",
+		"onView:hitchquill.review",
+		"onView:hitchquill.librarySections",
+		"onView:hitchquill.usage",
+		"onView:hitchquill.tasks",
+		"onCommand:hitchquill.newChat",
+		"onCommand:hitchquill.focus",
+		"onCommand:hitchquill.toggleAgentPane",
+		"onCommand:hitchquill.attachResources",
+		"onWebviewPanel:hitchquill.navigatorPanel",
+		"onWebviewPanel:hitchquill.canvas",
+		"onStartupFinished"
+	],
+	"capabilities": {
+		"untrustedWorkspaces": {
+			"supported": "limited",
+			"description": "HitchQuill can chat, but workspace context and edit application are disabled."
+		},
+		"virtualWorkspaces": {
+			"supported": "limited",
+			"description": "HitchQuill chat works; daemon working-directory and local file features are unavailable."
+		}
+	},
+	"contributes": {
+		"languageModelChatProviders": [
+			{
+				"vendor": "hitchquill",
+				"displayName": "HitchQuill"
+			}
+		],
+		"configurationDefaults": {
+			"workbench.colorTheme": "HitchQuill Soft Dark",
+			"workbench.preferredDarkColorTheme": "HitchQuill Soft Dark",
+			"workbench.startupEditor": "none",
+			"workbench.secondarySideBar.defaultVisibility": "visibleInWorkspace",
+			"workbench.activity.showAccounts": false,
+			"chat.titleBar.signIn.enabled": false,
+			"chat.commandCenter.enabled": false,
+			"chat.agentHost.enabled": false,
+			"chat.defaultToCopilotHarness": false,
+			"chat.editor.localAgent.enabled": false,
+			"chat.disableAIFeatures": true,
+			"files.watcherExclude": {
+				".git/objects/**": true,
+				".git/subtree-cache/**": true,
+				".hg/store/**": true,
+				"*/.git/objects/**": true,
+				"*/.git/subtree-cache/**": true,
+				"*/.hg/store/**": true,
+				".hitchquill/audit.jsonl": true,
+				".hitchquill/session-events.*": true,
+				".hitchquill/agent-events.json*": true,
+				".hitchquill/sessions/**": true,
+				".hitchquill/checkpoints/**": true,
+				".hitchquill/tool-results/**": true,
+				".hitchquill/run-journal/**": true,
+				".hitchquill/*.tmp": true,
+				".hitchquill/sessions.json.*": true,
+				".hitchquill/command-grants.json": true,
+				".hitchquill/task-scheduler.json": true,
+				"*/.hitchquill/audit.jsonl": true,
+				"*/.hitchquill/session-events.*": true,
+				"*/.hitchquill/sessions/**": true,
+				"*/.hitchquill/checkpoints/**": true
+			}
+		},
+		"themes": [
+			{
+				"label": "HitchQuill Soft Dark",
+				"uiTheme": "vs-dark",
+				"path": "./media/hitchquill-soft-dark.json"
+			},
+			{
+				"label": "HitchQuill Light",
+				"uiTheme": "vs",
+				"path": "./media/hitchquill-light.json"
+			}
+		],
+		"commands": [
+			{
+				"command": "hitchquill.chat.worktreeMenu",
+				"title": "Chat Branch and Worktree Menu",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.setupProvider",
+				"title": "Set Up Provider",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.editMemory",
+				"title": "Edit HitchQuill Memory",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.sendFeedback",
+				"title": "Send Feedback",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.providerHealth",
+				"title": "Provider Health and Capabilities",
+				"category": "HitchQuill",
+				"icon": "$(pulse)"
+			},
+			{
+				"command": "hitchquill.openAdvancedSettings",
+				"title": "Open Advanced HitchQuill Settings",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.exportConfiguration",
+				"title": "Export Non-Secret Configuration",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.importConfiguration",
+				"title": "Import Non-Secret Configuration",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.retryCredentialAccess",
+				"title": "Retry Secure Credential Access",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.exportHistoryRecoveryKey",
+				"title": "Export Encrypted History Recovery Key",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.importHistoryRecoveryKey",
+				"title": "Import Encrypted History Recovery Key",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.archiveUnreadableHistory",
+				"title": "Archive Unreadable Encrypted History",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.createNewHistoryStore",
+				"title": "Archive History and Create a New Store",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.openDaemonDiagnostics",
+				"title": "Open Daemon Diagnostics",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.reviewWorktreeIntegration",
+				"title": "Review Isolated Child Changes",
+				"category": "HitchQuill",
+				"icon": "$(diff)"
+			},
+			{
+				"command": "hitchquill.gitWorkspaceStatus",
+				"title": "Show Git Workspace State",
+				"category": "HitchQuill",
+				"icon": "$(git-branch)"
+			},
+			{
+				"command": "hitchquill.createGitBranch",
+				"title": "Create Git Branch Safely",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.switchGitBranch",
+				"title": "Switch Git Branch Safely",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.openIsolatedWorktree",
+				"title": "Open Isolated Git Worktree",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.pushReviewedBranch",
+				"title": "Push Reviewed Branch",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.rebaseAndPushBranch",
+				"title": "Rebase Branch and Push",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.focus",
+				"title": "Open Chat Navigator",
+				"category": "HitchQuill",
+				"icon": "$(comment-discussion)"
+			},
+			{
+				"command": "hitchquill.openCanvas",
+				"title": "Open Canvas",
+				"category": "HitchQuill",
+				"icon": "$(graph)"
+			},
+			{
+				"command": "hitchquill.toggleAgentPane",
+				"title": "Toggle Agent Pane",
+				"category": "HitchQuill",
+				"icon": "$(layout-sidebar-left)"
+			},
+			{
+				"command": "hitchquill.attachResources",
+				"title": "Attach Files or Folders to Agent Context",
+				"category": "HitchQuill",
+				"icon": "$(attach)"
+			},
+			{
+				"command": "hitchquill.openLibrary",
+				"title": "Open Library",
+				"category": "HitchQuill",
+				"icon": "$(library)"
+			},
+			{
+				"command": "hitchquill.signInArtifacts",
+				"title": "Sign in to HitchQuill Artifacts",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.signOutArtifacts",
+				"title": "Sign out of HitchQuill Artifacts",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.signOut",
+				"title": "Sign out of HitchQuill",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.tidyTaskFolders",
+				"title": "Remove finished task folders",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.configureAuto",
+				"title": "Configure Auto…",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.editJiraTicket",
+				"title": "Edit Jira ticket",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.openBrowser",
+				"title": "Open browser",
+				"category": "HitchQuill",
+				"icon": "$(globe)"
+			},
+			{
+				"command": "hitchquill.openUsage",
+				"title": "Open Usage & Spend",
+				"category": "HitchQuill",
+				"icon": "$(graph)"
+			},
+			{
+				"command": "hitchquill.refreshUsage",
+				"title": "Refresh Usage & Spend",
+				"category": "HitchQuill",
+				"icon": "$(refresh)"
+			},
+			{
+				"command": "hitchquill.setDefaultPermissionMode",
+				"title": "Set Default Permission Mode for New Chats…",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.newChat",
+				"title": "New Chat",
+				"category": "HitchQuill",
+				"icon": "$(new-file)"
+			},
+			{
+				"command": "hitchquill.openChatToSide",
+				"title": "Open New Chat to Side",
+				"category": "HitchQuill",
+				"icon": "$(open-preview)"
+			},
+			{
+				"command": "hitchquill.splitChatRight",
+				"title": "Split Chat Right",
+				"category": "HitchQuill",
+				"icon": "$(layout-sidebar-right)"
+			},
+			{
+				"command": "hitchquill.splitChatDown",
+				"title": "Split Chat Down",
+				"category": "HitchQuill",
+				"icon": "$(layout-panel)"
+			},
+			{
+				"command": "hitchquill.newChatGrid",
+				"title": "New Chats in Four Editors (2×2)",
+				"category": "HitchQuill",
+				"icon": "$(layout)"
+			},
+			{
+				"command": "hitchquill.duplicateChat",
+				"title": "Duplicate Chat View",
+				"category": "HitchQuill",
+				"icon": "$(multiple-windows)"
+			},
+			{
+				"command": "hitchquill.searchInChat",
+				"title": "Search in Chat",
+				"icon": "$(search)",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.exportCurrentChat",
+				"title": "Export Chat",
+				"icon": "$(export)",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.openMemory",
+				"title": "Memory",
+				"icon": "$(bookmark)",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.openMemoryWaiting",
+				"title": "Memory: suggestions waiting",
+				"icon": "$(sparkle)",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.rememberInChat",
+				"title": "Remember Selection…",
+				"icon": "$(bookmark)",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.openReview",
+				"title": "Open Review",
+				"icon": "$(diff)",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.reconcileUsage",
+				"title": "Check My Usage Against the Dashboard",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.deleteCurrentChat",
+				"title": "Delete This Chat",
+				"category": "HitchQuill",
+				"icon": "$(trash)"
+			},
+			{
+				"command": "hitchquill.forkCurrentChat",
+				"title": "Fork Current Chat",
+				"category": "HitchQuill",
+				"icon": "$(repo-forked)"
+			},
+			{
+				"command": "hitchquill.switchChatBranch",
+				"title": "Switch Branch…",
+				"category": "HitchQuill",
+				"icon": "$(source-control)"
+			},
+			{
+				"command": "hitchquill.openChatChanges",
+				"title": "Open All Changes",
+				"category": "HitchQuill",
+				"icon": "$(diff-multiple)"
+			},
+			{
+				"command": "hitchquill.openChatFolder",
+				"title": "Open Folder…",
+				"category": "HitchQuill",
+				"icon": "$(folder-opened)"
+			},
+			{
+				"command": "hitchquill.pinChat",
+				"title": "Pin Chat Editor",
+				"category": "HitchQuill",
+				"icon": "$(pin)"
+			},
+			{
+				"command": "hitchquill.renameCurrentChat",
+				"title": "Rename Current Chat",
+				"category": "HitchQuill",
+				"icon": "$(edit)"
+			},
+			{
+				"command": "hitchquill.closeChat",
+				"title": "Close Current Chat",
+				"category": "HitchQuill",
+				"icon": "$(close)"
+			},
+			{
+				"command": "hitchquill.reopenClosedChat",
+				"title": "Reopen Closed Chat",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.openAgentsWorkspace",
+				"title": "Open Grid",
+				"category": "HitchQuill",
+				"icon": "$(layout)"
+			},
+			{
+				"command": "hitchquill.openChatInNewWindow",
+				"title": "Open in New Window",
+				"category": "HitchQuill",
+				"icon": "$(empty-window)"
+			},
+			{
+				"command": "hitchquill.newOrchestration",
+				"title": "New Orchestration",
+				"category": "HitchQuill",
+				"icon": "$(organization)"
+			},
+			{
+				"command": "hitchquill.newOrchestrationFromTemplate",
+				"title": "New Orchestration from Template",
+				"category": "HitchQuill",
+				"icon": "$(organization)"
+			},
+			{
+				"command": "hitchquill.openSession",
+				"title": "Open Conversation",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.refreshSessions",
+				"title": "Refresh Conversations",
+				"category": "HitchQuill",
+				"icon": "$(refresh)"
+			},
+			{
+				"command": "hitchquill.refreshCanvases",
+				"title": "Refresh Canvases",
+				"category": "HitchQuill",
+				"icon": "$(refresh)"
+			},
+			{
+				"command": "hitchquill.searchSessions",
+				"title": "Search Conversations",
+				"category": "HitchQuill",
+				"icon": "$(search)"
+			},
+			{
+				"command": "hitchquill.clearSessionSearch",
+				"title": "Clear Conversation Search",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.renameSession",
+				"title": "Rename Conversation",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.createChatFolder",
+				"title": "New Chat Folder",
+				"category": "HitchQuill",
+				"icon": "$(new-folder)"
+			},
+			{
+				"command": "hitchquill.renameChatFolder",
+				"title": "Rename Chat Folder",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.deleteChatFolder",
+				"title": "Delete Chat Folder",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.removeChatFromFolder",
+				"title": "Move Chat to Root",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.deleteSession",
+				"title": "Delete Conversation",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.forkSession",
+				"title": "Fork Conversation",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.resumeSession",
+				"title": "Resume Interrupted Run",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.exportSession",
+				"title": "Export Conversation",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.cancel",
+				"title": "Interrupt Current Task Now",
+				"category": "HitchQuill",
+				"icon": "$(debug-stop)"
+			},
+			{
+				"command": "hitchquill.restartDaemon",
+				"title": "Restart Agent Daemons",
+				"category": "HitchQuill",
+				"icon": "$(debug-restart)"
+			},
+			{
+				"command": "hitchquill.addSelection",
+				"title": "Add Selection to HitchQuill Context",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.addTerminal",
+				"title": "Add Active Terminal to HitchQuill Context",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.addTests",
+				"title": "Add Test Results to HitchQuill Context",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.approve",
+				"title": "Approve HitchQuill Action",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.reject",
+				"title": "Reject HitchQuill Action",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.previewDiff",
+				"title": "Preview HitchQuill Diff",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.applyDiff",
+				"title": "Apply HitchQuill Diff",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.applySelectedEdits",
+				"title": "Apply Accepted HitchQuill Hunks",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.acceptEditHunk",
+				"title": "Accept HitchQuill Hunk",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.rejectEditHunk",
+				"title": "Reject HitchQuill Hunk",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.acceptEditFile",
+				"title": "Accept HitchQuill File",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.rejectEditFile",
+				"title": "Reject HitchQuill File",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.undoLastAgentEdit",
+				"title": "Undo Last Applied Agent Edit",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.rejectDiff",
+				"title": "Reject HitchQuill Diff",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.openSettings",
+				"title": "Configure HitchQuill",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.inspectProviderDataBoundary",
+				"title": "Inspect Provider Data Boundary",
+				"category": "HitchQuill",
+				"icon": "$(shield)"
+			},
+			{
+				"command": "hitchquill.manageHarnesses",
+				"title": "Manage Harnesses",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.configureOpenCode",
+				"title": "Configure OpenCode Harness",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.enableLocalMode",
+				"title": "Enable Local Mode",
+				"category": "HitchQuill",
+				"icon": "$(vm)"
+			},
+			{
+				"command": "hitchquill.configureLocalProvider",
+				"title": "Configure Local Model Provider",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.setApiKey",
+				"title": "Set Provider API Key",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.setOAuthClientSecret",
+				"title": "Set Databricks OAuth Client Secret",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.signInWithDatabricks",
+				"title": "Sign in with Databricks",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.testProvider",
+				"title": "Test Provider Connection",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.selectModel",
+				"title": "Select Model",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.selectSubagentModel",
+				"title": "Select Sub-agent Model",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.configureSubagentModelWeights",
+				"title": "Configure Sub-agent Model Weights",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.inspectCommandPolicy",
+				"title": "Inspect or Revoke Command Grants",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.unattendedStatus",
+				"title": "Show Unattended Run Status",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.stopUnattended",
+				"title": "Stop Unattended Wake",
+				"category": "HitchQuill",
+				"icon": "$(debug-stop)"
+			},
+			{
+				"command": "hitchquill.checkForUpdates",
+				"title": "Check for Updates",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.checkFromCard",
+				"title": "Check for Updates (from the version card)",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.restartToUpdate",
+				"title": "Restart to Install the Downloaded Update",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.installUpdate",
+				"title": "Download the Available Update",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.installOtherVersion",
+				"title": "Install a Different Version…",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.versionNotes",
+				"title": "Release Notes for the Available Update",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.versionSettings",
+				"title": "Update Settings",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.rollbackUpdate",
+				"title": "Open Verified Rollback Installer",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.startSubagent",
+				"title": "Start Subagent",
+				"category": "HitchQuill",
+				"icon": "$(add)"
+			},
+			{
+				"command": "hitchquill.manageCustomAgents",
+				"title": "Manage Custom Agents",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.manageMcp",
+				"title": "Manage MCP Servers",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.refreshMcps",
+				"title": "Refresh MCP Servers",
+				"category": "HitchQuill",
+				"icon": "$(refresh)"
+			},
+			{
+				"command": "hitchquill.managePlugins",
+				"title": "Manage Plugins",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.refreshAgents",
+				"title": "Refresh Agents",
+				"category": "HitchQuill",
+				"icon": "$(refresh)"
+			},
+			{
+				"command": "hitchquill.cancelSubagent",
+				"title": "Cancel Subagent",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.refreshSkills",
+				"title": "Refresh Skills",
+				"category": "HitchQuill",
+				"icon": "$(refresh)"
+			},
+			{
+				"command": "hitchquill.skills.open",
+				"title": "Open Skill",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.skills.create",
+				"title": "Create Skill",
+				"category": "HitchQuill",
+				"icon": "$(new-file)"
+			},
+			{
+				"command": "hitchquill.skills.toggleEnabled",
+				"title": "Enable or Disable Skill",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.skills.reviewTrust",
+				"title": "Review Skill Trust",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.cancelTask",
+				"title": "Cancel Sub-Agent",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.cloudTask.show",
+				"title": "Show Cloud Tasks",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.viewTaskOutput",
+				"title": "View Sub-Agent Output",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.openTerminal",
+				"title": "Open or Reuse HitchQuill Terminal",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.createAgentTerminal",
+				"title": "Create Agent-Owned Process",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.shareUserTerminal",
+				"title": "Share Terminal Snapshot with Agent",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.refreshAgentTerminals",
+				"title": "Refresh Agent Processes",
+				"category": "HitchQuill",
+				"icon": "$(refresh)"
+			},
+			{
+				"command": "hitchquill.attachAgentTerminal",
+				"title": "Attach to Agent Process",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.restartAgentTerminal",
+				"title": "Restart Agent Process",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.interruptAgentTerminal",
+				"title": "Interrupt Agent Process",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.closeAgentTerminal",
+				"title": "Close Agent Process",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.sendSelectedCommand",
+				"title": "Send Selected Command to HitchQuill",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.explainLastFailure",
+				"title": "Explain or Fix Last Terminal Failure",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.verifyAffected",
+				"title": "Plan Affected-Change Verification",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.openUrlOrPort",
+				"title": "Open URL or Local Port Safely",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.grid.addChats",
+				"title": "Add Chats to Grid",
+				"icon": "$(add)",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.grid.maximize",
+				"title": "Maximize or Restore Tile",
+				"icon": "$(screen-full)",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.grid.closeTile",
+				"title": "Remove Tile from Grid",
+				"icon": "$(close)",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.grid.balance",
+				"title": "Balance Tiles",
+				"icon": "$(layout)",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.grid.presets",
+				"title": "Saved Grid Layouts…",
+				"icon": "$(list-unordered)",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.grid.savePreset",
+				"title": "Save Grid Layout",
+				"icon": "$(save)",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.grid.refresh",
+				"title": "Refresh Grid",
+				"icon": "$(refresh)",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.open",
+				"title": "Open",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.openSide",
+				"title": "Open to the Side",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.openWindow",
+				"title": "Open in New Window",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.showInGrid",
+				"title": "Show in Grid",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.addToGrid",
+				"title": "Add to Grid",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.rename",
+				"title": "Rename",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.fork",
+				"title": "Fork",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.export",
+				"title": "Export as Markdown",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.summary",
+				"title": "Show Summary",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.dismissFailure",
+				"title": "Dismiss Failure",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.delete",
+				"title": "Delete Chat…",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.moveTop",
+				"title": "Top Level",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.moveChoose",
+				"title": "Choose Folder…",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.moveNew",
+				"title": "New Folder…",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.newChatHere",
+				"title": "New Chat Here",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.newSubfolder",
+				"title": "New Subfolder",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.renameFolder",
+				"title": "Rename",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.deleteFolder",
+				"title": "Delete Folder…",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.openParent",
+				"title": "Open Parent Chat",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.openOnGrid",
+				"title": "Open on Grid",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.reviewChildChanges",
+				"title": "Review Child Changes",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.renameOrchestration",
+				"title": "Rename",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.deleteOrchestration",
+				"title": "Delete Orchestration Folder…",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.newChat",
+				"title": "New Chat",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.newFolder",
+				"title": "New Folder",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.pin",
+				"title": "Pin to Top",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.unpin",
+				"title": "Unpin",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.businessMenu",
+				"title": "Menu",
+				"category": "HitchQuill",
+				"icon": "$(menu)"
+			},
+			{
+				"command": "hitchquill.openDashboard",
+				"title": "Open HitchQuill Dashboard",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.refreshCatalog",
+				"title": "HitchQuill: Refresh Connectors",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.showWelcome",
+				"title": "HitchQuill: Show Welcome",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.homeIntro.dismiss",
+				"title": "HitchQuill: Dismiss the Welcome Card",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.homeIntro.connectors",
+				"title": "HitchQuill: Choose Connectors From the Welcome Card",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.homeIntro.sample",
+				"title": "HitchQuill: Try a Sample From the Welcome Card",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.switchToBusinessView",
+				"title": "HitchQuill: Switch to the Business View",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.switchToDeveloperView",
+				"title": "HitchQuill: Switch to the Developer View",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.noop",
+				"title": "Do Nothing",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.copySupportDetails",
+				"title": "Copy Details for Support",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.installShellCommand",
+				"title": "Install 'hqai' Command in PATH",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.copyChatSupportDetails",
+				"title": "Copy Chat Details for Support",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chatMenu.copySupportDetails",
+				"title": "Copy Chat Details for Support",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.showMadeForYou",
+				"title": "Show What HitchQuill Made for You",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.chooseThemeColours",
+				"title": "Theme Colours…",
+				"category": "HitchQuill"
+			}
+		],
+		"viewsContainers": {
+			"activitybar": [
+				{
+					"id": "hitchquill",
+					"title": "HitchQuill",
+					"icon": "media/activity.svg"
+				},
+				{
+					"id": "hitchquillGrid",
+					"title": "Grid",
+					"icon": "media/activity-grid.svg"
+				},
+				{
+					"id": "hitchquillLibrary",
+					"title": "Library",
+					"icon": "media/activity-library.svg"
+				}
+			],
+			"secondarySidebar": [
+				{
+					"id": "hitchquillReview",
+					"title": "Review",
+					"icon": "media/activity-review.svg"
+				}
+			]
+		},
+		"chatSessions": [
+			{
+				"type": "hitchquill-cross-repo",
+				"name": "hitchquillCrossRepo",
+				"displayName": "HitchQuill (all repos)",
+				"description": "HitchQuill chat sessions across every repo with local HitchQuill history."
+			}
+		],
+		"chatParticipants": [
+			{
+				"id": "hitchquill.local",
+				"name": "hitchquill",
+				"fullName": "HitchQuill Code",
+				"description": "Local HitchQuill agent. No HitchQuill Code account is required.",
+				"isDefault": true,
+				"modes": [
+					"agent",
+					"ask",
+					"edit"
+				],
+				"commands": [
+					{
+						"name": "workspace",
+						"description": "Open the HitchQuill Multi-Agent Workspace"
+					},
+					{
+						"name": "new",
+						"description": "Open a full HitchQuill chat"
+					}
+				]
+			}
+		],
+		"views": {
+			"hitchquill": [
+				{
+					"id": "hitchquill.chat",
+					"type": "webview",
+					"name": "Chats"
+				}
+			],
+			"hitchquillGrid": [
+				{
+					"id": "hitchquill.gridLauncher",
+					"name": "Grid",
+					"when": "hitchquill.edition != 'business'"
+				}
+			],
+			"hitchquillLibrary": [
+				{
+					"id": "hitchquill.librarySections",
+					"name": "Library"
+				}
+			],
+			"hitchquillReview": [
+				{
+					"id": "hitchquill.review",
+					"type": "webview",
+					"name": "Review"
+				}
+			]
+		},
+		"menus": {
+			"editor/title": [
+				{
+					"command": "hitchquill.applySelectedEdits",
+					"group": "navigation",
+					"when": "resourceScheme == hitchquill-diff-proposed && hitchquill.hasPendingEdits"
+				},
+				{
+					"command": "hitchquill.rejectDiff",
+					"group": "navigation@2",
+					"when": "resourceScheme == hitchquill-diff-proposed && hitchquill.hasPendingEdits"
+				},
+				{
+					"command": "hitchquill.searchInChat",
+					"group": "navigation@1",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.forkCurrentChat",
+					"group": "navigation@2",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.openMemory",
+					"group": "navigation@3",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel && !hitchquill.memoryPending"
+				},
+				{
+					"command": "hitchquill.openMemoryWaiting",
+					"group": "navigation@3",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel && hitchquill.memoryPending"
+				},
+				{
+					"command": "hitchquill.exportCurrentChat",
+					"group": "1_hitchquill@2",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.copyChatSupportDetails",
+					"group": "1_hitchquill@5",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.deleteCurrentChat",
+					"group": "9_delete@1",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.rememberInChat",
+					"group": "1_hitchquill@3",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.renameCurrentChat",
+					"group": "1_hitchquill@4",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.switchChatBranch",
+					"group": "3_hitchquill@1",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.openChatChanges",
+					"group": "3_hitchquill@2",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.openReview",
+					"group": "3_hitchquill@3",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.openChatFolder",
+					"group": "3_hitchquill@4",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.openAgentsWorkspace",
+					"group": "2_hitchquill@1",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.openChatInNewWindow",
+					"group": "2_hitchquill@2",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.grid.addChats",
+					"group": "navigation@1",
+					"when": "activeWebviewPanelId == hitchquill.agentsWorkspace"
+				},
+				{
+					"command": "hitchquill.grid.maximize",
+					"group": "navigation@2",
+					"when": "activeWebviewPanelId == hitchquill.agentsWorkspace"
+				},
+				{
+					"command": "hitchquill.newChat",
+					"group": "navigation@3",
+					"when": "activeWebviewPanelId == hitchquill.agentsWorkspace"
+				},
+				{
+					"command": "hitchquill.grid.balance",
+					"group": "1_grid@1",
+					"when": "activeWebviewPanelId == hitchquill.agentsWorkspace"
+				},
+				{
+					"command": "hitchquill.grid.closeTile",
+					"group": "1_grid@2",
+					"when": "activeWebviewPanelId == hitchquill.agentsWorkspace"
+				},
+				{
+					"command": "hitchquill.grid.presets",
+					"group": "1_grid@3",
+					"when": "activeWebviewPanelId == hitchquill.agentsWorkspace"
+				},
+				{
+					"command": "hitchquill.grid.savePreset",
+					"group": "1_grid@4",
+					"when": "activeWebviewPanelId == hitchquill.agentsWorkspace"
+				},
+				{
+					"command": "hitchquill.newOrchestration",
+					"group": "2_grid@1",
+					"when": "activeWebviewPanelId == hitchquill.agentsWorkspace"
+				},
+				{
+					"command": "hitchquill.grid.refresh",
+					"group": "2_grid@2",
+					"when": "activeWebviewPanelId == hitchquill.agentsWorkspace"
+				}
+			],
+			"editor/context": [
+				{
+					"command": "hitchquill.addSelection",
+					"group": "hitchquill@1",
+					"when": "editorHasSelection"
+				}
+			],
+			"view/title": [
+				{
+					"command": "hitchquill.newChat",
+					"group": "navigation",
+					"when": "view == hitchquill.chat"
+				},
+				{
+					"command": "hitchquill.openAgentsWorkspace",
+					"group": "navigation@2",
+					"when": "view == hitchquill.chat"
+				},
+				{
+					"command": "hitchquill.openLibrary",
+					"group": "navigation@3",
+					"when": "view == hitchquill.chat && hitchquill.edition == 'business'"
+				},
+				{
+					"command": "hitchquill.cancel",
+					"group": "navigation",
+					"when": "view == hitchquill.chat && hitchquill.running"
+				},
+				{
+					"command": "hitchquill.businessMenu",
+					"group": "navigation@9",
+					"when": "view == hitchquill.chat && hitchquill.edition == 'business'"
+				},
+				{
+					"command": "hitchquill.openLibrary",
+					"group": "navigation",
+					"when": "view == hitchquill.librarySections"
+				}
+			],
+			"webview/context": [
+				{
+					"command": "hitchquill.openChatToSide",
+					"group": "hitchquill@1",
+					"when": "webviewId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.forkCurrentChat",
+					"group": "hitchquill@3",
+					"when": "webviewId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.deleteCurrentChat",
+					"group": "9_delete@1",
+					"when": "webviewId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.openAgentsWorkspace",
+					"group": "hitchquill@4",
+					"when": "webviewId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.chatMenu.open",
+					"group": "1_open@1",
+					"when": "webviewId == hitchquill.chat && webviewSection == chat"
+				},
+				{
+					"command": "hitchquill.chatMenu.openSide",
+					"group": "1_open@2",
+					"when": "webviewId == hitchquill.chat && webviewSection == chat"
+				},
+				{
+					"command": "hitchquill.chatMenu.openWindow",
+					"group": "1_open@3",
+					"when": "webviewId == hitchquill.chat && webviewSection == chat && !chatForeign"
+				},
+				{
+					"command": "hitchquill.chatMenu.showInGrid",
+					"group": "1_open@4",
+					"when": "webviewId == hitchquill.chat && webviewSection == chat && chatInWorkspace && !chatForeign"
+				},
+				{
+					"command": "hitchquill.chatMenu.addToGrid",
+					"group": "1_open@4",
+					"when": "webviewId == hitchquill.chat && webviewSection == chat && !chatInWorkspace && !chatForeign"
+				},
+				{
+					"command": "hitchquill.chatMenu.rename",
+					"group": "2_edit@1",
+					"when": "webviewId == hitchquill.chat && webviewSection == chat"
+				},
+				{
+					"command": "hitchquill.chatMenu.fork",
+					"group": "2_edit@3",
+					"when": "webviewId == hitchquill.chat && webviewSection == chat && !chatForeign"
+				},
+				{
+					"command": "hitchquill.chatMenu.export",
+					"group": "2_edit@5",
+					"when": "webviewId == hitchquill.chat && webviewSection == chat && !chatForeign"
+				},
+				{
+					"command": "hitchquill.chatMenu.summary",
+					"group": "2_edit@4",
+					"when": "webviewId == hitchquill.chat && webviewSection == chat && !chatForeign"
+				},
+				{
+					"command": "hitchquill.chatMenu.copySupportDetails",
+					"group": "2_edit@6",
+					"when": "webviewId == hitchquill.chat && webviewSection == chat && !chatForeign"
+				},
+				{
+					"command": "hitchquill.chatMenu.dismissFailure",
+					"group": "2_edit@6",
+					"when": "webviewId == hitchquill.chat && webviewSection == chat && chatFailed && !chatForeign"
+				},
+				{
+					"command": "hitchquill.chatMenu.delete",
+					"group": "9_delete@1",
+					"when": "webviewId == hitchquill.chat && webviewSection == chat"
+				},
+				{
+					"command": "hitchquill.chatMenu.newChatHere",
+					"group": "1_new@1",
+					"when": "webviewId == hitchquill.chat && webviewSection == folder"
+				},
+				{
+					"command": "hitchquill.chatMenu.newSubfolder",
+					"group": "1_new@2",
+					"when": "webviewId == hitchquill.chat && webviewSection == folder"
+				},
+				{
+					"command": "hitchquill.chatMenu.renameFolder",
+					"group": "2_edit@1",
+					"when": "webviewId == hitchquill.chat && webviewSection == folder"
+				},
+				{
+					"command": "hitchquill.chatMenu.deleteFolder",
+					"group": "9_delete@1",
+					"when": "webviewId == hitchquill.chat && webviewSection == folder"
+				},
+				{
+					"command": "hitchquill.chatMenu.openParent",
+					"group": "1_open@1",
+					"when": "webviewId == hitchquill.chat && webviewSection == orchestration && orchestrationParent"
+				},
+				{
+					"command": "hitchquill.chatMenu.openOnGrid",
+					"group": "1_open@2",
+					"when": "webviewId == hitchquill.chat && webviewSection == orchestration"
+				},
+				{
+					"command": "hitchquill.chatMenu.reviewChildChanges",
+					"group": "1_open@3",
+					"when": "webviewId == hitchquill.chat && webviewSection == orchestration"
+				},
+				{
+					"command": "hitchquill.chatMenu.renameOrchestration",
+					"group": "2_edit@1",
+					"when": "webviewId == hitchquill.chat && webviewSection == orchestration"
+				},
+				{
+					"command": "hitchquill.chatMenu.deleteOrchestration",
+					"group": "9_delete@1",
+					"when": "webviewId == hitchquill.chat && webviewSection == orchestration"
+				},
+				{
+					"command": "hitchquill.chatMenu.newChat",
+					"group": "1_new@1",
+					"when": "webviewId == hitchquill.chat && webviewSection == list"
+				},
+				{
+					"command": "hitchquill.chatMenu.newFolder",
+					"group": "1_new@2",
+					"when": "webviewId == hitchquill.chat && webviewSection == list && foldersEnabled"
+				},
+				{
+					"submenu": "hitchquill.chatMenu.move",
+					"group": "2_edit@2",
+					"when": "webviewId == hitchquill.chat && webviewSection == chat && foldersEnabled"
+				},
+				{
+					"command": "hitchquill.chatMenu.pin",
+					"group": "1_open@5",
+					"when": "webviewId == hitchquill.chat && webviewSection == chat && !chatPinned"
+				},
+				{
+					"command": "hitchquill.chatMenu.unpin",
+					"group": "1_open@5",
+					"when": "webviewId == hitchquill.chat && webviewSection == chat && chatPinned"
+				}
+			],
+			"commandPalette": [
+				{
+					"command": "hitchquill.sendFeedback",
+					"when": "hitchquill.serverConfigured"
+				},
+				{
+					"command": "hitchquill.signInArtifacts",
+					"when": "hitchquill.serverConfigured"
+				},
+				{
+					"command": "hitchquill.signOutArtifacts",
+					"when": "hitchquill.serverConfigured"
+				},
+				{
+					"command": "hitchquill.signOut",
+					"when": "hitchquill.serverConfigured"
+				},
+				{
+					"command": "hitchquill.reconcileUsage",
+					"when": "hitchquill.serverConfigured"
+				},
+				{
+					"command": "hitchquill.openDashboard",
+					"when": "hitchquill.serverConfigured"
+				},
+				{
+					"command": "hitchquill.editJiraTicket",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.showWelcome",
+					"when": "hitchquill.edition == 'business'"
+				},
+				{
+					"command": "hitchquill.homeIntro.dismiss",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.homeIntro.connectors",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.homeIntro.sample",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.searchInChat",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.exportCurrentChat",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.rememberInChat",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.openMemory",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.openMemoryWaiting",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.switchChatBranch",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.openChatChanges",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.openChatFolder",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.grid.addChats",
+					"when": "(activeWebviewPanelId == hitchquill.agentsWorkspace) && hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.grid.maximize",
+					"when": "(activeWebviewPanelId == hitchquill.agentsWorkspace) && hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.grid.closeTile",
+					"when": "(activeWebviewPanelId == hitchquill.agentsWorkspace) && hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.grid.balance",
+					"when": "(activeWebviewPanelId == hitchquill.agentsWorkspace) && hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.grid.presets",
+					"when": "(activeWebviewPanelId == hitchquill.agentsWorkspace) && hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.grid.savePreset",
+					"when": "(activeWebviewPanelId == hitchquill.agentsWorkspace) && hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.grid.refresh",
+					"when": "(activeWebviewPanelId == hitchquill.agentsWorkspace) && hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.openChatInNewWindow",
+					"when": "activeWebviewPanelId == hitchquill.chatPanel"
+				},
+				{
+					"command": "hitchquill.chatMenu.open",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.openSide",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.openWindow",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.showInGrid",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.addToGrid",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.rename",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.fork",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.export",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.summary",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.copySupportDetails",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.dismissFailure",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.delete",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.moveTop",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.moveChoose",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.moveNew",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.newChatHere",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.newSubfolder",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.renameFolder",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.deleteFolder",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.openParent",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.openOnGrid",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.reviewChildChanges",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.renameOrchestration",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.deleteOrchestration",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.newChat",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.newFolder",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.pin",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.chatMenu.unpin",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.setupProvider",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.editMemory",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.providerHealth",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.openAdvancedSettings",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.exportConfiguration",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.importConfiguration",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.retryCredentialAccess",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.exportHistoryRecoveryKey",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.importHistoryRecoveryKey",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.archiveUnreadableHistory",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.createNewHistoryStore",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.openDaemonDiagnostics",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.reviewWorktreeIntegration",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.gitWorkspaceStatus",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.createGitBranch",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.switchGitBranch",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.openIsolatedWorktree",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.pushReviewedBranch",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.rebaseAndPushBranch",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.openCanvas",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.toggleAgentPane",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.attachResources",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.openUsage",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.refreshUsage",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.openChatToSide",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.splitChatRight",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.splitChatDown",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.newChatGrid",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.duplicateChat",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.openReview",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.forkCurrentChat",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.pinChat",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.renameCurrentChat",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.closeChat",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.reopenClosedChat",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.openAgentsWorkspace",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.newOrchestration",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.openSession",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.refreshSessions",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.refreshCanvases",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.searchSessions",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.clearSessionSearch",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.renameSession",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.createChatFolder",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.renameChatFolder",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.deleteChatFolder",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.removeChatFromFolder",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.deleteSession",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.forkSession",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.resumeSession",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.exportSession",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.cancel",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.restartDaemon",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.addSelection",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.addTerminal",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.addTests",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.approve",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.reject",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.previewDiff",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.applyDiff",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.applySelectedEdits",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.acceptEditHunk",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.rejectEditHunk",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.acceptEditFile",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.rejectEditFile",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.undoLastAgentEdit",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.rejectDiff",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.openSettings",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.inspectProviderDataBoundary",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.manageHarnesses",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.configureOpenCode",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.enableLocalMode",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.configureLocalProvider",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.setApiKey",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.setOAuthClientSecret",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.signInWithDatabricks",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.testProvider",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.selectModel",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.selectSubagentModel",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.configureSubagentModelWeights",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.inspectCommandPolicy",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.unattendedStatus",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.stopUnattended",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.checkForUpdates",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.checkFromCard",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.restartToUpdate",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.installUpdate",
+					"when": "false"
+				},
+				{
+					"command": "hitchquill.installOtherVersion",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.rollbackUpdate",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.startSubagent",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.manageCustomAgents",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.manageMcp",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.refreshMcps",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.managePlugins",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.refreshAgents",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.cancelSubagent",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.refreshSkills",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.skills.open",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.skills.create",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.skills.toggleEnabled",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.skills.reviewTrust",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.cancelTask",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.cloudTask.show",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.viewTaskOutput",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.openTerminal",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.createAgentTerminal",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.shareUserTerminal",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.refreshAgentTerminals",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.attachAgentTerminal",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.restartAgentTerminal",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.interruptAgentTerminal",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.closeAgentTerminal",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.sendSelectedCommand",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.explainLastFailure",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.verifyAffected",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.openUrlOrPort",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.switchToBusinessView",
+					"when": "hitchquill.edition != 'business'"
+				},
+				{
+					"command": "hitchquill.switchToDeveloperView",
+					"when": "hitchquill.edition == 'business' && hitchquill.canSwitchToDeveloper"
+				},
+				{
+					"command": "hitchquill.noop",
+					"when": "false"
+				}
+			],
+			"hitchquill.chatMenu.move": [
+				{
+					"command": "hitchquill.chatMenu.moveTop",
+					"group": "1_move@1",
+					"when": "chatHasFolder"
+				},
+				{
+					"command": "hitchquill.chatMenu.moveChoose",
+					"group": "1_move@2"
+				},
+				{
+					"command": "hitchquill.chatMenu.moveNew",
+					"group": "1_move@3"
+				}
+			]
+		},
+		"keybindings": [
+			{
+				"command": "hitchquill.toggleAgentPane",
+				"key": "ctrl+alt+b",
+				"mac": "cmd+alt+b",
+				"when": "config.hitchquill.agentPane.defaultKeybindingEnabled && !terminalFocus"
+			},
+			{
+				"command": "hitchquill.focus",
+				"key": "ctrl+alt+t",
+				"mac": "cmd+alt+t"
+			},
+			{
+				"command": "hitchquill.cancel",
+				"key": "escape",
+				"when": "(hitchquill.chat.focused || activeWebviewPanelId == hitchquill.chatPanel) && hitchquill.running"
+			},
+			{
+				"command": "hitchquill.newChat",
+				"key": "ctrl+shift+alt+n",
+				"mac": "cmd+shift+alt+n"
+			},
+			{
+				"command": "hitchquill.openAgentsWorkspace",
+				"key": "ctrl+shift+alt+a",
+				"mac": "cmd+shift+alt+a"
+			},
+			{
+				"command": "hitchquill.openAgentsWorkspace",
+				"key": "ctrl+alt+g",
+				"mac": "cmd+alt+g",
+				"when": "isMac || !terminalFocus"
+			},
+			{
+				"command": "hitchquill.openLibrary",
+				"key": "ctrl+alt+j",
+				"mac": "cmd+alt+j"
+			},
+			{
+				"command": "hitchquill.openChatToSide",
+				"key": "ctrl+alt+\\",
+				"mac": "cmd+alt+\\"
+			},
+			{
+				"command": "hitchquill.grid.maximize",
+				"key": "ctrl+shift+m",
+				"mac": "cmd+shift+m",
+				"when": "activeWebviewPanelId == hitchquill.agentsWorkspace"
+			},
+			{
+				"command": "hitchquill.businessMenu",
+				"key": "ctrl+shift+p",
+				"when": "hitchquill.edition == 'business'",
+				"mac": "cmd+shift+p"
+			},
+			{
+				"command": "hitchquill.businessMenu",
+				"key": "f1",
+				"when": "hitchquill.edition == 'business'"
+			},
+			{
+				"command": "hitchquill.noop",
+				"key": "ctrl+p",
+				"when": "hitchquill.edition == 'business'",
+				"mac": "cmd+p"
+			},
+			{
+				"command": "hitchquill.noop",
+				"key": "ctrl+j",
+				"when": "hitchquill.edition == 'business'",
+				"mac": "cmd+j"
+			},
+			{
+				"command": "hitchquill.noop",
+				"key": "ctrl+shift+e",
+				"when": "hitchquill.edition == 'business'",
+				"mac": "cmd+shift+e"
+			},
+			{
+				"command": "hitchquill.noop",
+				"key": "ctrl+shift+f",
+				"when": "hitchquill.edition == 'business'",
+				"mac": "cmd+shift+f"
+			},
+			{
+				"command": "hitchquill.noop",
+				"key": "ctrl+shift+d",
+				"when": "hitchquill.edition == 'business'",
+				"mac": "cmd+shift+d"
+			},
+			{
+				"command": "hitchquill.noop",
+				"key": "ctrl+shift+x",
+				"when": "hitchquill.edition == 'business'",
+				"mac": "cmd+shift+x"
+			},
+			{
+				"command": "hitchquill.noop",
+				"key": "ctrl+shift+u",
+				"when": "hitchquill.edition == 'business'",
+				"mac": "cmd+shift+u"
+			},
+			{
+				"command": "hitchquill.noop",
+				"key": "ctrl+`",
+				"when": "hitchquill.edition == 'business'"
+			},
+			{
+				"command": "hitchquill.noop",
+				"key": "ctrl+shift+`",
+				"when": "hitchquill.edition == 'business'"
+			}
+		],
+		"configuration": {
+			"title": "HitchQuill",
+			"properties": {
+				"hitchquill.chat.worktreeDefault": {
+					"type": "string",
+					"enum": [
+						"new",
+						"shared"
+					],
+					"default": "new",
+					"scope": "resource",
+					"description": "Where a new chat works in a Git repository. \"new\" lets the agent prepare an isolated worktree when new code changes need one; questions and read-only work create no branch; \"shared\" works directly in the current checkout. You can still choose per chat from the branch chip in the composer."
+				},
+				"hitchquill.chat.hideGitStatusBar": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Hide the built-in Git branch and sync items in the status bar. HitchQuill shows the active chat's branch in its own status bar item instead."
+				},
+				"hitchquill.chat.branchPrefix": {
+					"type": "string",
+					"default": "hitchquill/",
+					"scope": "resource",
+					"description": "Prefix for branches HitchQuill creates for per-chat worktrees (for example hitchquill/fix-login). HitchQuill shows the active chat's branch in its own status bar item; the built-in Git branch indicator still follows the open workspace folder."
+				},
+				"hitchquill.chatFolders.autoFileHighConfidence": {
+					"type": "boolean",
+					"default": false,
+					"scope": "resource",
+					"description": "Automatically place a new chat in an existing repository folder only when HitchQuill's first-prompt classification is highly confident. An Undo action remains available in the chat."
+				},
+				"hitchquill.agentPane.defaultKeybindingEnabled": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable HitchQuill's conditional default Ctrl+Alt+B / Cmd+Option+B shortcut. Disable this and bind HitchQuill: Toggle Agent Pane in Keyboard Shortcuts to choose another key."
+				},
+				"hitchquill.plugins.marketplaces": {
+					"type": "array",
+					"default": [],
+					"scope": "application",
+					"items": {
+						"type": "object",
+						"required": [
+							"name",
+							"source"
+						],
+						"properties": {
+							"name": {
+								"type": "string"
+							},
+							"source": {
+								"type": "string",
+								"description": "Git URL of the marketplace repository."
+							},
+							"ref": {
+								"type": "string",
+								"description": "Branch or tag to read."
+							}
+						}
+					},
+					"description": "Plugin marketplaces HitchQuill reads plugins from. None by default."
+				},
+				"hitchquill.login.required": {
+					"type": "boolean",
+					"default": false,
+					"scope": "application",
+					"description": "Ask for a sign-in to your organisation's HitchQuill server at launch. Organisation builds turn this on in their config.json; switching it off here does not lift a requirement your organisation's build sets."
+				},
+				"hitchquill.artifacts.serverUrl": {
+					"type": "string",
+					"default": "",
+					"scope": "machine",
+					"markdownDescription": "Your team's HitchQuill server, like `https://hitchquill.example.com`. Leave empty to use HitchQuill on your own with no server and no sign-in: everything stays on this computer, and publishing, cloud tasks, feedback and the team dashboard are hidden. With a server, HitchQuill publishes canvases and pages there (private unless you choose Organization), reports usage, and can run tasks in the cloud."
+				},
+				"hitchquill.daemon.command": {
+					"type": "string",
+					"default": "",
+					"description": "Optional executable override. Empty uses the daemon bundled with HitchQuill Code."
+				},
+				"hitchquill.daemon.args": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"default": [],
+					"description": "Optional daemon arguments. Empty uses the bundled daemon."
+				},
+				"hitchquill.daemon.autoStart": {
+					"type": "boolean",
+					"default": true,
+					"description": "Start the HitchQuill daemon when the extension activates."
+				},
+				"hitchquill.harness.default": {
+					"type": "string",
+					"enum": [
+						"opencode",
+						"native"
+					],
+					"default": "native",
+					"scope": "machine",
+					"description": "Default harness when no persisted team, user, workspace, or chat selection exists. Explicit selections always win."
+				},
+				"hitchquill.opencode.command": {
+					"type": "string",
+					"default": "opencode",
+					"scope": "machine",
+					"description": "OpenCode executable used for the local harness. HitchQuill passes arguments directly without a shell."
+				},
+				"hitchquill.opencode.model": {
+					"type": "string",
+					"default": "",
+					"scope": "resource",
+					"description": "OpenCode provider/model ID. Empty uses OpenCode's configured default; use HitchQuill: Configure OpenCode Harness to select a discovered value."
+				},
+				"hitchquill.opencode.agent": {
+					"type": "string",
+					"default": "",
+					"scope": "resource",
+					"description": "OpenCode primary agent. Empty maps HitchQuill Plan/Ask to plan and Agent/Debug to build."
+				},
+				"hitchquill.opencode.variant": {
+					"type": "string",
+					"default": "",
+					"scope": "resource",
+					"description": "Model variant/reasoning effort discovered for the selected OpenCode model. Empty uses the provider default."
+				},
+				"hitchquill.opencode.directTools": {
+					"type": "boolean",
+					"default": false,
+					"scope": "machine",
+					"description": "Reserved capability indicator. bash/edit/write are already brokered through HitchQuill's own approval UI; other direct effects (task, webfetch, websearch, ...) remain unavailable until each is brokered too. Enabling this setting has no effect."
+				},
+				"hitchquill.model": {
+					"type": "string",
+					"default": "qwen2.5-coder",
+					"description": "Fallback model identifier and the model used when model selection is manual."
+				},
+				"hitchquill.cloudTask.model": {
+					"type": "string",
+					"default": "",
+					"scope": "application",
+					"markdownDescription": "The model cloud tasks use, instead of the one the chat is on. Leave empty to use the chat's model. `/cloud --model <name>` overrides this for one task. Change it any time; it applies to tasks started afterwards."
+				},
+				"hitchquill.defaultModel": {
+					"type": "string",
+					"default": "",
+					"scope": "application",
+					"markdownDescription": "The model every new chat starts on, in all projects. Set it from a chat's model menu with **Make default**. A project's own `#hitchquill.model#` can no longer change it; leave empty to follow `#hitchquill.model#`."
+				},
+				"hitchquill.defaultEffort": {
+					"type": "string",
+					"enum": [
+						"",
+						"none",
+						"low",
+						"medium",
+						"high",
+						"xhigh",
+						"max"
+					],
+					"default": "",
+					"scope": "application",
+					"markdownDescription": "The thinking effort every new chat starts with, on models that have one. Set it from a chat's model menu with **Make default**, which saves the model and its effort together; leave empty to start from the model's own lowest."
+				},
+				"hitchquill.defaultPermissionMode": {
+					"type": "string",
+					"enum": [
+						"review",
+						"acceptEdits",
+						"sandbox",
+						"allowlist",
+						"unrestricted"
+					],
+					"enumDescriptions": [
+						"Ask before every edit and command.",
+						"Apply edits without asking; ask before commands.",
+						"Auto-review actions in a sandbox.",
+						"Run only commands on your allowlist; ask for the rest.",
+						"Never ask. Edits, commands, MCP and browser actions all run without approval."
+					],
+					"default": "review",
+					"scope": "application",
+					"markdownDescription": "The permission mode every new chat starts on, in all projects. Only your own user settings can change it, never a project's. Choosing **unrestricted** means new chats never ask before running commands or editing files. Existing chats keep their mode."
+				},
+				"hitchquill.modelSelection": {
+					"type": "string",
+					"enum": [
+						"manual",
+						"auto"
+					],
+					"default": "manual",
+					"description": "Use the configured model for every request, or select among provider-discovered models using per-task weighted family preferences."
+				},
+				"hitchquill.autoModel.strategy": {
+					"type": "string",
+					"enum": [
+						"weighted",
+						"economy"
+					],
+					"default": "weighted",
+					"description": "Weighted follows family preferences. Economy selects the least expensive suitably rated preferred model when price data is available, then tries the next candidate after a failed run. Manual model choices always win."
+				},
+				"hitchquill.autoModel.sortWithModel": {
+					"type": "boolean",
+					"default": false,
+					"description": "Auto reads each request with a small model and sorts it into one of your categories (set up with Configure Auto), then picks among that category's models. Off, Auto sorts by built-in rules."
+				},
+				"hitchquill.autoModel.classifierModel": {
+					"type": "string",
+					"default": "",
+					"description": "The small model that sorts requests for Auto. Empty uses the cheapest-class model the provider lists."
+				},
+				"hitchquill.autoModel.categories": {
+					"type": "array",
+					"default": [],
+					"maxItems": 10,
+					"description": "Your own kinds of work for Auto, made in Configure Auto: a name, what counts as it, and the models (by weight) that do it."
+				},
+				"hitchquill.autoModel.descriptions": {
+					"type": "object",
+					"default": {},
+					"additionalProperties": {
+						"type": "string"
+					},
+					"description": "Your wording of what each default Auto category means (planning, exploration, implementation, documentation), for the sorting model."
+				},
+				"hitchquill.autoModel.priceHints": {
+					"type": "object",
+					"default": {},
+					"additionalProperties": {
+						"type": "number",
+						"minimum": 0
+					},
+					"description": "Optional estimated price per million tokens keyed by model ID fragment for economy routing. Unknown prices fall back to weighted selection."
+				},
+				"hitchquill.autoModel.preferences": {
+					"type": "object",
+					"scope": "resource",
+					"additionalProperties": false,
+					"required": [
+						"planning",
+						"implementation",
+						"documentation",
+						"exploration"
+					],
+					"properties": {
+						"planning": {
+							"type": "array",
+							"minItems": 1,
+							"maxItems": 20,
+							"items": {
+								"type": "object",
+								"additionalProperties": false,
+								"required": [
+									"family",
+									"weight"
+								],
+								"properties": {
+									"family": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									},
+									"weight": {
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 1000
+									}
+								}
+							}
+						},
+						"implementation": {
+							"type": "array",
+							"minItems": 1,
+							"maxItems": 20,
+							"items": {
+								"type": "object",
+								"additionalProperties": false,
+								"required": [
+									"family",
+									"weight"
+								],
+								"properties": {
+									"family": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									},
+									"weight": {
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 1000
+									}
+								}
+							}
+						},
+						"documentation": {
+							"type": "array",
+							"minItems": 1,
+							"maxItems": 20,
+							"items": {
+								"type": "object",
+								"additionalProperties": false,
+								"required": [
+									"family",
+									"weight"
+								],
+								"properties": {
+									"family": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									},
+									"weight": {
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 1000
+									}
+								}
+							}
+						},
+						"exploration": {
+							"type": "array",
+							"minItems": 1,
+							"maxItems": 20,
+							"items": {
+								"type": "object",
+								"additionalProperties": false,
+								"required": [
+									"family",
+									"weight"
+								],
+								"properties": {
+									"family": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									},
+									"weight": {
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 1000
+									}
+								}
+							}
+						},
+						"spreadsheet": {
+							"type": "array",
+							"minItems": 1,
+							"maxItems": 20,
+							"items": {
+								"type": "object",
+								"additionalProperties": false,
+								"required": [
+									"family",
+									"weight"
+								],
+								"properties": {
+									"family": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									},
+									"weight": {
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 1000
+									}
+								}
+							}
+						},
+						"document": {
+							"type": "array",
+							"minItems": 1,
+							"maxItems": 20,
+							"items": {
+								"type": "object",
+								"additionalProperties": false,
+								"required": [
+									"family",
+									"weight"
+								],
+								"properties": {
+									"family": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									},
+									"weight": {
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 1000
+									}
+								}
+							}
+						},
+						"presentation": {
+							"type": "array",
+							"minItems": 1,
+							"maxItems": 20,
+							"items": {
+								"type": "object",
+								"additionalProperties": false,
+								"required": [
+									"family",
+									"weight"
+								],
+								"properties": {
+									"family": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									},
+									"weight": {
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 1000
+									}
+								}
+							}
+						},
+						"dashboard": {
+							"type": "array",
+							"minItems": 1,
+							"maxItems": 20,
+							"items": {
+								"type": "object",
+								"additionalProperties": false,
+								"required": [
+									"family",
+									"weight"
+								],
+								"properties": {
+									"family": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									},
+									"weight": {
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 1000
+									}
+								}
+							}
+						},
+						"campaign-review": {
+							"type": "array",
+							"minItems": 1,
+							"maxItems": 20,
+							"items": {
+								"type": "object",
+								"additionalProperties": false,
+								"required": [
+									"family",
+									"weight"
+								],
+								"properties": {
+									"family": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									},
+									"weight": {
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 1000
+									}
+								}
+							}
+						},
+						"plan": {
+							"type": "array",
+							"minItems": 1,
+							"maxItems": 20,
+							"items": {
+								"type": "object",
+								"additionalProperties": false,
+								"required": [
+									"family",
+									"weight"
+								],
+								"properties": {
+									"family": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									},
+									"weight": {
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 1000
+									}
+								}
+							}
+						},
+						"script": {
+							"type": "array",
+							"minItems": 1,
+							"maxItems": 20,
+							"items": {
+								"type": "object",
+								"additionalProperties": false,
+								"required": [
+									"family",
+									"weight"
+								],
+								"properties": {
+									"family": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									},
+									"weight": {
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 1000
+									}
+								}
+							}
+						},
+						"quick-answer": {
+							"type": "array",
+							"minItems": 1,
+							"maxItems": 20,
+							"items": {
+								"type": "object",
+								"additionalProperties": false,
+								"required": [
+									"family",
+									"weight"
+								],
+								"properties": {
+									"family": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									},
+									"weight": {
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 1000
+									}
+								}
+							}
+						}
+					},
+					"default": {
+						"planning": [
+							{
+								"family": "opus",
+								"weight": 3
+							},
+							{
+								"family": "fable",
+								"weight": 2
+							}
+						],
+						"implementation": [
+							{
+								"family": "sonnet",
+								"weight": 3
+							},
+							{
+								"family": "composer",
+								"weight": 2
+							}
+						],
+						"documentation": [
+							{
+								"family": "gpt",
+								"weight": 1
+							}
+						],
+						"exploration": [
+							{
+								"family": "gpt",
+								"weight": 1
+							}
+						]
+					},
+					"description": "Weighted model-family preferences by task category. Family names are matched against live provider model IDs; unavailable families are skipped."
+				},
+				"hitchquill.chat.thinking": {
+					"type": "string",
+					"enum": [
+						"hidden",
+						"folded",
+						"live",
+						"open"
+					],
+					"enumDescriptions": [
+						"Never show the model's thinking.",
+						"One quiet \"Thinking…\" row, folded; open it to read (default).",
+						"Open while the model thinks, so you can read along; folded when the run ends.",
+						"Always open: read the thinking as it streams and afterwards."
+					],
+					"default": "folded",
+					"scope": "application",
+					"markdownDescription": "How much of the model's thinking shows in the chat. This only changes what is shown: whether a model thinks at all is its **reasoning effort** (in the model menu); at `None` there is no thinking to show."
+				},
+				"hitchquill.browser.openLocalLinks": {
+					"type": "string",
+					"enum": [
+						"hitchquill",
+						"system"
+					],
+					"enumDescriptions": [
+						"Open a link to localhost (a server a chat started) in a tab beside the chat.",
+						"Open every link in your own browser."
+					],
+					"default": "hitchquill",
+					"scope": "application",
+					"markdownDescription": "Where a link to a server on this computer opens. **HitchQuill: Open browser** always opens in HitchQuill."
+				},
+				"hitchquill.chat.followUpRouter.model": {
+					"type": "string",
+					"default": "",
+					"description": "Optional, cheaper model that decides where a message sent while HitchQuill is working goes (steer the run, a background sub-agent, an answer on the side). Empty uses the chat's own model."
+				},
+				"hitchquill.models.utility": {
+					"type": "string",
+					"default": "",
+					"scope": "application",
+					"markdownDescription": "Model for side work: chat titles, folder suggestions, rolling summaries, commit messages and the follow-up router. Leave empty to use the cheapest listed endpoint class (Haiku, Flash, or a GPT mini/nano) when one exists, else the chat's model. Use `same` to always use the chat's model."
+				},
+				"hitchquill.notifications.style": {
+					"type": "string",
+					"enum": [
+						"quiet",
+						"popups",
+						"off"
+					],
+					"enumDescriptions": [
+						"A short message in the status bar while the window is in front, and a desktop notification while it is in the background (macOS and Linux).",
+						"Pop-up toasts, as before.",
+						"No messages. The tab marker, sidebar status and \"need you\" count still show."
+					],
+					"default": "quiet",
+					"scope": "application",
+					"markdownDescription": "How HitchQuill tells you a chat finished, failed or needs you."
+				},
+				"hitchquill.notifications.onFinished": {
+					"type": "boolean",
+					"default": true,
+					"scope": "application",
+					"markdownDescription": "Notify when a chat or cloud task finishes."
+				},
+				"hitchquill.notifications.onNeedsYou": {
+					"type": "boolean",
+					"default": true,
+					"scope": "application",
+					"markdownDescription": "Notify when a chat needs an approval, an answer or a plan review."
+				},
+				"hitchquill.notifications.onFailed": {
+					"type": "boolean",
+					"default": true,
+					"scope": "application",
+					"markdownDescription": "Notify when a chat or cloud task fails."
+				},
+				"hitchquill.cost.runBudgetUsd": {
+					"type": "number",
+					"default": 10,
+					"minimum": 0,
+					"scope": "application",
+					"markdownDescription": "Soft budget per agent run, in US dollars. When a run's estimated cost (approximate list rates) passes it, the chat shows a warning; the run keeps going. `0` turns the warning off."
+				},
+				"hitchquill.cleanup.taskFolderDays": {
+					"type": "number",
+					"default": 14,
+					"minimum": 0,
+					"scope": "application",
+					"markdownDescription": "Remove the folders of finished background tasks after this many days, when nothing in them is uncommitted. Each task works in its own copy of the repository, which can be gigabytes; a branch with unmerged commits is kept, so no work is lost. `0` keeps them all. **HitchQuill: Remove finished task folders** does it now."
+				},
+				"hitchquill.cost.chatBudgetUsd": {
+					"type": "number",
+					"default": 0,
+					"minimum": 0,
+					"scope": "application",
+					"markdownDescription": "Spend limit per chat, in US dollars, across all its turns. At 80% the chat shows a warning; at the limit it asks before spending more, and agreeing allows another limit's worth. Each chat can set its own from the context ring. `0` means no limit."
+				},
+				"hitchquill.cost.stopAtBudgetMultiple": {
+					"type": "number",
+					"default": 0,
+					"minimum": 0,
+					"scope": "application",
+					"markdownDescription": "Stop a run outright once its estimated cost reaches this multiple of `#hitchquill.cost.runBudgetUsd#` (for example `3` stops at three times the budget). Guards against a runaway loop; the chat says why it stopped. `0` never stops a run."
+				},
+				"hitchquill.subagents.exploreOnUtilityModel": {
+					"type": "boolean",
+					"default": true,
+					"scope": "application",
+					"markdownDescription": "Run read-only exploration sub-agents on the cheap side-work model (`#hitchquill.models.utility#`) instead of the chat's model. A model chosen in the sub-agent model policy still wins."
+				},
+				"hitchquill.cost.contextPrune": {
+					"type": "string",
+					"enum": [
+						"auto",
+						"off"
+					],
+					"enumDescriptions": [
+						"Shorten older tool results during a long run to keep the context, and what each call re-reads, small.",
+						"Never shorten tool results. The agent always sees every result in full; calls re-read more, and a run may reach the context limit sooner."
+					],
+					"default": "auto",
+					"scope": "application",
+					"markdownDescription": "Whether long runs shorten older tool results. Turn it off to compare what a long run costs without it (see the Library's cost view); it is applied to the next run."
+				},
+				"hitchquill.cost.toolResultRetentionDays": {
+					"type": "number",
+					"default": 14,
+					"minimum": 0,
+					"scope": "application",
+					"markdownDescription": "Days to keep large tool outputs saved under `.hitchquill/tool-results` (they are also removed when their chat is deleted). `0` keeps them."
+				},
+				"hitchquill.subagents.model": {
+					"type": "string",
+					"default": "",
+					"scope": "application",
+					"description": "Global model identifier for every sub-agent in every repository and window. When set, this takes precedence over the advanced per-role model policy. Leave empty to use that policy or inherit the parent model."
+				},
+				"hitchquill.subagents.modelPolicy": {
+					"type": "object",
+					"scope": "application",
+					"additionalProperties": false,
+					"required": [
+						"default",
+						"roles",
+						"taskCategories"
+					],
+					"properties": {
+						"default": {
+							"oneOf": [
+								{
+									"type": "object",
+									"additionalProperties": false,
+									"required": [
+										"type"
+									],
+									"properties": {
+										"type": {
+											"const": "inherit"
+										}
+									}
+								},
+								{
+									"type": "object",
+									"additionalProperties": false,
+									"required": [
+										"type",
+										"model"
+									],
+									"properties": {
+										"type": {
+											"const": "model"
+										},
+										"model": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 300
+										}
+									}
+								},
+								{
+									"type": "object",
+									"additionalProperties": false,
+									"required": [
+										"type",
+										"family"
+									],
+									"properties": {
+										"type": {
+											"const": "family"
+										},
+										"family": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 100
+										}
+									}
+								},
+								{
+									"type": "object",
+									"additionalProperties": false,
+									"required": [
+										"type",
+										"preferences"
+									],
+									"properties": {
+										"type": {
+											"const": "auto"
+										},
+										"preferences": {
+											"type": "array",
+											"minItems": 1,
+											"maxItems": 20,
+											"items": {
+												"type": "object",
+												"additionalProperties": false,
+												"required": [
+													"family",
+													"weight"
+												],
+												"properties": {
+													"family": {
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 100
+													},
+													"weight": {
+														"type": "integer",
+														"minimum": 1,
+														"maximum": 1000
+													}
+												}
+											}
+										}
+									}
+								}
+							]
+						},
+						"roles": {
+							"type": "object",
+							"propertyNames": {
+								"pattern": "^[a-zA-Z0-9._-]+$"
+							},
+							"additionalProperties": {
+								"$ref": "#/properties/hitchquill.subagents.modelPolicy/properties/default"
+							}
+						},
+						"taskCategories": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"planning": {
+									"$ref": "#/properties/hitchquill.subagents.modelPolicy/properties/default"
+								},
+								"implementation": {
+									"$ref": "#/properties/hitchquill.subagents.modelPolicy/properties/default"
+								},
+								"documentation": {
+									"$ref": "#/properties/hitchquill.subagents.modelPolicy/properties/default"
+								},
+								"exploration": {
+									"$ref": "#/properties/hitchquill.subagents.modelPolicy/properties/default"
+								}
+							}
+						}
+					},
+					"default": {
+						"default": {
+							"type": "inherit"
+						},
+						"roles": {},
+						"taskCategories": {}
+					},
+					"markdownDescription": "Model policy for sub-agents only. Role keys may be a definition ID (preferred) or built-in kind. Explicit per-spawn `model`/`modelFamily` values take precedence."
+				},
+				"hitchquill.context.strategy": {
+					"type": "string",
+					"enum": [
+						"auto",
+						"manual",
+						"off"
+					],
+					"default": "auto",
+					"scope": "resource",
+					"description": "Automatically compact at the threshold, require manual preview/approval, or disable compaction."
+				},
+				"hitchquill.context.maxInputTokens": {
+					"type": "integer",
+					"default": 0,
+					"minimum": 0,
+					"maximum": 2000000,
+					"scope": "resource",
+					"description": "Input budget before the model-aware output reserve is applied. 0 uses the model's real known context window; set explicitly only to override it."
+				},
+				"hitchquill.context.reservedOutputTokens": {
+					"type": "integer",
+					"default": 0,
+					"minimum": 0,
+					"maximum": 1000000,
+					"scope": "resource",
+					"description": "Tokens reserved for one model reply, thinking included. 0 (the default) uses the model's own output limit, up to 32,000. A reply that needs more is cut off, and a long file written in one call fails. 8192, the old default saved by earlier builds, is read as 0."
+				},
+				"hitchquill.context.compactionThresholdPercent": {
+					"type": "number",
+					"default": 65,
+					"description": "Compact a chat when it reaches this percent of the model's input window. At the default, long chats compact at a working size instead (150K tokens, or 60K when the prompt cache has expired), because every call pays for the whole conversation. Any other value is used as set. 80, the old default saved by earlier builds, is read as the default.",
+					"minimum": 10,
+					"maximum": 100,
+					"scope": "resource"
+				},
+				"hitchquill.context.targetPostCompactionTokens": {
+					"type": "integer",
+					"default": 16000,
+					"minimum": 1,
+					"maximum": 2000000,
+					"scope": "resource"
+				},
+				"hitchquill.context.minRecentTurns": {
+					"type": "integer",
+					"default": 4,
+					"minimum": 0,
+					"maximum": 100,
+					"scope": "resource"
+				},
+				"hitchquill.context.totalAttachmentTokens": {
+					"type": "integer",
+					"default": 0,
+					"minimum": 0,
+					"maximum": 1000000,
+					"scope": "resource",
+					"description": "Tokens of attached files, pasted text and other context sent with one prompt. 0 (default) is automatic: 25% of the selected model's context window. An attachment that doesn't fit is shortened at a line boundary under a visible note, or replaced by a note naming it, and the agent reads the rest with read_file — nothing is dropped silently."
+				},
+				"hitchquill.context.allowProviderSummaries": {
+					"type": "boolean",
+					"default": false,
+					"scope": "resource",
+					"description": "Allow policy-approved transcript summarization by the configured provider. Disabled by default; offline deterministic compaction remains available."
+				},
+				"hitchquill.provider.manualContextWindow": {
+					"type": "integer",
+					"default": 0,
+					"minimum": 0,
+					"maximum": 2000000,
+					"description": "Optional model context-window override. Zero uses provider or known-model metadata."
+				},
+				"hitchquill.provider.manualOutputLimit": {
+					"type": "integer",
+					"default": 0,
+					"minimum": 0,
+					"maximum": 1000000,
+					"description": "Optional model output-limit override. Zero uses provider or known-model metadata."
+				},
+				"hitchquill.provider.baseUrl": {
+					"type": "string",
+					"default": "http://127.0.0.1:11434/v1",
+					"description": "OpenAI-compatible API base URL. Local profiles require a loopback host unless external access is explicitly enabled. Use HitchQuill: Set Provider API Key for credentials."
+				},
+				"hitchquill.provider.kind": {
+					"type": "string",
+					"enum": [
+						"local",
+						"openai-compatible",
+						"databricks"
+					],
+					"default": "local",
+					"description": "Provider protocol and discovery adapter."
+				},
+				"hitchquill.provider.localServer": {
+					"type": "string",
+					"enum": [
+						"ollama",
+						"lm-studio",
+						"vllm",
+						"llama-cpp",
+						"openai-compatible"
+					],
+					"enumDescriptions": [
+						"Ollama (http://127.0.0.1:11434/v1)",
+						"LM Studio (http://127.0.0.1:1234/v1)",
+						"vLLM (http://127.0.0.1:8000/v1)",
+						"llama.cpp server (http://127.0.0.1:8080/v1)",
+						"Another local OpenAI-compatible server"
+					],
+					"default": "ollama",
+					"description": "Local server profile. HitchQuill connects to an already-running server and never downloads model weights."
+				},
+				"hitchquill.provider.allowExternal": {
+					"type": "boolean",
+					"default": false,
+					"description": "Allow a local-provider profile to connect to a non-loopback host. Enabling this may expose prompts, code, and model traffic to another machine."
+				},
+				"hitchquill.provider.databricksCostHistoryTable": {
+					"type": "string",
+					"default": "",
+					"scope": "application",
+					"description": "Unity Catalog table (catalog.schema.table) of dated per-model token rates, used to estimate cost. Empty: not used."
+				},
+				"hitchquill.provider.databricksModelPricingTable": {
+					"type": "string",
+					"default": "",
+					"scope": "application",
+					"description": "Unity Catalog table (catalog.schema.table) of undated token rates by model pattern, used to estimate cost. Empty: not used."
+				},
+				"hitchquill.provider.databricksRequestCostTable": {
+					"type": "string",
+					"default": "",
+					"scope": "application",
+					"description": "Unity Catalog table (catalog.schema.table) with the calculated cost of each request, used to show exact costs. Empty: not used."
+				},
+				"hitchquill.provider.databricksHost": {
+					"type": "string",
+					"default": "",
+					"description": "Databricks workspace host, for example https://workspace.cloud.databricks.com."
+				},
+				"hitchquill.provider.databricksSqlWarehouseId": {
+					"type": "string",
+					"default": "",
+					"description": "Optional SQL warehouse used to read your Unity Catalog cost and rate tables (see the cost table settings) for usage estimates."
+				},
+				"hitchquill.provider.databricksApiSurface": {
+					"type": "string",
+					"enum": [
+						"serving-endpoints",
+						"unity-ai-gateway"
+					],
+					"default": "serving-endpoints",
+					"description": "Databricks OpenAI-compatible API surface."
+				},
+				"hitchquill.provider.databricksAuth": {
+					"type": "string",
+					"enum": [
+						"cli",
+						"pat",
+						"oauth-m2m",
+						"oauth-user"
+					],
+					"enumDescriptions": [
+						"Use an existing Databricks CLI OAuth profile. HitchQuill invokes `databricks auth token` and never stores the token.",
+						"Use a personal access token from the operating-system credential store.",
+						"Use an OAuth M2M client secret from the operating-system credential store.",
+						"Sign in with Databricks in your browser. HitchQuill stores the resulting refresh token in the operating-system credential store and refreshes it automatically."
+					],
+					"default": "cli",
+					"description": "Databricks authentication mode."
+				},
+				"hitchquill.provider.databricksCliProfile": {
+					"type": "string",
+					"default": "DEFAULT",
+					"description": "Databricks CLI profile used for OAuth. Authenticate it with `databricks auth login --profile <name>`."
+				},
+				"hitchquill.provider.databricksClientId": {
+					"type": "string",
+					"default": "",
+					"description": "Databricks service-principal application/client ID for OAuth M2M."
+				},
+				"hitchquill.provider.databricksEndpointPrefix": {
+					"type": "string",
+					"default": "databricks-",
+					"description": "Only discover serving endpoints whose exact names start with this prefix. Empty discovers every endpoint."
+				},
+				"hitchquill.provider.databricksEndpointTask": {
+					"type": "string",
+					"default": "llm/v1/chat",
+					"description": "Only discover serving endpoints with this Databricks task. Empty disables task filtering."
+				},
+				"hitchquill.provider.databricksEndpointTagKey": {
+					"type": "string",
+					"default": "",
+					"description": "Require this Databricks endpoint tag key. Empty disables tag filtering."
+				},
+				"hitchquill.provider.databricksEndpointTagValue": {
+					"type": "string",
+					"default": "",
+					"description": "Required Databricks endpoint tag value when a tag key is configured."
+				},
+				"hitchquill.provider.databricksOnlyReadyEndpoints": {
+					"type": "boolean",
+					"default": true,
+					"description": "Hide Databricks serving endpoints that are not currently READY."
+				},
+				"hitchquill.provider.databricksReasoningEffortModels": {
+					"type": "array",
+					"default": [],
+					"description": "Optional overrides for Databricks reasoning endpoints. HitchQuill probes unlisted selected models automatically and caches supported levels and API route; use this only when probing is unavailable or you need a custom value.",
+					"items": {
+						"type": "object",
+						"required": [
+							"id"
+						],
+						"properties": {
+							"id": {
+								"type": "string",
+								"description": "Databricks serving-endpoint name, exactly as it appears in the workspace."
+							},
+							"levels": {
+								"type": "array",
+								"items": {
+									"type": "string",
+									"enum": [
+										"none",
+										"low",
+										"medium",
+										"high",
+										"xhigh",
+										"max"
+									]
+								},
+								"default": [
+									"none",
+									"low",
+									"medium",
+									"high"
+								],
+								"description": "Effort levels this endpoint accepts. Defaults to none, low, medium, and high."
+							},
+							"endpoint": {
+								"type": "string",
+								"enum": [
+									"chat",
+									"responses"
+								],
+								"default": "chat",
+								"description": "Some models reject non-'none' reasoning_effort with function tools on the Chat Completions endpoint but support it on the OpenAI Responses API. Set to 'responses' for those; requires the Databricks workspace to expose POST /serving-endpoints/responses."
+							}
+						}
+					}
+				},
+				"hitchquill.context.includeActiveEditor": {
+					"type": "boolean",
+					"default": true,
+					"description": "Include the active editor in new prompts."
+				},
+				"hitchquill.context.maxCharactersPerItem": {
+					"type": "integer",
+					"default": 100000,
+					"minimum": 1000,
+					"maximum": 500000,
+					"description": "Upper bound, in characters, on how much of one attachment is included in the prompt (also bounded by hitchquill.context.perItemTokenBudget × 4)."
+				},
+				"hitchquill.context.attachmentPageLines": {
+					"type": "integer",
+					"default": 2000,
+					"minimum": 50,
+					"maximum": 20000,
+					"description": "When an attached file is too large to include whole, the number of leading lines included (its first page). The agent reads the rest with read_file using offset/limit, as it is told in a header on the attachment."
+				},
+				"hitchquill.context.drop.maxFiles": {
+					"type": "integer",
+					"default": 50,
+					"minimum": 1,
+					"maximum": 500,
+					"scope": "resource",
+					"description": "Maximum text files enumerated from one approved drag-and-drop attachment batch."
+				},
+				"hitchquill.context.drop.maxFileBytes": {
+					"type": "integer",
+					"default": 0,
+					"minimum": 0,
+					"maximum": 5000000,
+					"scope": "resource",
+					"description": "Optional maximum source file size for an attached text file. 0 disables the size limit; prompt context budgets still apply."
+				},
+				"hitchquill.context.drop.maxTotalBytes": {
+					"type": "integer",
+					"default": 0,
+					"minimum": 0,
+					"maximum": 20000000,
+					"scope": "resource",
+					"description": "Optional maximum combined source file size for an attachment batch. 0 disables the size limit; prompt context budgets still apply."
+				},
+				"hitchquill.context.drop.exclude": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"default": [],
+					"scope": "resource",
+					"description": "Additional simple glob patterns excluded from drag-and-drop context. HitchQuill always excludes secrets, VCS metadata, dependency trees, build output, archives, and common binary formats."
+				},
+				"hitchquill.context.tokenBudget": {
+					"type": "integer",
+					"default": 16000,
+					"minimum": 1,
+					"maximum": 1000000,
+					"description": "Maximum tokens of automatically found workspace context added to a prompt. Files you attach yourself are not counted against it."
+				},
+				"hitchquill.context.perItemTokenBudget": {
+					"type": "integer",
+					"default": 25000,
+					"minimum": 1,
+					"maximum": 1000000,
+					"description": "Largest attachment, in tokens (about 4 characters each), included whole. A larger text file includes its first page (hitchquill.context.attachmentPageLines) under a header with its size, line count and sha256; a larger PDF or DOCX includes a page or section index and its leading pages. The agent reads the rest with read_file."
+				},
+				"hitchquill.inlineCompletion.enabled": {
+					"type": "boolean",
+					"default": false,
+					"description": "Enable opt-in inline completions backed by the HitchQuill daemon."
+				},
+				"hitchquill.inlineCompletion.model": {
+					"type": "string",
+					"default": "",
+					"description": "Dedicated low-latency completion model. Empty uses provider routing/defaults."
+				},
+				"hitchquill.inlineCompletion.debounceMs": {
+					"type": "integer",
+					"default": 180,
+					"minimum": 0,
+					"maximum": 2000
+				},
+				"hitchquill.inlineCompletion.prefixCharacters": {
+					"type": "integer",
+					"default": 16000,
+					"minimum": 1000,
+					"maximum": 100000
+				},
+				"hitchquill.inlineCompletion.suffixCharacters": {
+					"type": "integer",
+					"default": 8000,
+					"minimum": 0,
+					"maximum": 50000
+				},
+				"hitchquill.inlineCompletion.maxTokens": {
+					"type": "integer",
+					"default": 128,
+					"minimum": 1,
+					"maximum": 1024
+				},
+				"hitchquill.inlineCompletion.multiline": {
+					"type": "boolean",
+					"default": true
+				},
+				"hitchquill.approvals.alwaysAsk": {
+					"type": "boolean",
+					"default": true,
+					"deprecationMessage": "Use hitchquill.commandExecutionPolicy. Existing true values migrate safely to always-ask; false is not promoted to always-run.",
+					"description": "Legacy edit approval setting."
+				},
+				"hitchquill.computerUse.grantMinutes": {
+					"type": "integer",
+					"default": 30,
+					"minimum": 5,
+					"maximum": 480,
+					"scope": "application",
+					"description": "The default for how many minutes HitchQuill keeps what you allowed for another app or browser tab (control, screenshots and recordings), counted from its last use. After that it asks again. Each chat can choose its own on the approval; that choice is for that chat only. Applies from the next approval."
+				},
+				"hitchquill.computerUse.trustedHosts": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"default": [],
+					"scope": "application",
+					"markdownDescription": "Company sites HitchQuill treats like any other site, for example `*.example.org`. Without this, an internal address is asked about every time once a chat has read a public web page, because a public page could be steering the request. Listing a domain here is your statement that its pages are safe to read next to public ones. Applies from the next approval."
+				},
+				"hitchquill.commandExecutionPolicy": {
+					"type": "string",
+					"enum": [
+						"always-ask",
+						"sandbox",
+						"always-run"
+					],
+					"default": "always-ask",
+					"scope": "resource",
+					"description": "Workspace command policy. Sandbox fails closed without a real constrained backend; always-run still requires scoped grants and cannot override protected policies."
+				},
+				"hitchquill.localHistoryRetentionDays": {
+					"type": "integer",
+					"default": 0,
+					"minimum": 0,
+					"maximum": 3650,
+					"description": "Delete local conversations not updated within this many days. Zero keeps history until explicit deletion. History remains encrypted on this machine and is shared only by explicit export."
+				},
+				"hitchquill.unattended.enabled": {
+					"type": "boolean",
+					"default": false,
+					"scope": "application",
+					"description": "Allow approved agent, background, and automation runs to continue unattended and keep the machine awake while they run. Applies globally to every HitchQuill window; never disables locking or authentication."
+				},
+				"hitchquill.unattended.acPowerOnly": {
+					"type": "boolean",
+					"default": true,
+					"description": "Only inhibit idle sleep while connected to AC power."
+				},
+				"hitchquill.unattended.maxDurationMinutes": {
+					"type": "integer",
+					"default": 60,
+					"minimum": 1,
+					"maximum": 1440,
+					"description": "Maximum wake-inhibition duration for each eligible run."
+				},
+				"hitchquill.updates.enabled": {
+					"type": "boolean",
+					"default": true,
+					"scope": "machine",
+					"description": "Periodically check the configured HitchQuill update service. Updates are never installed without confirmation."
+				},
+				"hitchquill.updates.endpoint": {
+					"type": "string",
+					"default": "",
+					"scope": "machine",
+					"description": "Organization HitchQuill control-plane update proxy. Do not configure GitLab PATs or deploy-token URLs in clients."
+				},
+				"hitchquill.updates.channel": {
+					"type": "string",
+					"enum": [
+						"stable",
+						"beta",
+						"nightly"
+					],
+					"default": "stable",
+					"scope": "machine",
+					"description": "Administrator-approved update channel."
+				},
+				"hitchquill.updates.checkIntervalMinutes": {
+					"type": "integer",
+					"minimum": 5,
+					"maximum": 10080,
+					"default": 10,
+					"scope": "machine",
+					"markdownDescription": "How often HitchQuill asks the update server whether a newer version exists. Each check is one small request. A new version is announced once; the status bar keeps showing it."
+				},
+				"hitchquill.updates.trustedKeys": {
+					"type": "array",
+					"default": [],
+					"scope": "machine",
+					"markdownDescription": "Organization-managed Ed25519 public keys. Each entry contains `id`, `publicKeyPem`, `channels`, and optional `revoked`. Private keys must never be configured here.",
+					"items": {
+						"type": "object",
+						"required": [
+							"id",
+							"publicKeyPem",
+							"channels"
+						],
+						"properties": {
+							"id": {
+								"type": "string"
+							},
+							"publicKeyPem": {
+								"type": "string"
+							},
+							"channels": {
+								"type": "array",
+								"items": {
+									"enum": [
+										"stable",
+										"beta",
+										"nightly"
+									]
+								}
+							},
+							"revoked": {
+								"type": "boolean",
+								"default": false
+							}
+						}
+					}
+				},
+				"hitchquill.updates.telemetryEndpoint": {
+					"type": "string",
+					"default": "",
+					"scope": "machine",
+					"description": "Optional operational-only update telemetry endpoint. HitchQuill never sends transcripts, prompts, source, or paths."
+				},
+				"hitchquill.theme.accent": {
+					"type": "string",
+					"enum": [
+						"indigo",
+						"sky",
+						"violet",
+						"rose",
+						"coral",
+						"amber",
+						"teal",
+						"green"
+					],
+					"enumDescriptions": [
+						"Indigo (default)",
+						"Sky blue",
+						"Violet",
+						"Rose",
+						"Coral",
+						"Amber (also the colour HitchQuill uses for what is waiting on you)",
+						"Teal",
+						"Green"
+					],
+					"default": "indigo",
+					"scope": "application",
+					"markdownDescription": "The accent colour of HitchQuill Soft Dark and HitchQuill Light: buttons, links, focus and the selected row. Also set from **HitchQuill: Theme Colours**."
+				},
+				"hitchquill.theme.grey": {
+					"type": "string",
+					"enum": [
+						"charcoal",
+						"slate",
+						"stone",
+						"ink"
+					],
+					"enumDescriptions": [
+						"Charcoal (default): a neutral grey",
+						"Slate: a cool, blue-tinted grey",
+						"Stone: a warm grey",
+						"Ink: near black"
+					],
+					"default": "charcoal",
+					"scope": "application",
+					"markdownDescription": "The grey of HitchQuill Soft Dark and HitchQuill Light: every surface, line and text colour. Also set from **HitchQuill: Theme Colours**."
+				}
+			}
+		},
+		"walkthroughs": [
+			{
+				"id": "hitchquill.setup",
+				"title": "Get Started with HitchQuill",
+				"description": "Connect the agent daemon and start coding.",
+				"steps": [
+					{
+						"id": "configure",
+						"title": "Connect a model server",
+						"description": "[Configure a local model provider](command:hitchquill.configureLocalProvider), then test the connection and select a discovered model. HitchQuill does not download models.",
+						"media": {
+							"image": "media/welcome.svg",
+							"altText": "HitchQuill logo"
+						}
+					},
+					{
+						"id": "chat",
+						"title": "Start a task",
+						"description": "[Open Chat Navigator](command:hitchquill.focus), describe a change, and follow streaming progress.",
+						"media": {
+							"image": "media/welcome.svg",
+							"altText": "HitchQuill chat"
+						}
+					},
+					{
+						"id": "context",
+						"title": "Share precise context",
+						"description": "Select code and run **HitchQuill: Add Selection to HitchQuill Context** before prompting.",
+						"media": {
+							"image": "media/welcome.svg",
+							"altText": "HitchQuill context"
+						}
+					}
+				]
+			}
+		],
+		"colors": [
+			{
+				"id": "hitchquill.statusBar.needsYouForeground",
+				"description": "Status bar text for chats waiting on you.",
+				"defaults": {
+					"dark": "#D9B36C",
+					"light": "#93640F",
+					"highContrast": "#E2BA6A",
+					"highContrastLight": "#93640F"
+				}
+			}
+		],
+		"viewsWelcome": [
+			{
+				"view": "hitchquill.gridLauncher",
+				"contents": "The Grid opens in a window of its own, so you can keep it on another display.\n[Open Grid](command:hitchquill.openAgentsWorkspace)"
+			}
+		],
+		"submenus": [
+			{
+				"id": "hitchquill.chatMenu.move",
+				"label": "Move to Folder"
+			}
+		]
+	},
+	"scripts": {
+		"compile": "node ../../../vendor/code-oss/node_modules/typescript/lib/tsc.js -p .",
+		"typecheck": "node ../../../vendor/code-oss/node_modules/typescript/lib/tsc.js -p . --noEmit",
+		"test": "node ../../../scripts/check-node.mjs && node --test ../test/*.test.mjs"
+	}
+}

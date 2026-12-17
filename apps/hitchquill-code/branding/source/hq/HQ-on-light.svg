@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 328 198" role="img" aria-labelledby="title">
+  <title id="title">HitchQuill HQ</title>
+  <g fill="#0C0C10">
+    <path d="M8 75L69 31V91H113V31L174 75V175H120V128H62V175H8Z"/>
+    <path fill-rule="evenodd" d="M264 168A81 81 0 1 1 295 144L311 184Z M235 140A45 45 0 1 0 235 50A45 45 0 1 0 235 140Z"/>
+  </g>
+  <g fill="#FF3915">
+    <rect x="212" y="79" width="14" height="30" rx="7"/>
+    <rect x="244" y="79" width="14" height="30" rx="7"/>
+  </g>
+</svg>

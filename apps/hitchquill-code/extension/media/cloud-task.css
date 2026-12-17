@@ -1,0 +1,664 @@
+/* The cloud task detail tab: one task's progress and output in full. */
+html,
+body {
+	height: 100%;
+	margin: 0;
+	background: var(--t-surface-0);
+	color: var(--t-fg);
+	font-family: var(--t-font);
+	font-size: var(--t-text-md);
+}
+#app {
+	display: flex;
+	flex-direction: column;
+	height: 100vh;
+	min-width: 0;
+}
+
+.ct-quiet {
+	margin: 0;
+	padding: var(--t-space-3) var(--t-space-4);
+	color: var(--t-muted);
+}
+.ct-error {
+	margin: 0;
+	padding: var(--t-space-2) var(--t-space-4);
+	color: var(--t-fail);
+	background: var(--t-fail-soft);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.ct-attn {
+	color: var(--t-attn);
+	background: var(--t-attn-soft);
+}
+.ct-code {
+	font-family: var(--t-font-code);
+	font-size: var(--t-text-code);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* ---------- Header ---------- */
+.ct-head {
+	flex: none;
+	padding: var(--t-space-3) var(--t-space-4) var(--t-space-2);
+	border-bottom: 1px solid var(--t-line);
+	background: var(--t-surface-0);
+}
+.ct-titlerow {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-3);
+	min-width: 0;
+}
+.ct-title {
+	margin: 0;
+	min-width: 0;
+	flex: 1 1 auto;
+	font-size: var(--t-text-lg);
+	font-weight: var(--t-weight-strong);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.ct-pill {
+	flex: none;
+	padding: 2px 10px;
+	border-radius: var(--t-radius-pill);
+	font-size: var(--t-text-tag);
+	color: var(--t-accent);
+	background: var(--t-accent-soft);
+}
+.ct-pill[data-state="done"] {
+	color: var(--t-ok);
+	background: color-mix(in srgb, var(--t-ok) 14%, transparent);
+}
+.ct-pill[data-state="failed"] {
+	color: var(--t-fail);
+	background: var(--t-fail-soft);
+}
+.ct-pill[data-state="stopped"] {
+	color: var(--t-muted);
+	background: var(--t-surface-2);
+}
+.ct-pill[data-state="waiting"] {
+	color: var(--t-attn);
+	background: var(--t-attn-soft);
+}
+.ct-meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--t-space-2);
+	margin-top: var(--t-space-2);
+}
+.ct-chip {
+	padding: 1px 8px;
+	border-radius: var(--t-radius-pill);
+	font-size: var(--t-text-meta);
+	color: var(--t-muted);
+	background: var(--t-surface-1);
+	overflow-wrap: anywhere;
+}
+.ct-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--t-space-2);
+	margin-top: var(--t-space-2);
+}
+.ct-confirm {
+	color: var(--t-muted);
+}
+.ct-approval {
+	margin-top: var(--t-space-2);
+	padding: var(--t-space-2) var(--t-space-3);
+	border-radius: var(--t-radius-md);
+	background: var(--t-attn-soft);
+}
+.ct-approval-what {
+	display: block;
+	margin: var(--t-space-1) 0;
+}
+
+/* ---------- Buttons, tabs, search ---------- */
+.ct-btn,
+.ct-tab,
+.ct-more,
+.ct-latest,
+.ct-match {
+	font: inherit;
+	font-size: var(--t-text-sm);
+	color: var(--t-fg);
+	background: var(--t-surface-1);
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-sm);
+	padding: 3px 10px;
+	cursor: pointer;
+}
+.ct-btn:hover,
+.ct-tab:hover,
+.ct-more:hover,
+.ct-latest:hover,
+.ct-match:hover {
+	background: var(--t-hover);
+}
+.ct-btn:focus-visible,
+.ct-tab:focus-visible,
+.ct-more:focus-visible,
+.ct-latest:focus-visible,
+.ct-match:focus-visible,
+.ct-input:focus-visible,
+.ct-scroll:focus-visible,
+.ct-stepsum:focus-visible,
+.ct-groupsum:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 1px;
+}
+.ct-primary {
+	color: var(--t-accent-fg);
+	background: var(--t-accent);
+	border-color: var(--t-accent);
+}
+.ct-bar {
+	flex: none;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--t-space-2);
+	padding: var(--t-space-2) var(--t-space-4);
+	border-bottom: 1px solid var(--t-line);
+}
+.ct-tabs {
+	display: flex;
+	gap: var(--t-space-1);
+}
+.ct-tab {
+	border-color: transparent;
+	background: transparent;
+	color: var(--t-muted);
+}
+.ct-tab[aria-selected="true"] {
+	color: var(--t-fg);
+	background: var(--t-surface-2);
+	border-color: var(--t-line);
+}
+.ct-search {
+	display: flex;
+	gap: var(--t-space-1);
+	flex: 1 1 14em;
+	max-width: 28em;
+}
+.ct-input {
+	flex: 1 1 auto;
+	min-width: 0;
+	font: inherit;
+	font-size: var(--t-text-sm);
+	padding: 3px 8px;
+	color: var(--t-fg);
+	background: var(--t-surface-sunk);
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-sm);
+}
+
+/* ---------- The log ---------- */
+.ct-scroll {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow: auto;
+	padding: var(--t-space-2) 0 var(--t-space-5);
+}
+.ct-scroll[hidden],
+.ct-feed[hidden],
+.ct-matches[hidden],
+.ct-latest[hidden] {
+	display: none;
+}
+.ct-latest {
+	position: fixed;
+	right: var(--t-space-4);
+	bottom: var(--t-space-4);
+	z-index: var(--t-z-sticky);
+	box-shadow: var(--t-shadow-float);
+	border-radius: var(--t-radius-pill);
+	padding: 5px 14px;
+}
+.ct-feed {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+.ct-time {
+	flex: none;
+	color: var(--t-faint);
+	font-variant-numeric: tabular-nums;
+	font-size: var(--t-text-meta);
+	user-select: none;
+	white-space: nowrap;
+}
+.ct-row,
+.ct-line,
+.ct-match,
+.ct-stepsum {
+	display: grid;
+	grid-template-columns: 5.4rem minmax(0, 1fr);
+	gap: var(--t-space-2);
+	align-items: baseline;
+}
+.ct-row,
+.ct-line {
+	padding: 1px var(--t-space-4);
+}
+.ct-line {
+	font-family: var(--t-font-code);
+	font-size: var(--t-text-code);
+}
+.ct-ltext {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.ct-prose {
+	min-width: 0;
+}
+.ct-prose.markdown {
+	line-height: var(--t-leading-read);
+	overflow-wrap: anywhere;
+}
+.ct-prose.markdown > :first-child {
+	margin-top: 0;
+}
+.ct-prose.markdown > :last-child {
+	margin-bottom: 0;
+}
+.ct-prose.markdown p,
+.ct-prose.markdown ul,
+.ct-prose.markdown ol,
+.ct-prose.markdown blockquote {
+	margin: 0 0 var(--t-space-2);
+}
+.ct-prose.markdown ul,
+.ct-prose.markdown ol {
+	padding-left: 20px;
+}
+.ct-prose.markdown h1,
+.ct-prose.markdown h2,
+.ct-prose.markdown h3,
+.ct-prose.markdown h4 {
+	margin: var(--t-space-3) 0 var(--t-space-1);
+	font-size: 1em;
+	font-weight: var(--t-weight-strong);
+}
+.ct-prose.markdown blockquote {
+	padding-left: var(--t-space-3);
+	box-shadow: inset 2px 0 0 var(--t-line);
+	color: var(--t-muted);
+}
+.ct-prose.markdown :not(pre) > code {
+	padding: 0 4px;
+	border-radius: var(--t-radius-sm);
+	background: var(--t-surface-2);
+	font-size: 0.92em;
+}
+.ct-prose.markdown a {
+	color: var(--t-link);
+	cursor: default;
+}
+.ct-prose.markdown table {
+	display: block;
+	max-width: 100%;
+	margin: 0 0 var(--t-space-2);
+	overflow-x: auto;
+	border-collapse: collapse;
+}
+.ct-prose.markdown th,
+.ct-prose.markdown td {
+	padding: 4px 10px;
+	text-align: left;
+	vertical-align: top;
+	box-shadow: inset 0 -1px 0 var(--t-line);
+	overflow-wrap: normal;
+	max-width: 48ch;
+}
+.ct-prose.markdown td code,
+.ct-prose.markdown td a {
+	/* A bare URL has no break point, so it would run over the next column. */
+	overflow-wrap: anywhere;
+}
+.ct-prose.markdown th {
+	white-space: nowrap;
+	font-weight: var(--t-weight-strong);
+}
+.ct-prose.markdown .code-block {
+	margin: var(--t-space-2) 0;
+	overflow: hidden;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-sunk);
+}
+.ct-prose.markdown .code-header {
+	display: none;
+}
+.ct-prose.markdown pre {
+	margin: 0;
+	padding: var(--t-space-2) var(--t-space-3);
+	overflow-x: auto;
+	font-size: var(--t-text-code);
+}
+.ct-p {
+	margin: 0 0 var(--t-space-2);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	line-height: var(--t-leading-read);
+}
+.ct-note {
+	color: var(--t-muted);
+	font-size: var(--t-text-sm);
+}
+/* The model's thinking: one quiet line, open to read the whole thought. */
+.ct-row.ct-thinking {
+	display: block;
+	padding: 0;
+	color: var(--t-muted);
+}
+.ct-thinksum {
+	display: grid;
+	grid-template-columns: 5.4rem minmax(0, 1fr);
+	gap: var(--t-space-2);
+	align-items: baseline;
+	padding: 1px var(--t-space-4);
+	list-style: none;
+	cursor: pointer;
+	font-style: italic;
+}
+.ct-thinksum::-webkit-details-marker {
+	display: none;
+}
+.ct-thinklabel {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.ct-thinking[open] .ct-thinklabel {
+	white-space: normal;
+}
+.ct-thinkbody {
+	margin: 2px var(--t-space-4) var(--t-space-2) calc(5.4rem + var(--t-space-6));
+	padding-left: var(--t-space-3);
+	border-left: 2px solid var(--t-line);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	line-height: var(--t-leading-read);
+	font-size: var(--t-text-sm);
+}
+.ct-thinksum:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 1px;
+}
+.ct-note-error {
+	color: var(--t-fail);
+}
+.ct-note-approval {
+	color: var(--t-attn);
+}
+.ct-notetext {
+	overflow-wrap: anywhere;
+}
+.ct-row.ct-subagent {
+	/* One block, not the two-column row grid: the summary and the feed each
+	 * lay themselves out, and in the grid the summary was squeezed into the
+	 * time column, one letter per line. */
+	display: block;
+	padding: 2px var(--t-space-4);
+	font-size: var(--t-text-sm);
+}
+.ct-subsum {
+	display: grid;
+	grid-template-columns: 5.4rem 1.2em minmax(0, 1fr);
+	gap: var(--t-space-2);
+	list-style: none;
+	cursor: pointer;
+}
+.ct-subsum::-webkit-details-marker {
+	display: none;
+}
+.ct-subagent.ct-subempty .ct-subsum {
+	cursor: default;
+}
+.ct-subglyph {
+	color: var(--t-live);
+}
+.ct-subagent[data-state="done"] > .ct-subsum .ct-subglyph {
+	color: var(--t-ok);
+}
+.ct-subagent[data-state="failed"] > .ct-subsum .ct-subglyph {
+	color: var(--t-fail);
+}
+/* A running sub-agent pulses, so it reads as alive at a glance. */
+.ct-subagent[data-state="running"] > .ct-subsum .ct-subglyph {
+	animation: ct-pulse 1.4s ease-in-out infinite;
+}
+@keyframes ct-pulse {
+	50% {
+		opacity: 0.25;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.ct-subagent[data-state="running"] > .ct-subsum .ct-subglyph {
+		animation: none;
+	}
+}
+.ct-subbody {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.ct-substate {
+	color: var(--t-live);
+}
+.ct-subagent[data-state="done"] .ct-substate {
+	color: var(--t-ok);
+}
+.ct-subagent[data-state="failed"] .ct-substate {
+	color: var(--t-fail);
+}
+.ct-subnow {
+	color: var(--t-muted);
+}
+/* What it thought and did, indented under its name. */
+.ct-subfeed {
+	margin: 2px 0 var(--t-space-2) calc(5.4rem + var(--t-space-2));
+	padding-left: var(--t-space-3);
+	border-left: 1px solid var(--t-line);
+}
+.ct-subagent:not([open]) > .ct-subfeed {
+	display: none;
+}
+.ct-substep {
+	display: grid;
+	grid-template-columns: 5.4rem 1.2em minmax(0, 1fr);
+	gap: var(--t-space-2);
+	padding: 1px 0;
+}
+.ct-substep[data-state="done"] .ct-subglyph {
+	color: var(--t-ok);
+}
+
+.ct-substeptext {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+/* A step: one folded row, its output inside. */
+.ct-step,
+.ct-group {
+	margin: 0;
+}
+.ct-stepsum {
+	grid-template-columns: 5.4rem 1.2em minmax(0, 1fr) auto;
+	list-style: none;
+	cursor: pointer;
+	padding: 2px var(--t-space-4);
+}
+.ct-stepsum::-webkit-details-marker,
+.ct-groupsum::-webkit-details-marker {
+	display: none;
+}
+.ct-stepsum:hover,
+.ct-groupsum:hover {
+	background: var(--t-hover);
+}
+.ct-steptitle {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.ct-tool {
+	font-weight: var(--t-weight-medium);
+}
+.ct-dur {
+	color: var(--t-muted);
+	font-variant-numeric: tabular-nums;
+	font-size: var(--t-text-meta);
+}
+.ct-glyph::before {
+	content: "✓";
+	color: var(--t-ok);
+}
+[data-state="running"] > summary .ct-glyph::before {
+	content: "●";
+	color: var(--t-live);
+}
+[data-state="failed"] > summary .ct-glyph::before {
+	content: "✕";
+	color: var(--t-fail);
+}
+.ct-step[data-state="failed"] > .ct-stepsum {
+	background: var(--t-fail-soft);
+}
+.ct-stepbody {
+	margin: 0 var(--t-space-4) var(--t-space-2)
+		calc(5.4rem + var(--t-space-4) + 1.2em + var(--t-space-4));
+}
+.ct-out {
+	margin: 0;
+	padding: var(--t-space-2) var(--t-space-3);
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	font-family: var(--t-font-code);
+	font-size: var(--t-text-code);
+	background: var(--t-surface-sunk);
+	border-radius: var(--t-radius-sm);
+}
+.ct-out[hidden],
+.ct-more[hidden],
+.ct-result[hidden] {
+	display: none;
+}
+/* Long output scrolls inside its own box rather than stretching the page. */
+.ct-out.capped {
+	max-height: 14em;
+}
+.ct-out.expanded {
+	max-height: 70vh;
+}
+.ct-more {
+	margin-top: var(--t-space-1);
+}
+.ct-result {
+	margin-top: var(--t-space-1);
+	color: var(--t-muted);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	font-size: var(--t-text-sm);
+}
+.ct-step[data-state="failed"] .ct-result {
+	color: var(--t-fail);
+}
+
+/* A group of steps, like the chat's "Ran 4 commands" row. */
+.ct-groupsum {
+	display: flex;
+	align-items: baseline;
+	gap: var(--t-space-2);
+	list-style: none;
+	cursor: pointer;
+	padding: 2px var(--t-space-4);
+	color: var(--t-muted);
+}
+.ct-group[data-state="running"] > .ct-groupsum {
+	color: var(--t-fg);
+}
+.ct-group[data-state="failed"] > .ct-groupsum {
+	color: var(--t-fail);
+}
+.ct-groupmeta {
+	color: var(--t-faint);
+	font-size: var(--t-text-meta);
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.ct-groupbody {
+	margin-left: calc(5.4rem + var(--t-space-4));
+	padding-left: var(--t-space-3);
+	box-shadow: inset 2px 0 0 var(--t-line);
+}
+
+/* ---------- Search results ---------- */
+.ct-matchbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--t-space-3);
+	padding: var(--t-space-1) var(--t-space-4);
+}
+.ct-match {
+	display: grid;
+	width: 100%;
+	text-align: left;
+	border-radius: 0;
+	border-width: 0 0 1px;
+	font-family: var(--t-font-code);
+	font-size: var(--t-text-code);
+	background: transparent;
+	padding: 2px var(--t-space-4);
+}
+.ct-flash {
+	animation: ct-flash 1.6s ease-out;
+}
+@keyframes ct-flash {
+	from {
+		background: var(--t-accent-soft);
+	}
+	to {
+		background: transparent;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.ct-flash {
+		animation: none;
+		background: var(--t-accent-soft);
+	}
+}
+
+/* ---------- Narrow ---------- */
+@media (max-width: 560px) {
+	.ct-row,
+	.ct-line,
+	.ct-match {
+		grid-template-columns: 1fr;
+		gap: 0;
+	}
+	.ct-stepsum {
+		grid-template-columns: 1.2em minmax(0, 1fr) auto;
+	}
+	.ct-stepsum > .ct-time {
+		display: none;
+	}
+	.ct-stepbody,
+	.ct-groupbody {
+		margin-left: var(--t-space-3);
+	}
+}

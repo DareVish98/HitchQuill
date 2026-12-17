@@ -1,0 +1,45 @@
+{
+	"extends": "../../../vendor/code-oss/extensions/tsconfig.base.json",
+	"compilerOptions": {
+		"ignoreDeprecations": "6.0",
+		"lib": ["ES2024", "DOM"],
+		"paths": {
+			"@hitchquill/client": ["../../../packages/client/src/index.ts"],
+			"@hitchquill/core/learned-memory": [
+				"../../../packages/core/src/learned-memory.ts"
+			],
+			"@hitchquill/core/pricing": ["../../../packages/core/src/pricing.ts"],
+			"@hitchquill/core/schedule": ["../../../packages/core/src/schedule.ts"],
+			"@hitchquill/core/support": ["../../../packages/core/src/support.ts"],
+			"@hitchquill/core/task-bundle": [
+				"../../../packages/core/src/task-bundle.ts"
+			],
+			"@hitchquill/core/update": ["../../../packages/core/src/update.ts"],
+			"@hitchquill/core/usage-audit": [
+				"../../../packages/core/src/usage-audit.ts"
+			],
+			"@hitchquill/protocol": ["../../../packages/protocol/src/index.ts"],
+			"@hitchquill/sdk": ["../../../packages/sdk-typescript/src/index.ts"]
+		},
+		"rootDir": "../../..",
+		"outDir": "out",
+		"types": ["node"],
+		"typeRoots": ["../../../vendor/code-oss/node_modules/@types"]
+	},
+	"include": [
+		"src/**/*.ts",
+		"../../../vendor/code-oss/src/vscode-dts/vscode.d.ts",
+		"../../../vendor/code-oss/src/vscode-dts/vscode.proposed.chatSessionsProvider.d.ts",
+		// `chatParticipantPrivate.d.ts` itself references types
+		// (ChatRequestModeInstructions, ExtendedChatResponsePart,
+		// ChatToolInvocationPart, ChatExtendedRequestHandler) that are only
+		// declared in this file, not its own -- a real dependency, not an
+		// unrelated addition. Now also a real runtime dependency:
+		// nativeChat.ts pushes real ChatToolInvocationPart/
+		// ChatTerminalToolInvocationData parts, and package.json's
+		// enabledApiProposals lists "chatParticipantAdditions" to match.
+		"../../../vendor/code-oss/src/vscode-dts/vscode.proposed.languageModelThinkingPart.d.ts",
+		"../../../vendor/code-oss/src/vscode-dts/vscode.proposed.chatParticipantAdditions.d.ts",
+		"../../../vendor/code-oss/src/vscode-dts/vscode.proposed.chatParticipantPrivate.d.ts"
+	]
+}

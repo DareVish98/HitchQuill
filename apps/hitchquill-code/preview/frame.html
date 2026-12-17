@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Preview frame</title>
+<style>
+	html, body { margin: 0; background: #11181d; }
+	iframe { display: block; border: 0; }
+</style>
+</head>
+<body>
+<!-- Headless Chrome will not shrink a window below ~500px, so narrow
+     surfaces (the Chats sidebar) are framed at their real width here:
+     frame.html?src=navigator.html&w=320&h=900 -->
+<iframe id="frame" title="Preview"></iframe>
+<script>
+	const params = new URLSearchParams(location.search);
+	const frame = document.getElementById("frame");
+	frame.width = params.get("w") || "320";
+	frame.height = params.get("h") || "900";
+	frame.src = params.get("src") || "navigator.html";
+</script>
+</body>
+</html>

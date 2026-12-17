@@ -1,0 +1,5 @@
+# Every change needs the maintainer's review before it can merge.
+* @DareVish98
+# Workflows, ownership and security policy especially.
+/.github/ @DareVish98
+/SECURITY.md @DareVish98

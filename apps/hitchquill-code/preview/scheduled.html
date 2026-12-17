@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scheduled tasks preview</title>
+<link rel="stylesheet" href="preview-theme.css">
+<link rel="stylesheet" href="../extension/media/tokens.css">
+<link rel="stylesheet" href="../extension/media/library.css">
+<link rel="stylesheet" href="../extension/media/budget.css">
+</head>
+<body>
+<main id="app" class="library" aria-busy="true"><p class="lib-loading">Loading Library…</p></main>
+<script src="vscode-stub.js"></script>
+<script type="module" src="../extension/media/library.js"></script>
+<!-- Module scripts run in order, so the fixture replays after library.js has subscribed. -->
+<script type="module" src="scheduled-fixture.js"></script>
+</body>
+</html>

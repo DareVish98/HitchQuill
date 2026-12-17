@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+	<id>@@NAME@@.desktop</id>
+	<metadata_license>MIT</metadata_license>
+	<project_license>Apache-2.0</project_license>
+	<name>@@NAME_LONG@@</name>
+	<summary>Local-first, provider-neutral AI development environment</summary>
+	<description>
+		<p>HitchQuill Code combines Code OSS editing with HitchQuill's local-first agent, explicit approvals, and provider-neutral model support.</p>
+	</description>
+</component>

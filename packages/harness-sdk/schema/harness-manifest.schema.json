@@ -1,0 +1,158 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "https://hitchquill.dev/schemas/harness-manifest-v1.json",
+	"title": "HitchQuill Harness Manifest",
+	"type": "object",
+	"required": [
+		"schemaVersion",
+		"id",
+		"name",
+		"version",
+		"protocol",
+		"transport",
+		"trust",
+		"capabilities"
+	],
+	"properties": {
+		"schemaVersion": { "const": "1" },
+		"id": {
+			"type": "string",
+			"pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
+		},
+		"name": { "type": "string", "minLength": 1, "maxLength": 200 },
+		"version": {
+			"type": "string",
+			"pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$"
+		},
+		"protocol": {
+			"type": "object",
+			"required": ["range"],
+			"properties": { "range": { "type": "string" } },
+			"additionalProperties": true
+		},
+		"transport": {
+			"oneOf": [
+				{
+					"type": "object",
+					"required": ["type", "adapter"],
+					"properties": {
+						"type": { "const": "builtin" },
+						"adapter": { "const": "native" }
+					}
+				},
+				{
+					"type": "object",
+					"required": ["type", "executable"],
+					"properties": {
+						"type": { "const": "executable" },
+						"executable": { "type": "string", "minLength": 1 },
+						"args": { "type": "array", "items": { "type": "string" } },
+						"cwd": { "type": "string" }
+					}
+				},
+				{
+					"type": "object",
+					"required": ["type", "image", "digest"],
+					"properties": {
+						"type": { "const": "container" },
+						"image": { "type": "string" },
+						"digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+						"args": { "type": "array", "items": { "type": "string" } }
+					}
+				},
+				{
+					"type": "object",
+					"required": ["type", "url", "credentialRef"],
+					"properties": {
+						"type": { "const": "socket" },
+						"url": {
+							"type": "string",
+							"pattern": "^(?:(?:unix|npipe)://|http://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]+)?(?:/|$))"
+						},
+						"credentialRef": { "type": "string" }
+					}
+				},
+				{
+					"type": "object",
+					"required": ["type", "url", "credentialRef"],
+					"properties": {
+						"type": { "const": "https" },
+						"url": {
+							"type": "string",
+							"format": "uri",
+							"pattern": "^https://"
+						},
+						"credentialRef": { "type": "string" }
+					}
+				}
+			]
+		},
+		"trust": {
+			"enum": ["built-in", "org-signed", "user-local-unverified"]
+		},
+		"capabilities": {
+			"type": "array",
+			"items": {
+				"enum": [
+					"workspace.lifecycle",
+					"session.lifecycle",
+					"run.lifecycle",
+					"prompt",
+					"steer",
+					"interrupt",
+					"resume",
+					"replay",
+					"context",
+					"attachments",
+					"tool-proposals",
+					"approvals",
+					"usage",
+					"checkpoints",
+					"tasks",
+					"subagents",
+					"compaction",
+					"shutdown"
+				]
+			}
+		},
+		"brokeredTools": {
+			"type": "array",
+			"items": {
+				"enum": [
+					"file.read",
+					"file.edit",
+					"terminal",
+					"git",
+					"network",
+					"mcp",
+					"browser",
+					"secret.reference",
+					"subagent",
+					"external-effect"
+				]
+			}
+		},
+		"models": { "type": "array", "items": { "type": "string" } },
+		"dataResidency": { "type": "array", "items": { "type": "string" } },
+		"digest": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+		"signature": {
+			"type": "object",
+			"required": ["algorithm", "keyId", "value"],
+			"properties": {
+				"algorithm": { "const": "Ed25519" },
+				"keyId": { "type": "string" },
+				"value": { "type": "string" }
+			}
+		},
+		"supplyChain": {
+			"type": "object",
+			"required": ["license"],
+			"properties": {
+				"license": { "type": "string" },
+				"sbomUrl": { "type": "string", "format": "uri" },
+				"sourceUrl": { "type": "string", "format": "uri" }
+			}
+		}
+	},
+	"additionalProperties": true
+}

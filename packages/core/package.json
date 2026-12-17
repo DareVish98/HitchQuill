@@ -1,0 +1,28 @@
+{
+	"name": "@hitchquill/core",
+	"version": "0.1.0",
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts",
+		"./events": "./src/events.ts",
+		"./learned-memory": "./src/learned-memory.ts",
+		"./legacy": "./src/legacy.ts",
+		"./model-controls": "./src/model-controls.ts",
+		"./objective-summary": "./src/objective-summary.ts",
+		"./pricing": "./src/pricing.ts",
+		"./schedule": "./src/schedule.ts",
+		"./usage-audit": "./src/usage-audit.ts",
+		"./support": "./src/support.ts",
+		"./task-bundle": "./src/task-bundle.ts"
+	},
+	"types": "./src/index.ts",
+	"scripts": {
+		"build": "tsc -p tsconfig.json",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"test": "vitest run"
+	},
+	"dependencies": {
+		"@hitchquill/protocol": "workspace:*",
+		"node-pty": "^1.1.0"
+	}
+}

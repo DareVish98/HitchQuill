@@ -1,0 +1,91 @@
+/* The Grid window's slim header (grid-window.js). Loaded after tokens.css
+ * and workspace.css; the grid below it is workspace.css's. */
+
+.grid-head {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: var(--t-space-2);
+	min-width: 0;
+	padding: var(--t-space-2) var(--t-space-3) var(--t-space-1) var(--t-space-4);
+	background: var(--t-surface-0);
+}
+
+.grid-head[hidden] {
+	display: none;
+}
+
+.grid-head-title {
+	margin: 0;
+	font-size: var(--t-text-md);
+	font-weight: var(--t-weight-strong);
+	text-wrap: balance;
+}
+
+.grid-head-summary {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--t-muted);
+	font-size: var(--t-text-sm);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.grid-head-summary .attention {
+	color: var(--t-attn);
+}
+
+.grid-head-spacer {
+	flex: 1;
+}
+
+.grid-head-add {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--t-space-1);
+}
+
+.grid-head-more {
+	position: relative;
+}
+
+.grid-head-more > summary {
+	list-style: none;
+	cursor: pointer;
+}
+
+.grid-head-more > summary::-webkit-details-marker {
+	display: none;
+}
+
+.grid-head-menu {
+	position: absolute;
+	top: calc(100% + var(--t-space-1));
+	right: 0;
+	display: grid;
+	min-width: 220px;
+}
+
+.grid-head-item {
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	padding: 5px var(--t-space-3);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.grid-head-item:hover,
+.grid-head-item:focus-visible {
+	background: var(--vscode-menu-selectionBackground, var(--t-hover));
+	color: var(--vscode-menu-selectionForeground, var(--t-fg));
+}
+
+.grid-head-sep {
+	height: 1px;
+	margin: var(--t-space-1) var(--t-space-2);
+	background: var(--t-line);
+}

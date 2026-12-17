@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>HitchQuill</title>
+  <defs>
+    <linearGradient id="i" x1="180" y1="190" x2="680" y2="850" gradientUnits="userSpaceOnUse"><stop stop-color="#151C76"/><stop offset="1" stop-color="#1D237F"/></linearGradient>
+    <linearGradient id="c" x1="500" y1="260" x2="820" y2="560" gradientUnits="userSpaceOnUse"><stop stop-color="#08A5DE"/><stop offset="1" stop-color="#12AEE8"/></linearGradient>
+  </defs>
+  <circle cx="346" cy="190" r="62" fill="url(#i)"/>
+  <circle cx="678" cy="190" r="62" fill="url(#c)"/>
+  <path fill="url(#i)" d="M181 290h342c21 0 38 17 38 38v52c0 21-17 38-38 38H420v421c0 21-17 38-38 38h-54c-21 0-38-17-38-38V418H181c-18 0-33-15-33-33v-62c0-18 15-33 33-33Zm239 222h113c21 0 38 17 38 38v60c0 21-17 38-38 38H420V512Z"/>
+  <path fill="url(#c)" d="M588 290h254c18 0 33 15 33 33v62c0 18-15 33-33 33H733v94H468c-21 0-38-17-38-38v-18c0-21 17-38 38-38h84c23 0 41-18 41-41v-49c0-14-2-26-5-38Z"/>
+  <path fill="url(#i)" d="M604 512h129v327c0 21-17 38-38 38h-53c-21 0-38-17-38-38V575c0-18-15-33-33-33h-20c13-19 30-30 53-30Z"/>
+</svg>

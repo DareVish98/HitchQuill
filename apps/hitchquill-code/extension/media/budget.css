@@ -1,0 +1,255 @@
+/* Usage limit surfaces: the banner above the chat text box, the Library
+ * "Your limit" card and the request dialog. Tokens only (tokens.css). */
+
+/* ---------- Banner (chat) ---------- */
+
+/* Same strip as .action-banner, but its own element so a Plan-mode suggestion
+ * and a limit warning can both show. Neutral at the first warning, amber at
+ * the second, red at the limit. */
+.budget-banner[hidden] {
+	display: none;
+}
+
+.budget-banner .budget-banner-text {
+	flex: 1;
+	min-width: 0;
+}
+
+.budget-banner[data-tone="warn"] {
+	background: var(--t-attn-soft);
+}
+
+.budget-banner[data-tone="limit"] {
+	background: var(--t-fail-soft);
+}
+
+/* ---------- Card (Library, Usage tab) ---------- */
+
+.budget-limit {
+	display: grid;
+	gap: var(--t-space-3);
+	margin: 0 0 var(--t-space-3);
+	padding: var(--t-space-4);
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-lg);
+	background: var(--t-surface-1);
+	font-variant-numeric: tabular-nums;
+}
+
+.budget-limit-head {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	gap: var(--t-space-3);
+}
+
+.budget-limit-head h3 {
+	margin: 0;
+	font-size: var(--t-text-head);
+	font-weight: 500;
+}
+
+.budget-limit-head span {
+	color: var(--t-muted);
+}
+
+.budget-limit-bar {
+	height: 6px;
+	border-radius: 3px;
+	background: var(--t-line);
+	overflow: hidden;
+}
+
+.budget-limit-bar > span {
+	display: block;
+	height: 100%;
+	background: var(--t-accent);
+}
+
+.budget-limit[data-tone="warn"] .budget-limit-bar > span {
+	background: var(--t-attn);
+}
+
+.budget-limit[data-tone="limit"] .budget-limit-bar > span {
+	background: var(--t-fail);
+}
+
+.budget-limit-foot {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: var(--t-space-3);
+	color: var(--t-muted);
+}
+
+.budget-pending-line {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--t-space-2);
+	padding: var(--t-space-2) var(--t-space-3);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-2);
+	color: var(--t-muted);
+}
+
+.budget-pending-line b {
+	color: var(--t-fg);
+	font-weight: 500;
+}
+
+/* ---------- Dialog ---------- */
+
+.budget-backdrop {
+	position: fixed;
+	inset: 0;
+	z-index: var(--t-z-dialog);
+	display: grid;
+	place-items: center;
+	padding: var(--t-space-4);
+	background: rgb(0 0 0 / 0.5);
+}
+
+.budget-dialog {
+	display: grid;
+	gap: var(--t-space-4);
+	width: min(440px, 100%);
+	max-height: 100%;
+	overflow-y: auto;
+	padding: var(--t-space-5);
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-lg);
+	background: var(--t-surface-1);
+	box-shadow: var(--t-shadow-float);
+	color: var(--t-fg);
+	font-family: var(--t-font);
+	font-size: var(--t-text-md);
+}
+
+.budget-dialog h2 {
+	margin: 0;
+	font-size: var(--t-text-lg);
+	font-weight: 500;
+}
+
+.budget-dialog .sub {
+	margin: 4px 0 0;
+	color: var(--t-muted);
+}
+
+.budget-dialog fieldset {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	min-width: 0;
+}
+
+.budget-dialog legend {
+	padding: 0;
+	margin-bottom: 6px;
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+}
+
+.budget-field {
+	display: grid;
+	gap: 6px;
+}
+
+.budget-field > span {
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+}
+
+.budget-opts {
+	display: grid;
+	gap: var(--t-space-2);
+}
+
+.budget-opt {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-3);
+	padding: var(--t-space-2) var(--t-space-3);
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-0);
+	cursor: pointer;
+}
+
+.budget-opt[data-selected="true"] {
+	border-color: var(--t-accent);
+	background: var(--t-accent-soft);
+}
+
+.budget-opt input {
+	accent-color: var(--t-accent);
+}
+
+.budget-opt-main {
+	flex: 1;
+	display: grid;
+	gap: 1px;
+}
+
+.budget-opt-main b {
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+}
+
+.budget-opt-main small {
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+	font-variant-numeric: tabular-nums;
+}
+
+.budget-tag {
+	font-size: var(--t-text-xs);
+	color: var(--t-muted);
+}
+
+.budget-tag[data-kind="ok"] {
+	color: var(--t-ok);
+}
+
+.budget-tag[data-kind="wait"] {
+	color: var(--t-attn);
+}
+
+.budget-dialog textarea {
+	width: 100%;
+	box-sizing: border-box;
+	min-height: 64px;
+	padding: var(--t-space-2) var(--t-space-3);
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-0);
+	color: var(--t-fg);
+	font: inherit;
+	resize: none;
+}
+
+.budget-note {
+	padding: var(--t-space-2) var(--t-space-3);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-2);
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+}
+
+.budget-note.budget-refused,
+.budget-note.budget-error,
+.budget-note.budget-bad {
+	background: var(--t-fail-soft);
+	color: var(--t-fg);
+}
+
+.budget-note.budget-approved {
+	color: var(--t-ok);
+}
+
+.budget-foot {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--t-space-2);
+}

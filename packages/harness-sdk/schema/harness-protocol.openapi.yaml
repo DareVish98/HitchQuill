@@ -1,0 +1,121 @@
+openapi: 3.1.0
+info:
+  title: HitchQuill Harness HTTP Transport
+  version: 1.0.0
+  description: |
+    HTTP binding for the canonical harness JSON-RPC contract. Local endpoints
+    must bind loopback; remote endpoints require HTTPS and control-plane policy.
+    Bearer credentials are resolved from private broker references.
+paths:
+  /:
+    post:
+      operationId: harnessRpc
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JsonRpcRequest"
+      responses:
+        "200":
+          description: JSON-RPC response or ordered NDJSON runtime event stream
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonRpcResponse"
+            application/x-ndjson:
+              schema:
+                type: string
+        "401":
+          description: Authentication failed
+        "413":
+          description: Configured frame or output cap exceeded
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    JsonRpcRequest:
+      type: object
+      required: [jsonrpc, id, method]
+      properties:
+        jsonrpc:
+          const: "2.0"
+        id:
+          oneOf:
+            - type: string
+            - type: integer
+        method:
+          enum:
+            - initialize
+            - health
+            - command
+            - events/subscribe
+            - shutdown
+        params:
+          type: object
+          additionalProperties: true
+      additionalProperties: true
+    JsonRpcResponse:
+      type: object
+      required: [jsonrpc, id]
+      properties:
+        jsonrpc:
+          const: "2.0"
+        id:
+          oneOf:
+            - type: string
+            - type: integer
+        result: {}
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: integer
+            message:
+              type: string
+            data: {}
+      additionalProperties: true
+    RuntimeEvent:
+      type: object
+      required:
+        [protocolVersion, sessionId, runId, cursor, eventId, timestamp, type, data]
+      properties:
+        protocolVersion:
+          type: string
+        sessionId:
+          type: string
+        runId:
+          type: string
+        cursor:
+          type: integer
+          minimum: 0
+        eventId:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        type:
+          enum:
+            - run.started
+            - text.delta
+            - tool.proposal
+            - tool.result
+            - approval.requested
+            - approval.resolved
+            - usage.reported
+            - checkpoint
+            - task
+            - subagent
+            - compaction
+            - heartbeat
+            - run.completed
+            - run.failed
+        data:
+          type: object
+          additionalProperties: true
+      additionalProperties: true

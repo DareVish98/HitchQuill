@@ -1,0 +1,106 @@
+{
+	"nameShort": "HitchQuill Code",
+	"nameLong": "HitchQuill Code",
+	"companyName": "HitchQuill",
+	"copyright": "Copyright © 2026 Darvesh Singh",
+	"applicationName": "hitchquill-code",
+	"dataFolderName": ".hitchquill-code",
+	"sharedDataFolderName": ".hitchquill-code-shared",
+	"serverApplicationName": "hitchquill-code-server",
+	"serverDataFolderName": ".hitchquill-code-server",
+	"tunnelApplicationName": "hitchquill-code-tunnel",
+	"win32MutexName": "hitchquillcode",
+	"win32DirName": "HitchQuill Code",
+	"win32NameVersion": "HitchQuill Code",
+	"win32RegValueName": "HitchQuillCode",
+	"win32x64AppId": "{{16FD1253-D059-41D3-8047-D8AFF80F9826}",
+	"win32arm64AppId": "{{9EDC2C82-9841-4AE0-A519-8493AB0BCF98}",
+	"win32x64UserAppId": "{{9E2D4F42-8339-4D6E-BED6-FB72F091FF08}",
+	"win32arm64UserAppId": "{{776AFA89-D736-4353-B579-4F0A7D0B7404}",
+	"win32AppUserModelId": "HitchQuill.Code",
+	"win32ShellNameShort": "HitchQuill Code",
+	"win32TunnelServiceMutex": "hitchquillcode-tunnelservice",
+	"win32TunnelMutex": "hitchquillcode-tunnel",
+	"darwinBundleIdentifier": "dev.hitchquill.code",
+	"darwinProfileUUID": "1685FADA-72B7-4FBC-B1D3-D841985B82F4",
+	"darwinProfilePayloadUUID": "88CA3BFC-9D74-4F42-9D55-336CAF61768A",
+	"linuxIconName": "hitchquill-code",
+	"urlProtocol": "hitchquill-code",
+	"licenseName": "MIT",
+	"licenseUrl": "https://github.com/microsoft/vscode/blob/main/LICENSE.txt",
+	"serverLicenseUrl": "https://github.com/microsoft/vscode/blob/main/LICENSE.txt",
+	"reportIssueUrl": "",
+	"linkProtectionTrustedDomains": [],
+	"defaultChatAgent": {
+		"extensionId": "hitchquill-dev.hitchquill",
+		"chatExtensionId": "hitchquill-dev.hitchquill",
+		"chatExtensionOutputId": "HitchQuill",
+		"chatExtensionOutputExtensionStateCommand": "hitchquill.focus",
+		"documentationUrl": "",
+		"skusDocumentationUrl": "",
+		"optimizeUsageDocumentationUrl": "",
+		"publicCodeMatchesUrl": "",
+		"managePlanUrl": "",
+		"upgradePlanUrl": "",
+		"signUpUrl": "",
+		"termsStatementUrl": "",
+		"privacyStatementUrl": "",
+		"provider": {
+			"default": {
+				"id": "hitchquill-local",
+				"name": "HitchQuill Local Workspace"
+			},
+			"enterprise": {
+				"id": "hitchquill-local",
+				"name": "HitchQuill Local Workspace"
+			},
+			"google": {
+				"id": "hitchquill-local",
+				"name": "HitchQuill Local Workspace"
+			},
+			"apple": {
+				"id": "hitchquill-local",
+				"name": "HitchQuill Local Workspace"
+			}
+		},
+		"providerExtensionId": "hitchquill-dev.hitchquill",
+		"providerUriSetting": "hitchquill.provider.baseUrl",
+		"providerScopes": [],
+		"entitlementUrl": "",
+		"entitlementSignupLimitedUrl": "",
+		"tokenEntitlementUrl": "",
+		"mcpRegistryDataUrl": "",
+		"managedSettingsUrl": "",
+		"chatQuotaExceededContext": "hitchquill.chat.quotaExceeded",
+		"completionsQuotaExceededContext": "hitchquill.completions.quotaExceeded",
+		"walkthroughCommand": "hitchquill.focus",
+		"completionsMenuCommand": "hitchquill.selectModel",
+		"chatRefreshTokenCommand": "hitchquill.restartDaemon",
+		"generateCommitMessageCommand": "hitchquill.focus",
+		"resolveMergeConflictsCommand": "hitchquill.focus",
+		"completionsAdvancedSetting": "hitchquill.inlineCompletion",
+		"completionsEnablementSetting": "hitchquill.inlineCompletion.enabled",
+		"nextEditSuggestionsSetting": "hitchquill.inlineCompletion.enabled"
+	},
+	"extensionsGallery": {
+		"serviceUrl": "https://open-vsx.org/vscode/gallery",
+		"servicePPEUrl": "https://open-vsx.org/vscode/gallery",
+		"searchUrl": "https://open-vsx.org/api/-/search",
+		"itemUrl": "https://open-vsx.org/vscode/item",
+		"publisherUrl": "https://open-vsx.org/publishers",
+		"resourceUrlTemplate": "https://open-vsx.org/vscode/asset/{publisher}/{name}/{version}/Microsoft.VisualStudio.Code.WebResources/{path}"
+	},
+	"builtInExtensions": [],
+	"builtInExtensionsEnabledWithAutoUpdates": [],
+	"sessionsWindowAllowedExtensions": [],
+	"onboardingKeymaps": [
+		{
+			"id": "hitchquill-code",
+			"label": "HitchQuill Code",
+			"description": "Default HitchQuill Code keyboard mapping"
+		}
+	],
+	"serverGreeting": ["HitchQuill Code Server"],
+	"serverLicense": [],
+	"serverLicensePrompt": ""
+}

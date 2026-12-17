@@ -1,0 +1,82 @@
+replicaCount: 2
+
+image:
+  repository: ghcr.io/darevish98/hitchquill-control-plane
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+service:
+  port: 4310
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 8
+  targetCPUUtilizationPercentage: 70
+
+config:
+  # Any OpenID Connect provider's issuer (Google, Keycloak, Auth0, ...). Leave
+  # empty for Microsoft Entra: HITCHQUILL_ENTRA_TENANT_ID in the runtime secret
+  # sets it.
+  oidcIssuer: ""
+  # Defaults to the client id (OIDC) or api://<client id> (Entra).
+  oidcAudience: ""
+  oidcRedirectUri: "https://<host>/auth/callback"
+  oidcLogoutRedirectUri: "https://<host>/"
+  oidcScopes: "openid profile email offline_access"
+  oidcGroupRoleMap: "{}"
+  oidcGroupTeamMap: "{}"
+  sessionTtlSeconds: "28800"
+  budgetAllowSelfApproval: "false"
+  budgetApproverIds: ""
+  budgetApprovalStages: "1"
+  budgetAutoApprovalRules: "[]"
+  budgetAutoApprovalServiceId: "service:budget-auto-approver"
+  usageRetentionDays: "400"
+  databasePoolSize: "8"
+  s3Endpoint: ""
+  updateGitlabApiUrl: ""
+  updateGitlabProjectId: ""
+  updatePublicBaseUrl: ""
+  # Explicit alternative for public/internal static distribution.
+  updateStaticBaseUrl: ""
+
+secretRefs:
+  # A Secret with DATABASE_URL, HITCHQUILL_COOKIE_ENCRYPTION_KEY,
+  # HITCHQUILL_SECRET_KEYS and your sign-in client (see docs/kubernetes.md).
+  runtime: hitchquill-runtime-secrets
+  # Server-side GitLab project/deploy token; never distributed to clients.
+  updateGitlabTokenKey: HITCHQUILL_UPDATE_GITLAB_TOKEN
+
+externalSecret:
+  enabled: false
+  refreshInterval: 10m
+  secretStoreRef:
+    name: my-secret-store
+    kind: SecretStore
+  # The path in your secret store holding the runtime keys.
+  remoteKey: "hitchquill/<environment>"
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# Long-running agent tasks as Kubernetes Jobs in the release's namespace
+# (docs/remote-tasks.md). Off by default.
+remoteTasks:
+  enabled: false
+  # The worker image built from infra/worker-tools.Dockerfile.
+  image: "ghcr.io/darevish98/hitchquill-worker:latest"  # built by .github/workflows/images.yml
+  # Where task pods report back; defaults to the in-cluster service address.
+  apiUrl: ""
+  workerServiceAccount: hitchquill-worker
+  maxPerUser: 3
+  # Let tasks run commands (builds, tests) as well as edit files.
+  allowCommands: false
+  # Your cluster's pod, service and node ranges, so task pods cannot reach
+  # other workloads over HTTPS.
+  blockedCidrs: []

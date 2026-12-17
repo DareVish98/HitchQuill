@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hitchquill-sdk"
+version = "0.1.0"
+description = "Typed client for HitchQuill durable agent runs"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+
+[tool.setuptools.packages.find]
+include = ["hitchquill_sdk*"]

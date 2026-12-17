@@ -1,0 +1,23 @@
+<idea-plugin>
+    <id>dev.hitchquill</id>
+    <name>HitchQuill</name>
+    <vendor url="https://example.invalid/hitchquill">HitchQuill Contributors</vendor>
+    <description>Local-first, provider-neutral AI pair programming for Rider.</description>
+    <depends>com.intellij.modules.rider</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="HitchQuill"
+                    anchor="right"
+                    icon="/icons/hitchquillToolWindow.svg"
+                    factoryClass="dev.hitchquill.rider.HitchQuillToolWindowFactory"/>
+        <projectService serviceImplementation="dev.hitchquill.rider.AgentProcessService"/>
+        <applicationConfigurable
+                id="dev.hitchquill.rider.settings"
+                displayName="HitchQuill"
+                instance="dev.hitchquill.rider.HitchQuillConfigurable"/>
+        <postStartupActivity implementation="dev.hitchquill.rider.HitchQuillStartupActivity"/>
+        <inline.completion.provider
+                id="dev.hitchquill.rider.HitchQuillInlineCompletionProvider"
+                implementation="dev.hitchquill.rider.HitchQuillInlineCompletionProvider"/>
+    </extensions>
+</idea-plugin>

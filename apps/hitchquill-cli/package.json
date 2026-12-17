@@ -1,0 +1,28 @@
+{
+	"name": "@hitchquill/cli",
+	"version": "0.1.0",
+	"type": "module",
+	"files": [
+		"dist"
+	],
+	"bin": {
+		"hqai": "./dist/index.js",
+		"hitchquill": "./dist/index.js",
+		"hitchq": "./dist/index.js",
+		"hquill": "./dist/index.js"
+	},
+	"scripts": {
+		"build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json --noEmit && esbuild src/index.ts --bundle --platform=node --format=esm --external:node-pty --banner:js=\"import { createRequire as __hitchquillCreateRequire } from 'node:module'; const require = __hitchquillCreateRequire(import.meta.url);\" --outfile=dist/index.js && esbuild ../agent-daemon/src/index.ts --bundle --platform=node --format=esm --external:node-pty --banner:js=\"import { createRequire as __hitchquillCreateRequire } from 'node:module'; const require = __hitchquillCreateRequire(import.meta.url);\" --outfile=dist/hitchquill-agent.js && node -e \"const f=require('node:fs');const m='../hitchquill-code/extension/media/';f.mkdirSync('dist/canvas',{recursive:true});for(const n of ['runtime.js','worker.js','canvas.css'])f.copyFileSync(m+'canvas/'+n,'dist/canvas/'+n);f.copyFileSync(m+'tokens.css','dist/canvas/tokens.css')\"",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"test": "vitest run --passWithNoTests"
+	},
+	"dependencies": {
+		"node-pty": "^1.1.0"
+	},
+	"devDependencies": {
+		"@hitchquill/client": "workspace:*",
+		"@hitchquill/core": "workspace:*",
+		"@hitchquill/protocol": "workspace:*",
+		"@hitchquill/sdk": "workspace:*"
+	}
+}

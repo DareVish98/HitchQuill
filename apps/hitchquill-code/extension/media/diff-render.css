@@ -1,0 +1,83 @@
+/* The diff view shared by the Review panel and the Changes tab (diff-render.mjs). */
+.dv {
+	max-height: 420px;
+	overflow: auto;
+	font-family: var(--t-font-code);
+	font-size: 11.5px;
+	line-height: 1.55;
+}
+.dv-body {
+	display: inline-block;
+	min-width: 100%;
+}
+.dv-split .dv-body {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	width: 100%;
+}
+.dv-split .dv-line {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.dv-split .dv-wide {
+	grid-column: 1 / -1;
+}
+.dv-line {
+	display: grid;
+	grid-template-columns: 4ch 4ch 14px minmax(0, 1fr);
+	border-left: 2px solid transparent;
+	white-space: pre;
+}
+.dv-split .dv-line {
+	grid-template-columns: 4ch 14px minmax(0, 1fr);
+}
+.dv-num {
+	padding-right: 6px;
+	text-align: right;
+	color: var(--t-faint);
+	user-select: none;
+}
+.dv-mark {
+	text-align: center;
+	user-select: none;
+	font-weight: var(--t-weight-strong);
+}
+.dv-add {
+	border-left-color: var(--t-diff-add);
+	background: var(--t-diff-add-bg);
+}
+.dv-add .dv-mark {
+	color: var(--t-diff-add-text);
+}
+.dv-del {
+	border-left-color: var(--t-diff-del);
+	background: var(--t-diff-del-bg);
+}
+.dv-del .dv-mark {
+	color: var(--t-diff-del-text);
+}
+.dv-empty {
+	background: color-mix(in srgb, var(--t-fg) 4%, transparent);
+}
+.dv-hunk {
+	padding: 3px 8px;
+	color: var(--t-muted);
+	background: color-mix(in srgb, var(--t-link) 8%, transparent);
+	font-size: var(--t-text-xs);
+}
+.dv-fold {
+	display: block;
+	width: 100%;
+	border: 0;
+	padding: 3px 8px;
+	text-align: left;
+	background: color-mix(in srgb, var(--t-fg) 5%, transparent);
+	color: var(--t-muted);
+	font: inherit;
+	font-size: var(--t-text-xs);
+	cursor: pointer;
+}
+.dv-fold:hover {
+	color: var(--t-fg);
+	background: color-mix(in srgb, var(--t-fg) 9%, transparent);
+}

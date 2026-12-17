@@ -1,0 +1,1313 @@
+/* Grid: the multi-agent workspace editor tab, a tiling window manager for
+   chats. Tokens come from tokens.css. Measurements follow the Layout D mock:
+   6px gutters, 8px tiles, inset rings. The user's split layout always
+   applies; tiles keep a minimum size (set inline from minimumTileSize) and
+   the grid scrolls when the editor group is smaller than that. */
+
+* {
+	box-sizing: border-box;
+}
+
+html,
+body {
+	height: 100%;
+}
+
+body {
+	margin: 0;
+	display: flex;
+	flex-direction: column;
+	background: var(--t-surface-0);
+	color: var(--t-fg);
+	font-family: var(--t-font);
+	font-size: var(--t-text-sm);
+	line-height: var(--t-leading);
+	overflow: hidden;
+}
+
+button,
+input,
+select,
+textarea {
+	font: inherit;
+	color: inherit;
+}
+
+button {
+	cursor: pointer;
+}
+
+summary {
+	list-style: none;
+	cursor: pointer;
+}
+
+summary::-webkit-details-marker {
+	display: none;
+}
+
+[hidden] {
+	display: none !important;
+}
+
+code {
+	font: 11px var(--t-font-code);
+	border-radius: var(--t-radius-sm);
+	padding: 0 4px;
+	background: var(--t-surface-2);
+}
+
+/* ---------------------------------------------------------------- grid */
+
+#grid {
+	flex: 1;
+	min-height: 0;
+	position: relative;
+	display: flex;
+	padding: 6px;
+	overflow: auto;
+	background: var(--t-surface-sunk);
+	scrollbar-gutter: auto;
+}
+
+#grid > * {
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 0;
+}
+
+#grid.drop-target {
+	background: var(--t-accent-soft);
+	box-shadow: inset 0 0 0 2px var(--t-focus);
+}
+
+.tile-split {
+	display: flex;
+	min-width: 0;
+	min-height: 0;
+	transition: flex var(--t-base) var(--t-ease);
+}
+
+.tile-split.dir-row {
+	flex-direction: row;
+}
+
+.tile-split.dir-col {
+	flex-direction: column;
+}
+
+/* The 6px gutter between tiles is the resize handle. */
+.tile-resizer {
+	position: relative;
+	flex: none;
+	background: transparent;
+}
+
+.tile-resizer.dir-row {
+	width: 6px;
+	cursor: col-resize;
+}
+
+.tile-resizer.dir-col {
+	height: 6px;
+	cursor: row-resize;
+}
+
+.tile-resizer::before {
+	position: absolute;
+	border-radius: 1px;
+	background: var(--t-accent);
+	content: "";
+	opacity: 0;
+	transition: opacity var(--t-fast) var(--t-ease);
+}
+
+/* A faint grip in the middle of every gutter says "this moves". */
+.tile-resizer > .grip {
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	border-radius: 1px;
+	background: var(--t-faint);
+	opacity: 0.45;
+	transform: translate(-50%, -50%);
+	pointer-events: none;
+}
+
+.tile-resizer.dir-row > .grip {
+	width: 2px;
+	height: 24px;
+}
+
+.tile-resizer.dir-col > .grip {
+	width: 24px;
+	height: 2px;
+}
+
+.tile-resizer:hover > .grip,
+.tile-resizer:focus-visible > .grip {
+	opacity: 0;
+}
+
+.tile-resizer.dir-row::before {
+	inset: 8px 2px;
+}
+
+.tile-resizer.dir-col::before {
+	inset: 2px 8px;
+}
+
+.tile-resizer::after {
+	position: absolute;
+	inset: -3px;
+	content: "";
+}
+
+.tile-resizer:hover::before,
+.tile-resizer:active::before,
+.tile-resizer:focus-visible::before {
+	opacity: 1;
+}
+
+.tile-resizer:focus-visible {
+	outline: none;
+}
+
+body.resizing-col {
+	cursor: col-resize;
+}
+
+body.resizing-row {
+	cursor: row-resize;
+}
+
+body.resizing-col *,
+body.resizing-row * {
+	user-select: none;
+}
+
+.tile-leaf {
+	position: relative;
+	display: flex;
+	min-width: 220px;
+	min-height: 150px;
+	opacity: 1;
+	/* No resting transform: it would trap the fixed-position tile menus. */
+	transition:
+		flex var(--t-base) var(--t-ease),
+		opacity var(--t-base) var(--t-ease),
+		transform var(--t-base) var(--t-ease);
+}
+
+/* A new tile fades in by itself: a keyframe animation needs no script to
+   finish, so a tile can never stay faded (looking dimmed, as if a backdrop
+   were left over the grid) when the window skipped animation frames while
+   it was hidden or in the background. */
+.tile-leaf.entering {
+	animation: tile-enter var(--t-base) var(--t-ease);
+}
+
+@keyframes tile-enter {
+	from {
+		opacity: 0;
+		transform: scale(0.97);
+	}
+}
+
+.tile-leaf.closing {
+	flex: 0 1 0% !important;
+	opacity: 0;
+	transform: scale(0.95);
+	pointer-events: none;
+}
+
+body.resizing-col .tile-leaf,
+body.resizing-col .tile-split,
+body.resizing-row .tile-leaf,
+body.resizing-row .tile-split {
+	transition: none;
+}
+
+/* ------------------------------------------------------------ drop zones */
+
+/* While a chat is dragged over a tile, the region it would take is shown:
+   that tile's left / right / top / bottom half (split there) or the centre
+   (attach as context). Hit-testing is tileDropZone() in grid-ui.mjs. */
+.tile-drop-overlay {
+	position: absolute;
+	inset: 0;
+	z-index: 5;
+	display: none;
+	pointer-events: none;
+}
+
+.tile-leaf.drag-over .tile-drop-overlay {
+	display: block;
+}
+
+.tile-drop-zone {
+	position: absolute;
+	display: none;
+	align-items: center;
+	justify-content: center;
+	border-radius: var(--t-radius-md);
+	background: color-mix(in srgb, var(--t-focus) 22%, transparent);
+	outline: 2px solid var(--t-focus);
+	outline-offset: -2px;
+}
+
+.tile-drop-zone.active {
+	display: flex;
+}
+
+.tile-drop-zone.zone-left {
+	inset: 3px 50% 3px 3px;
+}
+
+.tile-drop-zone.zone-right {
+	inset: 3px 3px 3px 50%;
+}
+
+.tile-drop-zone.zone-top {
+	inset: 3px 3px 50% 3px;
+}
+
+.tile-drop-zone.zone-bottom {
+	inset: 50% 3px 3px 3px;
+}
+
+.tile-drop-zone.zone-center {
+	inset: 30%;
+	min-width: 120px;
+	min-height: 44px;
+	background: color-mix(in srgb, var(--t-accent) 30%, transparent);
+	outline-color: var(--t-accent);
+}
+
+.zone-label {
+	padding: 3px var(--t-space-2);
+	border-radius: var(--t-radius-pill);
+	background: var(--t-focus);
+	color: var(--t-accent-fg);
+	font-size: var(--t-text-xs);
+	font-weight: var(--t-weight-strong);
+	white-space: nowrap;
+}
+
+.tile-drop-zone.zone-center .zone-label {
+	background: var(--t-accent);
+}
+
+/* Outer-edge zones dock a chat along a whole side of the grid. The overlay
+   is fixed over the grid's visible box (positioned from JS); the band shows
+   the share the docked tile will get (--dock-share, from dockShare()). */
+#workspace-drop-overlay {
+	position: fixed;
+	z-index: 6;
+	display: none;
+	padding: 6px;
+	pointer-events: none;
+}
+
+#workspace-drop-overlay.active {
+	display: block;
+}
+
+.workspace-drop-zone {
+	position: absolute;
+	display: none;
+	align-items: center;
+	justify-content: center;
+	border-radius: var(--t-radius-md);
+	background: color-mix(in srgb, var(--t-focus) 26%, transparent);
+	outline: 2px solid var(--t-focus);
+	outline-offset: -2px;
+}
+
+.workspace-drop-zone.active {
+	display: flex;
+}
+
+.workspace-drop-zone.zone-top {
+	inset: 6px 6px auto;
+	height: calc(var(--dock-share, 50%) - 6px);
+}
+
+.workspace-drop-zone.zone-bottom {
+	inset: auto 6px 6px;
+	height: calc(var(--dock-share, 50%) - 6px);
+}
+
+.workspace-drop-zone.zone-left {
+	inset: 6px auto 6px 6px;
+	width: calc(var(--dock-share, 50%) - 6px);
+}
+
+.workspace-drop-zone.zone-right {
+	inset: 6px 6px 6px auto;
+	width: calc(var(--dock-share, 50%) - 6px);
+}
+
+/* ----------------------------------------------------------------- tile */
+
+.tile {
+	position: relative;
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 8px;
+	width: 100%;
+	min-width: 0;
+	min-height: 0;
+	overflow: hidden;
+	border-radius: 8px;
+	padding: 0 0 10px;
+	background: var(--t-surface-0);
+	box-shadow: inset 0 0 0 1px var(--t-line);
+}
+
+/* Window body: everything under the title bar. */
+.tile > :not(.ph) {
+	margin-inline: 11px;
+}
+
+.tile.f {
+	box-shadow: inset 0 0 0 1.5px var(--t-accent);
+}
+
+.tile.w {
+	box-shadow: inset 0 0 0 1.5px var(--t-attn);
+}
+
+.tile:focus {
+	outline: none;
+}
+
+.tile:focus-visible {
+	outline: 1px solid var(--t-focus);
+	outline-offset: 2px;
+}
+
+.tile > * {
+	flex: none;
+}
+
+/* The title bar: drag it to rearrange or dock the tile, double-click to
+   open the chat. Its tone step sets it apart from the body. */
+.ph {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	min-height: 34px;
+	margin: 0;
+	border-radius: 8px 8px 0 0;
+	padding: 5px 5px 5px 11px;
+	background: var(--t-surface-1);
+	box-shadow:
+		inset 1px 0 0 var(--t-line),
+		inset -1px 0 0 var(--t-line),
+		inset 0 1px 0 var(--t-line);
+	cursor: grab;
+	user-select: none;
+}
+
+.tile.f .ph {
+	box-shadow:
+		inset 1.5px 0 0 var(--t-accent),
+		inset -1.5px 0 0 var(--t-accent),
+		inset 0 1.5px 0 var(--t-accent);
+}
+
+.tile.w .ph {
+	box-shadow:
+		inset 1.5px 0 0 var(--t-attn),
+		inset -1.5px 0 0 var(--t-attn),
+		inset 0 1.5px 0 var(--t-attn);
+}
+
+.ph .t-dot {
+	flex: none;
+}
+
+.tile-title {
+	margin: 0;
+	min-width: 0;
+	overflow: hidden;
+	font-size: 13px;
+	font-weight: 700;
+	line-height: inherit;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tile .t-dot[data-state="running"] {
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--t-accent) 18%, transparent);
+}
+
+.tile .pill {
+	flex: none;
+	padding: 1px 8px;
+	font-size: 11px;
+	line-height: inherit;
+}
+
+.tile .pill[data-state="idle"] {
+	color: var(--t-muted);
+}
+
+.kind-badge {
+	flex: none;
+}
+
+/* Window controls live at the right of the title bar; quiet until the tile
+   is hovered, focused or its menu is open. */
+.window-controls {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 1px;
+	margin-left: auto;
+	cursor: default;
+	opacity: 0.55;
+	transition: opacity var(--t-fast) var(--t-ease);
+}
+
+.tile:hover .window-controls,
+.tile:focus-within .window-controls,
+.tile.f .window-controls,
+.window-controls:has(details[open]) {
+	opacity: 1;
+}
+
+.window-controls .t-icon-btn {
+	width: 22px;
+	height: 22px;
+}
+
+body.dragging-chat,
+body.dragging-chat .ph {
+	cursor: grabbing;
+	user-select: none;
+}
+
+#drag-ghost {
+	position: fixed;
+	z-index: var(--t-z-dialog);
+	max-width: 260px;
+	padding: 6px var(--t-space-3);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-2);
+	box-shadow: var(--t-shadow-float);
+	font-size: var(--t-text-sm);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+/* Live content */
+
+.tx {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: 6px;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.ans {
+	line-height: 1.55;
+	overflow-wrap: anywhere;
+}
+
+.tx .ans {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 6;
+	overflow: hidden;
+}
+
+/* A settled chat's last prompt and the answer to it: scrolls inside the tile,
+   opens at the end of the answer, where it usually asks its question. */
+
+.tx.has-exchange {
+	gap: 8px;
+}
+
+.exchange {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: 10px;
+	min-height: 0;
+	margin-right: -6px;
+	padding-right: 6px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+	line-height: 1.5;
+}
+
+.exchange:focus-visible {
+	border-radius: 6px;
+	outline: 1px solid var(--t-focus);
+	outline-offset: 2px;
+}
+
+/* What was asked: a small quiet bubble on the right, as in the chat. */
+.ex-user {
+	display: -webkit-box;
+	flex: none;
+	align-self: flex-end;
+	max-width: 88%;
+	border-radius: 8px;
+	padding: 5px 10px;
+	background: var(--t-surface-2);
+	color: var(--t-muted);
+	font-size: 12px;
+	line-height: 1.4;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+}
+
+.ex-answer {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.ex-answer > :first-child {
+	margin-top: 0;
+}
+
+.ex-answer > :last-child {
+	margin-bottom: 0;
+}
+
+.ex-answer p,
+.ex-answer ul,
+.ex-answer ol,
+.ex-answer blockquote,
+.ex-answer table,
+.ex-answer pre {
+	margin: 0 0 9px;
+}
+
+.ex-answer ul,
+.ex-answer ol {
+	padding-left: 20px;
+}
+
+.ex-answer li + li {
+	margin-top: 3px;
+}
+
+.ex-answer h1,
+.ex-answer h2,
+.ex-answer h3,
+.ex-answer h4 {
+	margin: 12px 0 5px;
+	font-size: 1em;
+	font-weight: var(--t-weight-strong);
+	line-height: 1.35;
+}
+
+.ex-answer a {
+	color: var(--t-link);
+}
+
+.ex-answer code {
+	border-radius: var(--t-radius-sm);
+	padding: 0 4px;
+	background: var(--t-surface-1);
+	font-family: var(--t-font-code);
+	font-size: 0.92em;
+}
+
+/* A fenced block: the renderer wraps it with a language label and a copy
+   button. The button's handler lives in the chat, so a tile hides it. */
+.ex-answer .code-block {
+	margin: 0 0 9px;
+	overflow: hidden;
+	border-radius: 7px;
+	background: var(--t-surface-sunk);
+}
+
+.ex-answer .code-header {
+	padding: 4px 10px 0;
+	color: var(--t-faint);
+	font-size: 11px;
+	line-height: 1.3;
+}
+
+.ex-answer .code-copy {
+	display: none;
+}
+
+.ex-answer pre {
+	overflow-x: auto;
+	margin: 0;
+	padding: 4px 10px 9px;
+	line-height: 1.45;
+	tab-size: 4;
+}
+
+.ex-answer pre code {
+	padding: 0;
+	background: transparent;
+	font-size: 12px;
+	white-space: pre;
+}
+
+.ex-answer .tok-keyword {
+	color: var(--vscode-symbolIcon-keywordForeground, #c586c0);
+}
+
+.ex-answer .tok-string {
+	color: var(--vscode-symbolIcon-stringForeground, #ce9178);
+}
+
+.ex-answer .tok-comment {
+	color: var(--t-muted);
+	font-style: italic;
+}
+
+.ex-answer .tok-number {
+	color: var(--vscode-symbolIcon-numberForeground, #b5cea8);
+}
+
+.ex-answer blockquote {
+	border-left: 2px solid var(--t-line);
+	padding-left: 10px;
+	color: var(--t-muted);
+}
+
+.ex-answer table {
+	border-collapse: collapse;
+	font-size: 12px;
+}
+
+.ex-answer th,
+.ex-answer td {
+	border-bottom: 1px solid var(--t-line);
+	padding: 3px 10px 3px 0;
+	text-align: left;
+}
+
+.ex-answer hr {
+	border: 0;
+	border-top: 1px solid var(--t-line);
+	margin: 10px 0;
+}
+
+.ans.muted {
+	color: var(--t-muted);
+}
+
+.ans.fail {
+	color: var(--t-fail);
+}
+
+.live {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	border-radius: 7px;
+	padding: 7px 10px;
+	background: var(--t-surface-1);
+}
+
+.live-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.live small {
+	flex: none;
+	margin-left: auto;
+	color: var(--t-muted);
+	font-variant-numeric: tabular-nums;
+}
+
+.wl {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	color: var(--t-muted);
+	font-size: 12px;
+}
+
+.wl b {
+	color: var(--t-fg);
+	font-weight: var(--t-weight-medium);
+}
+
+.wl .add {
+	color: var(--t-added);
+}
+
+.wl .del {
+	color: var(--t-removed);
+}
+
+.tile .tag {
+	border-radius: var(--t-radius-sm);
+	padding: 0 5px;
+	font-size: 11px;
+	line-height: inherit;
+}
+
+.tile .tag.wt {
+	color: var(--t-accent);
+}
+
+/* Approval and pending-diff boxes */
+
+.appr {
+	display: grid;
+	gap: 7px;
+	border-radius: 9px;
+	padding: 7px 9px;
+	background: var(--t-surface-1);
+	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t-attn) 32%, transparent);
+}
+
+.appr pre {
+	margin: 0;
+	border-radius: 5px;
+	padding: 5px 8px;
+	background: var(--t-surface-0);
+	font: 11px var(--t-font-code);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+
+.tile .t-btn {
+	border-radius: 6px;
+	padding: 3px 9px;
+	font-size: inherit;
+	line-height: inherit;
+}
+
+.tile .t-btn.t-ghost {
+	color: var(--t-muted);
+}
+
+/* Steer… and free-text answers */
+
+.comp {
+	display: grid;
+	flex: none;
+	gap: 5px;
+	margin: 0;
+	border-radius: 9px;
+	padding: 7px 10px;
+	background: var(--t-surface-2);
+}
+
+.comp textarea {
+	display: block;
+	width: 100%;
+	max-height: calc(1.45em * 5);
+	border: 0;
+	padding: 0;
+	background: transparent;
+	resize: none;
+	field-sizing: content;
+	line-height: inherit;
+}
+
+.comp textarea::placeholder {
+	color: var(--t-faint);
+	opacity: 1;
+}
+
+.comp textarea:focus-visible {
+	outline: none;
+}
+
+.comp:focus-within {
+	box-shadow: inset 0 0 0 1px var(--t-focus);
+}
+
+/* Attachments of a tile's composer: the + button beside the box, and a chip
+   for each file, image or pasted text above it. */
+.comp-row {
+	display: flex;
+	align-items: flex-start;
+	gap: 6px;
+}
+
+.comp-row textarea {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.comp-attach {
+	flex: none;
+	width: 22px;
+	height: 22px;
+	margin: -2px 0 -2px -4px;
+	color: var(--t-muted);
+}
+
+.comp-attach + .comp-attach {
+	margin-left: -4px;
+}
+
+.attach-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 5px;
+}
+
+.attach-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	max-width: 100%;
+	border-radius: var(--t-radius-sm);
+	padding: 1px 2px 1px 6px;
+	background: var(--t-surface-1);
+	color: var(--t-muted);
+	font-size: 11.5px;
+	line-height: 1.5;
+}
+
+.attach-chip[data-kind="failure"] {
+	background: var(--t-fail-soft);
+	color: var(--t-fail);
+}
+
+.attach-chip-icon {
+	display: inline-flex;
+	flex: none;
+}
+
+.attach-chip-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.attach-chip-remove {
+	width: 18px;
+	height: 18px;
+	flex: none;
+}
+
+/* A file dragged over the box. */
+.comp.drop-files {
+	box-shadow: inset 0 0 0 1px var(--t-accent);
+}
+
+/* A reply box stays on every settled tile: the tile is a small chat. */
+.comp.reply {
+	margin-top: auto;
+}
+
+/* Steering belongs to the tile you are working in. */
+.tile:not(.f):not(:focus-within) .comp.steer {
+	display: none;
+}
+
+/* Context chips */
+
+.context-chips {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--t-space-1);
+	font-size: var(--t-text-xs);
+	color: var(--t-faint);
+}
+
+.context-chip {
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	padding: 0 6px;
+	background: var(--t-surface-2);
+	color: var(--t-fg);
+	font-size: 11px;
+}
+
+.context-chip:hover:not(:disabled) {
+	background: var(--t-hover);
+}
+
+#context-chip-popover {
+	position: fixed;
+	z-index: var(--t-z-menu);
+	display: grid;
+	gap: var(--t-space-1);
+	max-width: min(420px, calc(100vw - 24px));
+	max-height: 50vh;
+	overflow-y: auto;
+	padding: var(--t-space-3);
+	border-radius: var(--t-radius-md);
+	background: var(--vscode-menu-background, var(--t-surface-1));
+	box-shadow: var(--t-shadow-float);
+	font-size: var(--t-text-sm);
+}
+
+#context-chip-popover p {
+	margin: 0;
+	color: var(--t-muted);
+	white-space: pre-wrap;
+}
+
+.tile-leaf.just-attached .tile,
+.tile-leaf.just-focused .tile {
+	box-shadow: inset 0 0 0 2px var(--t-focus);
+}
+
+/* ---------------------------------------------------------------- menus */
+
+details.action-menu {
+	position: relative;
+}
+
+.menu {
+	position: fixed;
+	display: grid;
+	align-content: start;
+	min-width: 210px;
+	gap: 1px;
+	overflow-y: auto;
+	font-size: var(--t-text-sm);
+}
+
+.menu button,
+.menu label {
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	padding: 4px 10px;
+	background: transparent;
+	color: inherit;
+	font-size: var(--t-text-sm);
+	text-align: left;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	max-width: 320px;
+}
+
+.menu button:hover:not(:disabled),
+.menu button:focus-visible {
+	background: var(--t-hover);
+}
+
+.menu button:disabled {
+	color: var(--t-faint);
+	cursor: default;
+}
+
+.menu .danger {
+	color: var(--t-fail);
+}
+
+.menu kbd {
+	float: right;
+	margin-left: var(--t-space-4);
+	color: var(--t-faint);
+	font: inherit;
+	font-size: var(--t-text-xs);
+}
+
+.menu-group {
+	display: grid;
+	gap: 1px;
+	margin-top: var(--t-space-1);
+	padding-top: var(--t-space-1);
+	box-shadow: 0 -1px 0 var(--t-line);
+}
+
+.preset-controls {
+	display: grid;
+	gap: 2px;
+	padding: 2px 0;
+}
+
+.preset-controls label {
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+	padding-bottom: 0;
+}
+
+.preset-controls select {
+	margin: 0 var(--t-space-2);
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	padding: 3px 6px;
+	background: var(--t-surface-2);
+	font-size: var(--t-text-sm);
+}
+
+.preset-row {
+	display: flex;
+	gap: 1px;
+}
+
+#workspace-toast {
+	position: fixed;
+	left: 50%;
+	bottom: var(--t-space-5);
+	z-index: var(--t-z-toast);
+	max-width: min(520px, calc(100vw - 32px));
+	padding: var(--t-space-2) var(--t-space-4);
+	border-radius: var(--t-radius-md);
+	background: var(--vscode-menu-background, var(--t-surface-2));
+	box-shadow: var(--t-shadow-float);
+	font-size: var(--t-text-sm);
+	opacity: 0;
+	transform: translate(-50%, 8px);
+	pointer-events: none;
+	transition:
+		opacity var(--t-base) var(--t-ease),
+		transform var(--t-base) var(--t-ease);
+}
+
+#workspace-toast.visible {
+	opacity: 1;
+	transform: translate(-50%, 0);
+}
+
+/* ------------------------------------------------------- empty, dialog */
+
+.empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--t-space-3);
+	padding: var(--t-space-5) var(--t-space-4);
+	color: var(--t-muted);
+	text-align: center;
+}
+
+.empty p {
+	margin: 0;
+	max-width: 46ch;
+	text-wrap: pretty;
+}
+
+.empty-actions {
+	justify-content: center;
+}
+
+.empty .preset-select {
+	border: 0;
+	border-radius: var(--t-radius-md);
+	padding: 4px var(--t-space-2);
+	background: var(--t-surface-2);
+	font-size: var(--t-text-sm);
+}
+
+.dialog-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--t-space-2);
+}
+
+#picker {
+	width: min(480px, calc(100vw - 32px));
+	border: 0;
+	border-radius: var(--t-radius-lg);
+	padding: var(--t-space-4);
+	background: var(--vscode-editorWidget-background, var(--t-surface-1));
+	color: var(--t-fg);
+	box-shadow: var(--t-shadow-float);
+}
+
+#picker::backdrop {
+	background: color-mix(in srgb, var(--t-surface-sunk) 60%, transparent);
+}
+
+#picker h2 {
+	margin: 0 0 var(--t-space-3);
+	font-size: 13px;
+	font-weight: var(--t-weight-strong);
+	text-wrap: balance;
+}
+
+.picker-search {
+	box-sizing: border-box;
+	width: 100%;
+	margin: 0 0 var(--t-space-3);
+	padding: 5px var(--t-space-2);
+	border: 1px solid var(--vscode-input-border, transparent);
+	border-radius: var(--t-radius-md);
+	background: var(--vscode-input-background, var(--t-surface-0));
+	color: var(--vscode-input-foreground, var(--t-fg));
+	font: inherit;
+	font-size: var(--t-text-sm);
+}
+
+.picker-search:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder, var(--t-accent));
+	outline-offset: -1px;
+}
+
+#choices {
+	display: grid;
+	gap: var(--t-space-3);
+	max-height: min(56vh, 520px);
+	overflow-y: auto;
+	margin-bottom: var(--t-space-2);
+	overscroll-behavior: contain;
+}
+
+.picker-section {
+	display: grid;
+	gap: 1px;
+	content-visibility: auto;
+	contain-intrinsic-size: auto 120px;
+}
+
+.picker-heading {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	margin: 0 0 2px;
+	padding: 0 var(--t-space-2);
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+	font-weight: var(--t-weight-strong);
+}
+
+.picker-count {
+	font-variant-numeric: tabular-nums;
+	font-weight: normal;
+}
+
+.picker-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--t-space-1);
+	margin: 0 calc(-1 * var(--t-space-1));
+	padding: 2px var(--t-space-1);
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+
+.picker-toggle:hover,
+.picker-more:hover {
+	background: var(--t-hover);
+}
+
+.picker-toggle:focus-visible,
+.picker-more:focus-visible,
+.picker-row:focus-within {
+	outline: 1px solid var(--vscode-focusBorder, var(--t-accent));
+	outline-offset: -1px;
+}
+
+.picker-chevron {
+	display: inline-flex;
+}
+
+#choices .picker-row {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	min-width: 0;
+	padding: 5px var(--t-space-2);
+	border-radius: var(--t-radius-md);
+	cursor: pointer;
+}
+
+#choices .picker-row:hover {
+	background: var(--t-hover);
+}
+
+.picker-title {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.picker-meta {
+	flex: none;
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+	font-variant-numeric: tabular-nums;
+}
+
+.picker-more {
+	justify-self: start;
+	margin-left: calc(var(--t-space-2) + 16px);
+	padding: 2px var(--t-space-2);
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	background: transparent;
+	color: var(--t-accent);
+	font: inherit;
+	font-size: var(--t-text-sm);
+	cursor: pointer;
+}
+
+.picker-status {
+	margin: 0 0 var(--t-space-3);
+	color: var(--t-muted);
+	font-size: var(--t-text-sm);
+}
+
+.picker-status[hidden] {
+	display: none;
+}
+
+#apply:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+/* ---------------------------------------------------------- responsive */
+
+@media (forced-colors: active) {
+	.tile {
+		outline: 1px solid CanvasText;
+	}
+	.tile.f,
+	.tile.w {
+		outline: 2px solid Highlight;
+	}
+}
+.stalled {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-bottom: 6px;
+	padding: 4px 8px;
+	border-radius: var(--t-radius-md, 6px);
+	background: var(--t-fail-soft);
+	color: var(--t-fail);
+	font-size: var(--t-text-xs, 11px);
+}
+.stalled .row {
+	margin: 0;
+}
+.wl.held {
+	color: var(--t-attn);
+}

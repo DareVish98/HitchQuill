@@ -1,0 +1,17 @@
+{
+	"source": "Benchmark run 2026-10-23 (scripts/auto-model-benchmark). Cheapest model within 5% of the best quality per task type, then the next cheapest, and always claude-sonnet-5-5 as the last resort. Loaded once when no routing table exists; an admin's saved table always wins.",
+	"routingTable": {
+		"planning": ["gpt-6-sol", "claude-sonnet-5-5"],
+		"implementation": ["gpt-6-sol", "gpt-5-6-sol", "claude-sonnet-5-5"],
+		"documentation": ["claude-haiku-5-5", "gpt-6-sol", "claude-sonnet-5-5"],
+		"exploration": ["gpt-5-6-luna", "gpt-5-4-mini", "claude-sonnet-5-5"],
+		"spreadsheet": ["claude-haiku-5-5", "gpt-6-sol", "claude-sonnet-5-5"],
+		"document": ["gpt-5-6-sol", "claude-sonnet-5-5"],
+		"presentation": ["gpt-6-sol", "claude-sonnet-5-5"],
+		"dashboard": ["gpt-6-sol", "claude-sonnet-5-5"],
+		"campaign-review": ["gpt-5-6-luna", "gpt-6-sol", "claude-sonnet-5-5"],
+		"plan": ["gpt-6-sol", "claude-sonnet-5-5"],
+		"script": ["gpt-6-sol", "glm-5-3", "claude-sonnet-5-5"],
+		"quick-answer": ["gpt-5-6-luna", "gpt-5-4-mini", "claude-sonnet-5-5"]
+	}
+}

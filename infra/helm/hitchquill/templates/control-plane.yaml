@@ -1,0 +1,226 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-control-plane
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-control-plane
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hitchquill-control-plane
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hitchquill-control-plane
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: hitchquill-control-plane
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: hitchquill-control-plane
+      serviceAccountName: {{ .Release.Name }}-control-plane
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: control-plane
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 4310
+          env:
+            {{- with .Values.config.oidcIssuer }}
+            - name: HITCHQUILL_OIDC_ISSUER
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.config.oidcAudience }}
+            - name: HITCHQUILL_OIDC_AUDIENCE
+              value: {{ . | quote }}
+            {{- end }}
+            - name: HITCHQUILL_OIDC_REDIRECT_URI
+              value: {{ .Values.config.oidcRedirectUri | quote }}
+            - name: HITCHQUILL_OIDC_LOGOUT_REDIRECT_URI
+              value: {{ .Values.config.oidcLogoutRedirectUri | quote }}
+            - name: HITCHQUILL_OIDC_SCOPES
+              value: {{ .Values.config.oidcScopes | quote }}
+            - name: HITCHQUILL_OIDC_GROUP_ROLE_MAP
+              value: {{ .Values.config.oidcGroupRoleMap | quote }}
+            - name: HITCHQUILL_OIDC_GROUP_TEAM_MAP
+              value: {{ .Values.config.oidcGroupTeamMap | quote }}
+            - name: HITCHQUILL_SESSION_TTL_SECONDS
+              value: {{ .Values.config.sessionTtlSeconds | quote }}
+            - name: HITCHQUILL_BUDGET_ALLOW_SELF_APPROVAL
+              value: {{ .Values.config.budgetAllowSelfApproval | quote }}
+            - name: HITCHQUILL_BUDGET_APPROVER_IDS
+              value: {{ .Values.config.budgetApproverIds | quote }}
+            - name: HITCHQUILL_BUDGET_APPROVAL_STAGES
+              value: {{ .Values.config.budgetApprovalStages | quote }}
+            - name: HITCHQUILL_BUDGET_AUTO_APPROVAL_RULES
+              value: {{ .Values.config.budgetAutoApprovalRules | quote }}
+            - name: HITCHQUILL_BUDGET_AUTO_APPROVAL_SERVICE_ID
+              value: {{ .Values.config.budgetAutoApprovalServiceId | quote }}
+            - name: HITCHQUILL_USAGE_RETENTION_DAYS
+              value: {{ .Values.config.usageRetentionDays | quote }}
+            - name: HITCHQUILL_DATABASE_POOL_SIZE
+              value: {{ .Values.config.databasePoolSize | quote }}
+            - name: S3_ENDPOINT
+              value: {{ .Values.config.s3Endpoint | quote }}
+            - name: HITCHQUILL_UPDATE_GITLAB_API_URL
+              value: {{ .Values.config.updateGitlabApiUrl | quote }}
+            - name: HITCHQUILL_UPDATE_GITLAB_PROJECT_ID
+              value: {{ .Values.config.updateGitlabProjectId | quote }}
+            - name: HITCHQUILL_UPDATE_PUBLIC_BASE_URL
+              value: {{ .Values.config.updatePublicBaseUrl | quote }}
+            - name: HITCHQUILL_UPDATE_STATIC_BASE_URL
+              value: {{ .Values.config.updateStaticBaseUrl | quote }}
+            # Every key comes from the runtime secret. Only the ones your sign-in
+            # needs must exist there: HITCHQUILL_OIDC_CLIENT_ID and _SECRET for any
+            # OpenID Connect provider, or the HITCHQUILL_ENTRA_* three for Microsoft
+            # Entra. The server says at start-up which required key is missing.
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretRefs.runtime }}
+                  key: DATABASE_URL
+                  optional: false
+            - name: HITCHQUILL_COOKIE_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretRefs.runtime }}
+                  key: HITCHQUILL_COOKIE_ENCRYPTION_KEY
+                  optional: false
+            - name: HITCHQUILL_SECRET_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretRefs.runtime }}
+                  key: HITCHQUILL_SECRET_KEYS
+                  optional: true
+            - name: HITCHQUILL_OIDC_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretRefs.runtime }}
+                  key: HITCHQUILL_OIDC_CLIENT_ID
+                  optional: true
+            - name: HITCHQUILL_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretRefs.runtime }}
+                  key: HITCHQUILL_OIDC_CLIENT_SECRET
+                  optional: true
+            - name: HITCHQUILL_ENTRA_TENANT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretRefs.runtime }}
+                  key: HITCHQUILL_ENTRA_TENANT_ID
+                  optional: true
+            - name: HITCHQUILL_ENTRA_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretRefs.runtime }}
+                  key: HITCHQUILL_ENTRA_CLIENT_ID
+                  optional: true
+            - name: HITCHQUILL_ENTRA_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretRefs.runtime }}
+                  key: HITCHQUILL_ENTRA_CLIENT_SECRET
+                  optional: true
+            - name: HITCHQUILL_UPDATE_GITLAB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretRefs.runtime }}
+                  key: {{ .Values.secretRefs.updateGitlabTokenKey }}
+                  optional: true
+            {{- if .Values.remoteTasks.enabled }}
+            - name: HITCHQUILL_REMOTE_TASKS_ENABLED
+              value: "true"
+            - name: HITCHQUILL_REMOTE_TASKS_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: HITCHQUILL_REMOTE_TASKS_IMAGE
+              value: {{ .Values.remoteTasks.image | quote }}
+            - name: HITCHQUILL_REMOTE_TASKS_API_URL
+              value: {{ .Values.remoteTasks.apiUrl | default (printf "http://%s-control-plane.%s.svc:%v" .Release.Name .Release.Namespace .Values.service.port) | quote }}
+            - name: HITCHQUILL_REMOTE_TASKS_SERVICE_ACCOUNT
+              value: {{ .Values.remoteTasks.workerServiceAccount | quote }}
+            - name: HITCHQUILL_REMOTE_TASKS_MAX_PER_USER
+              value: {{ .Values.remoteTasks.maxPerUser | quote }}
+            - name: HITCHQUILL_REMOTE_TASKS_ALLOW_COMMANDS
+              value: {{ .Values.remoteTasks.allowCommands | quote }}
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-control-plane
+spec:
+  selector:
+    app.kubernetes.io/name: hitchquill-control-plane
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}-control-plane
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hitchquill-control-plane
+{{- if .Values.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ .Release.Name }}-control-plane
+spec:
+  minReplicas: {{ .Values.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.autoscaling.maxReplicas }}
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ .Release.Name }}-control-plane
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}

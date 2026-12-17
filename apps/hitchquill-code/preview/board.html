@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Grid preview</title>
+<link rel="stylesheet" href="preview-theme.css">
+<link rel="stylesheet" href="../extension/media/tokens.css">
+<link rel="stylesheet" href="../extension/media/workspace.css">
+</head>
+<!-- Mirrors MultiChatManager.workspaceHtml(): the page is only the grid. -->
+<body data-layout="grid"><main id="grid" aria-label="Visible HitchQuill agents"></main>
+<dialog id="picker" aria-labelledby="pickerTitle"><form method="dialog"><h2 id="pickerTitle">Add chats to the grid</h2><input id="pickerSearch" class="picker-search" type="search" placeholder="Search chats and folders…" aria-label="Search chats and folders" aria-controls="choices" autocomplete="off" spellcheck="false"><div id="choices" role="group" aria-label="Chats you can add"></div><p id="pickerStatus" class="picker-status" role="status" aria-live="polite"></p><div class="dialog-actions"><button type="button" class="t-btn t-ghost" value="cancel">Cancel</button><button type="button" id="apply" class="t-btn t-primary" value="default" disabled>Add</button></div></form></dialog>
+<div id="announcer" class="t-visually-hidden" role="status" aria-live="polite"></div>
+<script src="vscode-stub.js"></script>
+<!-- The host page acquires the API once in an inline script; mirror that. -->
+<script>window.__hitchquillVsCodeApi = acquireVsCodeApi();</script>
+<script type="module" src="../extension/media/workspace.js"></script>
+<script type="module" src="board-fixture.js"></script>
+</body>
+</html>

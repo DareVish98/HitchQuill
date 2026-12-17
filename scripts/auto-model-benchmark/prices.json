@@ -1,0 +1,288 @@
+{
+	"_source": "Databricks Foundation Model Serving list prices: DBU per 1M tokens x $0.07/DBU (system.billing.list_prices), as of 2026-08-24. basis=card or basis=public is the list price; basis=assumed means no published price was found and the nearest sibling's rate is used. Keys match any model whose name contains them with _ . and spaces read as '-'; the longest match wins. These are estimates: admins can change any price in the admin console, and HITCHQUILL_PRICE_SEED_FILE points the control plane at your own seed file.",
+	"_long_context": "List prices are higher above 200k input tokens (Claude, Gemini) or 272k (GPT-5.x). HitchQuill's own requests rarely reach that, so the standard rate is used.",
+	"claude-fable": {
+		"inputPerMillion": 10,
+		"outputPerMillion": 50,
+		"basis": "card",
+		"cacheReadPerMillion": 1,
+		"cacheWritePerMillion": 12.5
+	},
+	"claude-haiku": {
+		"inputPerMillion": 1,
+		"outputPerMillion": 5,
+		"basis": "card",
+		"cacheReadPerMillion": 0.1,
+		"cacheWritePerMillion": 1.25
+	},
+	"claude-opus": {
+		"inputPerMillion": 5,
+		"outputPerMillion": 25,
+		"basis": "card",
+		"cacheReadPerMillion": 0.5,
+		"cacheWritePerMillion": 6.25
+	},
+	"claude-opus-4-1": {
+		"inputPerMillion": 15,
+		"outputPerMillion": 75,
+		"basis": "card",
+		"cacheReadPerMillion": 1.5,
+		"cacheWritePerMillion": 18.75
+	},
+	"claude-sonnet": {
+		"inputPerMillion": 3,
+		"outputPerMillion": 15,
+		"basis": "card",
+		"cacheReadPerMillion": 0.3,
+		"cacheWritePerMillion": 3.75
+	},
+	"gemini-3-flash": {
+		"inputPerMillion": 0.63,
+		"outputPerMillion": 3.75,
+		"basis": "card",
+		"cacheReadPerMillion": 0.06
+	},
+	"gemini-3-pro": {
+		"inputPerMillion": 2.5,
+		"outputPerMillion": 15,
+		"basis": "card",
+		"cacheReadPerMillion": 0.25
+	},
+	"gemini-3-1-pro": {
+		"inputPerMillion": 2.5,
+		"outputPerMillion": 15,
+		"basis": "card",
+		"cacheReadPerMillion": 0.25
+	},
+	"gemini-3-1-flash-lite": {
+		"inputPerMillion": 0.31,
+		"outputPerMillion": 1.88,
+		"basis": "card",
+		"cacheReadPerMillion": 0.03
+	},
+	"gemini-3-5-flash-lite": {
+		"inputPerMillion": 0.38,
+		"outputPerMillion": 3.13,
+		"basis": "card",
+		"cacheReadPerMillion": 0.04
+	},
+	"gemini-3-5-flash": {
+		"inputPerMillion": 1.88,
+		"outputPerMillion": 11.25,
+		"basis": "card",
+		"cacheReadPerMillion": 0.19
+	},
+	"gemini-3-6-flash": {
+		"inputPerMillion": 1.88,
+		"outputPerMillion": 9.38,
+		"basis": "card",
+		"cacheReadPerMillion": 0.19
+	},
+	"gemini-3-7-flash": {
+		"inputPerMillion": 1.88,
+		"outputPerMillion": 9.38,
+		"basis": "assumed",
+		"cacheReadPerMillion": 0.19
+	},
+	"gemini-3-8-flash": {
+		"inputPerMillion": 1.88,
+		"outputPerMillion": 9.38,
+		"basis": "assumed",
+		"cacheReadPerMillion": 0.19
+	},
+	"gpt-5": {
+		"inputPerMillion": 1.25,
+		"outputPerMillion": 10,
+		"basis": "card",
+		"cacheReadPerMillion": 0.13
+	},
+	"gpt-5-1": {
+		"inputPerMillion": 1.25,
+		"outputPerMillion": 10,
+		"basis": "card",
+		"cacheReadPerMillion": 0.13
+	},
+	"gpt-5-mini": {
+		"inputPerMillion": 0.25,
+		"outputPerMillion": 2,
+		"basis": "card",
+		"cacheReadPerMillion": 0.03
+	},
+	"gpt-5-nano": {
+		"inputPerMillion": 0.05,
+		"outputPerMillion": 0.4,
+		"basis": "card",
+		"cacheReadPerMillion": 0.01
+	},
+	"gpt-5-2": {
+		"inputPerMillion": 1.75,
+		"outputPerMillion": 14,
+		"basis": "card",
+		"cacheReadPerMillion": 0.18
+	},
+	"gpt-5-3-codex": {
+		"inputPerMillion": 1.75,
+		"outputPerMillion": 14,
+		"basis": "card",
+		"cacheReadPerMillion": 0.18
+	},
+	"gpt-5-4": {
+		"inputPerMillion": 2.5,
+		"outputPerMillion": 15,
+		"basis": "card",
+		"cacheReadPerMillion": 0.25
+	},
+	"gpt-5-4-mini": {
+		"inputPerMillion": 0.75,
+		"outputPerMillion": 4.5,
+		"basis": "card",
+		"cacheReadPerMillion": 0.08
+	},
+	"gpt-5-4-nano": {
+		"inputPerMillion": 0.2,
+		"outputPerMillion": 1.25,
+		"basis": "card",
+		"cacheReadPerMillion": 0.02
+	},
+	"gpt-5-5": {
+		"inputPerMillion": 5,
+		"outputPerMillion": 30,
+		"basis": "card",
+		"cacheReadPerMillion": 0.5
+	},
+	"gpt-5-5-pro": {
+		"inputPerMillion": 30,
+		"outputPerMillion": 180,
+		"basis": "card"
+	},
+	"gpt-5-6-sol": {
+		"inputPerMillion": 5,
+		"outputPerMillion": 30,
+		"basis": "card",
+		"cacheReadPerMillion": 0.5,
+		"cacheWritePerMillion": 6.25
+	},
+	"gpt-5-6-terra": {
+		"inputPerMillion": 2,
+		"outputPerMillion": 12,
+		"basis": "card",
+		"cacheReadPerMillion": 0.2,
+		"cacheWritePerMillion": 2.5
+	},
+	"gpt-5-6-luna": {
+		"inputPerMillion": 0.2,
+		"outputPerMillion": 1.2,
+		"basis": "card",
+		"cacheReadPerMillion": 0.02,
+		"cacheWritePerMillion": 0.25
+	},
+	"gpt-6-sol": {
+		"inputPerMillion": 2.93,
+		"outputPerMillion": 21.5,
+		"cacheReadPerMillion": 0.05,
+		"basis": "assumed"
+	},
+	"gpt-6-luna": {
+		"inputPerMillion": 0.2,
+		"outputPerMillion": 1.2,
+		"basis": "assumed",
+		"cacheReadPerMillion": 0.02,
+		"cacheWritePerMillion": 0.25
+	},
+	"gpt-oss-120b": {
+		"inputPerMillion": 0.15,
+		"outputPerMillion": 0.6,
+		"basis": "card",
+		"cacheReadPerMillion": 0.15
+	},
+	"gpt-oss-20b": {
+		"inputPerMillion": 0.07,
+		"outputPerMillion": 0.3,
+		"basis": "card",
+		"cacheReadPerMillion": 0.07
+	},
+	"glm-5": {
+		"inputPerMillion": 1.4,
+		"outputPerMillion": 4.4,
+		"basis": "card",
+		"cacheReadPerMillion": 0.26
+	},
+	"glm-5-3-flash": {
+		"inputPerMillion": 0.15,
+		"outputPerMillion": 0.5,
+		"basis": "public",
+		"cacheReadPerMillion": 0.03
+	},
+	"kimi-k2": {
+		"inputPerMillion": 0.95,
+		"outputPerMillion": 4,
+		"basis": "card",
+		"cacheReadPerMillion": 0.16
+	},
+	"llama-4-maverick": {
+		"inputPerMillion": 0.5,
+		"outputPerMillion": 1.5,
+		"basis": "card",
+		"cacheReadPerMillion": 0.5
+	},
+	"meta-llama-3-1-8b": {
+		"inputPerMillion": 0.15,
+		"outputPerMillion": 0.45,
+		"basis": "card",
+		"cacheReadPerMillion": 0.15
+	},
+	"meta-llama-3-1-405b": {
+		"inputPerMillion": 2.5,
+		"outputPerMillion": 10,
+		"basis": "card",
+		"cacheReadPerMillion": 2.5
+	},
+	"meta-llama-3-3-70b": {
+		"inputPerMillion": 0.5,
+		"outputPerMillion": 1.5,
+		"basis": "assumed",
+		"cacheReadPerMillion": 0.5
+	},
+	"qwen3-next": {
+		"inputPerMillion": 0.15,
+		"outputPerMillion": 1.2,
+		"basis": "card",
+		"cacheReadPerMillion": 0.15
+	},
+	"qwen35-122b": {
+		"inputPerMillion": 0.22,
+		"outputPerMillion": 2.2,
+		"basis": "card",
+		"cacheReadPerMillion": 0.22
+	},
+	"gemma-3-12b": {
+		"inputPerMillion": 0.15,
+		"outputPerMillion": 0.5,
+		"basis": "card",
+		"cacheReadPerMillion": 0.15
+	},
+	"deepseek-v4-1-flash": {
+		"inputPerMillion": 0.3,
+		"outputPerMillion": 1.2,
+		"basis": "public",
+		"cacheReadPerMillion": 0.03
+	},
+	"deepseek-v4-flash": {
+		"inputPerMillion": 0.14,
+		"outputPerMillion": 0.28,
+		"basis": "public",
+		"cacheReadPerMillion": 0.028
+	},
+	"deepseek-v4-pro": {
+		"inputPerMillion": 1.32,
+		"outputPerMillion": 3.96,
+		"basis": "public",
+		"cacheReadPerMillion": 0.132
+	},
+	"inkling": {
+		"inputPerMillion": 1.0,
+		"outputPerMillion": 4.05,
+		"basis": "public",
+		"cacheReadPerMillion": 0.17
+	}
+}

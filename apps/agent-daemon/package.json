@@ -1,0 +1,27 @@
+{
+	"name": "@hitchquill/daemon",
+	"version": "0.1.0",
+	"type": "module",
+	"exports": {
+		"./provider": "./src/provider.ts",
+		"./server": "./src/server.ts",
+		"./session-store": "./src/session-store.ts"
+	},
+	"bin": {
+		"hitchquill-agent": "./dist/index.js"
+	},
+	"scripts": {
+		"build": "tsc -p tsconfig.json",
+		"dev": "tsx watch src/index.ts",
+		"start": "node dist/index.js",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"test": "vitest run"
+	},
+	"dependencies": {
+		"@streamparser/json": "^0.0.22",
+		"@hitchquill/core": "workspace:*",
+		"@hitchquill/harness-opencode": "workspace:*",
+		"@hitchquill/harness-sdk": "workspace:*",
+		"@hitchquill/protocol": "workspace:*"
+	}
+}

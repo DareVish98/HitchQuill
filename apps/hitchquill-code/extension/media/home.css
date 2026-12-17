@@ -1,0 +1,215 @@
+/* HitchQuill Home (business view). Tokens only; no raw colours. */
+html,
+body {
+	height: 100%;
+}
+body {
+	margin: 0;
+	background: var(--t-surface-0);
+	color: var(--t-fg);
+	font-family: var(--t-font);
+	font-size: var(--t-text-md);
+	line-height: var(--t-leading);
+}
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}
+.home {
+	box-sizing: border-box;
+	width: min(100%, 640px);
+	margin: 0 auto;
+	padding: var(--t-space-6) var(--t-space-4);
+}
+.home-search {
+	box-sizing: border-box;
+	width: 100%;
+	padding: 9px var(--t-space-3);
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-2);
+	color: var(--t-fg);
+	font: inherit;
+	font-size: var(--t-text-lg);
+}
+.home-search::placeholder {
+	color: var(--t-muted);
+}
+.home-search:focus-visible,
+.home-item:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 1px;
+}
+.home-results {
+	margin-top: var(--t-space-3);
+}
+.home-item {
+	font: inherit;
+	color: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.home-item .t-icon {
+	width: 20px;
+	height: 20px;
+	color: var(--t-link);
+}
+.home-text {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+.home-label {
+	font-weight: var(--t-weight-medium);
+}
+.home-desc {
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+	line-height: 1.4;
+}
+.home-primary {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-3);
+	width: 100%;
+	box-sizing: border-box;
+	padding: 14px var(--t-space-4);
+	border: 0;
+	border-radius: var(--t-radius-md);
+	background: var(--t-accent-soft);
+}
+.home-primary:hover {
+	background: color-mix(in srgb, var(--t-accent) 24%, transparent);
+}
+.home-primary .home-label {
+	font-size: var(--t-text-xl);
+}
+.home-heading {
+	margin: var(--t-space-5) 0 var(--t-space-2);
+	font-size: var(--t-text-xs);
+	font-weight: var(--t-weight-medium);
+	color: var(--t-muted);
+}
+.home-tiles {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+	gap: var(--t-space-2);
+}
+.home-tile {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--t-space-2);
+	padding: var(--t-space-3);
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-1);
+}
+.home-tile:hover {
+	background: var(--t-hover);
+}
+.home-links {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--t-space-1) var(--t-space-4);
+}
+.home-link {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	padding: 5px 2px;
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	background: none;
+	color: var(--t-muted);
+}
+.home-link .t-icon {
+	width: 16px;
+	height: 16px;
+	color: inherit;
+}
+.home-link:hover {
+	color: var(--t-fg);
+}
+.home-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin-top: var(--t-space-5);
+	padding-top: var(--t-space-3);
+	border-top: 1px solid var(--t-line);
+	color: var(--t-muted);
+}
+.home-empty {
+	margin: var(--t-space-5) 0;
+	color: var(--t-muted);
+}
+@media (forced-colors: active) {
+	.home-tile,
+	.home-search {
+		border-color: CanvasText;
+	}
+}
+
+.home-intro-slot:not(:empty) {
+	margin-bottom: var(--t-space-4);
+}
+.home-intro {
+	padding: var(--t-space-4);
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-2);
+}
+.home-intro-title {
+	margin: 0 0 var(--t-space-2);
+	font-size: var(--t-text-lg);
+	font-weight: 600;
+}
+.home-intro-text {
+	margin: 0 0 var(--t-space-2);
+	color: var(--t-muted);
+}
+.home-intro-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--t-space-2);
+	margin-top: var(--t-space-3);
+}
+.home-intro-btn,
+.home-intro-primary {
+	padding: 6px var(--t-space-3);
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	background: transparent;
+	color: var(--t-fg);
+	font: inherit;
+	cursor: pointer;
+}
+.home-intro-primary {
+	border-color: var(--t-link);
+	background: var(--t-link);
+	color: var(--t-surface-0);
+}
+.home-intro-btn:focus-visible,
+.home-intro-primary:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 1px;
+}
+
+.home-badge {
+	display: inline-block;
+	margin-left: var(--t-space-2);
+	min-width: 18px;
+	padding: 0 6px;
+	border-radius: var(--t-radius-pill);
+	background: var(--t-accent);
+	color: var(--t-accent-fg);
+	font-size: var(--t-text-xs);
+	line-height: 18px;
+	text-align: center;
+}

@@ -1,0 +1,73 @@
+[
+	{
+		"id": "explore-context",
+		"category": "repository-exploration",
+		"package": "@hitchquill/core",
+		"pattern": "searches deterministically while honoring ignores and budgets",
+		"evidence": "bounded repository retrieval"
+	},
+	{
+		"id": "small-fix",
+		"category": "small-bug-fix",
+		"package": "@hitchquill/core",
+		"pattern": "previews multi-file diffs, rejects stale files, and restores checkpoints",
+		"evidence": "reviewed atomic edit"
+	},
+	{
+		"id": "feature-verification",
+		"category": "multi-file-feature",
+		"package": "@hitchquill/core",
+		"pattern": "selects direct and dependent package checks deterministically",
+		"evidence": "affected verification plan"
+	},
+	{
+		"id": "parallel-review",
+		"category": "parallel-read-only-review",
+		"package": "@hitchquill/core",
+		"pattern": "shares the working tree for read-only follow-ups",
+		"evidence": "read-only delegation classification"
+	},
+	{
+		"id": "isolated-implementation",
+		"category": "parallel-isolated-implementation",
+		"package": "@hitchquill/core",
+		"pattern": "creates a side-effect-free proposal and applies it only after an explicit decision",
+		"evidence": "reviewed isolated integration"
+	},
+	{
+		"id": "test-repair",
+		"category": "test-failure-repair",
+		"package": "@hitchquill/core",
+		"pattern": "streams bounded output and parses test evidence",
+		"evidence": "structured failing-test evidence"
+	},
+	{
+		"id": "browser-verification",
+		"category": "browser-ui-verification",
+		"package": "@hitchquill/core",
+		"pattern": "fails closed on adapter redirects and does not record failed navigation",
+		"evidence": "deterministic browser policy"
+	},
+	{
+		"id": "gitlab-review",
+		"category": "gitlab-review-delivery",
+		"package": "@hitchquill/core",
+		"pattern": "keeps actionable findings on changed lines and suppresses duplicates",
+		"evidence": "anchored review deduplication"
+	},
+	{
+		"id": "session-resume",
+		"category": "long-session-resume",
+		"package": "@hitchquill/core",
+		"pattern": "projects waiting, recovery, children, artifacts, terminal states and restart replay",
+		"evidence": "encrypted restart replay",
+		"measuresRecovery": true
+	},
+	{
+		"id": "provider-boundary",
+		"category": "provider-boundary",
+		"package": "@hitchquill/core",
+		"pattern": "redacts secrets and detects tampering",
+		"evidence": "provider-boundary redaction"
+	}
+]

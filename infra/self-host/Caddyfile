@@ -1,0 +1,22 @@
+# Routes one hostname the way the control plane and admin site expect.
+# Caddy gets and renews a Let's Encrypt certificate for it automatically.
+{$HITCHQUILL_HOSTNAME} {
+	encode gzip
+
+	# The control plane: health, sign-in, the API, updates and the installer,
+	# and published artifacts.
+	@controlPlane path /health /install /download* /auth* /v1* /artifact*
+	handle @controlPlane {
+		reverse_proxy control-plane:4310
+	}
+
+	# The admin site calls the control plane under /api.
+	handle_path /api/* {
+		reverse_proxy control-plane:4310
+	}
+
+	# Everything else is the admin site.
+	handle {
+		reverse_proxy admin:4320
+	}
+}

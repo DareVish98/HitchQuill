@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="HitchQuill HQ">
+  <rect width="16" height="16" rx="3.7" fill="#0C0C10"/>
+  <g fill="#FFFEFC">
+    <path d="M1 7L4 5V8H6V5L8 6.5V12H6V10H4V12H1Z"/>
+    <path fill-rule="evenodd" d="M12.5 11.7A4 4 0 1 1 14.2 10.4L15 13Z M11 6.25a1.75 1.75 0 1 0 0 3.5a1.75 1.75 0 1 0 0-3.5Z"/>
+  </g>
+</svg>

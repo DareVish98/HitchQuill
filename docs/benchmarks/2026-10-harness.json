@@ -1,0 +1,386 @@
+{
+	"title": "Harness benchmark, October 2026",
+	"method": "Three small JavaScript repositories with failing tests. Five runs of every harness on every task, interleaved, one at a time, on one machine. A run counts as solved only if the original, untouched tests pass. Every harness reached the same model through the same Databricks workspace. Costs are estimated from each run's token counts at one set of list prices.",
+	"columns": {
+		"solved": "runs whose original tests passed",
+		"runs": "runs",
+		"seconds": "median wall-clock time per task",
+		"low": "fastest run, seconds",
+		"high": "slowest run, seconds",
+		"calls": "median model calls per task (null: not reported)",
+		"input": "median input tokens per task",
+		"cacheHit": "share of input read from the prompt cache, percent",
+		"cost": "median estimated cost per task, US dollars"
+	},
+	"tasks": {
+		"t1": "Fix 4 bugs behind 7 failing tests",
+		"t2": "Build a rate limiter from a written spec",
+		"t3": "Change one function's signature across 6 callers"
+	},
+	"cohorts": [
+		{
+			"model": "Claude Sonnet 4.6",
+			"note": "Codex only talks to OpenAI models, so it is in the GPT-5.5 group.",
+			"results": {
+				"all": [
+					{
+						"harness": "HitchQuill",
+						"runs": 15,
+						"solved": 15,
+						"seconds": 28,
+						"low": 23,
+						"high": 44,
+						"calls": 8,
+						"input": 81235,
+						"cacheHit": 93,
+						"cost": 0.092
+					},
+					{
+						"harness": "Pi",
+						"runs": 15,
+						"solved": 15,
+						"seconds": 26,
+						"low": 20,
+						"high": 33,
+						"calls": 7,
+						"input": 28616,
+						"cacheHit": 0,
+						"cost": 0.112
+					},
+					{
+						"harness": "Claude Code",
+						"runs": 15,
+						"solved": 15,
+						"seconds": 37,
+						"low": 24,
+						"high": 46,
+						"calls": 14,
+						"input": 263452,
+						"cacheHit": 94,
+						"cost": 0.18
+					},
+					{
+						"harness": "OpenCode",
+						"runs": 15,
+						"solved": 14,
+						"seconds": 56,
+						"low": 30,
+						"high": 78,
+						"calls": 16,
+						"input": 212114,
+						"cacheHit": 0,
+						"cost": 0.691
+					}
+				],
+				"t1": [
+					{
+						"harness": "HitchQuill",
+						"runs": 5,
+						"solved": 5,
+						"seconds": 35,
+						"low": 28,
+						"high": 44,
+						"calls": 9,
+						"input": 105462,
+						"cacheHit": 91,
+						"cost": 0.121
+					},
+					{
+						"harness": "Pi",
+						"runs": 5,
+						"solved": 5,
+						"seconds": 29,
+						"low": 23,
+						"high": 33,
+						"calls": 7,
+						"input": 44319,
+						"cacheHit": 0,
+						"cost": 0.169
+					},
+					{
+						"harness": "Claude Code",
+						"runs": 5,
+						"solved": 5,
+						"seconds": 38,
+						"low": 28,
+						"high": 44,
+						"calls": 14,
+						"input": 267954,
+						"cacheHit": 93,
+						"cost": 0.194
+					},
+					{
+						"harness": "OpenCode",
+						"runs": 5,
+						"solved": 5,
+						"seconds": 61,
+						"low": 56,
+						"high": 65,
+						"calls": 17,
+						"input": 254880,
+						"cacheHit": 0,
+						"cost": 0.821
+					}
+				],
+				"t2": [
+					{
+						"harness": "HitchQuill",
+						"runs": 5,
+						"solved": 5,
+						"seconds": 25,
+						"low": 23,
+						"high": 29,
+						"calls": 5,
+						"input": 49480,
+						"cacheHit": 93,
+						"cost": 0.06
+					},
+					{
+						"harness": "Pi",
+						"runs": 5,
+						"solved": 5,
+						"seconds": 26,
+						"low": 23,
+						"high": 27,
+						"calls": 7,
+						"input": 28616,
+						"cacheHit": 0,
+						"cost": 0.112
+					},
+					{
+						"harness": "Claude Code",
+						"runs": 5,
+						"solved": 5,
+						"seconds": 34,
+						"low": 24,
+						"high": 37,
+						"calls": 11,
+						"input": 254374,
+						"cacheHit": 94,
+						"cost": 0.153
+					},
+					{
+						"harness": "OpenCode",
+						"runs": 5,
+						"solved": 4,
+						"seconds": 41,
+						"low": 30,
+						"high": 52,
+						"calls": 12,
+						"input": 146637,
+						"cacheHit": 0,
+						"cost": 0.478
+					}
+				],
+				"t3": [
+					{
+						"harness": "HitchQuill",
+						"runs": 5,
+						"solved": 5,
+						"seconds": 27,
+						"low": 26,
+						"high": 38,
+						"calls": 7,
+						"input": 60906,
+						"cacheHit": 93,
+						"cost": 0.078
+					},
+					{
+						"harness": "Pi",
+						"runs": 5,
+						"solved": 5,
+						"seconds": 21,
+						"low": 20,
+						"high": 31,
+						"calls": 7,
+						"input": 24372,
+						"cacheHit": 0,
+						"cost": 0.101
+					},
+					{
+						"harness": "Claude Code",
+						"runs": 5,
+						"solved": 5,
+						"seconds": 41,
+						"low": 29,
+						"high": 46,
+						"calls": 15,
+						"input": 404631,
+						"cacheHit": 96,
+						"cost": 0.208
+					},
+					{
+						"harness": "OpenCode",
+						"runs": 5,
+						"solved": 5,
+						"seconds": 60,
+						"low": 31,
+						"high": 78,
+						"calls": 16,
+						"input": 212114,
+						"cacheHit": 0,
+						"cost": 0.691
+					}
+				]
+			}
+		},
+		{
+			"model": "GPT-5.5",
+			"note": "OpenCode is missing: the endpoint rejected its default request for this model (tools together with reasoning effort on the chat API).",
+			"results": {
+				"all": [
+					{
+						"harness": "Pi",
+						"runs": 15,
+						"solved": 15,
+						"seconds": 20,
+						"low": 16,
+						"high": 34,
+						"calls": 8,
+						"input": 23188,
+						"cacheHit": 55,
+						"cost": 0.103
+					},
+					{
+						"harness": "Codex",
+						"runs": 15,
+						"solved": 15,
+						"seconds": 27,
+						"low": 21,
+						"high": 42,
+						"calls": null,
+						"input": 82079,
+						"cacheHit": 87,
+						"cost": 0.133
+					},
+					{
+						"harness": "HitchQuill",
+						"runs": 15,
+						"solved": 15,
+						"seconds": 33,
+						"low": 28,
+						"high": 49,
+						"calls": 8,
+						"input": 57502,
+						"cacheHit": 75,
+						"cost": 0.149
+					}
+				],
+				"t1": [
+					{
+						"harness": "Pi",
+						"runs": 5,
+						"solved": 5,
+						"seconds": 19,
+						"low": 18,
+						"high": 22,
+						"calls": 9,
+						"input": 40964,
+						"cacheHit": 71,
+						"cost": 0.102
+					},
+					{
+						"harness": "Codex",
+						"runs": 5,
+						"solved": 5,
+						"seconds": 24,
+						"low": 21,
+						"high": 30,
+						"calls": null,
+						"input": 89773,
+						"cacheHit": 88,
+						"cost": 0.121
+					},
+					{
+						"harness": "HitchQuill",
+						"runs": 5,
+						"solved": 5,
+						"seconds": 32,
+						"low": 28,
+						"high": 35,
+						"calls": 9,
+						"input": 72057,
+						"cacheHit": 82,
+						"cost": 0.141
+					}
+				],
+				"t2": [
+					{
+						"harness": "Pi",
+						"runs": 5,
+						"solved": 5,
+						"seconds": 27,
+						"low": 25,
+						"high": 34,
+						"calls": 7,
+						"input": 21578,
+						"cacheHit": 51,
+						"cost": 0.115
+					},
+					{
+						"harness": "Codex",
+						"runs": 5,
+						"solved": 5,
+						"seconds": 38,
+						"low": 31,
+						"high": 42,
+						"calls": null,
+						"input": 69592,
+						"cacheHit": 87,
+						"cost": 0.139
+					},
+					{
+						"harness": "HitchQuill",
+						"runs": 5,
+						"solved": 5,
+						"seconds": 32,
+						"low": 29,
+						"high": 35,
+						"calls": 7,
+						"input": 50468,
+						"cacheHit": 75,
+						"cost": 0.15
+					}
+				],
+				"t3": [
+					{
+						"harness": "Pi",
+						"runs": 5,
+						"solved": 5,
+						"seconds": 17,
+						"low": 16,
+						"high": 21,
+						"calls": 7,
+						"input": 17316,
+						"cacheHit": 41,
+						"cost": 0.087
+					},
+					{
+						"harness": "Codex",
+						"runs": 5,
+						"solved": 5,
+						"seconds": 27,
+						"low": 24,
+						"high": 29,
+						"calls": null,
+						"input": 81044,
+						"cacheHit": 90,
+						"cost": 0.132
+					},
+					{
+						"harness": "HitchQuill",
+						"runs": 5,
+						"solved": 5,
+						"seconds": 34,
+						"low": 28,
+						"high": 49,
+						"calls": 8,
+						"input": 57502,
+						"cacheHit": 74,
+						"cost": 0.149
+					}
+				]
+			}
+		}
+	]
+}

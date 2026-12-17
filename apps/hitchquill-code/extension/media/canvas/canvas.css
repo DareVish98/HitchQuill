@@ -1,0 +1,149 @@
+html,
+body {
+	margin: 0;
+	padding: 0;
+	height: 100%;
+	background: var(--vscode-editor-background, #1e1e1e);
+	color: var(--vscode-editor-foreground, #cccccc);
+	font-family: var(--vscode-font-family, system-ui, sans-serif);
+}
+
+body {
+	display: flex;
+	flex-direction: column;
+}
+
+#html-actions {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+	padding: 0.5rem 0.75rem;
+	background: var(--t-surface-1, transparent);
+	font-size: var(--t-text-sm, 12px);
+}
+
+#html-actions[hidden] {
+	display: none;
+}
+
+.html-buttons,
+.publish-buttons {
+	display: flex;
+	flex: none;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: var(--t-space-2, 8px);
+}
+
+#html-actions [hidden],
+#publish[hidden],
+.publish-sheet[hidden],
+.publish-status[hidden],
+.publish-status [hidden] {
+	display: none;
+}
+
+.publish-sheet {
+	display: grid;
+	gap: var(--t-space-2, 8px);
+	max-width: 560px;
+	margin: var(--t-space-2, 8px) var(--t-space-3, 12px);
+	padding: var(--t-space-3, 12px) var(--t-space-4, 16px);
+	border-radius: var(--t-radius-lg, 10px);
+	background: var(--t-surface-1, #1e272e);
+	font-size: var(--t-text-sm, 12.5px);
+}
+
+.publish-heading {
+	margin: 0;
+	font-weight: var(--t-weight-strong, 600);
+}
+
+.publish-field {
+	display: grid;
+	grid-template-columns: 90px minmax(0, 1fr);
+	align-items: center;
+	gap: var(--t-space-2, 8px);
+}
+
+.publish-field span {
+	color: var(--t-muted, #94a2ad);
+}
+
+.publish-field input,
+.publish-field select {
+	min-width: 0;
+	border: 0;
+	border-radius: var(--t-radius-md, 6px);
+	padding: 5px var(--t-space-2, 8px);
+	background: var(--t-surface-2, #243039);
+	color: var(--t-fg, #dfe4e8);
+	font: inherit;
+}
+
+.html-left {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	align-items: center;
+}
+
+.html-note {
+	overflow: hidden;
+	color: var(--t-muted, #94a2ad);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* Once there is a publish message the hint steps aside. */
+.html-left:has(.publish-status:not([hidden])) .html-note {
+	display: none;
+}
+
+.publish-status {
+	display: flex;
+	min-width: 0;
+	align-items: baseline;
+	gap: var(--t-space-3, 12px);
+	font-size: var(--t-text-sm, 12.5px);
+}
+
+.publish-status[data-tone="error"] {
+	color: var(--t-fail, #d98c8c);
+}
+
+.publish-url {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--t-muted, #94a2ad);
+	font-family: var(--t-font-code, monospace);
+	font-size: var(--t-text-xs, 11.5px);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	user-select: all;
+}
+
+#status {
+	padding: 1rem;
+	color: var(--vscode-errorForeground, #f48771);
+}
+
+#root {
+	flex: 1;
+	min-height: 0;
+	padding: 1rem;
+	box-sizing: border-box;
+}
+
+#root.html-canvas {
+	padding: 0;
+}
+
+.html-canvas-frame {
+	display: block;
+	width: 100%;
+	height: 100%;
+	border: 0;
+	background: #fff;
+}

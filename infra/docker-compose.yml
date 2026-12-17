@@ -1,0 +1,54 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: hitchquill
+      POSTGRES_PASSWORD: ${HITCHQUILL_LOCAL_DATABASE_PASSWORD:?set HITCHQUILL_LOCAL_DATABASE_PASSWORD}
+      POSTGRES_DB: hitchquill
+    volumes:
+      - hitchquill-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hitchquill"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${HITCHQUILL_LOCAL_MINIO_USER:?set HITCHQUILL_LOCAL_MINIO_USER}
+      MINIO_ROOT_PASSWORD: ${HITCHQUILL_LOCAL_MINIO_PASSWORD:?set HITCHQUILL_LOCAL_MINIO_PASSWORD}
+    volumes:
+      - hitchquill-objects:/data
+    ports:
+      - "9001:9001"
+
+  control-plane:
+    image: node:22-alpine
+    working_dir: /workspace
+    command: corepack pnpm --filter @hitchquill/control-plane dev
+    volumes:
+      - ..:/workspace
+    environment:
+      DATABASE_URL: ${HITCHQUILL_LOCAL_DATABASE_URL:?set HITCHQUILL_LOCAL_DATABASE_URL}
+      HITCHQUILL_DATABASE_SSL: disable
+      S3_ENDPOINT: http://minio:9000
+      HITCHQUILL_ALLOW_INSECURE_DEV_AUTH: "true"
+      HITCHQUILL_OIDC_ISSUER: ${HITCHQUILL_OIDC_ISSUER:-}
+      HITCHQUILL_OIDC_AUDIENCE: ${HITCHQUILL_OIDC_AUDIENCE:-}
+      HITCHQUILL_ENTRA_TENANT_ID: ${HITCHQUILL_ENTRA_TENANT_ID:-}
+      HITCHQUILL_ENTRA_CLIENT_ID: ${HITCHQUILL_ENTRA_CLIENT_ID:-}
+      HITCHQUILL_ENTRA_CLIENT_SECRET: ${HITCHQUILL_ENTRA_CLIENT_SECRET:-}
+      HITCHQUILL_OIDC_REDIRECT_URI: ${HITCHQUILL_OIDC_REDIRECT_URI:-}
+      HITCHQUILL_OIDC_LOGOUT_REDIRECT_URI: ${HITCHQUILL_OIDC_LOGOUT_REDIRECT_URI:-}
+      HITCHQUILL_COOKIE_ENCRYPTION_KEY: ${HITCHQUILL_COOKIE_ENCRYPTION_KEY:-}
+    ports:
+      - "4310:4310"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  hitchquill-postgres:
+  hitchquill-objects:

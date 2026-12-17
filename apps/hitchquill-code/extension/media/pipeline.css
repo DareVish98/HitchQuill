@@ -1,0 +1,145 @@
+/* The full pipeline view: the Review card's graph (rv-ci-*) with room to
+ * breathe, laid out the way GitLab's pipeline page is. */
+html,
+body {
+	height: 100%;
+	margin: 0;
+	background: var(--vscode-editor-background, #17181c);
+	color: #e6e7ea;
+	font: 13px / 1.45 var(--vscode-font-family, system-ui, sans-serif);
+}
+
+#pipeline {
+	min-height: 100%;
+	box-sizing: border-box;
+	padding: 20px 24px 32px;
+}
+
+.pv-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 12px;
+	margin-bottom: 16px;
+}
+
+.pv-head h1 {
+	margin: 0;
+	font-size: 22px;
+	font-weight: 600;
+}
+
+.pv-sub {
+	flex-basis: 100%;
+	color: #8b8d96;
+}
+
+.pv-open {
+	color: #7c83f5;
+	text-decoration: none;
+}
+
+.pv-open:hover {
+	text-decoration: underline;
+}
+
+.pv-badge {
+	--ci: #8b8d96;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 2px 10px;
+	border: 1px solid var(--ci);
+	border-radius: 999px;
+	color: var(--ci);
+}
+
+.pv-badge[data-status="passed"] {
+	--ci: #5cc87a;
+}
+
+.pv-badge[data-status="failed"] {
+	--ci: #ef6b6b;
+}
+
+.pv-badge[data-status="running"],
+.pv-badge[data-status="warning"] {
+	--ci: #e5b94e;
+}
+
+.pv-badge[data-status="manual"] {
+	--ci: #7c83f5;
+}
+
+.pv-badge .t-icon {
+	width: 14px;
+	height: 14px;
+}
+
+.pv-scroll {
+	padding: 16px;
+	border-radius: 8px;
+	background: #1f2026;
+	overflow-x: auto;
+}
+
+.pv-empty {
+	color: #8b8d96;
+}
+
+/* The graph: no card height to fit, so every stage runs its full length. */
+.pv-scroll .rv-ci-graph {
+	--ci-gap: 40px;
+	overflow: visible;
+	padding: 0;
+	gap: var(--ci-gap);
+	width: max-content;
+	min-width: 100%;
+}
+
+.pv-scroll .rv-ci-stage {
+	flex: 0 0 300px;
+	max-height: none;
+	background: #17181c;
+	font-size: 13px;
+}
+
+.pv-scroll .rv-ci-stage.rv-ci-downstream {
+	flex-basis: 360px;
+}
+
+.pv-scroll .rv-ci-stage > .rv-ci-stage-jobs,
+.pv-scroll .rv-ci-stage > .rv-ci-ds-list {
+	overflow: visible;
+}
+
+.pv-scroll .rv-ci-stage-head {
+	padding: 10px 12px;
+	font-size: 14px;
+}
+
+.pv-scroll .rv-ci-stage + .rv-ci-stage::before {
+	top: 21px;
+}
+
+.pv-scroll .rv-ci-gjob {
+	padding: 8px 12px;
+}
+
+.pv-scroll .rv-ci-gjob .t-icon {
+	width: 16px;
+	height: 16px;
+	margin-top: 2px;
+}
+
+.pv-scroll .rv-ci-gjob-act {
+	padding: 4px 10px;
+	font-size: 12px;
+}
+
+.pv-foot {
+	margin-top: 12px;
+	padding-top: 10px;
+	border-top: 1px solid #34353d;
+	color: #8b8d96;
+}

@@ -1,0 +1,102 @@
+{
+	"hitchquill.agentPane.defaultKeybindingEnabled": true,
+	"hitchquill.login.required": false,
+	"hitchquill.daemon.command": "",
+	"hitchquill.daemon.args": [],
+	"hitchquill.daemon.autoStart": true,
+	"hitchquill.harness.default": "native",
+	"hitchquill.opencode.command": "opencode",
+	"hitchquill.opencode.model": "",
+	"hitchquill.opencode.agent": "",
+	"hitchquill.opencode.variant": "",
+	"hitchquill.opencode.directTools": false,
+	"hitchquill.model": "",
+	"hitchquill.modelSelection": "auto",
+	"hitchquill.autoModel.preferences": {
+		"planning": [
+			{
+				"family": "gpt-5_6-sol",
+				"weight": 1,
+				"reasoningEffort": "medium"
+			}
+		],
+		"implementation": [
+			{
+				"family": "sonnet-5",
+				"weight": 1
+			}
+		],
+		"documentation": [
+			{
+				"family": "gpt-5_6-sol",
+				"weight": 1,
+				"reasoningEffort": "medium"
+			}
+		],
+		"exploration": [
+			{
+				"family": "gpt-5_6-sol",
+				"weight": 1,
+				"reasoningEffort": "medium"
+			}
+		]
+	},
+	"hitchquill.subagents.model": "",
+	"hitchquill.subagents.modelPolicy": {
+		"default": {
+			"type": "inherit"
+		},
+		"roles": {},
+		"taskCategories": {}
+	},
+	"hitchquill.context.strategy": "auto",
+	"hitchquill.context.maxInputTokens": 0,
+	"hitchquill.context.reservedOutputTokens": 8192,
+	"hitchquill.context.compactionThresholdPercent": 65,
+	"hitchquill.context.targetPostCompactionTokens": 16000,
+	"hitchquill.context.minRecentTurns": 4,
+	"hitchquill.context.totalAttachmentTokens": 8000,
+	"hitchquill.context.allowProviderSummaries": false,
+	"hitchquill.provider.manualContextWindow": 0,
+	"hitchquill.provider.manualOutputLimit": 0,
+	"hitchquill.provider.baseUrl": "http://127.0.0.1:11434/v1",
+	"hitchquill.provider.localServer": "ollama",
+	"hitchquill.provider.allowExternal": false,
+	"hitchquill.provider.databricksHost": "",
+	"hitchquill.provider.databricksApiSurface": "serving-endpoints",
+	"hitchquill.provider.databricksAuth": "oauth-user",
+	"hitchquill.provider.databricksCliProfile": "",
+	"hitchquill.provider.databricksSqlWarehouseId": "",
+	"hitchquill.provider.databricksClientId": "",
+	"hitchquill.provider.databricksEndpointPrefix": "databricks-",
+	"hitchquill.provider.databricksEndpointTask": "llm/v1/chat",
+	"hitchquill.provider.databricksEndpointTagKey": "",
+	"hitchquill.provider.databricksEndpointTagValue": "",
+	"hitchquill.provider.databricksOnlyReadyEndpoints": true,
+	"hitchquill.provider.databricksReasoningEffortModels": [],
+	"hitchquill.context.includeActiveEditor": true,
+	"hitchquill.context.maxCharactersPerItem": 50000,
+	"hitchquill.context.drop.maxFiles": 50,
+	"hitchquill.context.drop.maxFileBytes": 0,
+	"hitchquill.context.drop.maxTotalBytes": 0,
+	"hitchquill.context.drop.exclude": [],
+	"hitchquill.context.tokenBudget": 16000,
+	"hitchquill.context.perItemTokenBudget": 4000,
+	"hitchquill.inlineCompletion.enabled": false,
+	"hitchquill.inlineCompletion.model": "",
+	"hitchquill.inlineCompletion.debounceMs": 180,
+	"hitchquill.inlineCompletion.prefixCharacters": 16000,
+	"hitchquill.inlineCompletion.suffixCharacters": 8000,
+	"hitchquill.inlineCompletion.maxTokens": 128,
+	"hitchquill.inlineCompletion.multiline": true,
+	"hitchquill.approvals.alwaysAsk": true,
+	"hitchquill.commandExecutionPolicy": "always-ask",
+	"hitchquill.localHistoryRetentionDays": 0,
+	"hitchquill.unattended.acPowerOnly": true,
+	"hitchquill.unattended.maxDurationMinutes": 60,
+	"hitchquill.updates.enabled": true,
+	"hitchquill.updates.endpoint": "",
+	"hitchquill.updates.channel": "stable",
+	"hitchquill.updates.trustedKeys": [],
+	"hitchquill.updates.telemetryEndpoint": ""
+}

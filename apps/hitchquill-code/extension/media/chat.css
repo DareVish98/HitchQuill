@@ -1,0 +1,7023 @@
+/*
+ * HitchQuill chat editor. Loaded after tokens.css; every value comes from a
+ * --t-* token (diff-editor colours excepted: they follow the editor's own
+ * diff theme). Surfaces separate by tone, not borders. Amber (--t-attn) is
+ * reserved for things waiting on the person.
+ */
+
+* {
+	box-sizing: border-box;
+}
+
+/* Several elements toggle visibility via the `hidden` attribute but also have
+   a class rule that sets `display`; this wins regardless of source order. */
+[hidden] {
+	display: none !important;
+}
+
+html,
+body {
+	height: 100%;
+}
+
+/* The chat sets its own type rather than inheriting the editor's 13px, in the
+   canvas's Hanken Grotesk: 13.5px/1.45 UI text, 12px secondary, 11.5px meta,
+   14px headers. */
+body {
+	--chat-font: var(--t-font);
+	--chat-code: "SF Mono", Menlo, monospace;
+	--chat-text: 13.5px;
+	--chat-text-secondary: 12px;
+	--chat-text-meta: 11.5px;
+	--chat-text-tag: 11px;
+	--chat-text-header: 14px;
+	--chat-gutter: 18px;
+	--chat-radius-box: 8px;
+	--chat-radius-live: 7px;
+	--chat-radius-btn: 6px;
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	overflow: hidden;
+	color: var(--t-fg);
+	background: var(--t-surface-0);
+	font-family: var(--chat-font);
+	font-size: var(--chat-text);
+	line-height: var(--t-leading);
+}
+
+/* Buttons follow the chat's button: 6px radius, 3px 9px, 500 weight. */
+.t-btn {
+	padding: 3px 9px;
+	border-radius: var(--chat-radius-btn);
+	font-size: var(--chat-text);
+}
+
+button,
+textarea,
+input,
+select {
+	font: inherit;
+	color: inherit;
+}
+
+button {
+	cursor: pointer;
+}
+
+button:disabled {
+	cursor: default;
+	opacity: 0.55;
+}
+
+code,
+pre,
+kbd {
+	font-family: var(--chat-code);
+}
+
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	white-space: nowrap;
+}
+
+/* The composer's focus ring sits on the whole box, not the textarea. */
+#prompt:focus,
+#prompt:focus-visible {
+	outline: none;
+}
+
+/* Single-line text that truncates. */
+.thread-folder,
+#thread-title,
+.step-result,
+.card-meta,
+.diff-path,
+.diff-file-name,
+.diff-file-directory,
+.run-changes-name,
+.run-changes-directory,
+.running-indicator-label,
+.artifact-url,
+.context-chip,
+.steering-text,
+.attachment-label,
+.multitask-popover-item,
+.suggest-description,
+.image-lightbox-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* ---------- Banners ---------- */
+
+#banner {
+	position: sticky;
+	top: 0;
+	z-index: var(--t-z-sticky);
+	display: none;
+}
+
+#banner.visible {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-3);
+	padding: var(--t-space-2) var(--t-space-5);
+	background: var(--t-surface-1);
+	color: var(--t-fg);
+	font-size: var(--chat-text);
+}
+
+#banner.warning {
+	background: var(--t-attn-soft);
+}
+
+#banner.error {
+	background: var(--t-fail-soft);
+}
+
+#banner > span {
+	flex: 1;
+	min-width: 0;
+}
+
+/* The folded long part of a banner message. */
+.banner-details {
+	margin-top: var(--t-space-1);
+	color: var(--t-muted);
+}
+
+.banner-details summary {
+	cursor: pointer;
+	width: fit-content;
+}
+
+.banner-details ul {
+	max-height: 40vh;
+	margin: var(--t-space-1) 0 0;
+	padding-left: var(--t-space-5);
+	overflow-y: auto;
+}
+
+.banner-details li + li {
+	margin-top: var(--t-space-1);
+}
+
+.action-banner {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--t-space-2);
+	margin-bottom: var(--t-space-2);
+	padding: var(--t-space-2) var(--t-space-3);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-1);
+	font-size: var(--chat-text);
+}
+
+.action-banner-actions {
+	display: flex;
+	gap: var(--t-space-1);
+	margin-left: auto;
+}
+
+/* ---------- Header ---------- */
+
+#threadbar {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: var(--t-space-2);
+	min-width: 0;
+	padding: 10px var(--chat-gutter) 0;
+	margin-bottom: var(--t-space-2);
+}
+
+/* "Folder /" muted, then the title. */
+.thread-crumb {
+	display: flex;
+	flex: 0 1 auto;
+	align-items: baseline;
+	gap: var(--t-space-2);
+	min-width: 0;
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+}
+
+.thread-folder {
+	flex: none;
+	max-width: 30vw;
+}
+
+.thread-crumb-sep {
+	flex: none;
+	margin-left: -4px;
+	color: var(--t-muted);
+}
+
+#thread-title {
+	min-width: 0;
+	margin: 0;
+	color: var(--t-fg);
+	font-size: var(--chat-text-header);
+	font-weight: 700;
+	line-height: var(--t-leading);
+}
+
+.thread-meta {
+	display: inline-flex;
+	flex: none;
+	gap: var(--t-space-1);
+	align-self: center;
+}
+
+.thread-meta:empty {
+	display: none;
+}
+
+/* State as one sentence in a pill: Running 4m, Waiting for you, Done. */
+#thread-state {
+	flex: none;
+	padding: 1px 8px;
+	font-size: var(--chat-text-meta);
+	line-height: var(--t-leading);
+	font-variant-numeric: tabular-nums;
+}
+
+#thread-state .t-dot {
+	display: none;
+}
+
+#thread-state[data-state="stopped"] {
+	color: var(--t-muted);
+}
+
+#thread-search-box {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 6px;
+	margin: 0 var(--chat-gutter) var(--t-space-2);
+	padding: 1px 2px 1px 9px;
+	border-radius: var(--chat-radius-btn);
+	background: var(--t-surface-2);
+	color: var(--t-muted);
+}
+
+#thread-query {
+	flex: 1;
+	min-width: 0;
+	padding: 4px 0;
+	border: 0;
+	outline: none;
+	background: transparent;
+	color: var(--t-fg);
+}
+
+#thread-results {
+	font-size: var(--chat-text-secondary);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.search-match {
+	border-radius: var(--t-radius-sm);
+	box-shadow: 0 0 0 1px var(--t-focus);
+}
+
+/* ---------- Transcript ---------- */
+
+/* #messages is its own scroll container between the header and composer. */
+#messages {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	align-items: center;
+	gap: 9px;
+	min-height: 0;
+	overflow-y: auto;
+	/* The transcript scrolls and the composer does not. Reserve the scrollbar's
+	 * width on both sides so both are centred on the same line. */
+	scrollbar-gutter: stable both-edges;
+	padding: 0 var(--chat-gutter) var(--t-space-2);
+	overscroll-behavior: contain;
+}
+
+#messages > * {
+	width: 100%;
+	max-width: var(--t-measure);
+	min-width: 0;
+}
+
+.empty {
+	display: grid;
+	gap: var(--t-space-2);
+	margin-block: auto;
+	padding-block: var(--t-space-6);
+}
+
+.empty h2 {
+	margin: 0;
+	font-size: var(--t-text-xl);
+	font-weight: var(--t-weight-strong);
+	text-wrap: balance;
+}
+
+.empty p {
+	margin: 0;
+	color: var(--t-muted);
+}
+
+.starter-grid {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--t-space-2);
+	margin-top: var(--t-space-2);
+}
+
+/* Before the first chat: the one thing that has to happen first. */
+.empty-signin {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--t-space-3);
+	margin: var(--t-space-3) 0;
+	padding: var(--t-space-3) var(--t-space-4);
+	border-radius: var(--t-radius-md);
+	background: var(--t-accent-soft);
+}
+
+.empty-signin p {
+	margin: 0;
+}
+
+.model-menu-signin {
+	margin: var(--t-space-2) var(--t-space-3);
+}
+
+.empty-setup {
+	margin-top: var(--t-space-3);
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+}
+
+.empty-setup > summary {
+	width: fit-content;
+	cursor: pointer;
+}
+
+.empty-setup p {
+	margin: var(--t-space-2) 0;
+}
+
+.setup-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--t-space-2);
+}
+
+.history-archive-marker {
+	padding: var(--t-space-2);
+	border-radius: var(--t-radius-md);
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+	text-align: center;
+	cursor: pointer;
+}
+
+.history-archive-marker:hover {
+	background: var(--t-hover);
+}
+
+/* ---------- Messages ---------- */
+
+.message {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: var(--t-space-1);
+	min-width: 0;
+}
+
+.message > div:first-child {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.message.user {
+	align-items: flex-end;
+}
+
+.message.user > div:first-child {
+	max-width: 85%;
+	/* A pasted document must not stretch the chat: the bubble stops at a
+	   fraction of the window and scrolls inside itself. */
+	max-height: min(45vh, 420px);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+	padding: 7px 11px;
+	border-radius: var(--chat-radius-box);
+	background: var(--t-surface-2);
+	white-space: pre-wrap;
+}
+
+.message.user .message-images {
+	order: -1;
+}
+
+/* Prompt actions (time, edit, copy) show on hover in a strip kept under the
+   bubble, so they never land on the reply that follows. They used to float
+   below the message and covered its first line. */
+.message.user {
+	padding-bottom: 24px;
+}
+
+.message.user > .message-actions {
+	position: absolute;
+	bottom: 0;
+	right: 0;
+	z-index: 1;
+	justify-content: flex-end;
+}
+
+.message.user .queued-message-status {
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.message-images {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--t-space-1);
+}
+
+.message-image-thumb {
+	max-width: 160px;
+	max-height: 120px;
+	border-radius: var(--t-radius-md);
+	object-fit: cover;
+}
+
+.message-actions {
+	display: flex;
+	gap: 2px;
+	opacity: 0;
+	transition: opacity var(--t-fast) var(--t-ease);
+}
+
+.message:hover > .message-actions,
+.message:focus-within > .message-actions {
+	opacity: 1;
+}
+
+.message-actions .t-icon-btn {
+	width: 24px;
+	height: 24px;
+}
+
+.message-time {
+	color: var(--t-faint);
+	font-size: var(--chat-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+/* A prompt's time shows with its actions, on hover or focus. */
+.message.user > .message-time {
+	position: absolute;
+	bottom: 4px;
+	right: 60px;
+	opacity: 0;
+	transition: opacity var(--t-fast) var(--t-ease);
+}
+
+.message.user:hover > .message-time,
+.message.user:focus-within > .message-time {
+	opacity: 1;
+}
+
+/* Inside a turn the meta line carries the time. */
+.turn .message-time {
+	display: none;
+}
+
+.edit-textarea {
+	width: 85%;
+	min-height: 80px;
+	padding: 7px 11px;
+	border: 0;
+	border-radius: var(--chat-radius-box);
+	background: var(--t-surface-2);
+	resize: vertical;
+}
+
+.edit-controls {
+	display: flex;
+	gap: var(--t-space-2);
+}
+
+.message.notice {
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+}
+
+/* The orchestrator's periodic check-in: a quiet line, not a prompt. */
+.message.checkin {
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+}
+
+.message[hidden],
+.turn[hidden] {
+	display: none;
+}
+
+/* Marks where a stopped turn was resumed; the turn above keeps its work. */
+.message.resume {
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+}
+
+.message.error {
+	gap: var(--t-space-2);
+	padding: 10px 12px;
+	border-radius: var(--chat-radius-box);
+	background: var(--t-fail-soft);
+	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t-fail) 30%, transparent);
+}
+
+.message.error > div:first-child {
+	white-space: pre-wrap;
+}
+
+.error-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--t-space-2);
+}
+
+.message.provider-retry {
+	flex-direction: row;
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+}
+
+.message.task-report {
+	padding: var(--t-space-2) var(--t-space-3);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-1);
+}
+
+.message.tool > div:first-child {
+	color: var(--t-muted);
+	white-space: pre-wrap;
+}
+
+/* ---------- Markdown ---------- */
+
+.markdown {
+	min-width: 0;
+	line-height: 1.55;
+	overflow-wrap: anywhere;
+}
+
+.markdown > :first-child {
+	margin-top: 0;
+}
+
+.markdown > :last-child {
+	margin-bottom: 0;
+}
+
+.markdown p,
+.markdown ul,
+.markdown ol,
+.markdown blockquote,
+.markdown table {
+	margin: 0 0 10px;
+}
+
+.markdown ul,
+.markdown ol {
+	padding-left: 20px;
+}
+
+.markdown li + li {
+	margin-top: var(--t-space-1);
+}
+
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4 {
+	margin: var(--t-space-4) 0 6px;
+	font-size: 1em;
+	font-weight: var(--t-weight-strong);
+	line-height: 1.35;
+	text-wrap: balance;
+}
+
+.markdown h1 {
+	font-size: 1.2em;
+}
+
+.markdown h2 {
+	font-size: 1.1em;
+}
+
+.markdown blockquote {
+	padding-left: var(--t-space-3);
+	box-shadow: inset 2px 0 0 var(--t-line);
+	color: var(--t-muted);
+}
+
+/* Inline code is a chip: 11px mono on the input tone. */
+.markdown :not(pre) > code {
+	padding: 0 4px;
+	border-radius: var(--t-radius-sm);
+	background: var(--t-surface-2);
+	font: 11px var(--chat-code);
+}
+
+.markdown a {
+	color: var(--t-link);
+	text-decoration: none;
+}
+
+.markdown a:hover {
+	text-decoration: underline;
+}
+
+.markdown table {
+	display: block;
+	max-width: 100%;
+	overflow-x: auto;
+	border-collapse: collapse;
+	font-size: var(--chat-text);
+}
+
+.markdown th,
+.markdown td {
+	padding: 4px 10px;
+	text-align: left;
+	vertical-align: top;
+	box-shadow: inset 0 -1px 0 var(--t-line);
+	/* .markdown wraps anywhere, which lets the table squeeze a column to one
+	   character ("Adve/rtise/r"). Cells keep whole words; long code and
+	   URLs may still break, and a table wider than the pane scrolls. */
+	overflow-wrap: normal;
+	word-break: normal;
+	max-width: 48ch;
+}
+
+.markdown td code,
+.markdown th code {
+	overflow-wrap: anywhere;
+}
+
+.markdown td a,
+.markdown th a {
+	overflow-wrap: anywhere;
+}
+
+.markdown th {
+	white-space: nowrap;
+}
+
+.markdown th {
+	font-weight: var(--t-weight-strong);
+}
+
+.code-block {
+	margin: 10px 0;
+	overflow: hidden;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-sunk);
+}
+
+.code-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 2px 4px 2px var(--t-space-3);
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.code-copy {
+	padding: 2px 8px;
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	background: transparent;
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.code-copy:hover {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+
+pre {
+	margin: 0;
+	overflow: auto;
+	padding: 10px var(--t-space-3);
+	tab-size: 4;
+}
+
+.markdown pre code {
+	padding: 0;
+	background: transparent;
+	font-size: var(--chat-text-secondary);
+	white-space: pre;
+}
+
+.tok-keyword {
+	color: var(--vscode-symbolIcon-keywordForeground, #c586c0);
+}
+
+.tok-string {
+	color: var(--vscode-symbolIcon-stringForeground, #ce9178);
+}
+
+.tok-comment {
+	color: var(--t-muted);
+	font-style: italic;
+}
+
+.tok-number {
+	color: var(--vscode-symbolIcon-numberForeground, #b5cea8);
+}
+
+/* ---------- Turns ---------- */
+
+.turn {
+	display: flex;
+	flex-direction: column;
+	gap: 9px;
+	min-width: 0;
+}
+
+.turn-body,
+.turn-attention,
+.turn-footer {
+	display: flex;
+	flex-direction: column;
+	gap: 9px;
+	min-width: 0;
+}
+
+.turn-body:empty,
+.turn-live:empty,
+.turn-attention:empty,
+.turn-footer:empty {
+	display: none;
+}
+
+/* The answer reads at body size with a looser line, at a comfortable measure. */
+.turn-body > .message.assistant > .markdown {
+	max-width: var(--t-measure);
+	font-size: var(--chat-text);
+	line-height: 1.55;
+}
+
+.turn-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--t-space-1) var(--t-space-4);
+	color: var(--t-faint);
+	font-size: var(--chat-text-meta);
+	font-variant-numeric: tabular-nums;
+}
+
+.no-thinking-hint {
+	color: var(--t-faint, var(--t-muted));
+}
+
+.turn-usage {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--t-space-1);
+	padding: 0 var(--t-space-1);
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	background: transparent;
+	color: inherit;
+	font-size: inherit;
+}
+
+.turn-usage:hover,
+.turn-usage[aria-expanded="true"] {
+	background: var(--t-hover);
+	color: var(--t-muted);
+}
+
+.turn-usage-detail {
+	flex-basis: 100%;
+	color: var(--t-muted);
+}
+
+/* ---------- Work log ---------- */
+
+.worklog {
+	display: grid;
+	gap: var(--t-space-2);
+	min-width: 0;
+}
+
+/* "› Worked for 6m  14 commands  2 edits" */
+.worklog-toggle {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	width: fit-content;
+	max-width: 100%;
+	padding: 0 var(--t-space-1);
+	margin-left: calc(-1 * var(--t-space-1));
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	background: transparent;
+	color: var(--t-muted);
+	font-size: 12px;
+	line-height: var(--t-leading);
+	text-align: left;
+}
+
+.worklog-toggle:hover {
+	background: var(--t-hover);
+}
+
+.worklog-title {
+	flex: none;
+	color: var(--t-fg);
+	font-weight: var(--t-weight-medium);
+	font-variant-numeric: tabular-nums;
+}
+
+.worklog-chevron {
+	flex: none;
+	color: var(--t-muted);
+	transition: transform var(--t-fast) var(--t-ease);
+}
+
+.worklog[data-expanded="true"] .worklog-chevron {
+	transform: rotate(90deg);
+}
+
+.worklog-tally {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	min-width: 0;
+}
+
+.worklog-tally > .t-tag {
+	padding: 0 5px;
+	font-size: var(--chat-text-tag);
+	line-height: var(--t-leading);
+}
+
+.t-tag[data-state="failed"] {
+	background: var(--t-fail-soft);
+	color: var(--t-fail);
+}
+
+/* Open while a run works, collapsed when it settles (or when restored); the
+   chevron toggles every step. */
+.worklog-steps {
+	display: none;
+	gap: var(--t-space-2);
+	min-width: 0;
+	margin-left: 6px;
+	padding: 2px 0 2px var(--t-space-4);
+	box-shadow: inset 2px 0 0 var(--t-line);
+}
+
+.worklog[data-expanded="true"] > .worklog-steps {
+	display: grid;
+}
+
+.worklog-steps > * {
+	min-width: 0;
+}
+
+/* Long logs: skip layout for offscreen steps. */
+.worklog-steps > .card:not([open]) {
+	content-visibility: auto;
+	contain-intrinsic-size: auto 24px;
+}
+
+/* Narration is quiet text on the timeline. */
+.worklog-steps > .message.assistant,
+.worklog-steps > .message.narration {
+	color: var(--t-muted);
+}
+
+.worklog-steps > .message > .message-actions {
+	display: none;
+}
+
+.worklog-steps > .message.user {
+	padding-bottom: 0;
+}
+
+/* ---------- Steps (cards) ---------- */
+
+.card {
+	min-width: 0;
+	border-radius: var(--t-radius-md);
+}
+
+.card > summary {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	min-width: 0;
+	padding: 2px var(--t-space-1);
+	margin-left: calc(-1 * var(--t-space-1));
+	border-radius: var(--t-radius-sm);
+	font-size: var(--chat-text);
+	list-style: none;
+	cursor: pointer;
+}
+
+.card > summary:hover {
+	background: var(--t-hover);
+}
+
+.step-icon {
+	display: inline-grid;
+	flex: none;
+	width: 16px;
+	height: 16px;
+	place-items: center;
+	color: var(--t-faint);
+}
+
+.card[data-state="done"][data-step-kind="command"] > summary .step-icon {
+	color: var(--t-ok);
+}
+
+.card[data-state="failed"] > summary .step-icon,
+.card[data-state="failed"] > summary .step-code {
+	color: var(--t-fail);
+}
+
+.card[data-state="waiting"] > summary {
+	color: var(--t-attn);
+}
+
+.card-title {
+	display: flex;
+	flex: 0 1 auto;
+	align-items: baseline;
+	gap: 6px;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.step-verb {
+	flex: none;
+	color: var(--t-muted);
+}
+
+.step-code {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--t-fg);
+	font-size: var(--chat-text-secondary);
+	text-overflow: ellipsis;
+}
+
+.step-result {
+	flex: none;
+	max-width: 40%;
+	margin-left: auto;
+	color: var(--t-faint);
+	font-size: var(--chat-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+/* Status words stay for assistive tech and as a fallback; the glyph and
+   result carry them visually. */
+.card-meta {
+	flex: 0 1 auto;
+	max-width: 40ch;
+	color: var(--t-faint);
+	font-size: var(--chat-text-secondary);
+}
+
+/* Stop registered: it's working on it, and pressing again ends the run. */
+.stop-btn[data-stopping]:not([data-stopping=""]) {
+	cursor: progress;
+	animation: stop-pulse 1.1s ease-in-out infinite;
+}
+
+.stop-btn[data-stopping="forcing"] {
+	animation-duration: 0.6s;
+}
+
+@keyframes stop-pulse {
+	50% {
+		opacity: 0.45;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.stop-btn[data-stopping]:not([data-stopping=""]) {
+		animation: none;
+		opacity: 0.6;
+	}
+}
+
+.card[data-step-kind="command"] > summary > .card-meta,
+.card[data-step-kind="read"] > summary > .card-meta,
+.card[data-step-kind="mcp"] > summary > .card-meta,
+.card[data-step-kind="skill"] > summary > .card-meta,
+.card[data-step-kind="edit"] > summary > .card-meta,
+.card[data-step-kind="canvas"] > summary > .card-meta,
+.card[data-step-kind="artifact"] > summary > .card-meta,
+.card[data-step-kind="tool"][data-state="done"] > summary > .card-meta {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+}
+
+.card-body {
+	min-width: 0;
+	margin: var(--t-space-1) 0 var(--t-space-2);
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* The screenshots a turn took: small, in a row under the work log. */
+.turn-shots {
+	display: flex;
+	gap: 6px;
+	margin: 2px 0 4px;
+	overflow-x: auto;
+	padding-bottom: 2px;
+	scrollbar-width: thin;
+}
+
+/* While the run works, a strip sits in the log right after the step that took
+   its pictures, so they stay where they were taken. */
+.turn-shots-inline {
+	margin: 0;
+	padding: 2px 0;
+}
+
+.shot {
+	position: relative;
+	flex: none;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: var(--t-surface-1);
+	box-shadow: inset 0 0 0 1px var(--t-line);
+	overflow: hidden;
+	cursor: zoom-in;
+}
+
+.shot img {
+	display: block;
+	height: 76px;
+	min-width: 96px;
+	width: auto;
+	max-width: 160px;
+	object-fit: cover;
+	object-position: top left;
+}
+
+.shot:hover,
+.shot:focus-visible {
+	outline: 1px solid var(--t-focus);
+	outline-offset: 1px;
+}
+
+/* While the image is being read, an empty box of the same size; when its file
+   has expired, a quiet note. Neither shows a broken-image icon. */
+.shot img:not([src]) {
+	visibility: hidden;
+}
+
+.shot:not(:has(img[src])) {
+	width: 128px;
+	height: 76px;
+}
+
+.shot.expired {
+	display: grid;
+	place-items: center;
+	color: var(--t-faint);
+	font-size: 11px;
+	cursor: default;
+}
+
+.shot.expired::after {
+	content: "No longer on disk";
+	padding: 0 8px;
+	text-align: center;
+}
+
+.shot.expired img {
+	display: none;
+}
+
+.card-body:empty {
+	display: none;
+}
+
+/* A tool result can be a whole file; cap it and scroll internally. */
+.tool-card > .card-body,
+.mcp-tool-card > .card-body {
+	max-height: 320px;
+	overflow-y: auto;
+}
+
+.reasoning-card .card-body {
+	font-style: italic;
+	white-space: pre-wrap;
+}
+
+.card-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	margin-top: var(--t-space-2);
+	white-space: normal;
+}
+
+/* Outline the card jumped to from the sub-agent popover. */
+.just-jumped-to {
+	border-radius: var(--t-radius-md);
+	outline: 2px solid var(--t-focus);
+	outline-offset: 2px;
+}
+
+.card-model-badge {
+	flex: none;
+	align-self: center;
+	padding: 0 5px;
+	border-radius: var(--t-radius-sm);
+	background: var(--t-surface-2);
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+/* Sub-agent cards: progress log and the "Subagent steps" group. */
+.task-card > summary .card-meta {
+	max-width: 40ch;
+}
+
+.task-log {
+	max-height: 220px;
+	margin: 0;
+	overflow-y: auto;
+	padding: 0 0 6px 22px;
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.task-log li {
+	padding: 1px 0;
+	overflow-wrap: anywhere;
+}
+
+.tool-group {
+	margin: var(--t-space-1) 0;
+}
+
+.tool-group-title {
+	color: var(--t-muted);
+}
+
+.tool-group-body {
+	display: grid;
+	gap: 2px;
+	padding-left: var(--t-space-4);
+}
+
+.tool-group-body > .tool-card > .card-body {
+	max-height: none;
+	overflow: visible;
+}
+
+/* ---------- MCP ---------- */
+
+.mcp-server-group > summary {
+	color: var(--t-muted);
+}
+
+.mcp-server-group > summary > .card-title {
+	flex: none;
+}
+
+.mcp-server-tools {
+	display: flex;
+	gap: 6px;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.mcp-server-calls {
+	display: grid;
+	gap: 2px;
+	margin-top: 2px;
+	padding-left: var(--t-space-5);
+	white-space: normal;
+}
+
+.mcp-tool-card > .card-body {
+	white-space: normal;
+}
+
+.mcp-arguments {
+	margin: 0 0 var(--t-space-2);
+	padding: var(--t-space-2);
+	border-radius: var(--t-radius-sm);
+	background: var(--t-surface-sunk);
+	font-size: var(--chat-text-secondary);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.mcp-result {
+	display: grid;
+	gap: 10px;
+	min-width: 0;
+}
+
+.mcp-result .mcp-file-title {
+	color: var(--t-fg);
+	font-weight: var(--t-weight-strong);
+	overflow-wrap: anywhere;
+}
+
+.mcp-result .mcp-code-block {
+	min-width: 0;
+	border-radius: var(--t-radius-sm);
+	background: var(--t-surface-sunk);
+}
+
+.mcp-result .mcp-code-label {
+	padding: 4px var(--t-space-2);
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.mcp-result .mcp-code-block pre {
+	padding: var(--t-space-2);
+	overflow-x: auto;
+	font-size: var(--chat-text-secondary);
+	white-space: pre;
+}
+
+.mcp-result .mcp-line-number {
+	color: var(--vscode-editorLineNumber-foreground, var(--t-faint));
+	user-select: none;
+}
+
+.mcp-result .mcp-plain-text {
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* ---------- Terminal output ---------- */
+
+.chat-process-terminal {
+	overflow: hidden;
+	border-radius: var(--t-radius-md);
+	background: var(--vscode-terminal-background, var(--t-surface-sunk));
+	color: var(--vscode-terminal-foreground, var(--t-fg));
+	font-family: var(--t-font-code);
+	font-size: var(--chat-text-secondary);
+	white-space: normal;
+}
+
+.chat-process-terminal-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--t-space-2);
+	padding: 6px var(--t-space-3);
+	color: var(--t-muted);
+}
+
+.chat-process-terminal-label {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	font-family: var(--t-font);
+	font-weight: var(--t-weight-medium);
+}
+
+.chat-process-terminal-label::before {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--t-ok);
+	content: "";
+}
+
+.chat-process-terminal[data-state="running"]
+	.chat-process-terminal-label::before {
+	background: var(--t-live);
+}
+
+.chat-process-terminal[data-state="failed"]
+	.chat-process-terminal-label::before {
+	background: var(--t-fail);
+}
+
+.chat-process-terminal-controls {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-3);
+	font-family: var(--t-font);
+}
+
+.chat-process-terminal-state.failed {
+	color: var(--t-fail);
+}
+
+.chat-process-terminal-state.running {
+	color: var(--t-live);
+}
+
+.chat-process-input-action {
+	padding: 1px 4px;
+	border: 0;
+	background: transparent;
+	color: var(--t-link);
+	font-size: var(--chat-text-secondary);
+}
+
+.chat-process-input-action:hover:not(:disabled) {
+	text-decoration: underline;
+}
+
+.tool-command-line {
+	display: flex;
+	align-items: baseline;
+	gap: var(--t-space-2);
+	padding: 2px var(--t-space-3) var(--t-space-2);
+	line-height: 1.5;
+}
+
+.terminal-prompt {
+	flex: none;
+	color: var(--t-ok);
+	font-weight: var(--t-weight-strong);
+}
+
+.tool-command-line code {
+	min-width: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* Expanded commands use the transcript's scrollbar, not a nested one. */
+.chat-process-output {
+	margin: 0;
+	padding: var(--t-space-2) var(--t-space-3) 10px;
+	overflow-x: auto;
+	box-shadow: inset 0 1px 0 var(--t-line);
+	white-space: pre-wrap;
+	word-break: break-word;
+	font-family: inherit;
+	line-height: 1.5;
+}
+
+.chat-process-terminal[data-state="running"]
+	.chat-process-output:empty::before {
+	color: var(--t-muted);
+	content: "Waiting for output…";
+}
+
+.chat-process-terminal:not([data-state="running"])
+	.chat-process-output:empty::before {
+	color: var(--t-muted);
+	content: "No output";
+}
+
+.process-input-card > .card-body {
+	white-space: normal;
+}
+
+.chat-process-input {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 4px var(--t-space-2);
+	border-radius: var(--t-radius-sm);
+	background: var(--vscode-terminal-background, var(--t-surface-sunk));
+	box-shadow: inset 0 0 0 1px var(--t-line);
+}
+
+.chat-process-input:focus-within {
+	box-shadow: inset 0 0 0 1px var(--t-focus);
+}
+
+.chat-process-input-help {
+	margin-bottom: var(--t-space-2);
+	font-size: var(--chat-text-secondary);
+}
+
+.chat-process-prompt {
+	flex: none;
+	color: var(--t-ok);
+	font-family: var(--t-font-code);
+	font-size: var(--chat-text-secondary);
+}
+
+.chat-process-input input {
+	flex: 1;
+	min-width: 0;
+	padding: 3px 0;
+	border: 0;
+	outline: none;
+	background: transparent;
+	font-family: var(--t-font-code);
+	font-size: var(--chat-text-secondary);
+}
+
+.chat-process-send {
+	display: inline-grid;
+	width: 24px;
+	height: 22px;
+	place-items: center;
+	padding: 0;
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	background: transparent;
+}
+
+.chat-process-send:hover:not(:disabled) {
+	background: var(--t-hover);
+}
+
+/* ---------- Diffs ---------- */
+
+.diff-view {
+	margin-top: var(--t-space-2);
+	max-height: min(380px, 45vh);
+	overflow-y: auto;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-sunk);
+	white-space: normal;
+}
+
+.diff-heading {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--t-space-3);
+	min-width: 0;
+}
+
+.diff-path {
+	min-width: 0;
+	color: var(--t-muted);
+	font-family: var(--t-font-code);
+	font-size: var(--chat-text-secondary);
+}
+
+button.diff-path {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	text-align: left;
+}
+
+button.diff-path:hover {
+	color: var(--t-link);
+	text-decoration: underline;
+}
+
+.diff-summary {
+	flex: none;
+	font-size: var(--chat-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.diff-added {
+	color: var(--t-diff-add-text);
+}
+
+.diff-deleted {
+	color: var(--t-diff-del-text);
+}
+
+.diff-file-section + .diff-file-section {
+	box-shadow: inset 0 1px 0 var(--t-line);
+}
+
+.diff-file-header {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	padding: 6px 10px;
+	cursor: pointer;
+	font-family: var(--t-font-code);
+}
+
+.diff-file-header:hover {
+	background: var(--t-hover);
+}
+
+.diff-file-identity {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.diff-file-name {
+	color: var(--t-fg);
+	font-size: var(--chat-text-secondary);
+}
+
+.diff-file-directory {
+	color: var(--t-muted);
+	font-size: 11px;
+}
+
+.diff-file-stats {
+	margin-left: auto;
+}
+
+.diff-file-section[open] > .diff-file-header {
+	box-shadow: inset 0 -1px 0 var(--t-line);
+}
+
+.diff-file {
+	padding: 0;
+	font-size: var(--chat-text-secondary);
+}
+
+.diff-line {
+	display: grid;
+	grid-template-columns: 6ch 6ch 18px minmax(0, 1fr);
+	padding: 1px 9px 1px 0;
+	border-left: 2px solid transparent;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	color: var(--vscode-editor-foreground, var(--t-fg));
+}
+
+.diff-line-number {
+	padding-right: 5px;
+	color: var(--vscode-editorLineNumber-foreground, var(--t-faint));
+	text-align: right;
+	user-select: none;
+}
+
+.diff-line-number-new {
+	box-shadow: inset -1px 0 0 var(--t-line);
+}
+
+.diff-marker {
+	padding-left: 5px;
+	font-weight: var(--t-weight-strong);
+	user-select: none;
+}
+
+.diff-code {
+	min-width: 0;
+}
+
+.diff-line-add {
+	border-left-color: var(--t-diff-add);
+	background: var(--t-diff-add-bg);
+}
+
+.diff-line-add .diff-marker {
+	color: var(--t-diff-add-text);
+}
+
+.diff-line-del {
+	border-left-color: var(--t-diff-del);
+	background: var(--t-diff-del-bg);
+}
+
+.diff-line-del .diff-marker {
+	color: var(--t-diff-del-text);
+}
+
+.diff-line-context {
+	color: var(--vscode-editor-foreground, var(--t-fg));
+}
+
+.diff-line-hunk {
+	display: block;
+	padding-block: 3px;
+	color: var(--t-link);
+	background: color-mix(in srgb, var(--t-link) 8%, transparent);
+}
+
+.diff-checkpoint {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--t-space-2);
+	margin-top: var(--t-space-2);
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+/* ---------- Run changes summary ---------- */
+
+.run-changes {
+	min-width: 0;
+	border-radius: var(--chat-radius-box);
+	background: var(--t-surface-1);
+}
+
+/* "Edited 2 files +3 −6 ……… Review" on one line. */
+.run-changes-header {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: var(--t-space-2);
+	padding: 8px 12px 4px;
+}
+
+.run-changes-icon {
+	display: none;
+}
+
+.run-changes-heading {
+	display: flex;
+	align-items: baseline;
+	gap: var(--t-space-2);
+	min-width: 0;
+}
+
+.run-changes-heading strong {
+	font-weight: var(--t-weight-medium);
+}
+
+.run-changes-totals,
+.run-changes-file-stats {
+	font-size: var(--chat-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.run-changes-actions {
+	display: flex;
+	gap: 6px;
+}
+
+.run-changes-files {
+	display: grid;
+	min-width: 0;
+	padding-bottom: var(--t-space-1);
+}
+
+.run-changes-file {
+	position: relative;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) max-content;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	min-width: 0;
+	padding: 5px 12px;
+	border: 0;
+	background: transparent;
+	font-size: 12px;
+	text-align: left;
+}
+
+.run-changes-file:hover {
+	background: var(--t-hover);
+}
+
+/* A file row plus its per-file Undo, which appears on hover or focus. */
+.run-changes-item {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	min-width: 0;
+	padding-right: var(--t-space-2);
+}
+
+.run-changes-item[hidden] {
+	display: none;
+}
+
+.run-changes-item[data-undone="true"] .run-changes-name {
+	color: var(--t-muted);
+	text-decoration: line-through;
+}
+
+.run-changes[data-undone="true"] .run-changes-heading strong::after {
+	content: " · undone";
+	color: var(--t-muted);
+	font-weight: normal;
+}
+
+.run-changes-file:focus-visible {
+	outline-offset: -1px;
+}
+
+/* "ApiClient.cs  src/Nova" on one line, the name in mono like a path. */
+.run-changes-path {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.run-changes-name {
+	flex: none;
+	max-width: 100%;
+	color: var(--t-fg);
+	font: 11.5px var(--chat-code);
+}
+
+.run-changes-directory {
+	min-width: 0;
+	color: var(--t-faint);
+	font: 11px var(--chat-code);
+}
+
+.run-changes-file-stats {
+	justify-self: end;
+	white-space: nowrap;
+}
+
+.run-changes-more {
+	width: 100%;
+	padding: var(--t-space-2) var(--t-space-4);
+	border: 0;
+	border-radius: 0 0 var(--chat-radius-box) var(--chat-radius-box);
+	background: transparent;
+	color: var(--t-link);
+	text-align: left;
+}
+
+.run-changes-more:hover {
+	background: var(--t-hover);
+}
+
+/* ---------- Waiting on the person ---------- */
+
+.approval-block,
+.turn-attention > .card {
+	display: grid;
+	gap: 7px;
+	padding: 10px 12px;
+	border-radius: var(--chat-radius-box);
+	background: var(--t-surface-1);
+	/* Waiting on you reads from the header's amber status and a faint full
+	   outline, not a coloured stripe down one side. */
+	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t-attn) 32%, transparent);
+}
+
+.approval-block:focus {
+	outline: none;
+}
+
+.approval-question {
+	margin: 0;
+	font-size: var(--chat-text);
+	font-weight: var(--t-weight-strong);
+	text-wrap: balance;
+}
+
+.approval-note {
+	margin: 0;
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+	white-space: pre-wrap;
+}
+
+.approval-command {
+	padding: 5px 8px;
+	border-radius: 5px;
+	background: var(--t-surface-0);
+	font: 11px var(--chat-code);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.approval-prompt-diff {
+	max-height: 320px;
+	overflow: auto;
+}
+
+.approval-actions {
+	margin-top: 0;
+}
+
+.approval-keys {
+	margin-left: auto;
+	color: var(--t-faint);
+	font-size: var(--chat-text-secondary);
+	opacity: 0;
+	transition: opacity var(--t-fast) var(--t-ease);
+}
+
+.approval-block:focus-within .approval-keys,
+.approval-block:hover .approval-keys {
+	opacity: 1;
+}
+
+/* Settled approvals become one quiet line in the log. */
+.worklog-steps > .approval-block {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--t-space-2);
+	padding: 0;
+	background: transparent;
+	box-shadow: none;
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+}
+
+.worklog-steps > .approval-block .approval-question,
+.worklog-steps > .approval-block .approval-note {
+	font-size: var(--chat-text);
+	font-weight: normal;
+	color: var(--t-muted);
+}
+
+.worklog-steps > .approval-block .approval-command {
+	padding: 0;
+	background: transparent;
+}
+
+/* Once decided, the instructions diff is not kept in the one-line record. */
+.worklog-steps > .approval-block .approval-prompt-diff,
+.worklog-steps > .approval-block .approval-prompt-diff-label {
+	display: none;
+}
+
+.approval-outcome {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--t-space-1);
+	margin: 0;
+	color: var(--t-ok);
+	font-size: var(--chat-text);
+}
+
+.approval-block[data-resolved="denied"] .approval-outcome {
+	color: var(--t-fail);
+}
+
+/* "Always allow" offers the daemon's scoped patterns as a small menu. */
+.approval-grant {
+	position: relative;
+	display: inline-flex;
+}
+
+.approval-grant > .t-btn {
+	gap: var(--t-space-1);
+}
+
+.approval-grant-menu {
+	position: absolute;
+	top: calc(100% + var(--t-space-1));
+	left: 0;
+	display: grid;
+	min-width: 260px;
+	max-width: min(420px, 80vw);
+}
+
+.approval-grant-menu[hidden] {
+	display: none;
+}
+
+.approval-grant-menu button {
+	display: grid;
+	gap: 2px;
+	padding: 6px var(--t-space-2);
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	background: transparent;
+	color: inherit;
+	text-align: left;
+}
+
+.approval-grant-menu button:hover,
+.approval-grant-menu button:focus-visible {
+	background: var(--t-hover);
+}
+
+.approval-grant-menu code {
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+	overflow-wrap: anywhere;
+}
+
+/* A message about to be posted as the person, editable before approving. */
+.approval-post {
+	display: grid;
+	gap: var(--t-space-1);
+	/* Always the full width of the card, even where the block is a one-line
+	   flex row (settled approvals in the log), so the message stays readable. */
+	flex: 1 1 100%;
+	min-width: 0;
+	width: 100%;
+}
+
+.approval-post-label {
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+}
+
+/* Grows with the message up to a comfortable height, then scrolls. */
+.approval-post-text {
+	min-height: 6em;
+	max-height: min(60vh, 480px);
+	field-sizing: content;
+	line-height: 1.5;
+	overflow-y: auto;
+}
+
+/* Deny asks what to do instead. */
+.approval-feedback {
+	display: grid;
+	gap: var(--t-space-2);
+}
+
+.approval-feedback[hidden] {
+	display: none;
+}
+
+.approval-post-text,
+.approval-feedback textarea,
+.plan-proposal-editor,
+.plan-proposal-feedback,
+.steering-editor {
+	width: 100%;
+	padding: var(--t-space-2);
+	border: 0;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-2);
+	color: var(--t-fg);
+	font: inherit;
+	resize: vertical;
+}
+
+.approval-post-text:focus-visible,
+.approval-feedback textarea:focus-visible,
+.plan-proposal-editor:focus-visible,
+.plan-proposal-feedback:focus-visible,
+.steering-editor:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 1px;
+}
+
+.approval-feedback .card-actions {
+	margin-top: 0;
+}
+
+.approval-diff {
+	max-height: 360px;
+	overflow: auto;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-0);
+}
+
+.approval-diff[hidden] {
+	display: none;
+}
+
+/* A proposed plan waits like an approval: rendered, then editable. */
+.plan-proposal-body {
+	max-height: 420px;
+	padding: 10px 12px;
+	overflow-y: auto;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-0);
+	font-size: var(--chat-text);
+}
+
+.plan-proposal-body[hidden],
+.plan-proposal-editor[hidden],
+.plan-proposal-feedback[hidden] {
+	display: none;
+}
+
+.plan-proposal-editor {
+	min-height: 260px;
+	font-family: var(--t-font-code);
+	font-size: var(--chat-text);
+}
+
+.plan-proposal-settled > summary {
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+	cursor: pointer;
+}
+
+.plan-proposal-settled > .plan-proposal-body {
+	margin-top: var(--t-space-2);
+}
+
+.worklog-steps > .plan-proposal {
+	display: grid;
+	gap: var(--t-space-1);
+}
+
+/* A proposed plan is a document, not an alert: no accent stripe and no
+ * outline, a soft filled card like the changed-files card, a headline, and the
+ * text folded away (it opens rendered in the editor). */
+.approval-block.plan-proposal,
+.worklog-steps > .approval-block.plan-proposal {
+	display: grid;
+	gap: var(--t-space-2);
+	padding: 10px 12px;
+	border: 0;
+	border-radius: var(--chat-radius-box);
+	background: var(--t-surface-1);
+	box-shadow: none;
+	color: var(--t-fg);
+}
+
+.plan-proposal .approval-question {
+	margin: 0;
+	font-size: calc(var(--chat-text) + 2px);
+	line-height: 1.3;
+	text-wrap: balance;
+}
+
+.plan-orchestration-note {
+	display: grid;
+	gap: 6px;
+}
+
+.plan-stages {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.plan-stage {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 6px;
+	padding: 2px 10px;
+	border-radius: 999px;
+	background: var(--t-surface-2);
+	color: var(--t-fg);
+	font-size: var(--chat-text-secondary);
+	font-weight: var(--t-weight-strong);
+}
+
+.plan-stage-model {
+	color: var(--t-muted);
+	font-weight: normal;
+}
+
+.plan-stage-arrow {
+	display: inline-flex;
+	color: var(--t-muted);
+}
+
+.plan-proposal-eyebrow {
+	margin: 0;
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+	font-weight: var(--t-weight-strong);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+.plan-proposal-lead {
+	margin: 0;
+	color: var(--t-fg);
+	font-size: var(--chat-text);
+	line-height: 1.5;
+	text-wrap: pretty;
+}
+
+/* The steps at a glance: a numbered rail, one line each. */
+.plan-proposal-outline {
+	display: grid;
+	gap: 6px;
+	margin: 2px 0;
+	padding: 0;
+	list-style: none;
+	counter-reset: plan-step;
+}
+
+.plan-proposal-outline > li {
+	display: grid;
+	grid-template-columns: 20px 1fr;
+	gap: 8px;
+	align-items: baseline;
+	counter-increment: plan-step;
+	font-size: var(--chat-text);
+	line-height: 1.4;
+	overflow-wrap: anywhere;
+}
+
+.plan-proposal-outline > li::before {
+	content: counter(plan-step);
+	display: inline-grid;
+	place-items: center;
+	width: 20px;
+	height: 20px;
+	border-radius: 50%;
+	background: var(--t-surface-2);
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+	font-weight: var(--t-weight-strong);
+	font-variant-numeric: tabular-nums;
+}
+
+.plan-proposal-body h1,
+.plan-proposal-body h2 {
+	margin: 14px 0 6px;
+	font-size: calc(var(--chat-text) + 1px);
+}
+
+.plan-proposal-body h1:first-child,
+.plan-proposal-body h2:first-child {
+	margin-top: 0;
+}
+
+.plan-proposal-body ol > li,
+.plan-proposal-body ul > li {
+	margin: 4px 0;
+	line-height: 1.5;
+}
+
+.plan-proposal-preview > summary {
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+	cursor: pointer;
+}
+
+.plan-proposal-preview > .plan-proposal-body {
+	margin-top: var(--t-space-2);
+	max-height: 360px;
+}
+
+.plan-proposal-preview[hidden] {
+	display: none;
+}
+
+.turn-attention > .card > summary {
+	color: var(--t-fg);
+	font-weight: var(--t-weight-strong);
+}
+
+.turn-attention > .card > summary .step-result {
+	display: none;
+}
+
+.turn-attention > .card > .card-body {
+	color: var(--t-fg);
+}
+
+.clarification-question {
+	margin: 0 0 10px;
+	padding: 0;
+	white-space: pre-wrap;
+}
+
+.clarification-group {
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+/* Previous / 1/4 / next, kept to the right so the question leads. */
+.clarification-nav {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--t-space-1);
+	margin: 0 0 var(--t-space-2);
+}
+
+.clarification-counter {
+	min-width: 3ch;
+	color: var(--t-muted);
+	font-size: var(--t-text-meta);
+	font-variant-numeric: tabular-nums;
+	text-align: center;
+}
+
+.clarification-step {
+	width: 24px;
+	height: 24px;
+}
+
+.clarification-step:disabled {
+	opacity: 0.35;
+	cursor: default;
+}
+
+.clarification-group + .clarification-group {
+	margin-top: var(--t-space-3);
+}
+
+.clarification-header {
+	margin-right: var(--t-space-1);
+	vertical-align: 1px;
+}
+
+.clarification-options button {
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 2px;
+}
+
+.clarification-option-description {
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.clarification-options button.clarification-chosen {
+	background: var(--t-accent-soft);
+	box-shadow: inset 0 0 0 1px var(--t-accent);
+}
+
+.clarification-other {
+	width: 100%;
+	margin-top: var(--t-space-2);
+	padding: 6px var(--t-space-2);
+	border: 0;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-2);
+	color: var(--t-fg);
+	font: inherit;
+}
+
+.clarification-other:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 1px;
+}
+
+.clarification-options {
+	display: grid;
+	gap: 6px;
+}
+
+.clarification-options button {
+	justify-content: flex-start;
+	width: 100%;
+	white-space: normal;
+	text-align: left;
+}
+
+.clarification-options button.clarification-selected {
+	background: var(--t-accent-soft);
+	box-shadow: inset 0 0 0 1px var(--t-accent);
+	opacity: 1;
+}
+
+.clarification-options button.clarification-selected::before {
+	content: "Selected · ";
+	color: var(--t-muted);
+}
+
+.clarification-custom-answer {
+	margin: 10px 0 0;
+	white-space: pre-wrap;
+}
+
+.clarification-input {
+	display: block;
+	width: 100%;
+	margin: 10px 0 var(--t-space-2);
+	padding: var(--t-space-2);
+	border: 0;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-2);
+	resize: vertical;
+}
+
+.clarification-submit:disabled {
+	opacity: 0.5;
+}
+
+.clarification-submit {
+	width: fit-content;
+	padding: 4px 10px;
+	border: 0;
+	border-radius: var(--t-radius-md);
+	background: var(--t-accent);
+	color: var(--t-accent-fg);
+	font-weight: var(--t-weight-strong);
+}
+
+/* ---------- Live status line ---------- */
+
+/* One quiet box: dot, what is happening, and "3:12 of ~6:00" at the end. */
+.running-indicator {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	min-width: 0;
+	padding: 7px 10px;
+	border-radius: var(--chat-radius-live);
+	background: var(--t-surface-1);
+}
+
+.running-indicator[data-state="waiting"] .running-indicator-label {
+	color: var(--t-attn);
+}
+
+.running-indicator-label {
+	flex: 1;
+	min-width: 0;
+}
+
+/* The offer a silent run makes after a while: Stop, or try another model. */
+.running-indicator:has(.slow-run-hint) {
+	flex-wrap: wrap;
+}
+
+.slow-run-hint {
+	display: flex;
+	align-items: center;
+	flex-basis: 100%;
+	flex-wrap: wrap;
+	gap: var(--t-space-2);
+	color: var(--t-attn);
+}
+
+.slow-run-action {
+	padding: 2px 8px;
+}
+
+/* What a long wait is doing, quieter than what it waits for. */
+.running-indicator-detail {
+	color: var(--t-muted);
+}
+
+/* The command a step is running: the newest line in the log, above the status
+ * line that says what the step is for. */
+.live-command {
+	display: flex;
+	align-items: baseline;
+	gap: var(--t-space-2);
+	min-width: 0;
+	padding: 2px 10px;
+	color: var(--t-muted);
+	font-size: var(--chat-text-tag);
+}
+
+.live-command-prompt {
+	flex: none;
+	color: var(--t-faint, var(--t-muted));
+}
+
+.live-command-text {
+	min-width: 0;
+	overflow: hidden;
+	background: none;
+	padding: 0;
+	font-family: var(--t-font-mono, ui-monospace, monospace);
+	font-size: inherit;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.running-indicator-meta {
+	flex: none;
+	margin-left: auto;
+	color: var(--t-muted);
+	font-size: var(--chat-text-tag);
+	font-variant-numeric: tabular-nums;
+}
+
+/* Ends the wait only; the run's own Stop stays in the composer. */
+.running-indicator-stop-wait {
+	flex: none;
+	padding: 1px 8px;
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-sm);
+	background: transparent;
+	color: var(--t-fg);
+	font: inherit;
+	font-size: var(--chat-text-tag);
+	cursor: pointer;
+}
+
+.running-indicator-stop-wait:hover:not(:disabled) {
+	background: var(--t-hover);
+}
+
+.running-indicator-stop-wait:focus-visible {
+	outline: 1px solid var(--t-focus);
+	outline-offset: 1px;
+}
+
+.running-indicator-stop-wait:disabled {
+	color: var(--t-muted);
+	cursor: default;
+}
+
+.running-indicator-stop-wait[hidden] {
+	display: none;
+}
+
+/* "3:12 of ~6:00" carries the progress, so the bar is not drawn. */
+.running-indicator-progress {
+	display: none;
+	flex: 0 1 180px;
+	min-width: 48px;
+	height: 4px;
+	overflow: hidden;
+	border-radius: 2px;
+	background: var(--t-surface-2);
+}
+
+.running-indicator-progress[hidden] {
+	display: none;
+}
+
+.running-indicator-fill {
+	display: block;
+	height: 100%;
+	background: var(--t-accent);
+	transform: scaleX(0);
+	transform-origin: left center;
+}
+
+/* Past the last run's time the bar stays full but steps back in tone. */
+.running-indicator-progress[data-over="true"] .running-indicator-fill {
+	opacity: 0.45;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.running-indicator-fill {
+		transition:
+			transform 0.5s linear,
+			opacity 0.2s ease;
+	}
+}
+
+/* ---------- Artifacts ---------- */
+
+.artifact-card {
+	display: grid;
+	grid-template-columns: 180px minmax(0, 1fr);
+	overflow: hidden;
+	border-radius: var(--chat-radius-box);
+	background: var(--t-surface-1);
+}
+
+.artifact-thumb {
+	display: grid;
+	align-content: start;
+	gap: 6px;
+	padding: 10px 12px;
+	background: var(--t-surface-2);
+}
+
+.artifact-thumb i {
+	display: block;
+	height: 7px;
+	border-radius: 2px;
+	background: var(--t-hover);
+}
+
+.artifact-thumb i.heading {
+	width: 70%;
+	height: 14px;
+	background: var(--t-selected);
+}
+
+.artifact-thumb i.short {
+	width: 55%;
+}
+
+.artifact-meta {
+	display: grid;
+	align-content: start;
+	gap: var(--t-space-2);
+	min-width: 0;
+	padding: 10px 12px;
+}
+
+.artifact-title {
+	margin: 0;
+	font-size: var(--chat-text-header);
+	font-weight: var(--t-weight-strong);
+	text-wrap: balance;
+}
+
+.artifact-sub {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	margin: 0;
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+}
+
+.artifact-url {
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.artifact-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: var(--t-space-1);
+}
+
+/* A canvas the agent just made: the same card as a published artifact, but
+   its Open is a link and it sits inside the reply text. */
+.canvas-card {
+	margin: var(--t-space-3) 0;
+}
+
+.canvas-card .artifact-title {
+	font-family: var(--t-font-code);
+}
+
+.canvas-card .artifact-actions a.t-btn {
+	text-decoration: none;
+}
+
+.canvas-card .artifact-actions a.t-btn.t-primary {
+	color: var(--t-accent-fg);
+}
+
+/* A mockup the agent drew in the chat (show_mockup): a sandboxed frame on the
+   app's own surface, with a thin header for its actions. */
+.mockup-card {
+	margin: var(--t-space-3) 0;
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-lg);
+	background: var(--t-surface-0);
+	overflow: hidden;
+}
+
+.mockup-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--t-space-3);
+	padding: 4px 6px 4px var(--t-space-3);
+	border-bottom: 1px solid var(--t-line);
+	background: var(--t-surface-1);
+}
+
+.mockup-title {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+}
+
+.mockup-actions {
+	display: flex;
+	flex-shrink: 0;
+	gap: 2px;
+}
+
+.mockup-body {
+	position: relative;
+}
+
+.mockup-frame {
+	display: block;
+	width: 100%;
+	border: 0;
+	background: transparent;
+}
+
+/* The next draw of a live preview waits out of sight until it has loaded. */
+.mockup-frame-loading {
+	position: absolute;
+	top: 0;
+	left: 0;
+	visibility: hidden;
+}
+
+/* ---------- Context chips and manifest ---------- */
+
+.context-list {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: var(--t-space-1);
+}
+
+.context-chip {
+	max-width: 100%;
+	padding: 1px 6px;
+	border-radius: var(--t-radius-sm);
+	background: var(--t-surface-1);
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.context-chip[data-sensitivity="sensitive"],
+.attachment-chip[data-sensitivity="sensitive"] {
+	box-shadow: inset 0 0 0 1px var(--t-attn);
+}
+
+.context-chip[data-sensitivity="secret"],
+.attachment-chip[data-sensitivity="secret"] {
+	box-shadow: inset 0 0 0 1px var(--t-fail);
+}
+
+.context-budget {
+	color: var(--t-faint);
+	font-size: var(--chat-text-secondary);
+}
+
+.context-manifest-inline {
+	align-self: flex-end;
+	max-width: 100%;
+	color: var(--t-faint);
+	font-size: var(--chat-text-secondary);
+}
+
+.context-manifest-inline > summary {
+	width: fit-content;
+	margin-left: auto;
+	cursor: pointer;
+}
+
+.context-manifest-popover {
+	display: grid;
+	gap: var(--t-space-2);
+	margin-top: var(--t-space-1);
+	padding: 10px;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-1);
+	color: var(--t-muted);
+}
+
+.context-manifest-list {
+	display: grid;
+	gap: var(--t-space-1);
+}
+
+.context-manifest-background > summary {
+	cursor: pointer;
+}
+
+.context-manifest-background > .context-manifest-list {
+	margin-top: var(--t-space-1);
+	padding-left: var(--t-space-2);
+	border-left: 1px solid var(--t-border);
+}
+
+.context-manifest-item pre {
+	max-height: 200px;
+	padding: var(--t-space-2);
+	border-radius: var(--t-radius-sm);
+	background: var(--t-surface-sunk);
+	white-space: pre-wrap;
+}
+
+/* ---------- Folder suggestion, steering queue ---------- */
+
+.folder-suggestion,
+#steering-queue {
+	width: min(calc(100% - 2 * var(--t-space-5)), var(--t-measure));
+	margin: 0 auto var(--t-space-2);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-1);
+	font-size: var(--chat-text);
+}
+
+.folder-suggestion {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--t-space-2);
+	padding: var(--t-space-2) var(--t-space-3);
+}
+
+.folder-suggestion-copy {
+	flex: 1;
+	min-width: 0;
+}
+
+.folder-suggestion-setting {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--t-muted);
+}
+
+#steering-queue {
+	display: grid;
+	flex: 0 0 auto;
+	gap: var(--t-space-1);
+	max-height: 30vh;
+	overflow-y: auto;
+	padding: var(--t-space-2) var(--t-space-3);
+}
+
+#steering-queue > strong {
+	color: var(--t-muted);
+	font-weight: var(--t-weight-medium);
+}
+
+.steering-row {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	min-width: 0;
+}
+
+.steering-text {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.steering-when {
+	flex: none;
+	border: 0;
+	cursor: pointer;
+}
+
+.steering-when:hover:not(:disabled) {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+
+.steering-when:disabled {
+	cursor: default;
+}
+
+.steering-row.editing {
+	flex-wrap: wrap;
+}
+
+.steering-editor {
+	flex: 1 1 100%;
+	order: 2;
+}
+
+.steering-actions {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 2px;
+}
+
+.steering-row.editing .steering-actions {
+	order: 4;
+	margin-left: auto;
+}
+
+/* The pictures of the message being edited: thumbnails to take off, and Add
+   image, between the text and Save. */
+.steering-images {
+	display: flex;
+	flex: 1 1 100%;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--t-space-2);
+	order: 3;
+}
+
+.steering-add-image {
+	padding: 2px 8px;
+}
+
+.steering-image-count {
+	flex: none;
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+}
+
+/* ---------- Plan (live to-do list) ---------- */
+
+.orchestration-pin {
+	flex: 0 0 auto;
+	width: min(calc(100% - 2 * var(--t-space-5)), var(--t-measure));
+	margin: 0 auto var(--t-space-2);
+}
+
+.orchestration-pin[hidden] {
+	display: none;
+}
+
+.orchestration-pin-row {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-3);
+	padding: var(--t-space-2) var(--t-space-3);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-1);
+	font-size: var(--chat-text);
+}
+
+.orchestration-pin-row + .orchestration-pin-row {
+	margin-top: var(--t-space-1);
+}
+
+.orchestration-pin-row[data-state="incomplete"],
+.orchestration-pin-row[data-state="waiting"] {
+	box-shadow: inset 0 0 0 1px var(--t-attn);
+}
+
+.orchestration-pin-text {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.orchestration-pin-text strong,
+.orchestration-pin-detail {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.orchestration-pin-detail {
+	color: var(--t-muted);
+	font-size: var(--t-text-sm);
+}
+
+.plan-panel {
+	display: grid;
+	flex: 0 0 auto;
+	gap: var(--t-space-2);
+	width: min(calc(100% - 2 * var(--t-space-5)), var(--t-measure));
+	max-height: 34vh;
+	margin: 0 auto var(--t-space-2);
+	padding: var(--t-space-2) var(--t-space-3);
+	overflow-y: auto;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-1);
+	font-size: var(--chat-text);
+}
+
+.plan-panel[hidden] {
+	display: none;
+}
+
+.plan-panel-header {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-3);
+	min-width: 0;
+}
+
+.plan-panel-toggle {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: var(--t-space-2);
+	min-width: 0;
+	padding: 2px var(--t-space-1);
+	margin-left: calc(-1 * var(--t-space-1));
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	background: transparent;
+	color: var(--t-fg);
+	text-align: left;
+}
+
+.plan-panel-toggle:hover {
+	background: var(--t-hover);
+}
+
+.plan-panel-toggle > .t-icon {
+	flex: none;
+	color: var(--t-faint);
+}
+
+.plan-count {
+	flex: none;
+	color: var(--t-muted);
+	font-variant-numeric: tabular-nums;
+}
+
+.plan-now {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--t-muted);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.plan-now::before {
+	content: "· ";
+}
+
+.plan-meter {
+	flex: 0 1 120px;
+	min-width: 40px;
+	height: 4px;
+	overflow: hidden;
+	border-radius: 2px;
+	background: var(--t-surface-2);
+}
+
+.plan-meter-fill {
+	display: block;
+	height: 100%;
+	background: var(--t-accent);
+	transform-origin: left center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.plan-meter-fill {
+		transition: transform 0.3s var(--t-ease);
+	}
+}
+
+.plan-list {
+	display: grid;
+	gap: 2px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.plan-item {
+	display: grid;
+	grid-template-columns: 16px minmax(0, 1fr);
+	align-items: start;
+	gap: var(--t-space-2);
+	padding: 3px var(--t-space-2);
+	border-radius: var(--t-radius-sm);
+}
+
+.plan-mark {
+	display: inline-grid;
+	width: 16px;
+	height: 1.4em;
+	place-items: center;
+	color: var(--t-faint);
+}
+
+.plan-item[data-status="completed"] {
+	color: var(--t-muted);
+}
+
+.plan-item[data-status="completed"] .plan-mark {
+	color: var(--t-ok);
+}
+
+/* The step being worked on now. */
+.plan-item[data-status="in_progress"] {
+	background: var(--t-accent-soft);
+	color: var(--t-fg);
+	font-weight: var(--t-weight-medium);
+}
+
+.plan-text {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.plan-explanation {
+	margin: 0;
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+/* The plan as it ended, at the head of a turn's work log. */
+.turn-plan {
+	min-width: 0;
+}
+
+.turn-plan[hidden] {
+	display: none;
+}
+
+.turn-plan > summary {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	width: fit-content;
+	padding: 2px var(--t-space-1);
+	margin-left: calc(-1 * var(--t-space-1));
+	border-radius: var(--t-radius-sm);
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+	list-style: none;
+	cursor: pointer;
+}
+
+.turn-plan > summary:hover {
+	background: var(--t-hover);
+}
+
+.turn-plan > summary > .t-icon {
+	color: var(--t-faint);
+}
+
+.turn-plan > .plan-list {
+	margin: var(--t-space-1) 0 var(--t-space-2) 6px;
+	padding-left: var(--t-space-3);
+	box-shadow: inset 2px 0 0 var(--t-line);
+	font-size: var(--chat-text);
+}
+
+/* ---------- Conversation markers ---------- */
+
+/* Earlier turns were summarized here to fit the context window. */
+.compaction-divider {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-3);
+	color: var(--t-faint);
+	font-size: var(--chat-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.compaction-divider::before,
+.compaction-divider::after {
+	flex: 1;
+	height: 1px;
+	background: var(--t-line);
+	content: "";
+}
+
+.compaction-label {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: var(--t-space-1);
+}
+
+/* A note the person sent mid-run, where the model picked it up. */
+.message.steer > div:first-child {
+	width: fit-content;
+	max-width: var(--t-measure);
+	padding: var(--t-space-1) var(--t-space-3);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-2);
+	color: var(--t-fg);
+	font-size: var(--chat-text);
+	white-space: pre-wrap;
+}
+
+.message.steer > div:first-child::before {
+	color: var(--t-muted);
+	content: "You, mid-run · ";
+}
+
+.message.steer > .message-time {
+	display: none;
+}
+
+/* Steps that arrived after the answer. */
+.turn-late {
+	display: grid;
+	gap: var(--t-space-2);
+	min-width: 0;
+	padding-left: var(--t-space-4);
+	box-shadow: inset 2px 0 0 var(--t-line);
+	margin-left: 6px;
+}
+
+.turn-late:empty {
+	display: none;
+}
+
+/* Rewind confirmations the person starts (not amber: nothing waits). */
+.rewind-confirm {
+	display: grid;
+	gap: var(--t-space-2);
+	max-width: var(--t-measure);
+	padding: 10px 12px;
+	border-radius: var(--chat-radius-box);
+	background: var(--t-surface-1);
+}
+
+.rewind-confirm-title {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	margin: 0;
+	font-size: var(--chat-text);
+	font-weight: var(--t-weight-strong);
+	text-wrap: balance;
+}
+
+.rewind-confirm-detail {
+	margin: 0;
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+}
+
+.rewind-confirm .card-actions {
+	margin-top: 0;
+}
+
+/* /review findings. */
+.review-result {
+	display: grid;
+	gap: var(--t-space-3);
+	max-width: var(--t-measure);
+}
+
+.review-heading {
+	margin: 0;
+	font-size: var(--chat-text-header);
+	font-weight: var(--t-weight-strong);
+	text-wrap: balance;
+}
+
+.review-findings {
+	display: grid;
+	gap: var(--t-space-2);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.review-finding {
+	display: grid;
+	gap: var(--t-space-1);
+	padding: 10px 12px;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-1);
+}
+
+.review-finding-top {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--t-space-2);
+	min-width: 0;
+}
+
+.review-location {
+	margin-left: auto;
+	font-family: var(--t-font-code);
+	font-size: var(--chat-text-secondary);
+}
+
+.review-body {
+	color: var(--t-muted);
+}
+
+/* Paths in step titles and search results open the file. */
+.step-path,
+.search-output a,
+.review-location {
+	color: inherit;
+	text-decoration: none;
+}
+
+.step-path:hover,
+.search-output a:hover,
+.review-location:hover {
+	color: var(--t-link);
+	text-decoration: underline;
+}
+
+.step-path:focus-visible,
+.search-output a:focus-visible,
+.review-location:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 1px;
+	border-radius: var(--t-radius-sm);
+}
+
+.search-output a {
+	color: var(--t-link);
+}
+
+/* ---------- Composer ---------- */
+
+#composer {
+	position: relative;
+	flex: none;
+	padding: 0 var(--chat-gutter) 10px;
+	margin-top: var(--t-space-2);
+	background: var(--t-surface-0);
+}
+
+body[data-connection="disconnected"] .prompt-bubble,
+body[data-connection="reconnecting"] .prompt-bubble {
+	box-shadow: inset 0 0 0 1px var(--t-line);
+	background: transparent;
+}
+
+.composer-inner {
+	display: grid;
+	gap: 6px;
+	width: 100%;
+	max-width: var(--t-measure);
+	margin: 0 auto;
+}
+
+.jump-to-latest {
+	position: absolute;
+	bottom: calc(100% + var(--t-space-2));
+	left: 50%;
+	z-index: var(--t-z-sticky);
+	transform: translateX(-50%);
+	border-radius: var(--t-radius-pill);
+	box-shadow: var(--t-shadow-float);
+}
+
+#drop-zone {
+	display: none;
+	padding: var(--t-space-4);
+	border-radius: var(--chat-radius-box);
+	background: var(--t-accent-soft);
+	color: var(--t-fg);
+	text-align: center;
+	box-shadow: inset 0 0 0 1px var(--t-accent);
+}
+
+#composer.drop-active #drop-zone {
+	display: block;
+}
+
+#composer.drop-active .composer-inner > :not(#drop-zone) {
+	opacity: 0.45;
+}
+
+/* The composer box: placeholder line, then one quiet control row. */
+.prompt-bubble {
+	display: grid;
+	gap: 5px;
+	padding: 7px 10px;
+	border-radius: var(--chat-radius-box);
+	background: var(--t-surface-2);
+	transition: box-shadow var(--t-fast) var(--t-ease);
+}
+
+.prompt-bubble:focus-within {
+	box-shadow: 0 0 0 1px var(--t-focus);
+}
+
+.prompt-wrap {
+	position: relative;
+	min-width: 0;
+}
+
+#prompt {
+	display: block;
+	width: 100%;
+	min-height: 18px;
+	max-height: 220px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--t-fg);
+	font-size: var(--chat-text);
+	line-height: var(--t-leading);
+	resize: none;
+}
+
+#prompt::placeholder {
+	color: var(--t-faint);
+}
+
+.composer-attachments,
+.composer-images {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--t-space-1);
+	max-height: 76px;
+	overflow-y: auto;
+}
+
+.composer-attachments:empty,
+.composer-images:empty {
+	display: none;
+}
+
+.attachment-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	max-width: 100%;
+	padding: 1px 2px 1px var(--t-space-2);
+	border-radius: var(--t-radius-sm);
+	background: var(--t-surface-0);
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.attachment-label {
+	min-width: 0;
+	font-variant-numeric: tabular-nums;
+}
+
+/* A file that is attached only as its first page: same chip, the state
+   text says so; the tooltip explains the agent reads the rest. */
+.attachment-chip[data-state="paged"] .attachment-label {
+	color: var(--t-fg);
+}
+
+/* Not attached: the reason and its fix stay visible until dismissed. */
+.attachment-chip[data-state="failed"] {
+	background: var(--t-fail-soft);
+	color: var(--t-fail);
+}
+
+.attachment-chip[data-state="failed"] .attachment-fix {
+	color: var(--t-fg);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.attachment-expand {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+
+.attachment-expand:hover {
+	color: var(--t-fg);
+	text-decoration: underline;
+}
+
+.attachment-expand:focus-visible,
+.attachment-fix:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder, var(--t-accent));
+	outline-offset: 1px;
+}
+
+.attachment-status {
+	padding: 0 4px;
+	color: var(--t-faint);
+}
+
+.attachment-action,
+.attachment-remove {
+	display: inline-grid;
+	min-width: 20px;
+	height: 20px;
+	place-items: center;
+	padding: 0 4px;
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	background: transparent;
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.attachment-action:hover,
+.attachment-remove:hover {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+
+.image-chip {
+	position: relative;
+	display: inline-flex;
+}
+
+.image-chip-thumb {
+	width: 52px;
+	height: 52px;
+	border-radius: var(--t-radius-md);
+	object-fit: cover;
+	cursor: zoom-in;
+}
+
+.image-chip .attachment-remove {
+	position: absolute;
+	top: 2px;
+	right: 2px;
+	background: var(--t-surface-0);
+}
+
+/* "+  Agent ▾  Opus 5.5 · medium ▾ ……… Unrestricted ▾": text controls at
+   11.5px. Each keeps a small hover box that bleeds into the 10px gap so the
+   words sit exactly where plain text would. */
+.composer-controls {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+	min-height: 17px;
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+	line-height: var(--t-leading);
+}
+
+.composer-controls > .t-chip,
+.composer-controls > .t-icon-btn,
+.composer-controls > .model-menu {
+	margin: -1px -4px;
+}
+
+.composer-controls .t-chip,
+.composer-controls > .t-icon-btn {
+	gap: 3px;
+	padding: 1px 4px;
+	border-radius: var(--t-radius-sm);
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+	line-height: var(--t-leading);
+}
+
+.composer-controls > .t-icon-btn {
+	width: auto;
+	height: auto;
+}
+
+.composer-controls > #attach-plus .t-icon {
+	width: 11px;
+	height: 11px;
+	stroke-width: 1.6;
+}
+
+/* The small "▾" after each control's value. */
+.composer-controls .t-chip > .t-icon:last-child:not(:first-child) {
+	width: 9px;
+	height: 9px;
+	margin-left: -1px;
+}
+
+.composer-controls .t-chip:hover,
+.composer-controls > .t-icon-btn:hover {
+	color: var(--t-fg);
+}
+
+.composer-spacer {
+	flex: 1;
+}
+
+.mode-chip[data-mode="Plan"] {
+	color: var(--vscode-charts-blue, var(--t-fg));
+}
+
+.mode-chip[data-mode="Debug"] {
+	color: var(--vscode-charts-red, var(--t-fail));
+}
+
+.mode-chip[data-mode="Ask"] {
+	color: var(--vscode-charts-green, var(--t-ok));
+}
+
+#multitask-toggle-chip {
+	gap: var(--t-space-1);
+	padding-right: 2px;
+	cursor: default;
+}
+
+.chip-clear {
+	display: inline-grid;
+	width: 18px;
+	height: 18px;
+	place-items: center;
+	padding: 0;
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	background: transparent;
+	color: inherit;
+}
+
+.chip-clear:hover {
+	background: var(--t-hover);
+}
+
+.model-menu {
+	position: relative;
+	flex: 0 2 auto;
+	min-width: 9ch;
+}
+
+.mode-chip {
+	flex: none;
+}
+
+.model-menu > summary {
+	max-width: 100%;
+	list-style: none;
+}
+
+#model-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.model-menu[open] > summary {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+
+.composer-options-menu {
+	position: absolute;
+	display: grid;
+	bottom: calc(100% + var(--t-space-2));
+	left: 0;
+	gap: var(--t-space-2);
+	min-width: 300px;
+	padding: var(--t-space-3);
+}
+
+.model-menu-row {
+	display: grid;
+	gap: var(--t-space-1);
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.model-menu-row > .t-btn,
+.model-menu-row > select {
+	justify-content: space-between;
+	width: 100%;
+}
+
+.model-menu-toggle label {
+	display: flex;
+	gap: var(--t-space-2);
+	align-items: center;
+	cursor: pointer;
+}
+
+.model-menu-picker {
+	gap: var(--t-space-2);
+}
+
+.model-menu-picker > label {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--t-space-2);
+}
+
+.model-menu-current {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--t-fg);
+	font-weight: var(--t-weight-medium);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.model-configure-auto-button {
+	align-self: flex-start;
+	margin-top: var(--t-space-1);
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--t-accent);
+	font: inherit;
+	font-size: var(--t-font-size-sm, 0.85em);
+	cursor: pointer;
+	text-decoration: underline;
+}
+
+.model-make-default {
+	flex: none;
+	padding: 2px var(--t-space-2);
+	border: 1px solid var(--t-accent);
+	border-radius: var(--t-radius-sm, 4px);
+	background: var(--t-accent-soft);
+	color: var(--t-accent);
+	font: inherit;
+	font-size: var(--t-font-size-sm, 0.85em);
+	font-weight: var(--t-weight-medium);
+	cursor: pointer;
+}
+
+.model-make-default:hover:not(:disabled),
+.model-make-default:focus-visible {
+	background: var(--t-accent);
+	color: var(--t-accent-fg);
+}
+
+.model-make-default:disabled {
+	border-color: transparent;
+	background: transparent;
+	color: var(--t-muted);
+	font-weight: normal;
+	cursor: default;
+}
+
+.model-filter {
+	width: 100%;
+	box-sizing: border-box;
+	padding: 4px 10px;
+	border: 0;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-2);
+	color: var(--t-fg);
+	font: inherit;
+	font-size: var(--chat-text);
+}
+
+.model-menu-list {
+	display: grid;
+	gap: 1px;
+	max-height: min(240px, 38vh);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.model-group {
+	display: grid;
+	gap: 1px;
+}
+
+.model-group-heading {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	padding: 4px 10px;
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+	font-weight: var(--t-weight-medium);
+	letter-spacing: 0.02em;
+	list-style: none;
+	cursor: pointer;
+	user-select: none;
+}
+
+.model-group-heading::-webkit-details-marker {
+	display: none;
+}
+
+.model-group-heading::before {
+	content: "";
+	flex: none;
+	width: 0;
+	height: 0;
+	border-top: 4px solid transparent;
+	border-bottom: 4px solid transparent;
+	border-left: 5px solid currentColor;
+	transition: transform 0.12s;
+}
+
+.model-group[open] > .model-group-heading::before {
+	transform: rotate(90deg);
+}
+
+.model-group-heading:hover {
+	color: var(--t-fg);
+}
+
+.model-group-count {
+	margin-left: auto;
+	color: var(--t-faint);
+	font-variant-numeric: tabular-nums;
+}
+
+.model-option {
+	display: grid;
+	gap: 1px;
+	width: 100%;
+	padding: 5px 10px;
+	border: 0;
+	border-radius: var(--t-radius-md);
+	background: transparent;
+	color: var(--t-fg);
+	font: inherit;
+	font-size: var(--chat-text);
+	text-align: left;
+	cursor: pointer;
+}
+
+.model-option:hover,
+.model-option.is-active {
+	background: var(--t-hover);
+}
+
+.model-option[aria-selected="true"] {
+	box-shadow: inset 2px 0 0 var(--t-accent, currentColor);
+	font-weight: var(--t-weight-medium);
+}
+
+.model-option-detail {
+	overflow: hidden;
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.model-menu-empty {
+	padding: 6px 10px;
+	color: var(--t-muted);
+}
+
+.model-menu-row select,
+.permission-chip select {
+	appearance: none;
+	border: 0;
+	background: transparent;
+	cursor: pointer;
+}
+
+.model-menu-row select {
+	padding: 4px 10px;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-2);
+	color: var(--t-fg);
+	font-size: var(--chat-text);
+}
+
+/* Reasoning effort stays in the menu: greyed out, saying why, when the model
+ * doesn't take one or we're still finding out. */
+.model-menu-row select:disabled {
+	background: transparent;
+	color: var(--t-muted);
+	cursor: default;
+	opacity: 0.7;
+}
+
+#effort-row[data-state="checking"] select {
+	font-style: italic;
+}
+
+.permission-chip {
+	position: relative;
+	flex: 0 3 auto;
+	min-width: 8ch;
+}
+
+/* Amber only when nothing asks first. */
+.composer-controls .permission-chip.t-attn {
+	color: var(--t-attn);
+}
+
+.permission-chip select {
+	field-sizing: content;
+	min-width: 0;
+	padding: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: inherit;
+	font-size: inherit;
+	outline: none;
+}
+
+.permission-chip:focus-within {
+	outline: 1px solid var(--t-focus);
+	outline-offset: 1px;
+}
+
+.permission-chip option {
+	background: var(--vscode-dropdown-background, var(--t-surface-1));
+	color: var(--vscode-dropdown-foreground, var(--t-fg));
+}
+
+/* Send and Stop look like the chat's buttons: Send primary, Stop quiet. */
+.send-btn {
+	display: inline-grid;
+	flex: none;
+	place-items: center;
+	margin: -2px 0;
+	padding: 2px 9px;
+	border: 0;
+	border-radius: var(--chat-radius-btn);
+	background: var(--t-accent);
+	color: var(--t-accent-fg);
+	transition:
+		background-color var(--t-fast) var(--t-ease),
+		transform var(--t-fast) var(--t-ease);
+}
+
+.send-btn:hover:not(:disabled) {
+	background: var(--t-accent-hover);
+}
+
+.send-btn:active:not(:disabled) {
+	transform: translateY(1px);
+}
+
+.send-btn .t-icon {
+	width: 13px;
+	height: 13px;
+}
+
+.send-btn.stop-btn {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+
+.send-btn.stop-btn:hover:not(:disabled) {
+	background: var(--t-selected);
+}
+
+/* ---------- Popovers ---------- */
+
+.context-ring-wrap {
+	position: relative;
+	display: inline-flex;
+}
+
+.context-popover {
+	position: absolute;
+	right: 0;
+	bottom: calc(100% + var(--t-space-2));
+	width: min(340px, calc(100vw - 32px));
+	padding: var(--t-space-3);
+	font-size: var(--chat-text);
+}
+
+.context-popover strong {
+	display: block;
+	margin-bottom: var(--t-space-1);
+}
+
+.context-popover p {
+	margin: 0;
+}
+
+.context-popover dl {
+	display: grid;
+	grid-template-columns: 1fr auto;
+	gap: 2px var(--t-space-3);
+	margin: var(--t-space-2) 0 0;
+	font-variant-numeric: tabular-nums;
+}
+
+.context-popover dt {
+	color: var(--t-muted);
+}
+
+.context-popover dd {
+	margin: 0;
+	text-align: right;
+}
+
+.context-popover-subtitle {
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.context-popover-notes {
+	margin: var(--t-space-2) 0 0;
+	padding-left: var(--t-space-4);
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.multitask-popover-list {
+	display: grid;
+	gap: 2px;
+	margin-top: var(--t-space-2);
+}
+
+.multitask-popover-item {
+	width: 100%;
+	padding: 6px var(--t-space-2);
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	background: transparent;
+	text-align: left;
+}
+
+.multitask-popover-item:hover {
+	background: var(--t-hover);
+}
+
+.multitask-chip {
+	color: var(--t-live);
+	font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Suggestions ---------- */
+
+.suggest-popup {
+	position: absolute;
+	right: 0;
+	bottom: calc(100% + var(--t-space-2));
+	left: 0;
+	z-index: var(--t-z-menu);
+	max-height: 280px;
+	overflow-y: auto;
+	padding: var(--t-space-1);
+	border-radius: var(--t-radius-md);
+	background: var(--vscode-quickInput-background, var(--t-surface-1));
+	box-shadow: var(--t-shadow-float);
+}
+
+.suggest-item {
+	display: grid;
+	grid-template-columns: auto minmax(0, max-content) minmax(0, 1fr);
+	align-items: center;
+	gap: var(--t-space-2);
+	padding: 5px var(--t-space-2);
+	border-radius: var(--t-radius-sm);
+	cursor: pointer;
+}
+
+.suggest-item:not(:has(.suggest-icon)) {
+	grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+}
+
+.suggest-item:hover,
+.suggest-item.active {
+	background: var(--vscode-list-activeSelectionBackground, var(--t-selected));
+	color: var(--t-selected-fg);
+}
+
+.suggest-label {
+	white-space: nowrap;
+}
+
+.suggest-description {
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.suggest-item.active .suggest-description {
+	color: inherit;
+	opacity: 0.8;
+}
+
+.suggest-item.disabled {
+	cursor: default;
+	opacity: 0.5;
+}
+
+.suggest-icon {
+	display: inline-grid;
+	place-items: center;
+	color: var(--t-muted);
+}
+
+.suggest-icon[data-mode="Plan"] {
+	color: var(--vscode-charts-blue, var(--t-fg));
+}
+
+.suggest-icon[data-mode="Ask"] {
+	color: var(--vscode-charts-green, var(--t-ok));
+}
+
+.suggest-icon[data-mode="Debug"] {
+	color: var(--vscode-charts-red, var(--t-fail));
+}
+
+.suggest-divider {
+	margin: var(--t-space-1) 0;
+	border: 0;
+	border-top: 1px solid var(--t-line);
+}
+
+.suggest-empty {
+	padding: 6px var(--t-space-2);
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+}
+
+/* ---------- Image lightbox ---------- */
+
+.image-lightbox {
+	position: fixed;
+	inset: 0;
+	z-index: var(--t-z-dialog);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.image-lightbox-backdrop {
+	position: absolute;
+	inset: 0;
+	background: color-mix(in srgb, var(--t-surface-sunk) 80%, transparent);
+}
+
+.image-lightbox-panel {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: var(--t-space-2);
+	max-width: min(92vw, 1100px);
+	max-height: 92vh;
+	padding: var(--t-space-3);
+	border-radius: var(--chat-radius-box);
+	background: var(--t-surface-1);
+	box-shadow: var(--t-shadow-float);
+}
+
+#image-lightbox-img {
+	max-width: 100%;
+	max-height: 78vh;
+	border-radius: var(--t-radius-sm);
+	object-fit: contain;
+}
+
+.image-lightbox-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.image-lightbox-name {
+	margin-right: auto;
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+}
+
+/* ---------- Preferences and narrow layouts ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		scroll-behavior: auto;
+		animation-duration: 0.01ms;
+		animation-iteration-count: 1;
+		transition: none;
+	}
+}
+
+@media (forced-colors: active) {
+	#banner,
+	.prompt-bubble,
+	.approval-block,
+	.turn-attention > .card,
+	.plan-panel,
+	.rewind-confirm,
+	.running-indicator,
+	.running-indicator-progress,
+	.message.user > div:first-child,
+	.message.error {
+		border: 1px solid CanvasText;
+	}
+
+	.t-dot {
+		forced-color-adjust: none;
+	}
+}
+
+/* Chevrons go first when the composer is very narrow. */
+@media (max-width: 360px) {
+	.composer-controls .t-chip > .t-icon:last-child:not(:first-child) {
+		display: none;
+	}
+}
+
+@media (max-width: 420px) {
+	body {
+		--chat-gutter: 12px;
+	}
+
+	.thread-folder,
+	.thread-crumb-sep {
+		display: none;
+	}
+
+	.run-changes-header {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.run-changes-actions {
+		grid-column: 1 / -1;
+		justify-content: flex-end;
+	}
+}
+
+@media (max-width: 620px) {
+	.artifact-card {
+		grid-template-columns: 1fr;
+	}
+
+	.artifact-thumb {
+		display: none;
+	}
+
+	.approval-keys {
+		display: none;
+	}
+
+	.plan-panel {
+		width: calc(100% - 2 * var(--t-space-4));
+	}
+
+	.plan-meter {
+		display: none;
+	}
+
+	/* The route label drops under the message instead of disappearing. */
+	.steering-row:not(.editing) {
+		position: relative;
+		flex-wrap: wrap;
+	}
+
+	.steering-row:not(.editing) .steering-text {
+		flex-basis: 100%;
+		padding-right: 56px;
+	}
+
+	.steering-row:not(.editing) .steering-actions {
+		position: absolute;
+		top: var(--t-space-1);
+		right: var(--t-space-2);
+	}
+
+	.steering-row:not(.editing) .steering-when {
+		order: 3;
+		flex-basis: 100%;
+		padding-top: 0;
+	}
+
+	/* A sub-agent's title matters more than its model badge on a narrow pane. */
+	.task-card .card-model-badge {
+		display: none;
+	}
+}
+
+/* Follow-ups sent while a run works: a muted route line under the message
+ * ("Steering this run", "Started a sub-agent: …", "Answering on the side…")
+ * and an inline side answer. */
+.followup-route {
+	position: relative;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--t-space-1);
+	margin-top: var(--t-space-1);
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+	min-width: 0;
+}
+.followup-route[data-tone="failed"] {
+	color: var(--t-fail);
+}
+.followup-task-link {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--t-link);
+	font: inherit;
+	cursor: pointer;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.followup-task-link:hover {
+	text-decoration: underline;
+}
+.followup-task-link:focus-visible {
+	outline: 1px solid var(--t-focus);
+	outline-offset: 1px;
+}
+.steering-actions {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 2px;
+}
+
+.steering-row.editing .steering-actions {
+	order: 4;
+	margin-left: auto;
+}
+
+/* ---------- Plan (live to-do list) ---------- */
+
+.plan-panel {
+	display: grid;
+	flex: 0 0 auto;
+	gap: var(--t-space-2);
+	width: min(calc(100% - 2 * var(--t-space-5)), var(--t-measure));
+	max-height: 34vh;
+	margin: 0 auto var(--t-space-2);
+	padding: var(--t-space-2) var(--t-space-3);
+	overflow-y: auto;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-1);
+	font-size: var(--chat-text);
+}
+
+.plan-panel[hidden] {
+	display: none;
+}
+
+.plan-panel-header {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-3);
+	min-width: 0;
+}
+
+.plan-panel-toggle {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: var(--t-space-2);
+	min-width: 0;
+	padding: 2px var(--t-space-1);
+	margin-left: calc(-1 * var(--t-space-1));
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	background: transparent;
+	color: var(--t-fg);
+	text-align: left;
+}
+
+.plan-panel-toggle:hover {
+	background: var(--t-hover);
+}
+
+.plan-panel-toggle > .t-icon {
+	flex: none;
+	color: var(--t-faint);
+}
+
+.plan-count {
+	flex: none;
+	color: var(--t-muted);
+	font-variant-numeric: tabular-nums;
+}
+
+.plan-now {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--t-muted);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.plan-now::before {
+	content: "· ";
+}
+
+.plan-meter {
+	flex: 0 1 120px;
+	min-width: 40px;
+	height: 4px;
+	overflow: hidden;
+	border-radius: 2px;
+	background: var(--t-surface-2);
+}
+
+.plan-meter-fill {
+	display: block;
+	height: 100%;
+	background: var(--t-accent);
+	transform-origin: left center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.plan-meter-fill {
+		transition: transform 0.3s var(--t-ease);
+	}
+}
+
+.plan-list {
+	display: grid;
+	gap: 2px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.plan-item {
+	display: grid;
+	grid-template-columns: 16px minmax(0, 1fr);
+	align-items: start;
+	gap: var(--t-space-2);
+	padding: 3px var(--t-space-2);
+	border-radius: var(--t-radius-sm);
+}
+
+.plan-mark {
+	display: inline-grid;
+	width: 16px;
+	height: 1.4em;
+	place-items: center;
+	color: var(--t-faint);
+}
+
+.plan-item[data-status="completed"] {
+	color: var(--t-muted);
+}
+
+.plan-item[data-status="completed"] .plan-mark {
+	color: var(--t-ok);
+}
+
+/* The step being worked on now. */
+.plan-item[data-status="in_progress"] {
+	background: var(--t-accent-soft);
+	color: var(--t-fg);
+	font-weight: var(--t-weight-medium);
+}
+
+.plan-text {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.plan-explanation {
+	margin: 0;
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+/* The plan as it ended, at the head of a turn's work log. */
+.turn-plan {
+	min-width: 0;
+}
+
+.turn-plan[hidden] {
+	display: none;
+}
+
+.turn-plan > summary {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	width: fit-content;
+	padding: 2px var(--t-space-1);
+	margin-left: calc(-1 * var(--t-space-1));
+	border-radius: var(--t-radius-sm);
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+	list-style: none;
+	cursor: pointer;
+}
+
+.turn-plan > summary:hover {
+	background: var(--t-hover);
+}
+
+.turn-plan > summary > .t-icon {
+	color: var(--t-faint);
+}
+
+.turn-plan > .plan-list {
+	margin: var(--t-space-1) 0 var(--t-space-2) 6px;
+	padding-left: var(--t-space-3);
+	box-shadow: inset 2px 0 0 var(--t-line);
+	font-size: var(--chat-text);
+}
+
+/* ---------- Conversation markers ---------- */
+
+/* Earlier turns were summarized here to fit the context window. */
+.compaction-divider {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-3);
+	color: var(--t-faint);
+	font-size: var(--chat-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.compaction-divider::before,
+.compaction-divider::after {
+	flex: 1;
+	height: 1px;
+	background: var(--t-line);
+	content: "";
+}
+
+.compaction-label {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: var(--t-space-1);
+}
+
+/* A note the person sent mid-run, where the model picked it up. */
+.message.steer > div:first-child {
+	width: fit-content;
+	max-width: var(--t-measure);
+	padding: var(--t-space-1) var(--t-space-3);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-2);
+	color: var(--t-fg);
+	font-size: var(--chat-text);
+	white-space: pre-wrap;
+}
+
+.message.steer > div:first-child::before {
+	color: var(--t-muted);
+	content: "You, mid-run · ";
+}
+
+.message.steer > .message-time {
+	display: none;
+}
+
+/* Steps that arrived after the answer. */
+.turn-late {
+	display: grid;
+	gap: var(--t-space-2);
+	min-width: 0;
+	padding-left: var(--t-space-4);
+	box-shadow: inset 2px 0 0 var(--t-line);
+	margin-left: 6px;
+}
+
+.turn-late:empty {
+	display: none;
+}
+
+/* Rewind confirmations the person starts (not amber: nothing waits). */
+.rewind-confirm {
+	display: grid;
+	gap: var(--t-space-2);
+	max-width: var(--t-measure);
+	padding: 10px 12px;
+	border-radius: var(--chat-radius-box);
+	background: var(--t-surface-1);
+}
+
+.rewind-confirm-title {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	margin: 0;
+	font-size: var(--chat-text);
+	font-weight: var(--t-weight-strong);
+	text-wrap: balance;
+}
+
+.rewind-confirm-detail {
+	margin: 0;
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+}
+
+.rewind-confirm .card-actions {
+	margin-top: 0;
+}
+
+/* /review findings. */
+.review-result {
+	display: grid;
+	gap: var(--t-space-3);
+	max-width: var(--t-measure);
+}
+
+.review-heading {
+	margin: 0;
+	font-size: var(--chat-text-header);
+	font-weight: var(--t-weight-strong);
+	text-wrap: balance;
+}
+
+.review-findings {
+	display: grid;
+	gap: var(--t-space-2);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.review-finding {
+	display: grid;
+	gap: var(--t-space-1);
+	padding: 10px 12px;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-1);
+}
+
+.review-finding-top {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--t-space-2);
+	min-width: 0;
+}
+
+.review-location {
+	margin-left: auto;
+	font-family: var(--t-font-code);
+	font-size: var(--chat-text-secondary);
+}
+
+.review-body {
+	color: var(--t-muted);
+}
+
+/* Paths in step titles and search results open the file. */
+.step-path,
+.search-output a,
+.review-location {
+	color: inherit;
+	text-decoration: none;
+}
+
+.step-path:hover,
+.search-output a:hover,
+.review-location:hover {
+	color: var(--t-link);
+	text-decoration: underline;
+}
+
+.step-path:focus-visible,
+.search-output a:focus-visible,
+.review-location:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 1px;
+	border-radius: var(--t-radius-sm);
+}
+
+.search-output a {
+	color: var(--t-link);
+}
+
+/* ---------- Composer ---------- */
+
+#composer {
+	position: relative;
+	flex: none;
+	padding: 0 var(--chat-gutter) 10px;
+	margin-top: var(--t-space-2);
+	background: var(--t-surface-0);
+}
+
+body[data-connection="disconnected"] .prompt-bubble,
+body[data-connection="reconnecting"] .prompt-bubble {
+	box-shadow: inset 0 0 0 1px var(--t-line);
+	background: transparent;
+}
+
+.composer-inner {
+	display: grid;
+	gap: 6px;
+	width: 100%;
+	max-width: var(--t-measure);
+	margin: 0 auto;
+}
+
+.jump-to-latest {
+	position: absolute;
+	bottom: calc(100% + var(--t-space-2));
+	left: 50%;
+	z-index: var(--t-z-sticky);
+	transform: translateX(-50%);
+	border-radius: var(--t-radius-pill);
+	box-shadow: var(--t-shadow-float);
+}
+
+#drop-zone {
+	display: none;
+	padding: var(--t-space-4);
+	border-radius: var(--chat-radius-box);
+	background: var(--t-accent-soft);
+	color: var(--t-fg);
+	text-align: center;
+	box-shadow: inset 0 0 0 1px var(--t-accent);
+}
+
+#composer.drop-active #drop-zone {
+	display: block;
+}
+
+#composer.drop-active .composer-inner > :not(#drop-zone) {
+	opacity: 0.45;
+}
+
+/* The composer box: placeholder line, then one quiet control row. */
+.prompt-bubble {
+	display: grid;
+	gap: 5px;
+	padding: 7px 10px;
+	border-radius: var(--chat-radius-box);
+	background: var(--t-surface-2);
+	transition: box-shadow var(--t-fast) var(--t-ease);
+}
+
+.prompt-bubble:focus-within {
+	box-shadow: 0 0 0 1px var(--t-focus);
+}
+
+.prompt-wrap {
+	position: relative;
+	min-width: 0;
+}
+
+#prompt {
+	display: block;
+	width: 100%;
+	min-height: 18px;
+	max-height: 220px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--t-fg);
+	font-size: var(--chat-text);
+	line-height: var(--t-leading);
+	resize: none;
+}
+
+#prompt::placeholder {
+	color: var(--t-faint);
+}
+
+.composer-attachments,
+.composer-images {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--t-space-1);
+	max-height: 76px;
+	overflow-y: auto;
+}
+
+.composer-attachments:empty,
+.composer-images:empty {
+	display: none;
+}
+
+.attachment-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	max-width: 100%;
+	padding: 1px 2px 1px var(--t-space-2);
+	border-radius: var(--t-radius-sm);
+	background: var(--t-surface-0);
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.attachment-label {
+	min-width: 0;
+	font-variant-numeric: tabular-nums;
+}
+
+/* A file that is attached only as its first page: same chip, the state
+   text says so; the tooltip explains the agent reads the rest. */
+.attachment-chip[data-state="paged"] .attachment-label {
+	color: var(--t-fg);
+}
+
+/* Not attached: the reason and its fix stay visible until dismissed. */
+.attachment-chip[data-state="failed"] {
+	background: var(--t-fail-soft);
+	color: var(--t-fail);
+}
+
+.attachment-chip[data-state="failed"] .attachment-fix {
+	color: var(--t-fg);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.attachment-expand {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+
+.attachment-expand:hover {
+	color: var(--t-fg);
+	text-decoration: underline;
+}
+
+.attachment-expand:focus-visible,
+.attachment-fix:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder, var(--t-accent));
+	outline-offset: 1px;
+}
+
+.attachment-status {
+	padding: 0 4px;
+	color: var(--t-faint);
+}
+
+.attachment-action,
+.attachment-remove {
+	display: inline-grid;
+	min-width: 20px;
+	height: 20px;
+	place-items: center;
+	padding: 0 4px;
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	background: transparent;
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.attachment-action:hover,
+.attachment-remove:hover {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+
+.image-chip {
+	position: relative;
+	display: inline-flex;
+}
+
+.image-chip-thumb {
+	width: 52px;
+	height: 52px;
+	border-radius: var(--t-radius-md);
+	object-fit: cover;
+	cursor: zoom-in;
+}
+
+.image-chip .attachment-remove {
+	position: absolute;
+	top: 2px;
+	right: 2px;
+	background: var(--t-surface-0);
+}
+
+/* "+  Agent ▾  Opus 5.5 · medium ▾ ……… Unrestricted ▾": text controls at
+   11.5px. Each keeps a small hover box that bleeds into the 10px gap so the
+   words sit exactly where plain text would. */
+.composer-controls {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+	min-height: 17px;
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+	line-height: var(--t-leading);
+}
+
+.composer-controls > .t-chip,
+.composer-controls > .t-icon-btn,
+.composer-controls > .model-menu {
+	margin: -1px -4px;
+}
+
+.composer-controls .t-chip,
+.composer-controls > .t-icon-btn {
+	gap: 3px;
+	padding: 1px 4px;
+	border-radius: var(--t-radius-sm);
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+	line-height: var(--t-leading);
+}
+
+.composer-controls > .t-icon-btn {
+	width: auto;
+	height: auto;
+}
+
+.composer-controls > #attach-plus .t-icon {
+	width: 11px;
+	height: 11px;
+	stroke-width: 1.6;
+}
+
+/* The small "▾" after each control's value. */
+.composer-controls .t-chip > .t-icon:last-child:not(:first-child) {
+	width: 9px;
+	height: 9px;
+	margin-left: -1px;
+}
+
+.composer-controls .t-chip:hover,
+.composer-controls > .t-icon-btn:hover {
+	color: var(--t-fg);
+}
+
+.composer-spacer {
+	flex: 1;
+}
+
+.mode-chip[data-mode="Plan"] {
+	color: var(--vscode-charts-blue, var(--t-fg));
+}
+
+.mode-chip[data-mode="Debug"] {
+	color: var(--vscode-charts-red, var(--t-fail));
+}
+
+.mode-chip[data-mode="Ask"] {
+	color: var(--vscode-charts-green, var(--t-ok));
+}
+
+#multitask-toggle-chip {
+	gap: var(--t-space-1);
+	padding-right: 2px;
+	cursor: default;
+}
+
+.chip-clear {
+	display: inline-grid;
+	width: 18px;
+	height: 18px;
+	place-items: center;
+	padding: 0;
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	background: transparent;
+	color: inherit;
+}
+
+.chip-clear:hover {
+	background: var(--t-hover);
+}
+
+.model-menu {
+	position: relative;
+	flex: 0 2 auto;
+	min-width: 9ch;
+}
+
+.mode-chip {
+	flex: none;
+}
+
+.model-menu > summary {
+	max-width: 100%;
+	list-style: none;
+}
+
+#model-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.model-menu[open] > summary {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+
+.composer-options-menu {
+	position: absolute;
+	display: grid;
+	bottom: calc(100% + var(--t-space-2));
+	left: 0;
+	gap: var(--t-space-2);
+	min-width: 300px;
+	padding: var(--t-space-3);
+}
+
+.model-menu-row {
+	display: grid;
+	gap: var(--t-space-1);
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.model-menu-row > .t-btn,
+.model-menu-row > select {
+	justify-content: space-between;
+	width: 100%;
+}
+
+.model-menu-picker {
+	gap: var(--t-space-2);
+}
+
+.model-menu-picker > label {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--t-space-2);
+}
+
+.model-menu-current {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--t-fg);
+	font-weight: var(--t-weight-medium);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.model-filter {
+	width: 100%;
+	box-sizing: border-box;
+	padding: 4px 10px;
+	border: 0;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-2);
+	color: var(--t-fg);
+	font: inherit;
+	font-size: var(--chat-text);
+}
+
+.model-menu-list {
+	display: grid;
+	gap: 1px;
+	max-height: min(240px, 38vh);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.model-option {
+	display: grid;
+	gap: 1px;
+	width: 100%;
+	padding: 5px 10px;
+	border: 0;
+	border-radius: var(--t-radius-md);
+	background: transparent;
+	color: var(--t-fg);
+	font: inherit;
+	font-size: var(--chat-text);
+	text-align: left;
+	cursor: pointer;
+}
+
+.model-option:hover,
+.model-option.is-active {
+	background: var(--t-hover);
+}
+
+.model-option[aria-selected="true"] {
+	box-shadow: inset 2px 0 0 var(--t-accent, currentColor);
+	font-weight: var(--t-weight-medium);
+}
+
+.model-option-detail {
+	overflow: hidden;
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.model-menu-empty {
+	padding: 6px 10px;
+	color: var(--t-muted);
+}
+
+.model-menu-row select,
+.permission-chip select {
+	appearance: none;
+	border: 0;
+	background: transparent;
+	cursor: pointer;
+}
+
+.model-menu-row select {
+	padding: 4px 10px;
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-2);
+	color: var(--t-fg);
+	font-size: var(--chat-text);
+}
+
+.permission-chip {
+	position: relative;
+	flex: 0 3 auto;
+	min-width: 8ch;
+}
+
+/* Amber only when nothing asks first. */
+.composer-controls .permission-chip.t-attn {
+	color: var(--t-attn);
+}
+
+.permission-chip select {
+	field-sizing: content;
+	min-width: 0;
+	padding: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: inherit;
+	font-size: inherit;
+	outline: none;
+}
+
+.permission-chip:focus-within {
+	outline: 1px solid var(--t-focus);
+	outline-offset: 1px;
+}
+
+.permission-chip option {
+	background: var(--vscode-dropdown-background, var(--t-surface-1));
+	color: var(--vscode-dropdown-foreground, var(--t-fg));
+}
+
+/* Send and Stop look like the chat's buttons: Send primary, Stop quiet. */
+.send-btn {
+	display: inline-grid;
+	flex: none;
+	place-items: center;
+	margin: -2px 0;
+	padding: 2px 9px;
+	border: 0;
+	border-radius: var(--chat-radius-btn);
+	background: var(--t-accent);
+	color: var(--t-accent-fg);
+	transition:
+		background-color var(--t-fast) var(--t-ease),
+		transform var(--t-fast) var(--t-ease);
+}
+
+.send-btn:hover:not(:disabled) {
+	background: var(--t-accent-hover);
+}
+
+.send-btn:active:not(:disabled) {
+	transform: translateY(1px);
+}
+
+.send-btn .t-icon {
+	width: 13px;
+	height: 13px;
+}
+
+.send-btn.stop-btn {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+
+.send-btn.stop-btn:hover:not(:disabled) {
+	background: var(--t-selected);
+}
+
+/* ---------- Popovers ---------- */
+
+.context-ring-wrap {
+	position: relative;
+	display: inline-flex;
+}
+
+.context-popover {
+	position: absolute;
+	right: 0;
+	bottom: calc(100% + var(--t-space-2));
+	width: min(340px, calc(100vw - 32px));
+	padding: var(--t-space-3);
+	font-size: var(--chat-text);
+}
+
+.context-popover strong {
+	display: block;
+	margin-bottom: var(--t-space-1);
+}
+
+.context-popover p {
+	margin: 0;
+}
+
+.context-popover dl {
+	display: grid;
+	grid-template-columns: 1fr auto;
+	gap: 2px var(--t-space-3);
+	margin: var(--t-space-2) 0 0;
+	font-variant-numeric: tabular-nums;
+}
+
+.context-popover dt {
+	color: var(--t-muted);
+}
+
+.context-popover dd {
+	margin: 0;
+	text-align: right;
+}
+
+.context-popover-subtitle {
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.context-popover-notes {
+	margin: var(--t-space-2) 0 0;
+	padding-left: var(--t-space-4);
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.multitask-popover-list {
+	display: grid;
+	gap: 2px;
+	margin-top: var(--t-space-2);
+}
+
+.multitask-popover-item {
+	width: 100%;
+	padding: 6px var(--t-space-2);
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	background: transparent;
+	text-align: left;
+}
+
+.multitask-popover-item:hover {
+	background: var(--t-hover);
+}
+
+.multitask-chip {
+	color: var(--t-live);
+	font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Suggestions ---------- */
+
+.suggest-popup {
+	position: absolute;
+	right: 0;
+	bottom: calc(100% + var(--t-space-2));
+	left: 0;
+	z-index: var(--t-z-menu);
+	max-height: 280px;
+	overflow-y: auto;
+	padding: var(--t-space-1);
+	border-radius: var(--t-radius-md);
+	background: var(--vscode-quickInput-background, var(--t-surface-1));
+	box-shadow: var(--t-shadow-float);
+}
+
+.suggest-item {
+	display: grid;
+	grid-template-columns: auto minmax(0, max-content) minmax(0, 1fr);
+	align-items: center;
+	gap: var(--t-space-2);
+	padding: 5px var(--t-space-2);
+	border-radius: var(--t-radius-sm);
+	cursor: pointer;
+}
+
+.suggest-item:not(:has(.suggest-icon)) {
+	grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+}
+
+.suggest-item:hover,
+.suggest-item.active {
+	background: var(--vscode-list-activeSelectionBackground, var(--t-selected));
+	color: var(--t-selected-fg);
+}
+
+.suggest-label {
+	white-space: nowrap;
+}
+
+.suggest-description {
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.suggest-item.active .suggest-description {
+	color: inherit;
+	opacity: 0.8;
+}
+
+.suggest-item.disabled {
+	cursor: default;
+	opacity: 0.5;
+}
+
+.suggest-icon {
+	display: inline-grid;
+	place-items: center;
+	color: var(--t-muted);
+}
+
+.suggest-icon[data-mode="Plan"] {
+	color: var(--vscode-charts-blue, var(--t-fg));
+}
+
+.suggest-icon[data-mode="Ask"] {
+	color: var(--vscode-charts-green, var(--t-ok));
+}
+
+.suggest-icon[data-mode="Debug"] {
+	color: var(--vscode-charts-red, var(--t-fail));
+}
+
+.suggest-divider {
+	margin: var(--t-space-1) 0;
+	border: 0;
+	border-top: 1px solid var(--t-line);
+}
+
+.suggest-empty {
+	padding: 6px var(--t-space-2);
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+}
+
+/* ---------- Image lightbox ---------- */
+
+.image-lightbox {
+	position: fixed;
+	inset: 0;
+	z-index: var(--t-z-dialog);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.image-lightbox-backdrop {
+	position: absolute;
+	inset: 0;
+	background: color-mix(in srgb, var(--t-surface-sunk) 80%, transparent);
+}
+
+.image-lightbox-panel {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: var(--t-space-2);
+	max-width: min(92vw, 1100px);
+	max-height: 92vh;
+	padding: var(--t-space-3);
+	border-radius: var(--chat-radius-box);
+	background: var(--t-surface-1);
+	box-shadow: var(--t-shadow-float);
+}
+
+#image-lightbox-img {
+	max-width: 100%;
+	max-height: 78vh;
+	border-radius: var(--t-radius-sm);
+	object-fit: contain;
+}
+
+.image-lightbox-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.image-lightbox-name {
+	margin-right: auto;
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+}
+
+/* ---------- Preferences and narrow layouts ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		scroll-behavior: auto;
+		animation-duration: 0.01ms;
+		animation-iteration-count: 1;
+		transition: none;
+	}
+}
+
+@media (forced-colors: active) {
+	#banner,
+	.prompt-bubble,
+	.approval-block,
+	.turn-attention > .card,
+	.plan-panel,
+	.rewind-confirm,
+	.running-indicator,
+	.running-indicator-progress,
+	.message.user > div:first-child,
+	.message.error {
+		border: 1px solid CanvasText;
+	}
+
+	.t-dot {
+		forced-color-adjust: none;
+	}
+}
+
+/* Chevrons go first when the composer is very narrow. */
+@media (max-width: 360px) {
+	.composer-controls .t-chip > .t-icon:last-child:not(:first-child) {
+		display: none;
+	}
+}
+
+@media (max-width: 420px) {
+	body {
+		--chat-gutter: 12px;
+	}
+
+	.thread-folder,
+	.thread-crumb-sep {
+		display: none;
+	}
+
+	.run-changes-header {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.run-changes-actions {
+		grid-column: 1 / -1;
+		justify-content: flex-end;
+	}
+}
+
+@media (max-width: 620px) {
+	.artifact-card {
+		grid-template-columns: 1fr;
+	}
+
+	.artifact-thumb {
+		display: none;
+	}
+
+	.approval-keys {
+		display: none;
+	}
+
+	.plan-panel {
+		width: calc(100% - 2 * var(--t-space-4));
+	}
+
+	.plan-meter {
+		display: none;
+	}
+
+	/* The route label drops under the message instead of disappearing. */
+	.steering-row:not(.editing) {
+		position: relative;
+		flex-wrap: wrap;
+	}
+
+	.steering-row:not(.editing) .steering-text {
+		flex-basis: 100%;
+		padding-right: 56px;
+	}
+
+	.steering-row:not(.editing) .steering-actions {
+		position: absolute;
+		top: var(--t-space-1);
+		right: var(--t-space-2);
+	}
+
+	.steering-row:not(.editing) .steering-when {
+		order: 3;
+		flex-basis: 100%;
+		padding-top: 0;
+	}
+
+	/* A sub-agent's title matters more than its model badge on a narrow pane. */
+	.task-card .card-model-badge {
+		display: none;
+	}
+}
+
+/* Follow-ups sent while a run works: a muted route line under the message
+ * ("Steering this run", "Started a sub-agent: …", "Answering on the side…")
+ * and an inline side answer. */
+.followup-route {
+	position: relative;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--t-space-1);
+	margin-top: var(--t-space-1);
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+	min-width: 0;
+}
+.followup-route[data-tone="failed"] {
+	color: var(--t-fail);
+}
+.followup-task-link {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--t-link);
+	font: inherit;
+	cursor: pointer;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.followup-task-link:hover {
+	text-decoration: underline;
+}
+.followup-task-link:focus-visible {
+	outline: 1px solid var(--t-focus);
+	outline-offset: 1px;
+}
+.steering-actions {
+	position: relative;
+}
+.side-answer {
+	margin-top: var(--t-space-2);
+	padding: var(--t-space-2) var(--t-space-3);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-1);
+	color: var(--t-fg);
+	font-size: var(--t-text-md);
+	max-width: var(--t-measure);
+}
+
+.run-changes[data-pending="false"] .run-changes-heading strong::after {
+	content: " · committed";
+	color: var(--t-muted);
+	font-weight: normal;
+}
+
+/* Context ring in the composer row. */
+.context-ring {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	margin-right: var(--t-space-2);
+	font: 500 11px / 1 var(--t-font-mono, monospace);
+	color: var(--t-muted);
+	cursor: default;
+}
+
+.context-ring svg {
+	width: 16px;
+	height: 16px;
+	transform: rotate(-90deg);
+}
+
+.context-ring circle {
+	fill: none;
+	stroke-width: 2.5;
+}
+
+.context-ring-track {
+	stroke: var(--t-border);
+}
+
+.context-ring-fill {
+	stroke: var(--t-accent);
+	stroke-linecap: round;
+	stroke-dasharray: calc(var(--ring-percent, 0) * 1) 100;
+}
+
+.context-ring[data-level="warn"] .context-ring-fill {
+	stroke: var(--t-attn);
+}
+
+.context-ring[data-level="high"] .context-ring-fill {
+	stroke: var(--t-fail);
+}
+
+.context-ring[data-level="high"] {
+	color: var(--t-fail);
+}
+
+/* Messages waiting while a run works: dimmed user messages above the
+   composer, with edit/remove on hover. No heading, no card. */
+#steering-queue {
+	gap: var(--t-space-2);
+	padding: 0;
+	background: transparent;
+}
+
+.steering-row {
+	align-items: flex-start;
+	border-radius: var(--t-radius-md);
+	padding: var(--t-space-2) var(--t-space-3);
+	background: var(--t-surface-1);
+}
+
+.steering-text {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+	white-space: normal;
+	color: var(--t-muted);
+}
+
+.steering-when {
+	padding-top: 2px;
+	color: var(--t-faint);
+	font-size: var(--chat-text-tag);
+	cursor: default;
+	white-space: nowrap;
+}
+
+.steering-row:not(.editing) .steering-actions {
+	opacity: 0;
+	transition: opacity var(--t-fast) var(--t-ease);
+}
+
+.steering-row:hover .steering-actions,
+.steering-row:focus-within .steering-actions {
+	opacity: 1;
+}
+
+/* Sub-agent card: stats beside the title and a live feed that scrolls inside
+   its own box. */
+.card-task-stats {
+	flex: none;
+	align-self: center;
+	color: var(--t-faint);
+	font-size: var(--chat-text-secondary);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.task-card[open] > summary {
+	font-weight: var(--t-weight-medium);
+}
+
+/* A sub-agent is a card: name and model on top, then its counts, then what it
+   is doing right now. Stacked, so a long status or title never squeezes the
+   others; the status gives way first and ends in an ellipsis. */
+.task-card {
+	padding: var(--t-space-3);
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-1);
+}
+
+.task-card > summary {
+	display: grid;
+	grid-template-columns: 16px minmax(0, 1fr) auto;
+	grid-template-areas:
+		"icon title badge"
+		". stats ."
+		". meta .";
+	align-items: center;
+	row-gap: 2px;
+	margin-left: 0;
+	padding: 0;
+}
+
+.task-card > summary:hover {
+	background: transparent;
+}
+
+.task-card > summary .step-icon {
+	grid-area: icon;
+}
+
+.task-card > summary .card-title {
+	grid-area: title;
+	overflow: hidden;
+	font-weight: var(--t-weight-strong);
+	text-overflow: ellipsis;
+}
+
+.task-card > summary .card-task-stats {
+	grid-area: stats;
+	align-self: auto;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.task-card > summary .card-model-badge {
+	grid-area: badge;
+	border: 1px solid var(--t-line);
+	border-radius: 999px;
+	padding: 1px 9px;
+}
+
+/* The clock already sits in the counts line. */
+.task-card > summary .step-result {
+	display: none;
+}
+
+.task-card > summary .card-meta {
+	grid-area: meta;
+	max-width: none;
+	min-width: 0;
+	overflow: hidden;
+	color: var(--t-fg);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.task-log {
+	max-height: 260px;
+	margin: 2px 0 0 10px;
+	padding: 2px 0 2px var(--t-space-4);
+	list-style: none;
+	box-shadow: inset 2px 0 0 var(--t-line);
+}
+
+.task-log li {
+	position: relative;
+	padding: 2px 0;
+}
+
+.task-log li::before {
+	content: "";
+	position: absolute;
+	left: calc(-1 * var(--t-space-4) - 3px);
+	top: 0.8em;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--t-faint);
+}
+
+.task-card[data-state="running"] .task-log li:last-child {
+	color: var(--t-fg);
+}
+
+.task-card[data-state="running"] .task-log li:last-child::before {
+	background: var(--t-live);
+}
+
+.task-card {
+	scroll-margin-top: 56px;
+}
+
+/* A sub-agent's reasoning, in its live feed and its fetched steps. */
+.task-log li.task-thinking {
+	color: var(--t-faint);
+	font-style: italic;
+}
+
+.task-log li.task-thinking::before {
+	background: transparent;
+	box-shadow: inset 0 0 0 1.5px var(--t-faint);
+}
+
+.thinking-card > summary {
+	color: var(--t-muted);
+	font-style: italic;
+}
+
+/* While a card asks for you (approval, question), it says so itself; the
+   transcript does not repeat it as a second status row. The sidebar and grid
+   still get the text through the live-step report. */
+.running-indicator[data-state="waiting"] {
+	display: none;
+}
+
+/* Context ring as a button, and its popover (Claude-style breakdown). */
+button.context-ring {
+	border: 0;
+	border-radius: var(--t-radius-pill);
+	padding: 2px 4px;
+	background: transparent;
+	cursor: pointer;
+}
+
+button.context-ring:hover,
+button.context-ring[aria-expanded="true"] {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+
+.context-popover {
+	--ctx-messages: var(--t-accent);
+	--ctx-attachments: color-mix(in srgb, var(--t-accent) 55%, var(--t-fg));
+	--ctx-tools: var(--vscode-charts-orange, #d19a66);
+	--ctx-mcp: var(--vscode-charts-green, #86b9a2);
+	--ctx-skills: var(--vscode-charts-yellow, #d9b36c);
+	--ctx-instructions: var(--vscode-charts-purple, #b79adf);
+	--ctx-prompt: var(--vscode-charts-red, #d98c8c);
+	--ctx-buffer: var(--t-faint);
+	--ctx-free: var(--t-surface-2);
+	display: grid;
+	gap: var(--t-space-3);
+	width: min(360px, calc(100vw - 32px));
+}
+
+.ctx-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--t-space-3);
+	font-variant-numeric: tabular-nums;
+}
+
+.ctx-head strong {
+	margin: 0;
+}
+
+.ctx-head span {
+	color: var(--t-muted);
+}
+
+.ctx-bar {
+	display: flex;
+	gap: 1px;
+	height: 6px;
+	overflow: hidden;
+	border-radius: var(--t-radius-pill);
+	background: var(--ctx-free);
+}
+
+.ctx-bar > span {
+	flex: 0 0 auto;
+	min-width: 2px;
+}
+
+.context-popover [data-part="messages"] {
+	background: var(--ctx-messages);
+}
+
+.context-popover [data-part="attachments"] {
+	background: var(--ctx-attachments);
+}
+
+.context-popover [data-part="tools"] {
+	background: var(--ctx-tools);
+}
+
+.context-popover [data-part="mcp"] {
+	background: var(--ctx-mcp);
+}
+
+.context-popover [data-part="skills"] {
+	background: var(--ctx-skills);
+}
+
+.context-popover [data-part="instructions"] {
+	background: var(--ctx-instructions);
+}
+
+.context-popover [data-part="prompt"] {
+	background: var(--ctx-prompt);
+}
+
+.context-popover [data-part="buffer"] {
+	background: var(--ctx-buffer);
+}
+
+.ctx-rows {
+	display: grid;
+	gap: 3px;
+	font-variant-numeric: tabular-nums;
+}
+
+.ctx-row {
+	display: grid;
+	grid-template-columns: 10px minmax(0, 1fr) auto 3.6em;
+	align-items: center;
+	gap: var(--t-space-2);
+}
+
+.ctx-row i {
+	width: 10px;
+	height: 10px;
+	border-radius: 2px;
+}
+
+.ctx-row .ctx-num {
+	color: var(--t-muted);
+}
+
+.ctx-row .ctx-pct {
+	text-align: right;
+}
+
+.ctx-child {
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.ctx-child i {
+	visibility: hidden;
+}
+
+.ctx-child > span:first-of-type {
+	padding-left: var(--t-space-2);
+}
+
+.ctx-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--t-space-3);
+	padding-top: var(--t-space-2);
+	border-top: 1px solid var(--t-line);
+	color: var(--t-muted);
+}
+
+.ctx-more {
+	justify-self: start;
+}
+
+.ctx-cost {
+	display: grid;
+	gap: var(--t-space-1);
+	padding-top: var(--t-space-2);
+	border-top: 1px solid var(--t-line);
+}
+
+.ctx-cost-spend {
+	font-variant-numeric: tabular-nums;
+}
+
+.ctx-cost[data-level="warn"] .ctx-cost-spend {
+	color: var(--t-attn, var(--t-fg));
+}
+
+.ctx-cost[data-level="over"] .ctx-cost-spend {
+	color: var(--t-fail, var(--t-fg));
+	font-weight: 600;
+}
+
+.ctx-cost-meter {
+	height: 4px;
+	border-radius: 2px;
+	background: var(--t-line);
+	overflow: hidden;
+}
+
+.ctx-cost-meter > span {
+	display: block;
+	height: 100%;
+	background: var(--t-accent, currentColor);
+}
+
+.ctx-cost[data-level="warn"] .ctx-cost-meter > span {
+	background: var(--t-attn, currentColor);
+}
+
+.ctx-cost[data-level="over"] .ctx-cost-meter > span {
+	background: var(--t-fail, currentColor);
+}
+
+.ctx-cost-line {
+	color: var(--t-muted);
+}
+
+.ctx-cost-limit {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--t-space-3);
+	color: var(--t-muted);
+}
+
+/* Settings in the popover: caption on the left, the control on the right,
+   all the same height so the rows line up. */
+.ctx-cost-limit {
+	min-height: 28px;
+}
+
+/* The chat's own settings in the model menu, under harness. */
+.model-menu-group {
+	display: grid;
+	gap: var(--t-space-1);
+	padding-top: var(--t-space-2);
+	border-top: 1px solid var(--t-line);
+}
+
+/* Beside the model chip when the chat is not on the defaults. */
+.chat-flags {
+	color: var(--t-accent, var(--t-fg));
+	border-color: var(--t-accent-soft, var(--t-line));
+	cursor: pointer;
+}
+
+.ctx-field {
+	display: inline-flex;
+	align-items: center;
+	height: 28px;
+	padding: 0 var(--t-space-2);
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-sm);
+	background: var(--t-surface-sunk, var(--t-surface-1));
+	color: var(--t-muted);
+}
+
+.ctx-field:focus-within {
+	border-color: var(--t-focus, var(--t-accent));
+}
+
+.ctx-field-unit {
+	margin-right: var(--t-space-1);
+}
+
+.ctx-cost-limit .ctx-field input {
+	width: 4.5rem;
+	height: 100%;
+	padding: 0;
+	border: 0;
+	outline: 0;
+	box-shadow: none;
+	background: transparent;
+	color: var(--t-fg);
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+
+.ctx-cost-limit .ctx-field input::placeholder {
+	color: var(--t-faint);
+}
+
+.ctx-seg {
+	display: inline-flex;
+	padding: 2px;
+	gap: 2px;
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-sm);
+	background: var(--t-surface-sunk, var(--t-surface-1));
+}
+
+.ctx-seg-option {
+	height: 22px;
+	padding: 0 var(--t-space-2);
+	border: 0;
+	border-radius: calc(var(--t-radius-sm) - 2px);
+	background: transparent;
+	color: var(--t-muted);
+	font: inherit;
+	cursor: pointer;
+}
+
+.ctx-seg-option:hover {
+	color: var(--t-fg);
+}
+
+.ctx-seg-option[aria-checked="true"] {
+	background: var(--t-surface-2, var(--t-hover));
+	color: var(--t-fg);
+	font-weight: var(--t-weight-medium, 500);
+}
+
+.ctx-seg-option:focus-visible {
+	outline: 2px solid var(--t-focus, var(--t-accent));
+	outline-offset: 1px;
+}
+
+.ctx-setting {
+	display: grid;
+	gap: var(--t-space-1);
+}
+
+.ctx-setting-hint {
+	color: var(--t-faint, var(--t-muted));
+	font-size: var(--t-text-xs, 0.85em);
+	line-height: 1.35;
+}
+
+/* ---------- Live run: thinking as text, tool calls in groups ---------- */
+
+/* While a run works, thinking is one quiet "Thinking…" row (then "Thought
+   for Ns"), folded: the model's working-out is there to open, not to read
+   along with. */
+.worklog[data-live="true"] .reasoning-card {
+	border: 0;
+	background: transparent;
+}
+
+.worklog[data-live="true"] .reasoning-card > summary {
+	color: var(--t-muted);
+}
+
+.worklog[data-live="true"] .reasoning-card .card-body {
+	max-height: none;
+	padding: 0;
+	/* Muted, so it is not mistaken for the answer. */
+	color: var(--t-muted);
+	font-style: normal;
+}
+
+/* While a run works its steps sit in the conversation as they happen:
+   thinking, calls, thinking, calls. No "Working for 4m" header, no indented
+   rail, and the call that is running now is not listed again, because the live
+   line below the log already says it. When the run settles the log folds into
+   its "Worked for" row as before. */
+.worklog[data-live="true"] > .worklog-toggle {
+	display: none;
+}
+
+.worklog[data-live="true"] > .worklog-steps {
+	display: grid;
+	margin-left: 0;
+	padding: 0;
+	box-shadow: none;
+}
+
+/* Until its first step finishes a group has nothing to say. */
+.worklog[data-live="true"] .step-group[data-settled="false"] {
+	display: none;
+}
+
+/* A group of tool calls: one quiet row, collapsed until opened. */
+.step-group > summary {
+	color: var(--t-muted);
+}
+
+.step-group[data-state="running"] > summary {
+	color: var(--t-fg);
+}
+
+.step-group-body {
+	display: grid;
+	gap: var(--t-space-1);
+	margin-left: 6px;
+	padding-left: var(--t-space-3);
+	box-shadow: inset 2px 0 0 var(--t-line);
+}
+
+/* A streaming answer is rendered in two pieces; they lay out as one. */
+.md-stable,
+.md-live {
+	display: contents;
+}
+
+/* ---------- business edition ---------- */
+
+body[data-edition="business"] #mode-chip,
+body[data-edition="business"] #multitask-toggle-chip,
+body[data-edition="business"] .model-menu,
+body[data-edition="business"] .business-hidden {
+	display: none !important;
+}
+
+/* A plain label, not a control: no menu, no hover text, no model names. */
+.business-auto {
+	cursor: default;
+	user-select: none;
+}
+
+/* Business edition: the connection note (see connection-note.mjs). */
+#connection-note {
+	position: sticky;
+	top: 0;
+	z-index: var(--t-z-sticky);
+	display: none;
+}
+
+#connection-note.visible {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-3);
+	padding: var(--t-space-2) var(--t-space-5);
+	background: var(--t-surface-1);
+	color: var(--t-fg);
+	font-size: var(--chat-text);
+}
+
+#connection-note.warning {
+	background: var(--t-attn-soft);
+}
+
+#connection-note > span {
+	flex: 1;
+	min-width: 0;
+}
+
+.ctx-detail-toggle {
+	margin-top: 8px;
+	align-self: flex-start;
+}
+
+.restart-note {
+	margin-top: 6px;
+	font-size: 12px;
+	color: var(--text-secondary);
+}
+
+/* A question asked while a run worked sits inside that run, before its answer. */
+#messages > .message.user.side-exchange,
+.turn > .message.user.side-exchange,
+.worklog-steps > .message.user.side-exchange {
+	margin: var(--t-space-3) 0 var(--t-space-2) var(--t-space-4);
+	padding-left: var(--t-space-3);
+	border-left: 2px solid var(--t-line);
+}
+#messages > .message.user.side-exchange::before,
+.turn > .message.user.side-exchange::before,
+.worklog-steps > .message.user.side-exchange::before {
+	content: "Asked while this ran";
+	display: block;
+	margin-bottom: var(--t-space-1);
+	color: var(--t-faint);
+	font-size: var(--t-text-xs);
+}
+
+/* A sub-agent's older steps: one line until opened, then a box that scrolls. */
+.subagent-earlier {
+	margin: 0 0 var(--t-space-1);
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+.subagent-earlier > summary {
+	cursor: pointer;
+}
+.subagent-earlier-body {
+	display: grid;
+	gap: 2px;
+	max-height: 240px;
+	margin-top: var(--t-space-1);
+	overflow-y: auto;
+}
+
+.task-log li.task-failed {
+	color: var(--t-fail);
+}
+.task-log li.task-failed::before {
+	background: var(--t-fail);
+}
+
+/* ---------- Sending while a run works ---------- */
+
+/* Send says what it will do ("Send", "Steer", "Queue") beside its arrow. */
+.send-btn.has-label {
+	grid-auto-flow: column;
+	gap: 4px;
+	padding: 2px 8px 2px 10px;
+	font-size: var(--t-text-xs);
+	font-weight: 600;
+}
+
+.send-btn.has-label .send-label {
+	order: -1;
+}
+
+.send-label[hidden] {
+	display: none;
+}
+
+/* The other ways to send, one click away. */
+.choice-menu-wrap {
+	position: relative;
+	display: inline-flex;
+}
+
+.choice-menu-wrap[hidden] {
+	display: none;
+}
+
+.send-btn.send-choice {
+	margin-left: -4px;
+	padding: 2px 4px;
+	border-top-left-radius: 0;
+	border-bottom-left-radius: 0;
+	border-left: 1px solid color-mix(in srgb, var(--t-accent-fg) 25%, transparent);
+}
+
+.send-btn.has-label:has(+ .choice-menu-wrap:not([hidden])) {
+	border-top-right-radius: 0;
+	border-bottom-right-radius: 0;
+}
+
+.choice-menu {
+	position: absolute;
+	top: calc(100% + var(--t-space-1));
+	left: 0;
+	display: grid;
+	min-width: 260px;
+	max-width: min(360px, 80vw);
+}
+
+.choice-menu.up {
+	top: auto;
+	right: 0;
+	bottom: calc(100% + var(--t-space-2));
+	left: auto;
+}
+
+/* The menu beside Send has longer hints: room for them on one line. */
+#send-choice + .choice-menu {
+	min-width: 320px;
+}
+
+.choice-menu[hidden] {
+	display: none;
+}
+
+.choice-menu button {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	padding: 6px var(--t-space-2);
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	background: transparent;
+	color: inherit;
+	text-align: left;
+}
+
+.choice-menu button:hover,
+.choice-menu button:focus-visible {
+	background: var(--t-hover);
+}
+
+.choice-menu-text {
+	display: grid;
+	gap: 1px;
+	min-width: 0;
+}
+
+.choice-menu-hint {
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.choice-menu kbd {
+	margin-left: auto;
+	color: var(--t-muted);
+	font-family: inherit;
+	font-size: var(--chat-text-secondary);
+}
+
+/* Under a routed follow-up: a way to send it somewhere else. */
+.followup-change {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	padding: 0 4px;
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	background: transparent;
+	color: var(--t-muted);
+	font: inherit;
+}
+
+.followup-change:hover,
+.followup-change[aria-expanded="true"] {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+
+/* A note waiting for the run's next step, in the conversation where it was sent. */
+.message.user.waiting-steer > div:first-child {
+	opacity: 0.85;
+}
+
+.followup-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 2px;
+	margin-top: 2px;
+	font-size: var(--t-text-xs);
+}
+
+/* The queue under the conversation: its order, a handle to drag, and a way to
+   send several as one. */
+.steering-place {
+	min-width: 1.2em;
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+}
+
+.steering-row[draggable="true"] {
+	cursor: grab;
+}
+
+.steering-row.dragging {
+	opacity: 0.5;
+}
+
+.steering-steer-now {
+	height: 20px;
+	padding: 0 6px;
+	font-size: var(--t-text-xs);
+}
+
+.steering-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--t-space-2);
+	padding: 2px var(--t-space-2);
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+}
+
+/* Under a message (right-aligned), the menu opens leftwards from its button and
+   sits above whatever follows in the conversation. */
+.followup-route .choice-menu,
+.followup-actions .choice-menu {
+	right: 0;
+	left: auto;
+}
+
+.choice-menu-wrap:has(> .choice-menu:not([hidden])) {
+	z-index: var(--t-z-menu, 50);
+}
+
+.message.user:has(.choice-menu:not([hidden])) {
+	position: relative;
+	z-index: var(--t-z-menu, 50);
+	overflow: visible;
+}
+
+/* The end-of-turn file list: a diff opens under the file you click. */
+.run-changes-file {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto auto;
+	align-items: center;
+	gap: var(--t-space-2);
+}
+.run-changes-chevron {
+	width: 10px;
+	color: var(--t-muted);
+	font-size: 10px;
+}
+.run-changes-bar {
+	display: inline-flex;
+	gap: 1px;
+}
+.run-changes-bar i {
+	width: 5px;
+	height: 8px;
+	border-radius: 1px;
+	background: var(--t-line);
+}
+.run-changes-bar i.run-changes-bar-add {
+	background: var(--t-diff-add);
+}
+.run-changes-bar i.run-changes-bar-del {
+	background: var(--t-diff-del);
+}
+.run-changes-detail {
+	grid-column: 1 / -1;
+	padding: 0 var(--t-space-2) var(--t-space-2);
+}
+.run-changes-detail[hidden] {
+	display: none;
+}
+.run-changes-open {
+	margin-top: var(--t-space-1);
+	border: 0;
+	padding: 0;
+	background: none;
+	color: var(--t-link);
+	font: inherit;
+	font-size: var(--chat-text-secondary);
+	cursor: pointer;
+}
+.run-changes-open:hover {
+	text-decoration: underline;
+}
+
+/* The orchestration a plan became, and a server a command started: a card in
+ * the chat, with a way in. */
+.orchestration-card,
+.server-card {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
+	margin: 0.5rem 0;
+	padding: 10px 12px;
+	border-radius: var(--chat-radius-box);
+	background: var(--t-surface-1);
+}
+
+.server-card-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-1);
+	flex: none;
+}
+
+.server-card-dismiss {
+	opacity: 0.6;
+}
+
+.server-card:hover .server-card-dismiss,
+.server-card-dismiss:focus-visible {
+	opacity: 1;
+}
+
+.orchestration-card-text,
+.server-card-text {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.orchestration-card-text strong,
+.server-card-text strong {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.orchestration-card-detail,
+.server-card-detail {
+	color: var(--t-muted);
+}
+
+/* What a suggested cloud task would start from; a branch far behind is called out. */
+.cloud-base-far {
+	color: var(--t-attn);
+}
+
+/* "Run in the cloud" on a plan: the model and the spend limit. */
+.plan-cloud-fields {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--t-space-3);
+	margin: var(--t-space-2) 0;
+}
+
+.plan-cloud-fields label {
+	display: flex;
+	flex-direction: column;
+	gap: var(--t-space-1);
+	color: var(--t-muted);
+	font-size: var(--t-text-sm);
+}
+
+.plan-cloud-fields select {
+	min-width: 14rem;
+	max-width: 100%;
+}
+
+.plan-cloud-fields input {
+	width: 7rem;
+}
+
+.plan-cloud-error {
+	color: var(--t-fail);
+}
+
+/* Starting a cloud task: what it is doing, what it asks, and the prompt. */
+.message.cloud-progress {
+	flex-direction: row;
+	align-items: center;
+	gap: var(--t-space-2);
+	color: var(--t-muted);
+	font-size: var(--chat-text);
+}
+
+.cloud-progress-dot {
+	flex: none;
+	width: 0.8em;
+	height: 0.8em;
+	border-radius: 50%;
+	border: 2px solid var(--t-border);
+	border-top-color: var(--t-accent);
+	animation: cloud-progress-spin 0.9s linear infinite;
+}
+
+@keyframes cloud-progress-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.cloud-progress-dot {
+		animation: none;
+		border-top-color: var(--t-muted);
+	}
+}
+
+.message.cloud-question,
+.message.cloud-prompt {
+	gap: var(--t-space-2);
+	padding: var(--t-space-3);
+	border: 1px solid var(--t-border);
+	border-radius: var(--chat-radius-box);
+	background: var(--t-surface-2);
+}
+
+.cloud-question-title {
+	font-weight: 600;
+}
+
+.cloud-question-ask {
+	color: var(--t-muted);
+}
+
+.cloud-question-options {
+	display: flex;
+	flex-direction: column;
+	gap: var(--t-space-2);
+}
+
+.cloud-question-option {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: var(--t-space-2) var(--t-space-3);
+	border: 1px solid var(--t-border);
+	border-radius: var(--chat-radius-box);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.cloud-question-option:hover,
+.cloud-question-option:focus-visible {
+	border-color: var(--t-accent);
+}
+
+.cloud-question-option.primary {
+	border-color: var(--t-accent);
+}
+
+.cloud-question-option-label {
+	font-weight: 600;
+}
+
+.cloud-question-option-detail {
+	color: var(--t-muted);
+	font-size: var(--t-text-sm);
+}
+
+.cloud-question-cancel {
+	align-self: flex-end;
+}
+
+.message.cloud-question.answered {
+	padding: var(--t-space-2) var(--t-space-3);
+	color: var(--t-muted);
+}
+
+/* The card sits in the chat column like every other card. It once had
+   align-self: flex-end, which put a column-wide card at the far right of a
+   wide window, away from the chat. */
+
+.cloud-prompt-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--t-space-2);
+}
+
+.cloud-prompt-label {
+	font-weight: 600;
+}
+
+.cloud-prompt-chip {
+	padding: 0 var(--t-space-2);
+	border: 1px solid var(--t-border);
+	border-radius: 999px;
+	color: var(--t-muted);
+	font-size: var(--t-text-sm);
+}
+
+.cloud-prompt-summary {
+	white-space: pre-wrap;
+}
+
+.cloud-prompt-more > summary {
+	color: var(--t-muted);
+	cursor: pointer;
+}
+
+.cloud-prompt-full {
+	margin-top: var(--t-space-2);
+	max-height: min(50vh, 480px);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+}
+
+.cloud-question-code {
+	font-family: var(--vscode-editor-font-family, monospace);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* "Configure Auto…" on the Auto row of the model menu. */
+.model-option-configure {
+	display: inline-block;
+	margin-top: 2px;
+	color: var(--t-accent, var(--vscode-textLink-foreground));
+	font-size: var(--chat-text-secondary);
+	cursor: pointer;
+}
+
+.model-option-configure:hover,
+.model-option-configure:focus-visible {
+	text-decoration: underline;
+	outline: none;
+}
+
+/* ---- Work location chip + popover (same look as the model menu) ---- */
+.workspace-chip[data-shared="true"] {
+	color: var(--t-attn);
+}
+
+.work-location-popover {
+	position: fixed;
+	z-index: 40;
+	box-sizing: border-box;
+	max-height: min(70vh, 420px);
+	overflow: hidden;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 6px;
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-lg);
+	background: var(--t-surface-1);
+	color: var(--t-fg);
+	box-shadow: var(--t-shadow-float);
+	font-size: var(--chat-text);
+}
+
+.work-location-popover[hidden] {
+	display: none;
+}
+
+.work-location-popover .wl-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 10px 2px;
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.work-location-popover .wl-back {
+	padding: 0 6px;
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	background: transparent;
+	color: var(--t-muted);
+	font: inherit;
+	cursor: pointer;
+}
+
+.work-location-popover .wl-back:hover {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+
+.work-location-popover .wl-current {
+	display: grid;
+	gap: 1px;
+	padding: 2px 10px 10px;
+}
+
+.work-location-popover .wl-current-name {
+	overflow: hidden;
+	font-weight: var(--t-weight-medium);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.work-location-popover .wl-current-path,
+.work-location-popover .wl-row-path,
+.work-location-popover .wl-action-detail {
+	overflow: hidden;
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.work-location-popover .wl-note {
+	margin-top: 4px;
+	padding: 6px 8px;
+	border-radius: var(--t-radius-md);
+	background: var(--t-attn-soft);
+	color: var(--t-attn);
+	font-size: var(--chat-text-secondary);
+}
+
+.work-location-popover .wl-error {
+	margin: 2px 10px;
+	color: var(--vscode-errorForeground, var(--t-attn));
+	font-size: var(--chat-text-secondary);
+}
+
+.work-location-popover .wl-hint {
+	padding: 6px 10px;
+	color: var(--t-muted);
+}
+
+.work-location-popover .wl-sep {
+	height: 1px;
+	margin: 4px 6px;
+	background: var(--t-line);
+}
+
+.work-location-popover .wl-actions,
+.work-location-popover .wl-rename {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding: 2px 10px 6px;
+}
+
+.work-location-popover .wl-input,
+.work-location-popover .wl-filter {
+	box-sizing: border-box;
+	width: calc(100% - 20px);
+	margin: 2px 10px;
+	padding: 4px 8px;
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-2);
+	color: var(--t-fg);
+	font: inherit;
+}
+
+.work-location-popover .wl-filter {
+	flex: none;
+	margin: 4px;
+	width: calc(100% - 8px);
+}
+
+.work-location-popover .wl-rename .wl-input {
+	flex: 1;
+	width: auto;
+	margin: 0;
+}
+
+.work-location-popover .wl-input:focus,
+.work-location-popover .wl-filter:focus {
+	outline: none;
+	border-color: var(--t-accent);
+}
+
+.work-location-popover .wl-field {
+	display: grid;
+	gap: 2px;
+	padding: 2px 10px;
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.work-location-popover .wl-field .wl-input {
+	width: 100%;
+	margin: 0;
+}
+
+.work-location-popover .wl-option {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 5px 10px;
+	cursor: pointer;
+}
+
+/* Same shape as .model-option: name, then a muted detail line. */
+.work-location-popover .wl-action,
+.work-location-popover .wl-row {
+	display: grid;
+	gap: 1px;
+	width: 100%;
+	padding: 5px 10px;
+	border: 0;
+	border-radius: var(--t-radius-md);
+	background: transparent;
+	color: var(--t-fg);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.work-location-popover .wl-action:hover:not(:disabled),
+.work-location-popover .wl-action:focus-visible,
+.work-location-popover .wl-row:hover:not(:disabled),
+.work-location-popover .wl-row:focus-visible {
+	background: var(--t-hover);
+	outline: none;
+}
+
+.work-location-popover .wl-action:disabled,
+.work-location-popover .wl-row:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+
+.work-location-popover .wl-action-top,
+.work-location-popover .wl-row-top {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.work-location-popover .wl-action-name,
+.work-location-popover .wl-row-branch {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* Only the list scrolls; the header and filter stay put. */
+.work-location-popover .wl-groups {
+	display: grid;
+	align-content: start;
+	gap: 1px;
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+}
+
+.work-location-popover .wl-more {
+	padding: 4px 10px 6px 23px;
+	border: 0;
+	background: transparent;
+	color: var(--t-accent);
+	font: inherit;
+	font-size: var(--chat-text-secondary);
+	text-align: left;
+	cursor: pointer;
+}
+
+.work-location-popover .wl-list .wl-row {
+	padding-left: 23px;
+}
+
+.work-location-popover .wl-group {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	padding: 4px 10px;
+	border: 0;
+	border-radius: var(--t-radius-md);
+	background: transparent;
+	color: var(--t-muted);
+	font: inherit;
+	font-size: var(--chat-text-secondary);
+	font-weight: var(--t-weight-medium);
+	text-align: left;
+	cursor: pointer;
+}
+
+.work-location-popover .wl-group:hover {
+	background: var(--t-hover);
+}
+
+.work-location-popover .wl-group::before {
+	content: "";
+	border-top: 4px solid transparent;
+	border-bottom: 4px solid transparent;
+	border-left: 5px solid currentColor;
+}
+
+.work-location-popover .wl-group.open::before {
+	transform: rotate(90deg);
+}
+
+.work-location-popover .wl-group-count {
+	margin-left: auto;
+	font-weight: normal;
+}
+
+.work-location-popover .wl-list {
+	display: grid;
+	gap: 1px;
+}
+
+.work-location-popover .wl-count,
+.work-location-popover .wl-state {
+	flex: none;
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+	white-space: nowrap;
+}
+
+.work-location-popover .wl-row-busy .wl-state {
+	color: var(--t-attn);
+}
+
+.work-location-popover .wl-current-stats {
+	margin-top: 2px;
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.work-location-popover .wl-add {
+	color: var(--vscode-gitDecoration-addedResourceForeground, var(--t-fg));
+}
+
+.work-location-popover .wl-del {
+	color: var(--vscode-gitDecoration-deletedResourceForeground, var(--t-fg));
+}
+
+.work-location-popover .wl-current .wl-actions {
+	gap: 2px;
+	padding: 6px 0 0;
+	/* Line the first ghost button's text up with the branch name above it. */
+	margin-left: -9px;
+}
+
+.workspace-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	max-width: 210px;
+}
+
+.workspace-chip-icon {
+	flex: none;
+}
+
+.workspace-chip-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.markdown-image {
+	display: block;
+	max-width: 100%;
+	height: auto;
+	margin: 8px 0;
+	border: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.3));
+	border-radius: 6px;
+}
+
+/* Image lightbox: previous / next over the image's edges, so the image keeps
+   its size. */
+.image-lightbox-nav {
+	position: absolute;
+	top: calc(50% - 30px);
+	display: grid;
+	place-items: center;
+	width: 36px;
+	height: 36px;
+	padding: 0;
+	border: 1px solid var(--t-line);
+	border-radius: 50%;
+	background: color-mix(in srgb, var(--t-surface-1) 88%, transparent);
+	color: var(--t-fg);
+	box-shadow: var(--t-shadow-float);
+	cursor: pointer;
+}
+
+.image-lightbox-prev {
+	left: calc(var(--t-space-3) + 8px);
+}
+
+.image-lightbox-next {
+	right: calc(var(--t-space-3) + 8px);
+}
+
+.image-lightbox-nav:hover:not(:disabled) {
+	background: var(--t-hover);
+}
+
+.image-lightbox-nav:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 2px;
+}
+
+.image-lightbox-nav:disabled {
+	opacity: 0.35;
+	cursor: default;
+}
+
+.image-lightbox-nav[hidden] {
+	display: none;
+}
+
+.approval-grant-time {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin: 8px 0;
+}
+.approval-grant-time-select {
+	background: var(--vscode-dropdown-background);
+	color: var(--vscode-dropdown-foreground);
+	border: 1px solid var(--vscode-dropdown-border);
+	border-radius: 6px;
+	padding: 2px 6px;
+	font: inherit;
+}
+
+/* A wait card's body: what it polls and what ends it. */
+.wait-spec {
+	display: grid;
+	gap: var(--t-space-1);
+	margin: 0 0 var(--t-space-2);
+}
+
+.wait-spec-command {
+	margin: 0;
+	padding: var(--t-space-2);
+	border-radius: var(--t-radius-sm);
+	background: var(--t-surface-sunk);
+	font-family: var(--t-font-code);
+	font-size: var(--chat-text-secondary);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.wait-spec-rules {
+	color: var(--t-muted);
+	font-size: var(--chat-text-secondary);
+}
+
+.running-indicator-label[data-waiting="true"] {
+	cursor: pointer;
+}
+
+.running-indicator-label[data-waiting="true"]:hover {
+	text-decoration: underline;
+}

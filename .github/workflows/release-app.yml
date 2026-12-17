@@ -1,0 +1,197 @@
+# Builds HitchQuill Code for macOS and Linux on each release tag and attaches the
+# archives to the GitHub release. The builds are not code-signed by Apple: macOS
+# users clear the quarantine flag on first launch (see docs/releasing.md).
+#
+# Signed in-app updates (optional): with the repository variable
+# HITCHQUILL_UPDATE_KEY_ID, the variable HITCHQUILL_UPDATE_PUBLIC_KEY_PEM and the secret
+# HITCHQUILL_UPDATE_PRIVATE_KEY_B64 set, each build trusts that key and reads
+# updates from this repository's releases, and the publish job signs the channel
+# manifest and puts it on the `channels` release. See docs/releasing.md.
+name: Release app
+
+on:
+  push:
+    tags: ["v*"]
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+# Read-only by default; only the jobs that publish get write access, and they
+# wait in an environment: `release` (the maintainer approves each one) or
+# `update-signing` (the scheduled re-sign, main only).
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+            asset: hitchquill-code-macos-arm64.zip
+          - os: macos-15-intel
+            arch: x64
+            asset: hitchquill-code-macos-x64.zip
+          - os: ubuntu-22.04
+            arch: x64
+            asset: hitchquill-code-linux-x64.tar.gz
+    runs-on: ${{ matrix.os }}
+    env:
+      VSCODE_ARCH: ${{ matrix.arch }}
+      CI: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: vendor/code-oss/.nvmrc
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libkrb5-dev libx11-dev libxkbfile-dev libsecret-1-dev
+      - name: Update source and key
+        if: vars.HITCHQUILL_UPDATE_KEY_ID != '' && vars.HITCHQUILL_UPDATE_PUBLIC_KEY_PEM != ''
+        env:
+          KEY_ID: ${{ vars.HITCHQUILL_UPDATE_KEY_ID }}
+          PUBLIC_KEY: ${{ vars.HITCHQUILL_UPDATE_PUBLIC_KEY_PEM }}
+        run: |
+          node -e '
+          const fs = require("node:fs");
+          const [id, pem, repo] = process.argv.slice(1);
+          fs.writeFileSync("apps/hitchquill-code/extension/update-trusted-keys.json",
+            JSON.stringify([{ id, publicKeyPem: pem.replace(/\\n/g, "\n"), channels: ["stable", "beta", "nightly"] }], null, "\t") + "\n");
+          const dir = process.env.RUNNER_TEMP + "/distribution";
+          fs.mkdirSync(dir, { recursive: true });
+          const file = dir + "/config.json";
+          const config = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
+          config["hitchquill.updates.endpoint"] = "github:" + repo;
+          fs.writeFileSync(file, JSON.stringify(config, null, "\t") + "\n");
+          ' "$KEY_ID" "$PUBLIC_KEY" "$GITHUB_REPOSITORY"
+          echo "HITCHQUILL_DISTRIBUTION_DIR=$RUNNER_TEMP/distribution" >> "$GITHUB_ENV"
+      - name: Version from the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          node -e '
+          const fs = require("node:fs");
+          const file = "apps/hitchquill-code/extension/package.json";
+          const pkg = JSON.parse(fs.readFileSync(file, "utf8"));
+          pkg.version = process.argv[1];
+          fs.writeFileSync(file, JSON.stringify(pkg, null, "\t") + "\n");
+          ' "${GITHUB_REF_NAME#v}"
+      - name: Install workspace dependencies
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: Install Code OSS dependencies
+        working-directory: vendor/code-oss
+        run: npm ci
+      - name: Package
+        run: bash scripts/code-oss-build.sh package
+      - name: Archive
+        run: |
+          mkdir -p release
+          OUT="apps/hitchquill-code/.build/VSCode-$([ "$RUNNER_OS" = macOS ] && echo darwin || echo linux)-${{ matrix.arch }}"
+          if [ "$RUNNER_OS" = macOS ]; then
+            ditto -c -k --sequesterRsrc --keepParent "$OUT/HitchQuill Code.app" "release/${{ matrix.asset }}"
+          else
+            tar -czf "release/${{ matrix.asset }}" -C "$(dirname "$OUT")" "$(basename "$OUT")"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.asset }}
+          path: release/${{ matrix.asset }}
+
+  publish:
+    needs: build
+    environment: release
+    permissions:
+      contents: write
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    env:
+      SIGNING_KEY: ${{ secrets.HITCHQUILL_UPDATE_PRIVATE_KEY_B64 }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          prerelease=""
+          case "$TAG" in *-*) prerelease="--prerelease" ;; esac
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes $prerelease
+          gh release upload "$TAG" release/* --repo "$GITHUB_REPOSITORY" --clobber
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: env.SIGNING_KEY != ''
+        with:
+          path: source
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: env.SIGNING_KEY != ''
+        with:
+          node-version: 22
+      - name: Sign and publish the update channel
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          HITCHQUILL_UPDATE_PRIVATE_KEY_B64: ${{ secrets.HITCHQUILL_UPDATE_PRIVATE_KEY_B64 }}
+          HITCHQUILL_UPDATE_KEY_ID: ${{ vars.HITCHQUILL_UPDATE_KEY_ID }}
+        if: env.SIGNING_KEY != ''
+        run: |
+          VERSION="${TAG#v}"
+          case "$VERSION" in
+            *-beta.*) CHANNEL=beta ;;
+            *-nightly.*) CHANNEL=nightly ;;
+            *-*) CHANNEL=beta ;;
+            *) CHANNEL=stable ;;
+          esac
+          cd source
+          node scripts/generate-release-metadata.mjs \
+            --version "$VERSION" \
+            --channel "$CHANNEL" \
+            --sequence "$(date +%s)" \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
+            --release-notes-url "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" \
+            --minimum-supported-version 0.0.0 \
+            --key-id "$HITCHQUILL_UPDATE_KEY_ID" \
+            --artifacts ../release \
+            --output release/metadata
+          node scripts/update-metadata.mjs archive \
+            --channel "$CHANNEL" \
+            --summary "HitchQuill $VERSION"
+          gh release view channels --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create channels --repo "$GITHUB_REPOSITORY" --title "Update channels" \
+                 --notes "Signed update metadata. Not a release to install." --prerelease
+          gh release upload channels "release/metadata/$CHANNEL.json" --repo "$GITHUB_REPOSITORY" --clobber
+
+  refresh:
+    # Re-signs on a schedule from main only; no reviewer, so it never waits.
+    environment: update-signing
+    permissions:
+      contents: write
+    # The channel manifest is valid for 14 days; sign it again before it runs out,
+    # or every update check fails after two weeks without a release.
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      HITCHQUILL_UPDATE_PRIVATE_KEY_B64: ${{ secrets.HITCHQUILL_UPDATE_PRIVATE_KEY_B64 }}
+      HITCHQUILL_UPDATE_KEY_ID: ${{ vars.HITCHQUILL_UPDATE_KEY_ID }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: env.HITCHQUILL_UPDATE_PRIVATE_KEY_B64 != ''
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: env.HITCHQUILL_UPDATE_PRIVATE_KEY_B64 != ''
+        with:
+          node-version: 22
+      - name: Re-sign channels that expire soon
+        if: env.HITCHQUILL_UPDATE_PRIVATE_KEY_B64 != ''
+        run: node scripts/update-metadata.mjs refresh

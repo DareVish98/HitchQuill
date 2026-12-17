@@ -1,0 +1,80 @@
+<!doctype html>
+<!-- Preview only. Body markup copied from ChatView.html() in extension/src/chat.ts. -->
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="preview-theme.css">
+<link rel="stylesheet" href="../extension/media/tokens.css">
+<link rel="stylesheet" href="../extension/media/chat.css">
+<link rel="stylesheet" href="../extension/media/budget.css">
+<title>HitchQuill chat preview</title></head><body data-session-id="session-preview" data-draft-id="draft-preview">
+<script>
+// ?edition=business previews the business window: the same markup chat.ts renders.
+if (new URLSearchParams(location.search).get("edition") === "business") {
+	document.body.dataset.edition = "business";
+	addEventListener("DOMContentLoaded", () => {
+		const menu = document.querySelector(".model-menu");
+		const chip = document.createElement("span");
+		chip.id = "model-auto";
+		chip.className = "t-chip business-auto";
+		chip.setAttribute("aria-label", "Model: Auto");
+		chip.textContent = "Auto";
+		menu?.before(chip);
+	});
+}
+</script>
+<div id="banner" role="status" aria-live="polite" aria-atomic="true"></div>
+<header id="threadbar">
+<nav class="thread-crumb" aria-label="Chat location"><span id="thread-folder" class="thread-folder" hidden></span><span id="thread-folder-sep" class="thread-crumb-sep" aria-hidden="true" hidden>/</span><h1 id="thread-title">New chat</h1><span id="thread-meta" class="thread-meta"></span></nav>
+<span id="thread-state" class="t-pill" data-state="idle"><span class="t-dot" data-state="idle" aria-hidden="true"></span><span id="thread-state-label">Idle</span></span>
+</header>
+<div id="thread-search-box" hidden><label class="sr-only" for="thread-query">Search conversation</label><span data-icon="search" data-icon-size="sm"></span><input id="thread-query" type="search" placeholder="Find in conversation…"><span id="thread-results" aria-live="polite"></span><button type="button" class="t-icon-btn" id="thread-search-close" aria-label="Close search" title="Close search (Escape)"><span data-icon="close" data-icon-size="sm"></span></button></div>
+<main id="messages" aria-label="Conversation">
+<div id="empty" class="empty"><h2>What should we work on?</h2><div id="empty-signin" class="empty-signin" role="status" hidden><p>Sign in with Databricks first. HitchQuill uses it to reach its AI models.</p><button type="button" class="t-btn t-primary" id="empty-signin-button">Sign in with Databricks</button></div><p>Describe a task below, or start from an example.</p><div class="starter-grid"><button type="button" class="starter t-btn" data-prompt="Explain the architecture of this repository">Explain this codebase</button><button type="button" class="starter t-btn" data-prompt="Plan the next change without editing files">Plan a change</button></div><details class="empty-setup"><summary>Setup &amp; privacy</summary><p>Your draft stays on this device until an agent starts.</p><div class="setup-actions"><button type="button" class="t-btn" id="empty-provider">Provider Setup</button><button type="button" class="t-btn" id="empty-provider-boundary">What leaves this device?</button><button type="button" class="t-btn" id="empty-settings">HitchQuill Settings</button></div></details></div>
+</main>
+<section id="folder-suggestion" class="folder-suggestion" aria-label="Chat folder suggestion" hidden></section>
+<section id="plan-panel" class="plan-panel" aria-label="Plan" hidden></section>
+<section id="steering-queue" aria-label="Queued steering messages" hidden></section>
+<div id="announcer" class="sr-only" role="status" aria-live="polite"></div>
+<div id="image-lightbox" class="image-lightbox" hidden role="dialog" aria-modal="true" aria-label="Image preview"><div id="image-lightbox-backdrop" class="image-lightbox-backdrop"></div><div class="image-lightbox-panel"><img id="image-lightbox-img" alt=""><div class="image-lightbox-actions"><span id="image-lightbox-name" class="image-lightbox-name"></span><button type="button" class="t-btn" id="image-lightbox-copy">Copy image</button><button type="button" class="t-btn" id="image-lightbox-save">Save as…</button><button type="button" class="t-btn" id="image-lightbox-close">Close</button></div></div></div>
+<form id="composer" aria-label="Message composer"><button type="button" id="jump-to-latest" class="jump-to-latest t-btn" aria-label="Jump to latest message" hidden><span data-icon="chevron-down" data-icon-size="sm"></span>Latest</button><div class="composer-inner"><div id="drop-zone" aria-hidden="true">Drop files or folders to review before attaching</div>
+<div id="budget-banner" class="action-banner budget-banner" role="status" hidden><span id="budget-banner-text" class="budget-banner-text"></span><div id="budget-banner-actions" class="action-banner-actions"></div></div>
+<div id="action-banner" class="action-banner" role="status" hidden><span id="action-banner-text"></span><div id="action-banner-actions" class="action-banner-actions"></div></div>
+<label class="sr-only" for="prompt">Message HitchQuill</label>
+<div class="prompt-bubble">
+<section id="attachments" class="composer-attachments" aria-label="Attached context"></section>
+<section id="pending-images" class="composer-images" aria-label="Attached images"></section>
+<div class="prompt-wrap">
+<div id="suggest-popup" class="suggest-popup" role="listbox" aria-label="Suggestions" hidden></div>
+<textarea id="prompt" placeholder="Ask HitchQuill to change, explain, or investigate…" aria-describedby="composer-help" role="combobox" aria-expanded="false" aria-controls="suggest-popup" aria-autocomplete="list" rows="1"></textarea>
+</div>
+<div class="composer-controls">
+<button type="button" id="attach-plus" class="t-icon-btn" title="Add files, folder, selection, terminal, codebase context, or switch mode (or just type @ or / in the message)" aria-label="Add context or change mode" aria-haspopup="listbox"><span data-icon="plus"></span></button>
+<label class="sr-only" for="mode">Interaction mode</label>
+<select id="mode" class="sr-only" tabindex="-1" title="Interaction mode"><option>Ask</option><option>Plan</option><option selected>Agent</option><option>Debug</option></select>
+<button type="button" id="mode-chip" class="t-chip mode-chip" data-mode="Agent" aria-haspopup="listbox" title="Interaction mode"><span id="mode-chip-label">Agent</span><span data-icon="caret-down" data-icon-size="sm"></span></button>
+<span id="multitask-toggle-chip" class="t-chip mode-chip" data-mode="Multitask" hidden><span data-icon="split" data-icon-size="sm"></span><span>Multitask</span><button type="button" id="multitask-toggle-clear" class="chip-clear" aria-label="Turn off multitasking" title="Turn off multitasking: independent follow-ups will queue behind the current task"><span data-icon="close" data-icon-size="sm"></span></button></span>
+<details class="composer-options model-menu"><summary id="model" class="t-chip" title="Model, reasoning effort, and agent harness" aria-label="Model settings"><span id="model-label">Model</span><span data-icon="caret-down" data-icon-size="sm"></span></summary><div class="composer-options-menu t-menu" role="group" aria-label="Model settings"><div class="model-menu-row model-menu-picker"><label for="model-filter">Model <span id="model-current" class="model-menu-current">Model</span></label><input type="search" id="model-filter" class="model-filter" placeholder="Search models" autocomplete="off" spellcheck="false" aria-label="Search models" aria-controls="model-list"><div id="model-list" class="model-menu-list" role="listbox" aria-label="Models"></div></div><div class="model-menu-row" id="effort-row"><label for="effort">Reasoning effort</label><select id="effort" title="Reasoning effort"><option value="none">None</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh">Extra high</option><option value="max">Max</option></select></div><div class="model-menu-row"><label for="harness">Agent harness</label><select id="harness" title="Loading selected harness"><option value="">Loading harness…</option></select></div><div class="model-menu-row model-menu-toggle"><label for="unattended" title="Keeps this computer awake while a run works, so long runs finish while you are away. Only on AC power, for up to the limit in settings; it never turns off the lock screen."><input type="checkbox" id="unattended"><span>Keep awake while a run works</span></label></div></div></details>
+<button type="button" id="git-branch" class="t-chip workspace-chip" hidden></button><span class="composer-spacer"></span>
+<span class="context-ring-wrap">
+<button type="button" id="context-ring" class="context-ring" aria-haspopup="dialog" aria-expanded="false" aria-label="Context usage unknown" title="Context: nothing sent yet" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><circle class="context-ring-track" cx="10" cy="10" r="7.5"/><circle class="context-ring-fill" cx="10" cy="10" r="7.5" pathLength="100"/></svg><span id="context-ring-label"></span></button>
+<div id="context-popover" class="context-popover t-menu" role="dialog" aria-label="Context window" hidden></div>
+<button type="button" id="multitask-indicator" class="t-chip multitask-chip" aria-haspopup="dialog" aria-expanded="false" hidden></button>
+<div id="multitask-popover" class="context-popover t-menu" role="dialog" aria-label="Sub-agents" hidden></div>
+</span>
+<label class="t-chip permission-chip" id="permission-chip" data-mode="review" title="One permission model applies to edits, commands, child runs, MCP, browser actions, and integrations"><span class="sr-only">Permission mode</span><select id="permission-mode"><option value="review">Review each action</option><option value="sandbox">Auto-review / sandbox</option><option value="allowlist">Allowlist</option><option value="unrestricted">Unrestricted</option></select><span data-icon="caret-down" data-icon-size="sm"></span></label>
+<button type="button" id="send" class="send-btn" title="Loading model and harness settings" aria-label="Send" disabled><span data-icon="send"></span></button>
+<button type="button" id="cancel" class="send-btn stop-btn" disabled title="Interrupt now (Escape)" aria-label="Interrupt now" hidden><span data-icon="stop"></span></button>
+</div>
+</div>
+<span id="composer-help" class="sr-only">Press Enter to send, Shift Enter for a new line. During a run, Enter steers it at its next step and Alt Enter queues the message for after the run. With Multitask on, independent follow-ups start in a separate worktree. Press Escape to stop running work. Up Arrow in an empty composer recalls your last message; Control or Command Shift Backspace clears the composer.</span>
+<div id="status-wrap" class="sr-only">
+<span id="status-spinner" class="status-spinner" aria-hidden="true"></span>
+<span id="status">Loading chat settings…</span>
+<span id="status-timer" class="status-timer" hidden></span>
+</div>
+</div></form>
+<script src="vscode-stub.js"></script>
+<script src="chat-preview-state.js"></script>
+<script type="module" src="../extension/media/chat.js"></script>
+<script type="module" src="chat-fixture.js"></script>
+</body></html>

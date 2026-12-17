@@ -1,0 +1,84 @@
+{{- if .Values.remoteTasks.enabled }}
+# Remote tasks run as Jobs in this namespace (docs/remote-tasks.md). The pod
+# runs code from users' repositories, so it gets an identity with no
+# permissions and a network policy of its own.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Values.remoteTasks.workerServiceAccount }}
+automountServiceAccountToken: false
+---
+# What the control plane may do to worker Jobs and their input Secrets. No
+# `get` or `list` on Secrets: it writes them and removes them, and never reads
+# another run's credentials back. It finds a task's pod and opens a terminal on
+# it (pods/exec) for the person who started that task.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-remote-tasks
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "delete"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create", "get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-remote-tasks
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-remote-tasks
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-control-plane
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hitchquill-worker
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: hitchquill-worker
+  policyTypes: [Ingress, Egress]
+  # Nothing connects in. The worker only makes outbound connections.
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    # The control plane: run events, heartbeats.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: hitchquill-control-plane
+      ports:
+        - { protocol: TCP, port: 4310 }
+    # Git hosting and package mirrors over HTTPS, but not the cloud metadata
+    # endpoint, and not the ranges listed in remoteTasks.blockedCidrs (add your
+    # cluster's pod, service and node ranges there).
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.0.0/16
+              {{- range .Values.remoteTasks.blockedCidrs }}
+              - {{ . }}
+              {{- end }}
+      ports:
+        - { protocol: TCP, port: 443 }
+{{- end }}

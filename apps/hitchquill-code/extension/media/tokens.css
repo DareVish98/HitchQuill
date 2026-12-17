@@ -1,0 +1,424 @@
+/*
+ * HitchQuill design tokens. Loaded before every webview stylesheet.
+ *
+ * Roles only: every colour resolves to an editor theme variable so light,
+ * high-contrast and custom themes keep working. Fallbacks are HitchQuill Soft Dark.
+ * Component styles must reference these tokens rather than raw values.
+ */
+/* The canvas look: Hanken Grotesk (SIL OFL, 400-500) for every HitchQuill panel. */
+@font-face {
+	font-family: "Hanken Grotesk";
+	font-style: normal;
+	font-weight: 400 500;
+	font-display: swap;
+	src: url("fonts/HankenGrotesk.woff2") format("woff2");
+}
+
+:root {
+	color-scheme: light dark;
+
+	/* Spacing: 4 / 8 / 12 / 16 / 24 / 32 */
+	--t-space-1: 4px;
+	--t-space-2: 8px;
+	--t-space-3: 12px;
+	--t-space-4: 16px;
+	--t-space-5: 24px;
+	--t-space-6: 32px;
+
+	/* Type: the HitchQuill Soft Dark scale, set explicitly so webviews never
+	   inherit the editor's 13px. base 12.5 / secondary 11.5 / meta 11 /
+	   headers 13 semibold / code 11–11.5. */
+	--t-font:
+		"Hanken Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui,
+		sans-serif;
+	--t-font-code: "SF Mono", Menlo, ui-monospace, monospace;
+	--t-text-badge: 9px;
+	--t-text-tag: 10.5px;
+	--t-text-meta: 11px;
+	--t-text-xs: 12px;
+	--t-text-tab: 12.5px;
+	--t-text-sm: 13.5px;
+	--t-text-md: 13.5px;
+	--t-text-head: 14px;
+	--t-text-lg: 15px;
+	--t-text-xl: 17px;
+	--t-text-code: 11px;
+	--t-text-code-lg: 11.5px;
+	--t-leading-code: 1.6;
+	--t-leading: 1.45;
+	--t-leading-read: 1.55;
+	--t-weight-medium: 500;
+	--t-weight-strong: 500; /* Hanken Grotesk stops at 500, as the canvas does */
+	--t-measure: 720px;
+
+	/* Radius: tight inside, softer on containers. */
+	--t-radius-sm: 4px;
+	--t-radius-md: 6px;
+	--t-radius-lg: 8px;
+	--t-radius-pill: 999px;
+
+	/* Surfaces: separated by tone steps, not lines. */
+	--t-surface-0: var(--vscode-editor-background, #1e1e1d);
+	--t-surface-1: var(--vscode-sideBar-background, #242423);
+	--t-surface-2: var(--vscode-input-background, #302f2d);
+	--t-surface-sunk: var(--vscode-activityBar-background, #1e1d1c);
+	--t-hover: var(--vscode-list-hoverBackground, #373634);
+	--t-selected: var(--vscode-list-activeSelectionBackground, #43413e);
+	--t-selected-fg: var(--vscode-list-activeSelectionForeground, var(--t-fg));
+	--t-line: var(--vscode-panel-border, #373635);
+
+	/* Ink */
+	--t-fg: var(--vscode-foreground, #e8e6e4);
+	--t-muted: var(--vscode-descriptionForeground, #a2a09d);
+	--t-faint: var(--vscode-disabledForeground, #777572);
+	--t-link: var(--vscode-textLink-foreground, #7b8cff);
+
+	/* One accent: primary actions, focus, the live state. */
+	--t-accent: var(--vscode-button-background, #7b8cff);
+	--t-accent-fg: var(--vscode-button-foreground, #0c1030);
+	--t-accent-hover: var(--vscode-button-hoverBackground, #93a1ff);
+	--t-badge: var(--vscode-activityBarBadge-background, #d9b36c);
+	--t-badge-fg: var(--vscode-activityBarBadge-foreground, #1b1408);
+	--t-accent-soft: color-mix(in srgb, var(--t-accent) 16%, transparent);
+	--t-focus: var(--vscode-focusBorder, #7b8cff);
+	/* The halo a running dot wears (mock: 0 0 0 3px rgba(109,172,195,.18)). */
+	--t-live-halo: color-mix(in srgb, var(--t-accent) 18%, transparent);
+
+	/* Semantic state. Amber is reserved for "needs you". */
+	--t-live: var(--t-accent);
+	--t-attn: var(--vscode-editorWarning-foreground, #d9b36c);
+	--t-attn-soft: color-mix(in srgb, var(--t-attn) 14%, transparent);
+	--t-ok: var(--vscode-charts-green, #9aa7ff);
+	--t-fail: var(--vscode-errorForeground, #d98c8c);
+	--t-fail-soft: color-mix(in srgb, var(--t-fail) 14%, transparent);
+	--t-added: var(--vscode-gitDecoration-addedResourceForeground, #9aa7ff);
+	--t-removed: var(--vscode-gitDecoration-deletedResourceForeground, #d98c8c);
+
+	/* Elevation: only for things that float (menus, popovers, dialogs). */
+	--t-shadow-float: 0 12px 32px -12px
+		var(--vscode-widget-shadow, rgba(8, 16, 22, 0.55));
+
+	/* Motion */
+	--t-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+	--t-fast: 120ms;
+	--t-base: 180ms;
+
+	/* Layers */
+	--t-z-sticky: 10;
+	--t-z-menu: 40;
+	--t-z-dialog: 60;
+	--t-z-toast: 80;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	:root {
+		--t-fast: 0ms;
+		--t-base: 0ms;
+	}
+}
+
+/* Shared primitives. Surfaces opt in by class; nothing here restyles bare elements. */
+.t-icon {
+	width: 16px;
+	height: 16px;
+	flex: none;
+	stroke: currentColor;
+	fill: none;
+	stroke-width: 1.5;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	vertical-align: middle;
+}
+.t-icon.t-icon-sm {
+	width: 14px;
+	height: 14px;
+}
+
+.t-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--t-space-1);
+	border: 0;
+	border-radius: var(--t-radius-md);
+	padding: 3px 9px;
+	background: var(--t-surface-2);
+	color: var(--t-fg);
+	font: inherit;
+	font-size: var(--t-text-sm);
+	font-weight: var(--t-weight-medium);
+	white-space: nowrap;
+	cursor: pointer;
+	transition:
+		background-color var(--t-fast) var(--t-ease),
+		color var(--t-fast) var(--t-ease),
+		transform var(--t-fast) var(--t-ease);
+}
+.t-btn:hover {
+	background: var(--t-hover);
+}
+.t-btn:active {
+	transform: translateY(1px);
+}
+.t-btn.t-primary {
+	background: var(--t-accent);
+	color: var(--t-accent-fg);
+	font-weight: var(--t-weight-strong);
+}
+.t-btn.t-primary:hover {
+	background: var(--t-accent-hover);
+}
+.t-btn.t-ghost {
+	background: transparent;
+	color: var(--t-muted);
+}
+.t-btn.t-ghost:hover {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+.t-btn:disabled {
+	opacity: 0.5;
+	cursor: default;
+	transform: none;
+}
+
+.t-icon-btn {
+	display: inline-grid;
+	place-items: center;
+	width: 28px;
+	height: 28px;
+	border: 0;
+	border-radius: var(--t-radius-md);
+	background: transparent;
+	color: var(--t-muted);
+	cursor: pointer;
+	transition:
+		background-color var(--t-fast) var(--t-ease),
+		color var(--t-fast) var(--t-ease);
+}
+.t-icon-btn:hover {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+
+.t-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	border: 0;
+	border-radius: var(--t-radius-md);
+	padding: 3px 8px;
+	background: transparent;
+	color: var(--t-muted);
+	font: inherit;
+	font-size: var(--t-text-sm);
+	white-space: nowrap;
+	cursor: pointer;
+	transition:
+		background-color var(--t-fast) var(--t-ease),
+		color var(--t-fast) var(--t-ease);
+}
+.t-chip:hover {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+.t-chip.t-attn {
+	color: var(--t-attn);
+}
+
+.t-tag {
+	display: inline-block;
+	border-radius: var(--t-radius-sm);
+	padding: 0 5px;
+	background: var(--t-surface-2);
+	color: var(--t-muted);
+	font-size: var(--t-text-tag);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.t-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	border-radius: var(--t-radius-pill);
+	padding: 1px 8px;
+	background: var(--t-surface-2);
+	color: var(--t-muted);
+	font-size: var(--t-text-meta);
+	font-weight: var(--t-weight-medium);
+	white-space: nowrap;
+}
+.t-pill[data-state="running"] {
+	color: var(--t-live);
+}
+.t-pill[data-state="waiting"] {
+	color: var(--t-attn);
+}
+.t-pill[data-state="done"] {
+	color: var(--t-ok);
+}
+.t-pill[data-state="failed"] {
+	color: var(--t-fail);
+}
+
+/* Status dot: shape carries meaning as well as colour.
+   filled = live, ring = settled, amber = needs you, red = failed. */
+.t-dot {
+	display: inline-block;
+	width: 8px;
+	height: 8px;
+	flex: none;
+	border-radius: 50%;
+	background: transparent;
+	box-shadow: inset 0 0 0 1.5px var(--t-faint);
+}
+.t-dot[data-state="running"] {
+	background: var(--t-live);
+	box-shadow: 0 0 0 3px var(--t-live-halo);
+}
+.t-dot[data-state="waiting"] {
+	background: var(--t-attn);
+	box-shadow: none;
+}
+.t-dot[data-state="done"] {
+	box-shadow: inset 0 0 0 1.5px var(--t-ok);
+}
+.t-dot[data-state="failed"] {
+	background: var(--t-fail);
+	box-shadow: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+	.t-dot[data-state="running"] {
+		animation: t-pulse 1.6s var(--t-ease) infinite;
+	}
+}
+@keyframes t-pulse {
+	50% {
+		box-shadow: 0 0 0 5px transparent;
+	}
+}
+
+.t-menu {
+	border-radius: var(--t-radius-md);
+	padding: var(--t-space-1);
+	background: var(--vscode-menu-background, var(--t-surface-1));
+	color: var(--vscode-menu-foreground, var(--t-fg));
+	box-shadow: var(--t-shadow-float);
+	z-index: var(--t-z-menu);
+}
+
+.t-visually-hidden {
+	position: absolute !important;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}
+
+:where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+	outline: 1px solid var(--t-focus);
+	outline-offset: 1px;
+}
+
+/* Diffs read as diffs: green for added, red for removed, in every theme (the
+ * theme's own "added" colour is blue-violet here, which hides the meaning). */
+:root {
+	--t-diff-add: #3fb950;
+	--t-diff-add-text: #56d364;
+	--t-diff-add-bg: rgba(46, 160, 67, 0.2);
+	--t-diff-del: #f85149;
+	--t-diff-del-text: #ff7b72;
+	--t-diff-del-bg: rgba(248, 81, 73, 0.2);
+}
+body.vscode-light,
+body.vscode-high-contrast-light {
+	--t-diff-add: #1a7f37;
+	--t-diff-add-text: #1a7f37;
+	--t-diff-add-bg: rgba(46, 160, 67, 0.16);
+	--t-diff-del: #cf222e;
+	--t-diff-del-text: #cf222e;
+	--t-diff-del-bg: rgba(255, 129, 130, 0.22);
+}
+
+/* A question asked inside a page (inline-confirm.mjs). */
+.ic-scrim {
+	position: fixed;
+	inset: 0;
+	z-index: 1000;
+	display: grid;
+	place-items: start center;
+	padding: 14vh var(--t-space-5) var(--t-space-5);
+	background: color-mix(in srgb, var(--t-surface-sunk) 62%, transparent);
+}
+
+.ic-card {
+	display: grid;
+	gap: var(--t-space-3);
+	width: min(440px, 100%);
+	padding: var(--t-space-5);
+	border-radius: var(--t-radius-lg);
+	background: var(--t-surface-1);
+	box-shadow: 0 12px 40px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.45));
+	color: var(--t-fg);
+	font-family: var(--t-font);
+	font-size: var(--t-text-sm);
+}
+
+.ic-title {
+	margin: 0;
+	font-size: 15px;
+	font-weight: var(--t-weight-strong);
+	line-height: 1.3;
+	text-wrap: balance;
+}
+
+.ic-card[data-tone="error"] .ic-title {
+	color: var(--t-fail);
+}
+
+.ic-detail {
+	margin: 0;
+	color: var(--t-muted);
+	line-height: 1.5;
+	text-wrap: pretty;
+}
+
+.ic-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--t-space-2);
+	margin-top: var(--t-space-2);
+}
+
+.ic-actions .t-btn {
+	padding: 5px 14px;
+}
+
+.ic-actions .t-btn:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 2px;
+}
+
+/* A right-click menu at the pointer (media/context-menu.mjs). */
+.t-context-menu {
+	position: fixed;
+	display: grid;
+	min-width: 150px;
+}
+
+.t-context-menu-item {
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	padding: 4px 8px;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.t-context-menu-item:hover,
+.t-context-menu-item:focus-visible {
+	background: var(--vscode-menu-selectionBackground, var(--t-selected));
+}

@@ -1,0 +1,513 @@
+{
+	"source": "Databricks Foundation Model Serving list prices: DBU per 1M tokens x $0.07/DBU (system.billing.list_prices), as of 2026-08-24. basis=card or basis=public is the list price; basis=assumed means no published price was found and the nearest sibling's rate is used. Keys match any model whose name contains them with _ . and spaces read as '-'; the longest match wins. These are estimates: admins can change any price in the admin console, and HITCHQUILL_PRICE_SEED_FILE points the control plane at your own seed file.",
+	"prices": [
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-claude-fable-5",
+			"inputPerMillion": 10,
+			"outputPerMillion": 50,
+			"cacheReadPerMillion": 1,
+			"cacheWritePerMillion": 12.5,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-claude-fable-5-1",
+			"inputPerMillion": 10,
+			"outputPerMillion": 50,
+			"cacheReadPerMillion": 1,
+			"cacheWritePerMillion": 12.5,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-claude-fable-5-2",
+			"inputPerMillion": 10,
+			"outputPerMillion": 50,
+			"cacheReadPerMillion": 1,
+			"cacheWritePerMillion": 12.5,
+			"basis": "assumed"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-claude-haiku-4-5",
+			"inputPerMillion": 1,
+			"outputPerMillion": 5,
+			"cacheReadPerMillion": 0.1,
+			"cacheWritePerMillion": 1.25,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-claude-haiku-5-5",
+			"inputPerMillion": 1,
+			"outputPerMillion": 5,
+			"cacheReadPerMillion": 0.1,
+			"cacheWritePerMillion": 1.25,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-claude-opus-4-1",
+			"inputPerMillion": 15,
+			"outputPerMillion": 75,
+			"cacheReadPerMillion": 1.5,
+			"cacheWritePerMillion": 18.75,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-claude-opus-4-5",
+			"inputPerMillion": 5,
+			"outputPerMillion": 25,
+			"cacheReadPerMillion": 0.5,
+			"cacheWritePerMillion": 6.25,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-claude-opus-4-6",
+			"inputPerMillion": 5,
+			"outputPerMillion": 25,
+			"cacheReadPerMillion": 0.5,
+			"cacheWritePerMillion": 6.25,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-claude-opus-4-7",
+			"inputPerMillion": 5,
+			"outputPerMillion": 25,
+			"cacheReadPerMillion": 0.5,
+			"cacheWritePerMillion": 6.25,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-claude-opus-4-8",
+			"inputPerMillion": 5,
+			"outputPerMillion": 25,
+			"cacheReadPerMillion": 0.5,
+			"cacheWritePerMillion": 6.25,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-claude-opus-5",
+			"inputPerMillion": 5,
+			"outputPerMillion": 25,
+			"cacheReadPerMillion": 0.5,
+			"cacheWritePerMillion": 6.25,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-claude-opus-5-5",
+			"inputPerMillion": 5,
+			"outputPerMillion": 25,
+			"cacheReadPerMillion": 0.5,
+			"cacheWritePerMillion": 6.25,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-claude-sonnet-4-5",
+			"inputPerMillion": 3,
+			"outputPerMillion": 15,
+			"cacheReadPerMillion": 0.3,
+			"cacheWritePerMillion": 3.75,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-claude-sonnet-4-6",
+			"inputPerMillion": 3,
+			"outputPerMillion": 15,
+			"cacheReadPerMillion": 0.3,
+			"cacheWritePerMillion": 3.75,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-claude-sonnet-5",
+			"inputPerMillion": 3,
+			"outputPerMillion": 15,
+			"cacheReadPerMillion": 0.3,
+			"cacheWritePerMillion": 3.75,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-claude-sonnet-5-5",
+			"inputPerMillion": 3,
+			"outputPerMillion": 15,
+			"cacheReadPerMillion": 0.3,
+			"cacheWritePerMillion": 3.75,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-deepseek-v4-1-flash",
+			"inputPerMillion": 0.3,
+			"outputPerMillion": 1.2,
+			"cacheReadPerMillion": 0.03,
+			"basis": "public"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-deepseek-v4-flash-0731",
+			"inputPerMillion": 0.14,
+			"outputPerMillion": 0.28,
+			"cacheReadPerMillion": 0.028,
+			"basis": "public"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-deepseek-v4-pro-0813",
+			"inputPerMillion": 1.32,
+			"outputPerMillion": 3.96,
+			"cacheReadPerMillion": 0.132,
+			"basis": "public"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gemini-3-1-flash-lite",
+			"inputPerMillion": 0.31,
+			"outputPerMillion": 1.88,
+			"cacheReadPerMillion": 0.03,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gemini-3-1-pro",
+			"inputPerMillion": 2.5,
+			"outputPerMillion": 15,
+			"cacheReadPerMillion": 0.25,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gemini-3-5-flash",
+			"inputPerMillion": 1.88,
+			"outputPerMillion": 11.25,
+			"cacheReadPerMillion": 0.19,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gemini-3-5-flash-lite",
+			"inputPerMillion": 0.38,
+			"outputPerMillion": 3.13,
+			"cacheReadPerMillion": 0.04,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gemini-3-6-flash",
+			"inputPerMillion": 1.88,
+			"outputPerMillion": 9.38,
+			"cacheReadPerMillion": 0.19,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gemini-3-7-flash",
+			"inputPerMillion": 1.88,
+			"outputPerMillion": 9.38,
+			"cacheReadPerMillion": 0.19,
+			"basis": "assumed"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gemini-3-8-flash",
+			"inputPerMillion": 1.88,
+			"outputPerMillion": 9.38,
+			"cacheReadPerMillion": 0.19,
+			"basis": "assumed"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gemini-3-flash",
+			"inputPerMillion": 0.63,
+			"outputPerMillion": 3.75,
+			"cacheReadPerMillion": 0.06,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gemini-3-pro-image",
+			"inputPerMillion": 2.5,
+			"outputPerMillion": 15,
+			"cacheReadPerMillion": 0.25,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gemma-3-12b",
+			"inputPerMillion": 0.15,
+			"outputPerMillion": 0.5,
+			"cacheReadPerMillion": 0.15,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-glm-5-2",
+			"inputPerMillion": 1.4,
+			"outputPerMillion": 4.4,
+			"cacheReadPerMillion": 0.26,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-glm-5-4",
+			"inputPerMillion": 1.4,
+			"outputPerMillion": 4.4,
+			"cacheReadPerMillion": 0.26,
+			"basis": "assumed"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-glm-5-3",
+			"inputPerMillion": 1.4,
+			"outputPerMillion": 4.4,
+			"cacheReadPerMillion": 0.26,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-glm-5-3-flash",
+			"inputPerMillion": 0.15,
+			"outputPerMillion": 0.5,
+			"cacheReadPerMillion": 0.03,
+			"basis": "public"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gpt-5",
+			"inputPerMillion": 1.25,
+			"outputPerMillion": 10,
+			"cacheReadPerMillion": 0.13,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gpt-5-1",
+			"inputPerMillion": 1.25,
+			"outputPerMillion": 10,
+			"cacheReadPerMillion": 0.13,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gpt-5-2",
+			"inputPerMillion": 1.75,
+			"outputPerMillion": 14,
+			"cacheReadPerMillion": 0.18,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gpt-5-3-codex",
+			"inputPerMillion": 1.75,
+			"outputPerMillion": 14,
+			"cacheReadPerMillion": 0.18,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gpt-5-4",
+			"inputPerMillion": 2.5,
+			"outputPerMillion": 15,
+			"cacheReadPerMillion": 0.25,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gpt-5-4-mini",
+			"inputPerMillion": 0.75,
+			"outputPerMillion": 4.5,
+			"cacheReadPerMillion": 0.08,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gpt-5-4-nano",
+			"inputPerMillion": 0.2,
+			"outputPerMillion": 1.25,
+			"cacheReadPerMillion": 0.02,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gpt-5-5",
+			"inputPerMillion": 5,
+			"outputPerMillion": 30,
+			"cacheReadPerMillion": 0.5,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gpt-5-5-pro",
+			"inputPerMillion": 30,
+			"outputPerMillion": 180,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gpt-5-6-luna",
+			"inputPerMillion": 0.2,
+			"outputPerMillion": 1.2,
+			"cacheReadPerMillion": 0.02,
+			"cacheWritePerMillion": 0.25,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gpt-5-6-sol",
+			"inputPerMillion": 5,
+			"outputPerMillion": 30,
+			"cacheReadPerMillion": 0.5,
+			"cacheWritePerMillion": 6.25,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gpt-5-6-terra",
+			"inputPerMillion": 2,
+			"outputPerMillion": 12,
+			"cacheReadPerMillion": 0.2,
+			"cacheWritePerMillion": 2.5,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gpt-5-mini",
+			"inputPerMillion": 0.25,
+			"outputPerMillion": 2,
+			"cacheReadPerMillion": 0.03,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gpt-5-nano",
+			"inputPerMillion": 0.05,
+			"outputPerMillion": 0.4,
+			"cacheReadPerMillion": 0.01,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gpt-6-2-astra",
+			"inputPerMillion": 12.47,
+			"outputPerMillion": 52.8,
+			"cacheReadPerMillion": 0.98,
+			"cacheWritePerMillion": 12.6,
+			"basis": "assumed"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gpt-6-2-sol",
+			"inputPerMillion": 2.93,
+			"outputPerMillion": 21.5,
+			"cacheReadPerMillion": 0.05,
+			"basis": "assumed"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gpt-6-luna",
+			"inputPerMillion": 0.2,
+			"outputPerMillion": 1.2,
+			"cacheReadPerMillion": 0.02,
+			"cacheWritePerMillion": 0.25,
+			"basis": "assumed"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gpt-6-sol",
+			"inputPerMillion": 2.93,
+			"outputPerMillion": 21.5,
+			"cacheReadPerMillion": 0.05,
+			"basis": "assumed"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gpt-oss-120b",
+			"inputPerMillion": 0.15,
+			"outputPerMillion": 0.6,
+			"cacheReadPerMillion": 0.15,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-gpt-oss-20b",
+			"inputPerMillion": 0.07,
+			"outputPerMillion": 0.3,
+			"cacheReadPerMillion": 0.07,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-inkling",
+			"inputPerMillion": 1,
+			"outputPerMillion": 4.05,
+			"cacheReadPerMillion": 0.17,
+			"basis": "public"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-kimi-k3-1-pro",
+			"inputPerMillion": 3.02,
+			"outputPerMillion": 17.1,
+			"cacheReadPerMillion": 0.31,
+			"basis": "assumed"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-llama-4-maverick",
+			"inputPerMillion": 0.5,
+			"outputPerMillion": 1.5,
+			"cacheReadPerMillion": 0.5,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-meta-llama-3-1-8b-instruct",
+			"inputPerMillion": 0.15,
+			"outputPerMillion": 0.45,
+			"cacheReadPerMillion": 0.15,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-meta-llama-3-3-70b-instruct",
+			"inputPerMillion": 0.5,
+			"outputPerMillion": 1.5,
+			"cacheReadPerMillion": 0.5,
+			"basis": "assumed"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-qwen3-next-80b-a3b-instruct",
+			"inputPerMillion": 0.15,
+			"outputPerMillion": 1.2,
+			"cacheReadPerMillion": 0.15,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-qwen3-next-instruct",
+			"inputPerMillion": 0.15,
+			"outputPerMillion": 1.2,
+			"cacheReadPerMillion": 0.15,
+			"basis": "card"
+		},
+		{
+			"providerId": "databricks",
+			"modelId": "databricks-qwen35-122b-a10b",
+			"inputPerMillion": 0.22,
+			"outputPerMillion": 2.2,
+			"cacheReadPerMillion": 0.22,
+			"basis": "card"
+		}
+	]
+}

@@ -1,0 +1,606 @@
+/* HitchQuill dialogs: a centred card in its own editor tab. Tokens come from
+ * tokens.css, so every editor theme works. */
+html,
+body {
+	height: 100%;
+	margin: 0;
+}
+
+body {
+	display: grid;
+	place-items: start center;
+	padding: 12vh var(--t-space-5) var(--t-space-5);
+	background: var(--vscode-editor-background, var(--t-surface-0));
+	color: var(--t-fg);
+	font-family: var(--t-font);
+	font-size: var(--t-text-sm);
+}
+
+.dlg {
+	display: grid;
+	gap: var(--t-space-3);
+	width: min(560px, 100%);
+	padding: var(--t-space-5);
+	border-radius: var(--t-radius-lg);
+	background: var(--t-surface-1);
+}
+
+.dlg h1 {
+	margin: 0;
+	font-size: 15px;
+	font-weight: var(--t-weight-strong);
+	line-height: 1.3;
+	text-wrap: balance;
+}
+
+.dlg-prompt {
+	margin: 0;
+	color: var(--t-muted);
+	line-height: 1.5;
+	text-wrap: pretty;
+	white-space: pre-wrap;
+}
+
+.dlg form {
+	display: grid;
+	gap: var(--t-space-3);
+}
+
+.dlg-field {
+	display: grid;
+	gap: var(--t-space-2);
+}
+
+.dlg-label {
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+}
+
+.dlg-input {
+	box-sizing: border-box;
+	width: 100%;
+	padding: 7px 10px;
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-0);
+	color: var(--t-fg);
+	font: inherit;
+}
+
+.dlg-input:hover {
+	border-color: var(--t-muted);
+}
+
+.dlg-input:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 1px;
+}
+
+.dlg-input[aria-invalid="true"] {
+	border-color: var(--t-fail);
+}
+
+.dlg-message {
+	min-height: 1.4em;
+	margin: 0;
+	font-size: var(--t-text-xs);
+	overflow-wrap: anywhere;
+}
+
+.dlg-message[data-tone="error"] {
+	color: var(--t-fail);
+}
+
+.dlg-message[data-tone="warning"] {
+	color: var(--t-attn);
+}
+
+.dlg-list {
+	display: grid;
+	gap: var(--t-space-2);
+	max-height: 56vh;
+	margin: 0;
+	padding: 2px;
+	overflow-y: auto;
+	list-style: none;
+}
+
+.dlg-list[data-grid="true"] {
+	grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+}
+
+.dlg-option {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-3);
+	padding: 12px 14px;
+	border: 1px solid var(--t-border, transparent);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-0);
+	cursor: pointer;
+}
+
+.dlg-list[data-grid="true"] .dlg-option {
+	flex-direction: column;
+	align-items: flex-start;
+	padding: 14px;
+}
+
+.dlg-option:hover {
+	background: var(--t-hover);
+}
+
+.dlg-option[aria-selected="true"] {
+	border-color: var(--t-accent);
+	background: color-mix(in srgb, var(--t-accent) 14%, var(--t-surface-0));
+	box-shadow: 0 0 0 1px var(--t-accent);
+}
+
+.dlg-option-text {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+	flex: 1;
+}
+
+.dlg-option-label {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	font-weight: var(--t-weight-strong);
+	overflow-wrap: anywhere;
+}
+
+.dlg-option-description,
+.dlg-option-detail {
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+	line-height: 1.4;
+	overflow-wrap: anywhere;
+}
+
+.dlg-badge {
+	padding: 1px 7px;
+	border-radius: 999px;
+	background: var(--t-hover);
+	color: var(--t-muted);
+	font-size: 11px;
+	font-weight: normal;
+}
+
+.dlg-swatches {
+	display: flex;
+	flex: none;
+}
+
+.dlg-swatch {
+	width: 26px;
+	height: 26px;
+	border: 2px solid var(--t-surface-1);
+	border-radius: 50%;
+	box-shadow: 0 0 0 1px var(--t-border, rgba(128, 128, 128, 0.35));
+}
+
+.dlg-swatch + .dlg-swatch {
+	margin-left: -8px;
+}
+
+.dlg-list[data-grid="true"] .dlg-swatch:only-child {
+	width: 36px;
+	height: 36px;
+}
+
+.dlg-tick {
+	flex: none;
+	color: var(--t-accent);
+	font-weight: bold;
+	visibility: hidden;
+}
+
+.dlg-option[aria-selected="true"] .dlg-tick {
+	visibility: visible;
+}
+
+.dlg-list[data-grid="true"] .dlg-tick {
+	position: absolute;
+	top: 8px;
+	right: 10px;
+}
+
+.dlg-sr {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+.dlg-separator {
+	padding: 8px 10px 2px;
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+	font-weight: var(--t-weight-strong);
+}
+
+.dlg-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--t-space-2);
+}
+
+.dlg-actions .t-btn {
+	padding: 5px 14px;
+}
+
+.dlg-actions .t-btn:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 2px;
+}
+
+.dlg h1[data-tone="error"] {
+	color: var(--t-fail);
+}
+
+.dlg-weights-head,
+.dlg-weight-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 96px auto;
+	gap: var(--t-space-2);
+	align-items: center;
+}
+
+.dlg-weights-head {
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+}
+
+.dlg-weights {
+	display: grid;
+	gap: var(--t-space-2);
+}
+
+.dlg-add {
+	justify-self: start;
+}
+
+.dlg-form-field {
+	display: grid;
+	gap: 4px;
+}
+
+.dlg-form-field[hidden] {
+	display: none;
+}
+
+.dlg-hint {
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+	line-height: 1.45;
+}
+
+.dlg-field-error {
+	min-height: 0;
+	color: var(--t-fail);
+	font-size: var(--t-text-xs);
+}
+
+select.dlg-input {
+	appearance: auto;
+	background-color: var(--t-surface-0);
+	color: var(--t-fg);
+}
+
+textarea.dlg-input {
+	resize: vertical;
+	font-family: inherit;
+}
+
+.dlg-code {
+	font-family: var(--t-font-code);
+	font-size: var(--t-text-xs);
+}
+
+/* Markdown editor: raw text left, rendered right. Wide forms use more room. */
+.dlg.wide {
+	width: min(1040px, 100%);
+}
+
+.dlg-editor {
+	display: grid;
+	gap: var(--t-space-2);
+}
+
+.dlg-split {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	gap: var(--t-space-3);
+	height: min(420px, 52vh);
+}
+
+@media (max-width: 720px) {
+	.dlg-split {
+		grid-template-columns: minmax(0, 1fr);
+		height: auto;
+	}
+}
+
+.dlg-pane {
+	position: relative;
+	min-height: 200px;
+}
+
+.dlg-mirror,
+textarea.dlg-overlay {
+	position: absolute;
+	inset: 0;
+	box-sizing: border-box;
+	margin: 0;
+	padding: var(--t-space-2) var(--t-space-3);
+	border: 1px solid transparent;
+	border-radius: var(--t-radius-md, 8px);
+	line-height: 1.55;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	tab-size: 2;
+	scrollbar-gutter: stable;
+	font-family: var(--t-font-code);
+	font-size: var(--t-text-xs);
+}
+
+.dlg-mirror {
+	overflow: hidden;
+	color: var(--t-fg);
+	pointer-events: none;
+}
+
+textarea.dlg-overlay {
+	width: 100%;
+	height: 100%;
+	resize: none;
+	overflow: auto;
+	background: transparent;
+	color: transparent;
+	caret-color: var(--t-fg);
+	border-color: var(--t-line, rgb(128 128 128 / 0.35));
+}
+
+textarea.dlg-overlay::selection {
+	background: color-mix(in srgb, var(--t-accent, #56b8de) 35%, transparent);
+}
+
+.dlg-over {
+	background: color-mix(in srgb, var(--t-fail) 16%, transparent);
+	color: var(--t-fail);
+}
+
+.dlg-preview {
+	min-width: 0;
+	overflow: auto;
+	padding: var(--t-space-2) var(--t-space-3);
+	border-radius: var(--t-radius-md, 8px);
+	background: var(--t-surface-0);
+	line-height: 1.55;
+}
+
+.dlg-preview-over {
+	margin-top: var(--t-space-3);
+	padding-top: var(--t-space-2);
+	border-top: 1px dashed var(--t-fail);
+	color: var(--t-fail);
+	opacity: 0.85;
+}
+
+.dlg-preview-note {
+	margin: 0 0 var(--t-space-2);
+	font-size: var(--t-text-xs);
+	font-weight: var(--t-weight-strong);
+}
+
+.dlg-count {
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+	font-variant-numeric: tabular-nums;
+}
+
+.dlg-count[data-over="true"] {
+	color: var(--t-fail);
+	font-weight: var(--t-weight-strong);
+}
+
+.dlg-attach {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--t-space-2);
+}
+.dlg-attach-list {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--t-space-2);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.dlg-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	max-width: 100%;
+	padding: 2px var(--t-space-2);
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-pill);
+	background: var(--t-surface-1);
+	font-size: var(--t-text-sm);
+}
+.dlg-chip.failed {
+	border-color: var(--t-fail);
+}
+.dlg-chip-note {
+	color: var(--t-fail);
+	font-size: var(--t-text-xs);
+}
+.dlg-chip-x {
+	border: 0;
+	background: transparent;
+	color: var(--t-muted);
+	cursor: pointer;
+	font: inherit;
+}
+.dlg-chip-x:hover {
+	color: var(--t-fg);
+}
+
+.dlg-thumb-tile {
+	position: relative;
+	display: inline-flex;
+}
+.dlg-thumb-button {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	cursor: zoom-in;
+}
+.dlg-thumb {
+	display: block;
+	width: 52px;
+	height: 52px;
+	border-radius: var(--t-radius-md);
+	object-fit: cover;
+}
+.dlg-thumb-x {
+	position: absolute;
+	top: 2px;
+	right: 2px;
+	width: 18px;
+	height: 18px;
+	border-radius: 50%;
+	background: var(--t-surface-0);
+	line-height: 1;
+}
+.dlg-lightbox {
+	position: fixed;
+	inset: 0;
+	z-index: var(--t-z-dialog, 100);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+.dlg-lightbox[hidden] {
+	display: none;
+}
+.dlg-lightbox-backdrop {
+	position: absolute;
+	inset: 0;
+	background: rgba(0, 0, 0, 0.6);
+}
+.dlg-lightbox-panel {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: var(--t-space-2);
+	max-width: 90vw;
+	max-height: 90vh;
+	padding: var(--t-space-3);
+	border-radius: var(--t-radius-lg);
+	background: var(--t-surface-1);
+}
+.dlg-lightbox-panel img {
+	max-width: 100%;
+	max-height: 72vh;
+	object-fit: contain;
+}
+.dlg-lightbox-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--t-space-3);
+}
+.dlg-lightbox-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--t-muted);
+	font-size: var(--t-text-sm);
+}
+
+/* A short list is a set of tiles: a launcher, not a list. One click chooses. */
+body[data-tiles="true"] .dlg {
+	width: min(680px, 100%);
+}
+
+.dlg-list[data-tiles="true"] {
+	grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+	gap: var(--t-space-3);
+	max-height: none;
+}
+
+.dlg-list[data-tiles="true"] .dlg-option {
+	align-items: flex-start;
+	min-height: 84px;
+	padding: 16px 18px;
+	transition:
+		background-color 120ms,
+		border-color 120ms;
+}
+
+.dlg-list[data-tiles="true"] .dlg-option-label {
+	font-size: var(--t-text-md, 14px);
+}
+
+.dlg-list[data-tiles="true"] .dlg-option-description {
+	font-size: var(--t-text-sm);
+}
+
+/* The ring follows the mouse, or the arrow keys once they are used; it does not
+ * sit on the first tile as if that were already chosen. */
+.dlg-list[data-tiles="true"] .dlg-option[aria-selected="true"] {
+	border-color: var(--t-border, transparent);
+	background: var(--t-surface-0);
+	box-shadow: none;
+}
+
+.dlg-list[data-tiles="true"] .dlg-option:hover,
+.dlg-list[data-tiles="true"][data-kbd="true"]
+	.dlg-option[aria-selected="true"] {
+	border-color: var(--t-accent);
+	background: color-mix(in srgb, var(--t-accent) 12%, var(--t-surface-0));
+}
+
+/* What is in use now keeps its tick. */
+.dlg-option.current .dlg-tick {
+	visibility: visible;
+}
+
+.dlg-list[data-tiles="true"] .dlg-tick {
+	position: absolute;
+	top: 12px;
+	right: 14px;
+}
+
+.dlg-list[data-grid="true"] .dlg-option[aria-selected="true"] {
+	border-color: var(--t-border, transparent);
+	background: var(--t-surface-0);
+	box-shadow: none;
+}
+
+.dlg-list[data-grid="true"] .dlg-option:hover {
+	border-color: var(--t-accent);
+	background: color-mix(in srgb, var(--t-accent) 12%, var(--t-surface-0));
+}
+
+.dlg-list[data-tiles="true"] .dlg-option:not(.current) .dlg-tick,
+.dlg-list[data-grid="true"] .dlg-option:not(.current) .dlg-tick {
+	visibility: hidden;
+}
+
+.dlg-list[data-tiles="true"] .dlg-option.current .dlg-tick,
+.dlg-list[data-grid="true"] .dlg-option.current .dlg-tick {
+	visibility: visible;
+}
+
+.dlg-actions [hidden] {
+	display: none !important;
+}

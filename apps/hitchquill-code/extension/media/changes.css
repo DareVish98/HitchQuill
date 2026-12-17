@@ -1,0 +1,360 @@
+/* The Changes tab: a merge-request-style page of diffs. */
+html,
+body {
+	margin: 0;
+	background: var(--t-surface-0);
+	color: var(--t-fg);
+	font-family: var(--t-font);
+	font-size: var(--t-text-md);
+}
+#changes {
+	--ch-top-h: 48px;
+	display: block;
+	min-height: 100vh;
+}
+.ch-empty {
+	margin: 0;
+	padding: 32px 20px;
+	color: var(--t-muted);
+}
+
+/* ---------- Top bar ---------- */
+.ch-top {
+	position: sticky;
+	top: 0;
+	z-index: 5;
+	height: var(--ch-top-h);
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 0 16px;
+	background: var(--t-surface-0);
+	border-bottom: 1px solid var(--t-line);
+}
+.ch-top-left,
+.ch-top-right {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+}
+.ch-title {
+	font-size: 14px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	max-width: 36ch;
+}
+.ch-sub {
+	color: var(--t-muted);
+}
+.ch-totals {
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+.ch-add {
+	color: var(--t-diff-add-text);
+}
+.ch-del {
+	color: var(--t-diff-del-text);
+}
+.ch-branch {
+	min-width: 0;
+	max-width: 32ch;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	background: color-mix(in srgb, var(--t-fg) 8%, transparent);
+	border-radius: 999px;
+	padding: 1px 8px;
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+}
+.ch-btn,
+.ch-select {
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	background: transparent;
+	color: var(--t-fg);
+	font: inherit;
+	padding: 3px 10px;
+	cursor: pointer;
+}
+.ch-btn:hover,
+.ch-select:hover {
+	background: var(--t-hover);
+}
+.ch-seg {
+	display: inline-flex;
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	overflow: hidden;
+}
+.ch-seg-button {
+	border: 0;
+	padding: 3px 10px;
+	background: transparent;
+	color: var(--t-muted);
+	font: inherit;
+	cursor: pointer;
+}
+.ch-seg-button[aria-pressed="true"] {
+	background: color-mix(in srgb, var(--t-fg) 10%, transparent);
+	color: var(--t-fg);
+}
+
+/* ---------- Body: file list and the stack of diffs ---------- */
+.ch-body {
+	display: grid;
+	grid-template-columns: 280px minmax(0, 1fr);
+	align-items: start;
+}
+.ch-side {
+	position: sticky;
+	top: var(--ch-top-h);
+	max-height: calc(100vh - var(--ch-top-h));
+	overflow: auto;
+	box-sizing: border-box;
+	padding: 12px 8px 24px 12px;
+	border-right: 1px solid var(--t-line);
+}
+.ch-progress {
+	margin: 0 0 8px 4px;
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+}
+.ch-files {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+/* A folder row, and the rows inside it, one step further in per level. */
+.ch-dir-link {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	border: 0;
+	border-radius: var(--t-radius-md);
+	padding: 4px 6px 4px calc(6px + var(--depth, 0) * 14px);
+	background: transparent;
+	color: var(--t-muted);
+	text-align: left;
+	font: inherit;
+	font-size: var(--t-text-xs);
+	cursor: pointer;
+}
+.ch-dir-link:hover {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+.ch-dir-caret {
+	flex: none;
+	width: 12px;
+	text-align: center;
+}
+.ch-dir-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	direction: rtl;
+	text-align: left;
+}
+.ch-file-link {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	border: 0;
+	border-radius: var(--t-radius-md);
+	padding: 5px 6px 5px calc(6px + var(--depth, 0) * 14px);
+	background: transparent;
+	color: var(--t-fg);
+	text-align: left;
+	font: inherit;
+	cursor: pointer;
+}
+.ch-file-link:hover {
+	background: var(--t-hover);
+}
+.ch-file-link.ch-current {
+	background: color-mix(in srgb, var(--t-link) 12%, transparent);
+}
+.ch-file-link.ch-is-viewed .ch-file-name {
+	color: var(--t-muted);
+	text-decoration: line-through;
+}
+.ch-file-text {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+.ch-file-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: var(--t-font-code);
+	font-size: 12px;
+}
+.ch-file-dir {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	direction: rtl;
+	text-align: left;
+	color: var(--t-faint);
+	font-size: var(--t-text-xs);
+}
+.ch-status {
+	width: 16px;
+	height: 16px;
+	border-radius: 4px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 10px;
+	font-weight: var(--t-weight-strong);
+	background: color-mix(in srgb, var(--t-link) 16%, transparent);
+	color: var(--t-link);
+}
+.ch-status-A {
+	background: var(--t-diff-add-bg);
+	color: var(--t-diff-add-text);
+}
+.ch-status-D {
+	background: var(--t-diff-del-bg);
+	color: var(--t-diff-del-text);
+}
+.ch-stack {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	padding: 16px;
+	min-width: 0;
+}
+
+/* ---------- One file ---------- */
+.ch-card {
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-sunk);
+	min-width: 0;
+	scroll-margin-top: calc(var(--ch-top-h) + 12px);
+}
+.ch-card-head {
+	position: sticky;
+	top: var(--ch-top-h);
+	z-index: 3;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 7px 10px;
+	background: var(--t-surface-2);
+	border-bottom: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md) var(--t-radius-md) 0 0;
+}
+.ch-folded .ch-card-head {
+	border-bottom: 0;
+	border-radius: var(--t-radius-md);
+}
+.ch-toggle {
+	border: 0;
+	background: transparent;
+	color: var(--t-muted);
+	cursor: pointer;
+	padding: 0 2px;
+}
+.ch-card-who {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: 1;
+	min-width: 0;
+}
+.ch-card-name {
+	font-family: var(--t-font-code);
+	font-size: 12.5px;
+	white-space: nowrap;
+}
+.ch-card-dir {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	direction: rtl;
+	text-align: left;
+	color: var(--t-faint);
+	font-size: var(--t-text-xs);
+}
+.ch-card-actions {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	flex: none;
+}
+.ch-bar {
+	display: inline-flex;
+	gap: 1px;
+}
+.ch-bar i {
+	width: 5px;
+	height: 8px;
+	border-radius: 1px;
+	background: var(--t-line);
+}
+.ch-bar i.ch-bar-add {
+	background: var(--t-diff-add);
+}
+.ch-bar i.ch-bar-del {
+	background: var(--t-diff-del);
+}
+.ch-link {
+	border: 0;
+	padding: 0;
+	background: none;
+	color: var(--t-link);
+	font: inherit;
+	font-size: var(--t-text-xs);
+	cursor: pointer;
+}
+.ch-link:hover {
+	text-decoration: underline;
+}
+.ch-viewed {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	flex: none;
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+	cursor: pointer;
+}
+.ch-none {
+	margin: 0;
+	padding: 14px;
+	color: var(--t-muted);
+}
+.ch-card .dv {
+	max-height: none;
+	overflow-x: auto;
+	overflow-y: visible;
+	font-size: 12px;
+}
+
+@media (max-width: 760px) {
+	.ch-body {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.ch-side {
+		position: static;
+		max-height: 220px;
+		border-right: 0;
+		border-bottom: 1px solid var(--t-line);
+	}
+	.ch-card-actions .ch-link {
+		display: none;
+	}
+}

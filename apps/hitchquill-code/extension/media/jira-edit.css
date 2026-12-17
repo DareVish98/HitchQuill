@@ -1,0 +1,160 @@
+/* The Jira ticket editor tab. */
+html,
+body {
+	margin: 0;
+	background: var(--t-surface-0);
+	color: var(--t-fg);
+	font-family: var(--t-font);
+	font-size: var(--t-text-md);
+}
+#jira {
+	display: block;
+	min-height: 100vh;
+}
+.je-note {
+	margin: 0;
+	padding: 32px 24px 12px;
+	color: var(--t-muted);
+}
+.je-top {
+	position: sticky;
+	top: 0;
+	z-index: 5;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 10px 24px;
+	background: var(--t-surface-0);
+	border-bottom: 1px solid var(--t-line);
+}
+.je-heading {
+	display: flex;
+	align-items: baseline;
+	gap: 10px;
+	min-width: 0;
+}
+.je-key {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--t-link);
+	font: inherit;
+	font-weight: 600;
+	cursor: pointer;
+}
+.je-key:hover {
+	text-decoration: underline;
+}
+.je-project {
+	color: var(--t-muted);
+}
+.je-actions {
+	display: flex;
+	gap: 8px;
+}
+.je-body {
+	display: grid;
+	gap: 18px;
+	max-width: 860px;
+	padding: 20px 24px 40px;
+}
+.je-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+	gap: 16px 20px;
+}
+.je-field {
+	display: grid;
+	gap: 6px;
+	align-content: start;
+	min-width: 0;
+}
+.je-label {
+	color: var(--t-muted);
+	font-size: var(--t-text-sm);
+	font-weight: 500;
+}
+.je-hint {
+	margin: 0;
+	color: var(--t-faint, var(--t-muted));
+	font-size: var(--t-text-sm);
+}
+.je-input {
+	box-sizing: border-box;
+	width: 100%;
+	padding: 7px 10px;
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-1);
+	color: var(--t-fg);
+	font: inherit;
+}
+.je-input:hover {
+	border-color: var(--t-muted);
+}
+.je-input:focus-visible,
+.je-key:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 1px;
+}
+.je-title {
+	font-size: var(--t-text-lg);
+	font-weight: 600;
+}
+.je-description {
+	resize: vertical;
+	min-height: 220px;
+	line-height: var(--t-leading-read, 1.5);
+}
+.je-status-line {
+	min-height: 1.4em;
+	margin: 0;
+	color: var(--t-muted);
+}
+.je-status-line[data-error="1"] {
+	color: var(--t-fail);
+}
+.je-combo {
+	position: relative;
+}
+.je-options {
+	position: absolute;
+	top: calc(100% + 4px);
+	left: 0;
+	right: 0;
+	z-index: var(--t-z-menu, 20);
+	max-height: 260px;
+	margin: 0;
+	padding: 4px;
+	overflow-y: auto;
+	list-style: none;
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-md);
+	background: var(--t-surface-2, var(--t-surface-1));
+	box-shadow: var(--t-shadow-float);
+}
+.je-option {
+	display: grid;
+	gap: 1px;
+	padding: 6px 8px;
+	border-radius: var(--t-radius-sm);
+	cursor: pointer;
+}
+.je-option:hover,
+.je-option[aria-selected="true"] {
+	background: var(--t-hover);
+}
+.je-option-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.je-option-sub {
+	color: var(--t-muted);
+	font-size: var(--t-text-sm);
+}
+.je-option-note {
+	padding: 6px 8px;
+	color: var(--t-muted);
+}

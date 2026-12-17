@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Canvas preview</title>
+<link rel="stylesheet" href="preview-theme.css">
+<link rel="stylesheet" href="../extension/media/tokens.css">
+<link rel="stylesheet" href="../extension/media/canvas/canvas.css">
+</head>
+<!-- Mirrors the body CanvasManager.html() writes in src/canvas.ts. -->
+<body data-canvas-nonce="preview" data-canvas-worker="">
+<div id="status" role="status">Loading canvas preview…</div>
+<div id="html-actions" hidden><div class="html-left"><span class="html-note">Preview only. Pages that load outside resources (a CDN) look right in your browser.</span><div id="publish-status" class="publish-status" role="status" aria-live="polite" hidden><span id="publish-message"></span><code id="publish-url" class="publish-url" hidden></code></div></div><div class="html-buttons"><button id="open-browser" class="t-btn t-ghost" type="button">Open in browser</button><button id="publish-open" class="t-btn t-ghost" type="button" hidden>Open published page</button><button id="publish-copy" class="t-btn t-ghost" type="button" hidden>Copy link</button><button id="publish-signin" class="t-btn t-primary" type="button" hidden>Sign in</button><button id="publish" class="t-btn t-primary" type="button" hidden aria-expanded="false" aria-controls="publish-sheet">Publish</button></div></div>
+<div id="publish-sheet" class="publish-sheet" role="group" aria-labelledby="publish-heading" hidden>
+<p id="publish-heading" class="publish-heading">Publish this page</p>
+<label class="publish-field"><span>Title</span><input id="publish-title" type="text" maxlength="200" autocomplete="off" spellcheck="false"></label>
+<label class="publish-field"><span>Visibility</span><select id="publish-visibility"><option value="private" selected>Private: only you until you share the link</option><option value="org">Organization: anyone in your organization with the link</option></select></label>
+<div class="publish-buttons"><button id="publish-confirm" class="t-btn t-primary" type="button">Publish</button><button id="publish-cancel" class="t-btn t-ghost" type="button">Cancel</button></div>
+</div>
+<div id="root" aria-live="polite"></div>
+<script src="vscode-stub.js"></script>
+<script src="../extension/media/canvas/view.js"></script>
+<script src="canvas-fixture.js"></script>
+</body>
+</html>

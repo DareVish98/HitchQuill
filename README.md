@@ -22,31 +22,30 @@ It comes as:
   in a terminal, for interactive chats and scripts.
 - **A JetBrains Rider plugin.**
 
-## Fast and cheap to run
+## Cheaper to run, just as capable
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/overview-dark.svg">
+    <img src="docs/benchmarks/overview-light.svg" alt="On 8 Claude models HitchQuill solved 94% of runs at $0.14 per run, Claude Code 94% at $0.23 and Pi 85% at $0.12. On all 20 models HitchQuill solved 92% at $0.094 and Pi 90% at $0.10." width="880">
+  </picture>
+</p>
+
+858 runs: the same six coding tasks, three times each, graded by hidden tests.
+On the eight Claude models HitchQuill solved as many tasks as Claude Code at
+**1.7× lower cost**, and it was cheaper on every one of them. Across 20 models
+from ten families it solved more than Pi for less. It makes fewer model calls
+and sends about a third as much input per run as Claude Code. Speed is about
+the same as either.
 
 <p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/harness-dark.svg">
-    <img src="docs/benchmarks/harness-light.svg" alt="Cost per run and median time on five models: HitchQuill is cheaper and faster than Claude Code on Opus, Sonnet and Haiku 5.5, and than Codex on GPT-6.1 Sol and GPT-6 Luna." width="880">
+    <img src="docs/benchmarks/harness-light.svg" alt="Cost per run and median time on eight Claude models: HitchQuill costs less than Claude Code on every model, from $0.043 against $0.10 on Haiku 4.5 to $0.21 against $0.45 on Opus 5." width="880">
   </picture>
 </p>
 
-Same model, same 11 coding tasks, 329 runs. Against Claude Code on Claude
-models HitchQuill was **2.1× cheaper and 33% faster**, and against Codex on GPT
-models **1.6× cheaper and 30% faster**, solving as many tasks or more. It does
-more in each model call and keeps the prompt cache warm, so most of every call
-is billed at the cache price.
-
-<p>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/pi-dark.svg">
-    <img src="docs/benchmarks/pi-light.svg" alt="On Claude Sonnet 4.6, HitchQuill took 28 s and $0.09 per task (median), Pi 26 s and $0.11, Claude Code 37 s and $0.18, OpenCode 56 s and $0.69." width="880">
-  </picture>
-</p>
-
-In an earlier run that also included Pi and OpenCode, HitchQuill had the
-lowest cost of the four and was within two seconds of Pi.
-[Full results, method and limits](docs/benchmarks.md).
+[Every model, every task, the method and its limits](docs/benchmarks.md).
 
 ## Features
 
@@ -105,7 +104,7 @@ you chose. The `hqai` command is installed alongside the app.
 | [Using HitchQuill](docs/using-hitchquill.md) | Chats, permission modes, worktrees, MCP, canvases, artifacts, schedules |
 | [CLI](docs/cli.md) | The `hqai` command |
 | [Configuration](docs/configuration.md) | Settings and environment variables |
-| [Benchmarks](docs/benchmarks.md) | Speed and cost against other coding agents |
+| [Benchmarks](docs/benchmarks.md) | Cost, speed and results against other coding agents |
 | [Self-hosting](docs/self-hosting.md) | A team server with Docker Compose |
 | [Kubernetes](docs/kubernetes.md) and [Cloud tasks](docs/remote-tasks.md) | Helm chart and long-running tasks |
 | [Security](docs/security.md) | Approvals, command policy, sandboxing, credentials |

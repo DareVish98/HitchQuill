@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Draws the benchmark charts in the README and docs/benchmarks.md from the
 // data in docs/benchmarks/, each in a light and a dark version:
-//   harness-*.svg  HitchQuill against Claude Code and Codex (11 tasks)
-//   pi-*.svg       HitchQuill against Pi, Claude Code and OpenCode (3 tasks)
+//   overview-*.svg  solved, cost and time: HitchQuill, Claude Code and Pi
+//   harness-*.svg   HitchQuill against Claude Code on every Claude model
 // Run it again after changing the data:
 //   node scripts/generate-benchmark-chart.mjs [--check]
 // --check fails if the SVGs on disk differ from what the data gives.
@@ -46,7 +46,7 @@ function median(values) {
 	return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
-/** Per-model summary of the 11-task runs: solved, mean cost, median time. */
+/** Summary of a set of runs: solved, mean cost, median time. */
 export function summarise(runs, harness, models) {
 	const v = runs.filter(
 		(r) => r.harness === harness && models.includes(r.model),
@@ -72,22 +72,30 @@ ${body}
 `;
 }
 
-/** HitchQuill against Claude Code (Claude models) and Codex (GPT models). */
+const DATA = "2026-12-harness-runs.json";
+const CLAUDE = (m) => m.startsWith("claude-");
+/** claude-opus-5-5 → opus, gpt-oss-20b → gpt-oss, gpt-6-2-sol → gpt. */
+const family = (m) =>
+	CLAUDE(m)
+		? m.split("-")[1]
+		: m.startsWith("gpt-oss")
+			? "gpt-oss"
+			: m.split("-")[0];
+const percent = (s) => `${Math.round((100 * s.solved) / s.runs)}%`;
+
+/** HitchQuill against Claude Code on every Claude model. */
 function harnessChart(theme) {
-	const data = read("2026-11-harness-runs.json");
-	const models = Object.keys(data.models);
-	const pairs = models.map((m) => {
-		const rival = m.startsWith("gpt") ? "Codex" : "Claude Code";
-		return {
-			model: data.models[m],
-			ours: summarise(data.runs, "HitchQuill", [m]),
-			theirs: summarise(data.runs, rival, [m]),
-		};
-	});
-	const labelW = 150;
-	const barMax = 200;
+	const data = read(DATA);
+	const models = Object.keys(data.models).filter(CLAUDE);
+	const pairs = models.map((m) => ({
+		model: data.models[m],
+		ours: summarise(data.runs, "HitchQuill", [m]),
+		theirs: summarise(data.runs, "Claude Code", [m]),
+	}));
+	const labelW = 120;
+	const barMax = 210;
 	const top = 112;
-	const group = 52;
+	const group = 48;
 	const panel = (x, title, key, format) => {
 		const max = Math.max(...pairs.flatMap((p) => [p.ours[key], p.theirs[key]]));
 		let out = `<text x="${x}" y="${top - 18}" font-size="13" font-weight="600" fill="${theme.muted}">${xml(title)}</text>`;
@@ -99,82 +107,106 @@ function harnessChart(theme) {
 				[p.ours, true],
 				[p.theirs, false],
 			].forEach(([s, ours], k) => {
-				const by = y + k * 20;
+				const by = y + k * 19;
 				const w = Math.max(3, Math.round((s[key] / max) * barMax));
-				out += `<rect x="${x}" y="${by}" width="${w}" height="16" rx="3" fill="${ours ? theme.accent : theme.bar}"/>`;
-				out += `<text x="${x + w + 7}" y="${by + 13}" font-size="12.5" font-weight="${ours ? 700 : 400}" fill="${ours ? theme.ink : theme.muted}">${xml(`${format(s[key])}${ours ? "" : ` ${s.harness}`}`)}</text>`;
+				out += `<rect x="${x}" y="${by}" width="${w}" height="15" rx="3" fill="${ours ? theme.accent : theme.bar}"/>`;
+				out += `<text x="${x + w + 7}" y="${by + 12}" font-size="12.5" font-weight="${ours ? 700 : 400}" fill="${ours ? theme.ink : theme.muted}">${xml(format(s[key]))}</text>`;
 			});
 		});
 		return out;
 	};
-	const legend = `<rect x="32" y="62" width="12" height="12" rx="2" fill="${theme.accent}"/><text x="50" y="72" font-size="13" fill="${theme.ink}">HitchQuill</text><rect x="134" y="62" width="12" height="12" rx="2" fill="${theme.bar}"/><text x="152" y="72" font-size="13" fill="${theme.ink}">Claude Code on Claude models, Codex on GPT models</text>`;
-	const claude = models.filter((m) => !m.startsWith("gpt"));
-	const gpt = models.filter((m) => m.startsWith("gpt"));
-	const solved = (h, set) => {
-		const x = summarise(data.runs, h, set);
-		return `${x.solved}/${x.runs}`;
-	};
-	const height = top + pairs.length * group + 44;
+	const legend = `<rect x="32" y="62" width="12" height="12" rx="2" fill="${theme.accent}"/><text x="50" y="72" font-size="13" fill="${theme.ink}">HitchQuill</text><rect x="134" y="62" width="12" height="12" rx="2" fill="${theme.bar}"/><text x="152" y="72" font-size="13" fill="${theme.ink}">Claude Code</text>`;
+	const ours = summarise(data.runs, "HitchQuill", models);
+	const theirs = summarise(data.runs, "Claude Code", models);
+	const height = top + pairs.length * group + 40;
 	return frame(
 		height,
-		"Same model, same 11 tasks",
-		"lower is better",
+		"Every Claude model, against Claude Code",
+		`${Object.keys(data.tasks).length} tasks × ${data.repeats} runs · lower is better`,
 		legend +
 			panel(32 + labelW, "Cost per run", "cost", dollars) +
-			panel(32 + labelW + 340, "Median time", "seconds", seconds),
-		`Solved on hidden tests: HitchQuill ${solved("HitchQuill", claude)} vs Claude Code ${solved("Claude Code", claude)} on Claude, ${solved("HitchQuill", gpt)} vs Codex ${solved("Codex", gpt)} on GPT. ${data.title}.`,
+			panel(32 + labelW + 350, "Median time", "seconds", seconds),
+		`Solved on hidden tests: HitchQuill ${ours.solved}/${ours.runs}, Claude Code ${theirs.solved}/${theirs.runs}. ${data.title}.`,
 		theme,
-		`${data.title}: cost per run and median time, HitchQuill against Claude Code and Codex on five models`,
+		`${data.title}: cost per run and median time on ${models.length} Claude models, HitchQuill against Claude Code`,
 	);
 }
 
-/** The earlier three-task run, the one that included Pi. */
-function piChart(theme) {
-	const data = read("2026-10-harness.json");
-	const cohort = data.cohorts.find((c) => c.model === "Claude Sonnet 4.6");
-	const rows = cohort.results.all;
-	const labelW = 104;
-	const barMax = 250;
-	const top = 104;
-	const gap = 34;
-	const panel = (x, title, key, format) => {
-		const max = Math.max(...rows.map((r) => r[key]));
-		let out = `<text x="${x}" y="84" font-size="13" font-weight="600" fill="${theme.muted}">${xml(title)}</text>`;
-		rows.forEach((row, i) => {
-			const y = top + i * gap;
-			const ours = row.harness === "HitchQuill";
-			const w = Math.max(4, Math.round((row[key] / max) * barMax));
-			out += `<text x="${x}" y="${y + 15}" font-size="14" font-weight="${ours ? 700 : 400}" fill="${theme.ink}">${xml(row.harness)}</text>`;
-			out += `<rect x="${x + labelW}" y="${y}" width="${w}" height="22" rx="4" fill="${ours ? theme.accent : theme.bar}"/>`;
-			out += `<text x="${x + labelW + w + 8}" y="${y + 16}" font-size="14" font-weight="${ours ? 700 : 500}" fill="${theme.ink}">${xml(format(row[key]))}</text>`;
-		});
-		return out;
-	};
-	const solved = rows
-		.map((r) => `${r.harness} ${r.solved}/${r.runs}`)
-		.join(", ");
-	return frame(
-		292,
-		`Against Pi and OpenCode too: ${cohort.model}`,
-		"3 tasks × 5 runs · lower is better",
-		panel(32, "Time per task (median)", "seconds", seconds) +
-			panel(
-				460,
-				"Estimated cost per task (median)",
-				"cost",
-				(v) => `$${v.toFixed(2)}`,
+/** The headline: solved, cost and time, on the Claude models and on all models. */
+function overviewChart(theme) {
+	const data = read(DATA);
+	const all = Object.keys(data.models).filter((m) =>
+		data.runs.some((r) => r.harness === "Pi" && r.model === m),
+	);
+	const claude = all.filter(CLAUDE);
+	const cohorts = [
+		{
+			title: `${claude.length} Claude models`,
+			rows: ["HitchQuill", "Claude Code", "Pi"].map((h) =>
+				summarise(data.runs, h, claude),
 			),
-		`Solved: ${solved}. ${data.title}; full results in docs/benchmarks.md.`,
+		},
+		{
+			title: `All ${all.length} models, ${new Set(all.map(family)).size} families`,
+			rows: ["HitchQuill", "Pi"].map((h) => summarise(data.runs, h, all)),
+		},
+	];
+	const labelW = 108;
+	const colW = 236;
+	const barMax = 120;
+	const row = 30;
+	const panels = [
+		["Solved", (s) => s.solved / s.runs, percent, "higher is better"],
+		["Cost per run", (s) => s.cost, (s) => dollars(s.cost), "lower is better"],
+		[
+			"Median time",
+			(s) => s.seconds,
+			(s) => seconds(s.seconds),
+			"lower is better",
+		],
+	];
+	let y = 92;
+	let body = "";
+	panels.forEach(([title, , , hint], j) => {
+		const x = 32 + labelW + j * colW;
+		body += `<text x="${x}" y="${y - 12}" font-size="13" font-weight="600" fill="${theme.muted}">${xml(title)}</text>`;
+		body += `<text x="${x}" y="${y + 4}" font-size="11" fill="${theme.muted}">${xml(hint)}</text>`;
+	});
+	y += 22;
+	for (const cohort of cohorts) {
+		body += `<text x="32" y="${y + 14}" font-size="12" font-weight="700" letter-spacing="0.4" fill="${theme.muted}">${xml(cohort.title.toUpperCase())}</text>`;
+		y += 24;
+		cohort.rows.forEach((s, i) => {
+			const ours = s.harness === "HitchQuill";
+			const ry = y + i * row;
+			body += `<text x="32" y="${ry + 15}" font-size="14" font-weight="${ours ? 700 : 400}" fill="${theme.ink}">${xml(s.harness)}</text>`;
+			panels.forEach(([, value, format], j) => {
+				const x = 32 + labelW + j * colW;
+				const max = Math.max(...cohort.rows.map(value));
+				const w = Math.max(3, Math.round((value(s) / max) * barMax));
+				body += `<rect x="${x}" y="${ry + 2}" width="${w}" height="18" rx="3" fill="${ours ? theme.accent : theme.bar}"/>`;
+				body += `<text x="${x + w + 8}" y="${ry + 16}" font-size="13.5" font-weight="${ours ? 700 : 500}" fill="${theme.ink}">${xml(format(s))}</text>`;
+			});
+		});
+		y += cohort.rows.length * row + 14;
+	}
+	const runs = data.runs.length;
+	return frame(
+		y + 44,
+		"Same model, same tasks, fewer dollars",
+		`${runs} runs · ${Object.keys(data.tasks).length} tasks × ${data.repeats} repeats`,
+		body,
+		`Hidden tests graded by the test runner. ${data.title}; full results in docs/benchmarks.md.`,
 		theme,
-		`${data.title}: median time and cost per task on ${cohort.model}, HitchQuill against Pi, Claude Code and OpenCode`,
+		`${data.title}: share of runs solved, cost per run and median time for HitchQuill, Claude Code and Pi`,
 	);
 }
 
 const check = process.argv.includes("--check");
 let stale = false;
 for (const [chart, draw] of [
+	["overview", overviewChart],
 	["harness", harnessChart],
-	["pi", piChart],
 ]) {
 	for (const [name, theme] of Object.entries(THEMES)) {
 		const file = join(root, `docs/benchmarks/${chart}-${name}.svg`);

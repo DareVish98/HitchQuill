@@ -21,10 +21,7 @@ export const MAX_LINE_CHARS = 2_000;
 export const MAX_PAGES_PER_READ = 20;
 
 export type TextEncodingName =
-	| "utf-8"
-	| "utf-16le"
-	| "utf-16be"
-	| "windows-1252";
+	"utf-8" | "utf-16le" | "utf-16be" | "windows-1252";
 
 export type DecodedText =
 	| { ok: true; text: string; encoding: TextEncodingName }

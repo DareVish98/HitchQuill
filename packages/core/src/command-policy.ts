@@ -346,9 +346,7 @@ export type SandboxLaunch = {
  * directories. `workspace-write` is for separately authorized writable runs.
  */
 export type SandboxExecutionProfile =
-	| "read-only"
-	| "verifier"
-	| "workspace-write";
+	"read-only" | "verifier" | "workspace-write";
 
 export type SandboxExecution = {
 	profile: SandboxExecutionProfile;

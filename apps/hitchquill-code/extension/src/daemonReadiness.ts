@@ -9,11 +9,7 @@ export const daemonStartupPhases = [
 
 export type DaemonStartupPhase = (typeof daemonStartupPhases)[number];
 export type DaemonReadinessState =
-	| "starting"
-	| "ready"
-	| "degraded"
-	| "failed"
-	| "stopped";
+	"starting" | "ready" | "degraded" | "failed" | "stopped";
 export type DaemonRecoveryAction =
 	| "retry-credential-access"
 	| "import-recovery-key"

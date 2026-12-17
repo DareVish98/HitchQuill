@@ -28,11 +28,7 @@ export const CLOUD_FILES_NOTE =
 	"Runs in the cloud. It starts empty unless you add files. The answer comes back as a report.";
 
 export type ConfirmAnswer =
-	| "send"
-	| "choose"
-	| "cancel"
-	| { add: string }
-	| { skill: string };
+	"send" | "choose" | "cancel" | { add: string } | { skill: string };
 
 export type FilesUi = {
 	/** Does this task need any files? (Asked once, where a task has no

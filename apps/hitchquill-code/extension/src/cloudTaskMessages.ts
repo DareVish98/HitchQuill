@@ -18,12 +18,7 @@ export type TabLogRequest = {
 
 /** The words a page may use for what to do with its task. */
 export type TabActKind =
-	| "openMergeRequest"
-	| "openBranch"
-	| "cancel"
-	| "approve"
-	| "deny"
-	| "always";
+	"openMergeRequest" | "openBranch" | "cancel" | "approve" | "deny" | "always";
 
 const KINDS = new Set<string>([
 	"openMergeRequest",

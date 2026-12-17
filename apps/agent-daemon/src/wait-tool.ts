@@ -17,11 +17,7 @@ import type { ToolRequest as ProtocolToolRequest } from "@hitchquill/protocol";
 export type WaitForRequest = Extract<ProtocolToolRequest, { tool: "waitFor" }>;
 
 export type WaitOutcome =
-	| "succeeded"
-	| "failed"
-	| "changed"
-	| "stable"
-	| "timed_out";
+	"succeeded" | "failed" | "changed" | "stable" | "timed_out";
 
 export type WaitResult = {
 	outcome: WaitOutcome;

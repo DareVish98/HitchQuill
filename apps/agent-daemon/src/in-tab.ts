@@ -8,12 +8,7 @@
  * visible password field and never types into secret fields. */
 
 export type InTabAction =
-	| "click"
-	| "type"
-	| "key"
-	| "scroll"
-	| "read"
-	| "navigate";
+	"click" | "type" | "key" | "scroll" | "read" | "navigate";
 
 export type InTabCommand = {
 	action: InTabAction;

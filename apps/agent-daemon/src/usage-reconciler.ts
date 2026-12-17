@@ -34,7 +34,6 @@ export type ReconcileResult = {
 };
 
 const RECENT_DAYS = 35;
-const BUCKETS_PER_REQUEST = 400;
 const KEYS_PER_REQUEST = 500;
 const EVENTS_PER_BATCH = 100;
 

@@ -83,8 +83,7 @@ export interface PlanEdit {
 }
 
 export type PlanEditResult =
-	| { ok: true; plan: string }
-	| { ok: false; error: string };
+	{ ok: true; plan: string } | { ok: false; error: string };
 
 /** Applies edits to the plan in order, each against the result of the one
  * before it. An edit must match exactly one place, as with edit_file. */

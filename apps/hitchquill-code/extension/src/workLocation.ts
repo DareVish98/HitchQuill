@@ -419,11 +419,7 @@ export function branchStatusBarModel(
 }
 
 export type WorktreeMenuAction =
-	| "switch"
-	| "review"
-	| "open"
-	| "rename"
-	| "discard";
+	"switch" | "review" | "open" | "rename" | "discard";
 
 export type WorktreeMenuItem = {
 	action: WorktreeMenuAction;

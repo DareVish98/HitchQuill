@@ -4,12 +4,7 @@
 import type { Palette } from "./text.js";
 
 export type Mood =
-	| "ready"
-	| "thinking"
-	| "working"
-	| "happy"
-	| "alert"
-	| "resting";
+	"ready" | "thinking" | "working" | "happy" | "alert" | "resting";
 
 const TOP = "▗█  █▖▟▛▀▀▜▙";
 const LEFT = "███████▌";

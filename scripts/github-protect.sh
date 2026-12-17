@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Locks down the GitHub repository so nothing reaches main, a release tag or a
-# published release without the maintainer's approval. Run it once, as the
+# Locks down the GitHub repository so only the owner can merge to main, create
+# a tag or publish a release. Run it once, as the
 # repository owner, after the first push (it is safe to run again):
 #
 #   gh auth login            # as the owner
@@ -10,19 +10,22 @@
 # - main: changes only through pull requests, with one approving review from a
 #   code owner (.github/CODEOWNERS), the CI check passing, conversations
 #   resolved, stale approvals dismissed on new pushes, linear history, and no
-#   force pushes or deletion. Repository admins can bypass only when merging a
-#   pull request, so the owner can merge their own reviewed work.
-# - v* tags: only repository admins can create, move or delete them (a tag
+#   force pushes or deletion. Only repository admins can update main at all, and
+#   only by merging a pull request: an approved pull request still cannot be
+#   merged by anyone else with write access. Keep the owner the only admin.
+# - Tags: only repository admins can create, move or delete any tag (a v* tag
 #   starts the release and image workflows).
 # - Actions: the workflow token is read-only by default and cannot approve pull
 #   requests; workflows from forks wait for approval for every outside
-#   contributor.
+#   contributor; only GitHub's own and Docker's actions may run, pinned to a
+#   full commit SHA.
 # - Environments: `release` (publishing a release or images) waits for the
 #   owner's approval and runs only for v* tags; `update-signing` (the scheduled
 #   re-sign of the update manifest) runs only from main.
 # - Security: Dependabot alerts and security updates, secret scanning with push
 #   protection, and private vulnerability reporting.
 # - Merging: squash only, branches deleted after merge, no auto-merge.
+# - Wiki: off (a public wiki can be open to edits from anyone).
 set -euo pipefail
 
 REPO="${1:-DareVish98/HitchQuill}"
@@ -42,6 +45,7 @@ api -X PATCH "repos/$REPO" --input - >/dev/null <<JSON
   "delete_branch_on_merge": true,
   "allow_update_branch": true,
   "web_commit_signoff_required": false,
+  "has_wiki": false,
   "security_and_analysis": {
     "secret_scanning": { "status": "enabled" },
     "secret_scanning_push_protection": { "status": "enabled" }
@@ -59,6 +63,12 @@ JSON
 api -X PUT "repos/$REPO/actions/permissions/fork-pr-contributor-approval" --input - >/dev/null <<JSON
 { "approval_policy": "all_external_contributors" }
 JSON
+api -X PUT "repos/$REPO/actions/permissions" --input - >/dev/null <<JSON
+{ "enabled": true, "allowed_actions": "selected", "sha_pinning_required": true }
+JSON
+api -X PUT "repos/$REPO/actions/permissions/selected-actions" --input - >/dev/null <<JSON
+{ "github_owned_allowed": true, "verified_allowed": false, "patterns_allowed": ["docker/*"] }
+JSON
 
 # Replaces a ruleset of the same name, so the script can run again.
 ruleset() {
@@ -71,7 +81,7 @@ ruleset() {
 	fi
 }
 
-echo "- ruleset: protect main"
+echo "- ruleset: protect main (only admins merge)"
 ruleset "Protect main" '{
   "name": "Protect main",
   "target": "branch",
@@ -81,6 +91,7 @@ ruleset "Protect main" '{
     { "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request" }
   ],
   "rules": [
+    { "type": "update" },
     { "type": "deletion" },
     { "type": "non_fast_forward" },
     { "type": "required_linear_history" },
@@ -99,12 +110,12 @@ ruleset "Protect main" '{
   ]
 }'
 
-echo "- ruleset: release tags"
+echo "- ruleset: tags (only admins)"
 ruleset "Release tags" '{
   "name": "Release tags",
   "target": "tag",
   "enforcement": "active",
-  "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
+  "conditions": { "ref_name": { "include": ["~ALL"], "exclude": [] } },
   "bypass_actors": [
     { "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always" }
   ],

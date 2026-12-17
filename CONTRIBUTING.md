@@ -62,9 +62,10 @@ Tests per area:
 
 All changes are reviewed and approved by the maintainer,
 [@DareVish98](https://github.com/DareVish98), who is the code owner for the
-whole repository (see `.github/CODEOWNERS`). Branch protection on `main`
-requires that approval and passing CI before anything is merged; nobody pushes
-to `main` directly. A sign-off (DCO) line is not required.
+whole repository (see `.github/CODEOWNERS`). Only the maintainer merges pull
+requests, creates tags and publishes releases. A pull request needs their
+approval and passing CI, and nobody pushes to `main` directly. A sign-off (DCO)
+line is not required.
 
 Some ground rules:
 

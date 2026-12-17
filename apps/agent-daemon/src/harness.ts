@@ -282,6 +282,8 @@ export class HarnessCatalog {
 					workspaceRoot: string;
 					env: Record<string, string>;
 					networkHosts: string[];
+					profile: "read-only" | "verifier" | "workspace-write";
+					writablePaths: string[];
 				}): Promise<{
 					command: string;
 					args: string[];
@@ -336,7 +338,11 @@ export class HarnessCatalog {
 				cwd: isolatedRoot,
 				workspaceRoot: isolatedRoot,
 				env: environment,
-				networkHosts: registration.allowedHosts,
+				// A harness that names no hosts gets no network, not a crash.
+				networkHosts: registration.allowedHosts ?? [],
+				// It may write only inside its own isolated folder.
+				profile: "workspace-write",
+				writablePaths: [],
 			});
 			return new StdioHarnessAdapter(
 				registration.manifest,

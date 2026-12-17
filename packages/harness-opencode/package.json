@@ -16,7 +16,7 @@
 		"test": "vitest run --passWithNoTests"
 	},
 	"dependencies": {
-		"@opencode-ai/sdk": "1.18.9",
+		"@opencode-ai/sdk": "1.19.6",
 		"@hitchquill/harness-sdk": "workspace:*"
 	}
 }

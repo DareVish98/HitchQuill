@@ -27,19 +27,19 @@
 		"test:deployment": "node --test test/admin-server.test.mjs"
 	},
 	"devDependencies": {
-		"@babel/standalone": "^8.0.4",
-		"@biomejs/biome": "^2.5.5",
-		"@types/node": "^26.1.1",
-		"esbuild": "^0.28.1",
-		"react": "^19.2.8",
-		"react-dom": "^19.2.8",
-		"tsx": "^4.23.1",
+		"@babel/standalone": "^8.1.7",
+		"@biomejs/biome": "^2.6.11",
+		"@types/node": "^26.6.12",
+		"esbuild": "^0.28.2",
+		"react": "^19.3.1",
+		"react-dom": "^19.3.1",
+		"tsx": "^4.23.16",
 		"typescript": "^7.0.2",
 		"vitest": "^4.1.12"
 	},
 	"dependencies": {
 		"@xmldom/xmldom": "^0.9.12",
 		"jszip": "^3.10.2",
-		"pdfjs-dist": "^6.3.289"
+		"pdfjs-dist": "^6.5.438"
 	}
 }

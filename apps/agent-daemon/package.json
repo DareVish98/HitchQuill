@@ -18,7 +18,7 @@
 		"test": "vitest run"
 	},
 	"dependencies": {
-		"@streamparser/json": "^0.0.22",
+		"@streamparser/json": "^0.0.26",
 		"@hitchquill/core": "workspace:*",
 		"@hitchquill/harness-opencode": "workspace:*",
 		"@hitchquill/harness-sdk": "workspace:*",

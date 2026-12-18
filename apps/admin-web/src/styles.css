@@ -1,46 +1,74 @@
-/* HitchQuill administration. One cool-slate family, one accent taken from the
- * mark's cyan, status shown by words as well as colour. */
+/* HitchQuill administration. The app's own palette: graphite surfaces, one
+ * ember accent, status shown by words as well as colour. Light follows the
+ * system, like the app. */
 :root {
 	color-scheme: dark;
-	--bg: #0c1117;
-	--surface: #121923;
-	--surface-2: #18212d;
-	--line: #243040;
-	--line-soft: #1b2532;
-	--text: #e7ecf3;
-	--text-2: #a3afbf;
-	--text-3: #7c8899;
-	--accent: #56b8de;
-	--accent-ink: #06141c;
-	--ok: #6fd3a2;
-	--warn: #e0b45a;
+	--bg: #131416;
+	--surface: #1a1b1e;
+	--surface-2: #222428;
+	--line: #303136;
+	--line-soft: #26272b;
+	--text: #f6f5f2;
+	--text-2: #a7a9b1;
+	--text-3: #80848c;
+	--accent: #ff572c;
+	--accent-ink: #1d1c19;
+	--ok: #74d8a8;
+	--warn: #f4bd70;
 	--bad: #f08a8a;
-	--accent-hover: color-mix(in srgb, var(--accent) 82%, white);
-	--hover: color-mix(in srgb, var(--surface-2) 82%, white 6%);
-	--hover-line: color-mix(in srgb, var(--line) 70%, white 14%);
+	--mix: white;
+	--accent-hover: #ff895f;
+	--link: #ff895f;
+	--hover: color-mix(in srgb, var(--surface-2) 82%, var(--mix) 6%);
+	--hover-line: color-mix(in srgb, var(--line) 70%, var(--mix) 14%);
 	--ok-line: color-mix(in srgb, var(--ok) 38%, var(--bg));
 	--bad-line: color-mix(in srgb, var(--bad) 38%, var(--bg));
 	--bad-wash: color-mix(in srgb, var(--bad) 10%, var(--bg));
-	--glow: #14283a;
+	--glow: #1d1510;
 	/* Glass: only for chrome that floats over the page (top bar, sign-in).
 	   Data panels, tables and charts stay opaque. */
 	--glass-bg: color-mix(in srgb, var(--surface) 40%, transparent);
-	--glass-edge: color-mix(in srgb, white 9%, transparent);
-	--glass-shine: color-mix(in srgb, white 7%, transparent);
+	--glass-edge: color-mix(in srgb, var(--mix) 9%, transparent);
+	--glass-shine: color-mix(in srgb, var(--mix) 7%, transparent);
 	--glass-blur: blur(22px) saturate(180%);
 	--elev-1: 0 1px 2px rgb(0 0 0 / 0.35);
 	--elev-2: 0 10px 28px -12px rgb(0 0 0 / 0.55);
 	--ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 	--radius: 10px;
 	--font:
-		"SF Pro Text", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system,
-		sans-serif;
+		"Hanken Grotesk", "SF Pro Text", "Segoe UI Variable", "Segoe UI", system-ui,
+		-apple-system, sans-serif;
 	--mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
 	font-family: var(--font);
 	color: var(--text);
 	background: var(--bg);
 	font-synthesis: none;
 	-webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-color-scheme: light) {
+	:root {
+		color-scheme: light;
+		--bg: #fffefa;
+		--surface: #f6f5f1;
+		--surface-2: #efeee9;
+		--line: #e3e1db;
+		--line-soft: #ecebe5;
+		--text: #1d1c19;
+		--text-2: #626359;
+		--text-3: #757770;
+		--accent: #e8491d;
+		--accent-ink: #1d1c19;
+		--accent-hover: #c93d15;
+		--link: #bb3d13;
+		--ok: #177553;
+		--warn: #975914;
+		--bad: #b4232a;
+		--mix: black;
+		--glow: #fbe6dd;
+		--elev-1: 0 1px 2px rgb(29 28 25 / 0.08);
+		--elev-2: 0 10px 28px -14px rgb(29 28 25 / 0.22);
+	}
 }
 
 * {
@@ -56,13 +84,8 @@ body {
 	/* Fixed colour behind the page, so the glass bar has something to blur. */
 	background:
 		radial-gradient(
-			700px 480px at 8% 4%,
-			color-mix(in srgb, var(--accent) 26%, transparent),
-			transparent 70%
-		),
-		radial-gradient(
-			640px 520px at 92% 28%,
-			color-mix(in srgb, #8b6cff 20%, transparent),
+			760px 480px at 10% 0%,
+			color-mix(in srgb, var(--accent) 12%, transparent),
 			transparent 70%
 		),
 		radial-gradient(800px 500px at 50% 105%, var(--glow), transparent 70%),
@@ -98,7 +121,7 @@ p {
 }
 
 a {
-	color: var(--accent);
+	color: var(--link);
 }
 
 small {
@@ -1055,7 +1078,7 @@ button.link {
 	background: none;
 	border: 0;
 	padding: 0;
-	color: var(--accent);
+	color: var(--link);
 	cursor: pointer;
 	font: inherit;
 }
@@ -1479,7 +1502,7 @@ fieldset.field legend {
 }
 
 .ed-tag[data-status="personal"] {
-	color: var(--accent);
+	color: var(--link);
 	border-color: color-mix(in srgb, var(--accent) 45%, var(--bg));
 }
 

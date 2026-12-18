@@ -111,3 +111,22 @@ and screenshots of the packaged app in light and dark.
 7. **Search, notifications and polish**: ⌘K across chats, Library and
    commands, the notifications bell, accessibility, reduced motion and
    performance.
+
+## Progress
+
+- **Phase 1, done.** The mock's palette is the default: an Ember accent and a
+  Graphite grey join the theme choices (`themeColors.ts`), and both shipped
+  themes are regenerated from them, so every other accent and grey still
+  works. Light mode uses the deeper ember (#bb3d13) for link text so it stays
+  readable on the warm paper; buttons carry dark text in both modes.
+- **Phase 2, done.** The editor's title bar draws the top bar when
+  `workbench.hitchquill.shell` is on, which only the business view sets (the
+  developer view restores the setting). The bar shows four tabs, as the mock
+  does: Headquarters, Workspace, Library and (admins only) Admin. Behind them
+  are six routes: Orchestrations lights up Workspace and Scheduled lights up
+  Library. A tab runs `hitchquill.shell.navigate`. The extension opens that
+  route's surface and reports the route showing through
+  `hitchquill.shell.route`, following the tab in front. The status bar
+  becomes the 30px footer. In the shell the Library is a main-window tab, not
+  a separate window. Screenshots: `node scripts/hitchquill-shell-screenshots.mjs
+  "<HitchQuill Code.app>"`.

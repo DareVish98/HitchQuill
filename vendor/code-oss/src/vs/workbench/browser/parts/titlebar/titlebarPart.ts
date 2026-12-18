@@ -295,6 +295,11 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
 	/** HitchQuill: the business view's app shell, when it is on (main window only). */
 	private readonly shellBar = this._register(new MutableDisposable<HitchQuillShellBar>());
 
+	/** HitchQuill: whether the app shell is showing (its bar sets the title bar's height). */
+	protected get isShellVisible(): boolean {
+		return !!this.shellBar?.value;
+	}
+
 	private isInactive: boolean = false;
 
 	private readonly isAuxiliary: boolean;

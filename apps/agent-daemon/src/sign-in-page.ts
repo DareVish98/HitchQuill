@@ -5,7 +5,7 @@
  * light or dark setting.
  */
 
-const LOGO = `<svg viewBox="0 0 1024 1024" role="img" aria-label="HitchQuill"><defs><linearGradient id="i" x1="180" y1="190" x2="680" y2="850" gradientUnits="userSpaceOnUse"><stop stop-color="#151C76"/><stop offset="1" stop-color="#1D237F"/></linearGradient><linearGradient id="c" x1="500" y1="260" x2="820" y2="560" gradientUnits="userSpaceOnUse"><stop stop-color="#08A5DE"/><stop offset="1" stop-color="#12AEE8"/></linearGradient></defs><circle cx="346" cy="190" r="62" fill="url(#i)"/><circle cx="678" cy="190" r="62" fill="url(#c)"/><path fill="url(#i)" d="M181 290h342c21 0 38 17 38 38v52c0 21-17 38-38 38H420v421c0 21-17 38-38 38h-54c-21 0-38-17-38-38V418H181c-18 0-33-15-33-33v-62c0-18 15-33 33-33Zm239 222h113c21 0 38 17 38 38v60c0 21-17 38-38 38H420V512Z"/><path fill="url(#c)" d="M588 290h254c18 0 33 15 33 33v62c0 18-15 33-33 33H733v94H468c-21 0-38-17-38-38v-18c0-21 17-38 38-38h84c23 0 41-18 41-41v-49c0-14-2-26-5-38Z"/><path fill="url(#i)" d="M604 512h129v327c0 21-17 38-38 38h-53c-21 0-38-17-38-38V575c0-18-15-33-33-33h-20c13-19 30-30 53-30Z"/></svg>`;
+const LOGO = `<svg viewBox="0 0 384 384" role="img" aria-label="HitchQuill"><rect width="384" height="384" rx="88" fill="#0C0C10"/><g transform="translate(32 92)"><g fill="#FFFEFC"><path d="M8 75L69 31V91H113V31L174 75V175H120V128H62V175H8Z"/><path fill-rule="evenodd" d="M264 168A81 81 0 1 1 295 144L311 184Z M235 140A45 45 0 1 0 235 50A45 45 0 1 0 235 140Z"/></g><g fill="#FF3915"><rect x="212" y="79" width="14" height="30" rx="7"/><rect x="244" y="79" width="14" height="30" rx="7"/></g></g></svg>`;
 
 const CHECK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const CROSS = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>`;
@@ -17,7 +17,7 @@ const STYLE = `
 html,body{height:100%;margin:0}
 body{display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--fg);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
 main{width:min(440px,100%);padding:40px 36px 34px;text-align:center;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 40px rgba(20,23,43,.08)}
-.logo{width:56px;height:56px;margin:0 auto 22px;padding:9px;border-radius:14px;background:#fff;box-shadow:inset 0 0 0 1px var(--line)}
+.logo{width:56px;height:56px;margin:0 auto 22px}
 .logo svg{display:block;width:100%;height:100%}
 .badge{display:grid;place-items:center;width:44px;height:44px;margin:0 auto 16px;border-radius:50%}
 .badge svg{width:24px;height:24px}

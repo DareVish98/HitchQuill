@@ -135,6 +135,17 @@ try {
 			await delay(2_500);
 			await shot(cdp, `${theme}-${screen.toLowerCase()}`);
 		}
+		// Headquarters' other views, switched inside its own page.
+		for (const mode of ["HQ detail", "Inside"]) {
+			if (await inHeadquarters(`mode:${mode}`)) {
+				await delay(1_500);
+				await shot(
+					cdp,
+					`${theme}-headquarters-${mode.split(" ").pop().toLowerCase()}`,
+				);
+			} else step(`could not reach Headquarters' ${mode} button`);
+		}
+		await inHeadquarters("mode:Outside");
 	}
 	const state = await evaluate(
 		cdp,
@@ -213,6 +224,39 @@ async function runCommand(cdp, label) {
 			code: "Enter",
 			windowsVirtualKeyCode: 13,
 		});
+}
+
+/** Clicks a Headquarters button: the page sits in a webview frame of its own. */
+async function inHeadquarters(action) {
+	const targets = await (
+		await fetch(`http://127.0.0.1:${port}/json/list`)
+	).json();
+	for (const target of targets) {
+		if (
+			!target.webSocketDebuggerUrl ||
+			!target.url.startsWith("vscode-webview")
+		)
+			continue;
+		const frame = await connect(target.webSocketDebuggerUrl).catch(
+			() => undefined,
+		);
+		if (!frame) continue;
+		try {
+			const clicked = await evaluate(
+				frame,
+				`(() => {
+					const docs = [document, ...[...document.querySelectorAll('iframe')].map((f) => { try { return f.contentDocument; } catch { return null; } })];
+					const button = docs.map((d) => d?.querySelector(${JSON.stringify(`[data-a="${action}"]`)})).find(Boolean);
+					button?.click();
+					return Boolean(button);
+				})()`,
+			);
+			if (clicked) return true;
+		} finally {
+			await frame.close();
+		}
+	}
+	return false;
 }
 
 async function evaluate(cdp, expression) {

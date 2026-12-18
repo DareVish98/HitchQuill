@@ -182,10 +182,12 @@ import { FinishedRuns } from "./runReconcile";
 import { proposalForm } from "./scheduledChat";
 import { isAgentScratchPath } from "./scratchPaths";
 import { readScreenshot } from "./screenshots";
+import { chatActions } from "./shellLogic";
 import type { TaskTree } from "./tasks";
 import { moveToTrash, offerUndo, type Trashed } from "./trash";
 import { trackPanel, trackView } from "./uiViews";
 import { saveApprovedMemory } from "./userMemory";
+import { shellOn } from "./windows";
 import {
 	buildWorktreeOptions,
 	chipState,
@@ -4923,6 +4925,14 @@ export class ChatView implements vscode.WebviewViewProvider {
 			});
 		} else if (message.type === "review") {
 			await this.review(message.runId);
+		} else if (message.type === "chatActions") {
+			// The app layout has no editor title bar: its actions live here.
+			const items = chatActions(isBusiness());
+			const picked = await showQuickPick(
+				items.map((item) => ({ label: item.label, command: item.command })),
+				{ title: "Chat actions", placeHolder: "Choose an action" },
+			);
+			if (picked) await vscode.commands.executeCommand(picked.command);
 		} else if (message.type === "ready") {
 			const openingDispatch = pendingPromptDispatch(
 				this.daemon,
@@ -9302,6 +9312,7 @@ export class ChatView implements vscode.WebviewViewProvider {
 <header id="threadbar">
 <nav class="thread-crumb" aria-label="Chat location"><span id="thread-folder" class="thread-folder" hidden></span><span id="thread-folder-sep" class="thread-crumb-sep" aria-hidden="true" hidden>/</span><h1 id="thread-title">${title}</h1><span id="thread-meta" class="thread-meta"></span></nav>
 <span id="thread-state" class="t-pill" data-state="idle"><span class="t-dot" data-state="idle" aria-hidden="true"></span><span id="thread-state-label">Idle</span></span>
+<button type="button" class="t-icon-btn thread-actions" id="thread-actions" aria-label="Chat actions" title="Chat actions"${shellOn() ? "" : " hidden"}><span data-icon="more" data-icon-size="sm"></span></button>
 </header>
 <div id="thread-search-box" hidden><label class="sr-only" for="thread-query">Search conversation</label><span data-icon="search" data-icon-size="sm"></span><input id="thread-query" type="search" placeholder="Find in conversation…"><span id="thread-results" aria-live="polite"></span><button type="button" class="t-icon-btn" id="thread-search-close" aria-label="Close search" title="Close search (Escape)"><span data-icon="close" data-icon-size="sm"></span></button></div>
 <main id="messages" aria-label="Conversation">

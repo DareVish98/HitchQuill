@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { artifactServerUrl } from "./artifacts";
 import { showQuickPick } from "./dialogs";
+import { isBusiness } from "./edition";
 import type { EditionService } from "./editionService";
 import {
 	accountItems,
@@ -241,11 +242,18 @@ class ShellFooter implements vscode.Disposable {
 		this.workspace.text = `$(folder) ${folder.label}`;
 		this.workspace.tooltip = folder.tooltip;
 		this.workspace.show();
-		this.view.text = "Business view";
-		if (this.edition.canSwitchView) {
-			this.view.tooltip = "Switch to the developer view: the full editor";
+		if (!isBusiness()) {
+			// The developer view: every tool, in the app's screens.
+			this.view.text = "Developer view";
+			this.view.tooltip =
+				"Switch to the business view: plain language and fewer tools";
+			this.view.command = "hitchquill.switchToBusinessView";
+		} else if (this.edition.canSwitchView) {
+			this.view.text = "Business view";
+			this.view.tooltip = "Switch to the developer view: every tool";
 			this.view.command = "hitchquill.switchToDeveloperView";
 		} else {
+			this.view.text = "Business view";
 			this.view.tooltip = "Your account uses the business view";
 			this.view.command = undefined;
 		}

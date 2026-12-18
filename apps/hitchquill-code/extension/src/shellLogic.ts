@@ -340,3 +340,63 @@ export function footerWorkspace(name: string | undefined): {
 				tooltip: "No folder is open. Click to open one.",
 			};
 }
+
+/** A chat's actions in the app layout, which has no editor title bar: the same
+ * commands the title bar offers, in its order. The developer view also gets
+ * its branch, changes, review, terminal and window tools. */
+export function chatActions(
+	business: boolean,
+): Array<{ label: string; command: string }> {
+	const all: Array<{ label: string; command: string; developer?: true }> = [
+		{ label: "Search in chat", command: "hitchquill.searchInChat" },
+		{
+			label: "Switch branch…",
+			command: "hitchquill.switchChatBranch",
+			developer: true,
+		},
+		{
+			label: "Open all changes",
+			command: "hitchquill.openChatChanges",
+			developer: true,
+		},
+		{ label: "Open review", command: "hitchquill.openReview", developer: true },
+		{
+			label: "Open terminal",
+			command: "hitchquill.openTerminal",
+			developer: true,
+		},
+		{ label: "Open folder…", command: "hitchquill.openChatFolder" },
+		{
+			label: "Open grid",
+			command: "hitchquill.openAgentsWorkspace",
+			developer: true,
+		},
+		{ label: "Open in new window", command: "hitchquill.openChatInNewWindow" },
+		{
+			label: "Fork chat",
+			command: "hitchquill.forkCurrentChat",
+			developer: true,
+		},
+		{
+			label: "Duplicate chat view",
+			command: "hitchquill.duplicateChat",
+			developer: true,
+		},
+		{
+			label: "Rename chat",
+			command: "hitchquill.renameCurrentChat",
+			developer: true,
+		},
+		{ label: "Remember selection…", command: "hitchquill.rememberInChat" },
+		{ label: "Memory", command: "hitchquill.openMemory" },
+		{ label: "Export chat", command: "hitchquill.exportCurrentChat" },
+		{
+			label: "Copy chat details for support",
+			command: "hitchquill.copyChatSupportDetails",
+		},
+		{ label: "Delete this chat", command: "hitchquill.deleteCurrentChat" },
+	];
+	return all
+		.filter((item) => !business || !item.developer)
+		.map(({ label, command }) => ({ label, command }));
+}

@@ -455,3 +455,49 @@ test("⌘K jumps to screens, chats and Library sections, then files and commands
 		/registerShell\(\s*extensionContext,\s*edition,\s*async/,
 	);
 });
+
+test("the developer view keeps every tool in the app layout, and can go back to the editor", async () => {
+	const { chatActions } = await import("../extension/src/shellLogic.ts");
+	const developer = chatActions(false).map((item) => item.command);
+	const business = chatActions(true).map((item) => item.command);
+	// Developers get the branch, changes, review, terminal and window tools
+	// the editor title bar used to hold; the business view does not.
+	for (const command of [
+		"hitchquill.switchChatBranch",
+		"hitchquill.openChatChanges",
+		"hitchquill.openReview",
+		"hitchquill.openTerminal",
+		"hitchquill.openAgentsWorkspace",
+		"hitchquill.forkCurrentChat",
+	]) {
+		assert.ok(developer.includes(command), command);
+		assert.ok(!business.includes(command), command);
+	}
+	assert.ok(business.includes("hitchquill.exportCurrentChat"));
+	assert.ok(business.includes("hitchquill.deleteCurrentChat"));
+	const read = (path) =>
+		readFileSync(new URL(`../extension/${path}`, import.meta.url), "utf8");
+	const service = read("src/editionService.ts");
+	// The app layout follows its own preference, not the edition; the business
+	// view always uses it, and its harness setting stays business-only.
+	assert.match(service, /get appLayout\(\): boolean/);
+	assert.match(
+		service,
+		/BUSINESS_ONLY_SETTINGS = new Set\(\["hitchquill\.harness\.default"\]\)/,
+	);
+	assert.match(service, /hitchquill\.useClassicLayout/);
+	const manifest = JSON.parse(read("package.json"));
+	const palette = manifest.contributes.menus.commandPalette;
+	assert.ok(
+		palette.some(
+			(item) =>
+				item.command === "hitchquill.useClassicLayout" &&
+				/hitchquill\.appLayout/.test(item.when),
+		),
+	);
+	// The chat's actions open from its own header in the app layout.
+	assert.match(read("src/chat.ts"), /id="thread-actions"/);
+	assert.match(read("media/chat.js"), /type: "chatActions"/);
+	// Cloud task output opens in the developer view's app layout.
+	assert.match(read("src/cloudTaskView.ts"), /if \(isBusiness\(\)\) return;/);
+});

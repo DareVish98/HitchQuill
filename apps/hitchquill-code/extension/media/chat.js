@@ -12302,6 +12302,12 @@ document.addEventListener("keydown", (event) => {
 document
 	.getElementById("thread-search-close")
 	.addEventListener("click", closeThreadSearch);
+// The app layout has no editor title bar: the chat's actions open from here.
+document
+	.getElementById("thread-actions")
+	?.addEventListener("click", () =>
+		vscode.postMessage({ type: "chatActions" }),
+	);
 threadQuery.addEventListener("input", updateThreadSearch);
 // Messages are sent in the default mode: HitchQuill infers intent, and the agent
 // decides when a task needs a plan. "Plan" is only the one-shot hint /plan arms

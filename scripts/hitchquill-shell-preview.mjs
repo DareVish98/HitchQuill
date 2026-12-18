@@ -1119,6 +1119,7 @@ function chatPage(theme) {
 		currentEdition: () => "business",
 		emptyStarters: () => "",
 		isBusiness: () => true,
+		shellOn: () => true,
 		nonce: "",
 		scriptUri: "/media/chat.js",
 		encodeURIComponent,

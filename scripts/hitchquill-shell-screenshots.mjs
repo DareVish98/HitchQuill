@@ -102,6 +102,28 @@ try {
 	);
 	await delay(4_000);
 	await shot(cdp, "developer-before");
+	// The developer view uses the app layout too, with every developer tool.
+	if (await evaluate(cdp, "Boolean(document.querySelector('.hq-shell'))")) {
+		for (const screen of [
+			"Workspace",
+			"Scheduled",
+			"Library",
+			"Headquarters",
+		]) {
+			await evaluate(
+				cdp,
+				`[...document.querySelectorAll('.hq-shell-tab')].find((tab) => tab.textContent.startsWith(${JSON.stringify(screen)}))?.click()`,
+			);
+			await delay(2_500);
+			await shot(cdp, `developer-${screen.toLowerCase()}`);
+		}
+		// The developer's Library sections, as the footer names the view.
+		const footer = await evaluate(
+			cdp,
+			"[...document.querySelectorAll('.part.statusbar .statusbar-item')].filter((item) => item.offsetParent).map((item) => item.textContent.trim())",
+		);
+		step(`developer footer: ${JSON.stringify(footer)}`);
+	} else step("the developer view has no app shell");
 	step("switching to the business view");
 	await runCommand(cdp, "Switch to the Business View");
 	step("switched");

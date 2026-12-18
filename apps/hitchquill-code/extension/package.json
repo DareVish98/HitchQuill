@@ -1124,6 +1124,16 @@
 				"category": "HitchQuill"
 			},
 			{
+				"command": "hitchquill.useClassicLayout",
+				"title": "HitchQuill: Use the Classic Editor Layout",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.useAppLayout",
+				"title": "HitchQuill: Use the App Layout",
+				"category": "HitchQuill"
+			},
+			{
 				"command": "hitchquill.switchToDeveloperView",
 				"title": "HitchQuill: Switch to the Developer View",
 				"category": "HitchQuill"
@@ -2267,6 +2277,14 @@
 				{
 					"command": "hitchquill.switchToDeveloperView",
 					"when": "hitchquill.edition == 'business' && hitchquill.canSwitchToDeveloper"
+				},
+				{
+					"command": "hitchquill.useClassicLayout",
+					"when": "hitchquill.edition != 'business' && hitchquill.appLayout"
+				},
+				{
+					"command": "hitchquill.useAppLayout",
+					"when": "hitchquill.edition != 'business' && !hitchquill.appLayout"
 				},
 				{
 					"command": "hitchquill.noop",

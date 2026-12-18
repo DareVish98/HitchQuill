@@ -162,7 +162,11 @@ export class HeadquartersScreen implements vscode.Disposable {
 				await this.refresh();
 				return;
 			case "view":
-				if (message.value === "outside" || message.value === "inside") {
+				if (
+					message.value === "outside" ||
+					message.value === "inside" ||
+					message.value === "evolution"
+				) {
 					await this.context.globalState.update(VIEW_KEY, message.value);
 					await this.refresh();
 				}

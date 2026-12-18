@@ -749,3 +749,145 @@ small,
 		transition: none !important;
 	}
 }
+
+/* Needs you: one card per decision, with the chat, the reason and the exact command. */
+.needs {
+	display: grid;
+	gap: 10px;
+	margin-top: 12px;
+}
+
+.need {
+	display: grid;
+	gap: 8px;
+	padding: 12px 14px;
+	border: 1px solid var(--border);
+	border-left: 3px solid var(--act);
+	border-radius: 12px;
+	background: var(--panel);
+}
+
+.need header small {
+	color: var(--faint);
+	flex: none;
+}
+
+.needChat {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	font-weight: 620;
+	min-width: 0;
+}
+
+.need p {
+	margin: 0;
+	color: var(--dim);
+	line-height: 1.45;
+}
+
+.need code {
+	display: block;
+	padding: 6px 8px;
+	border-radius: 7px;
+	background: var(--ground);
+	color: var(--fg);
+	font-family: var(--t-mono, ui-monospace, monospace);
+	font-size: 11.5px;
+}
+
+.need footer {
+	gap: 8px;
+}
+
+/* Go inside / Step outside, between the mood and the level. */
+.bottomHud .go {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	border: 1px solid var(--border);
+	background: var(--panel);
+	border-radius: 10px;
+	padding: 6px 12px;
+	font-weight: 600;
+}
+
+.bottomHud .go:hover {
+	background: var(--hi);
+}
+
+/* Evolution: every level side by side. */
+.levels {
+	position: absolute;
+	inset: 62px 16px 64px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	display: grid;
+	grid-template-columns: repeat(5, minmax(0, 1fr));
+	gap: 12px;
+	align-items: stretch;
+	animation: rise 0.5s cubic-bezier(0.2, 0.8, 0.28, 1) both;
+}
+
+.stage {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	padding: 10px;
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	background: color-mix(in srgb, var(--panel) 70%, transparent);
+	color: var(--fg);
+	min-width: 0;
+}
+
+.stage small {
+	color: var(--dim);
+	line-height: 1.4;
+}
+
+.stage .note {
+	color: var(--faint);
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	font-size: 10.5px;
+}
+
+.stage.now {
+	border-color: var(--act);
+	box-shadow: 0 0 0 1px var(--act) inset;
+}
+
+.stage.now .note {
+	color: var(--act);
+}
+
+.stage.next .mini {
+	filter: grayscale(1);
+	opacity: 0.45;
+}
+
+/* The campus art draws wide ground around the building; the card shows the building. */
+.mini {
+	flex: 1 1 auto;
+	min-height: 90px;
+	overflow: hidden;
+	border-radius: 8px;
+}
+
+.mini svg {
+	width: 100%;
+	height: 100%;
+	display: block;
+	transform: scale(2.1);
+	transform-origin: 50% 52%;
+}
+
+@media (max-width: 900px) {
+	.levels {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		overflow: auto;
+	}
+}

@@ -111,6 +111,8 @@ export type HeadquartersModel = {
 	summary: string;
 	mood: Mood;
 	level: Level;
+	/** Every level, for the Evolution view: name, finished chats it needs, what it adds. */
+	levels: Array<{ name: string; at: number; about: string }>;
 	needs: Array<{
 		requestId: string;
 		sessionId: string;
@@ -216,6 +218,7 @@ export function headquartersModel(input: {
 			finishedToday,
 		}),
 		level: levelFor(finished.length),
+		levels: LEVELS.map(([name, at, about]) => ({ name, at, about })),
 		needs,
 		working,
 		recent,

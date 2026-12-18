@@ -506,7 +506,9 @@ function hostReplies(screen, message) {
 		if (type === "plain") state.plain = message.value === true;
 		if (type === "still") state.still = message.value === true;
 		if (type === "view")
-			state.view = message.value === "inside" ? "inside" : "outside";
+			state.view = ["inside", "evolution"].includes(message.value)
+				? message.value
+				: "outside";
 		if (["plain", "still", "view"].includes(type))
 			return { replies: [hqModel()] };
 		if (type === "open")

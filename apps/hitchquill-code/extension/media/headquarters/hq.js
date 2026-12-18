@@ -57,6 +57,50 @@ function line(item, actions) {
 	</div>`;
 }
 
+/** A decision waiting on you, as a card: which chat, why, and exactly what. */
+function card(item) {
+	const busy = pending.has(item.requestId) ? " disabled" : "";
+	return `<article class="need" role="listitem">
+		<header class="row spread">
+			<span class="needChat clip">${icon("chat")}${esc(item.chat)}</span>
+			<small>${esc(item.age)}</small>
+		</header>
+		<p>${esc(item.reason)}</p>
+		${item.command ? `<code class="clip" title="${esc(item.command)}">${esc(item.command)}</code>` : ""}
+		<footer class="row spread">
+			<button type="button" class="sub" data-open="${esc(item.sessionId)}">Open chat ${icon("chevron-right")}</button>
+			<span class="decide">
+				<button type="button" class="btn" data-deny="${esc(item.requestId)}"${busy}>Deny</button>
+				<button type="button" class="btn primary" data-approve="${esc(item.requestId)}"${busy}>Approve</button>
+			</span>
+		</footer>
+	</article>`;
+}
+
+/** Every level side by side: where the building has been and where it goes next. */
+function evolution(model) {
+	const current = model.level.number;
+	return `<ol class="levels" aria-label="How the building grows">${model.levels
+		.map((item, index) => {
+			const number = index + 1;
+			const stage =
+				number < current ? "past" : number === current ? "now" : "next";
+			const note =
+				stage === "now"
+					? "You are here"
+					: stage === "past"
+						? "Unlocked"
+						: `At ${item.at} finished ${item.at === 1 ? "chat" : "chats"}`;
+			return `<li class="stage ${stage}"${stage === "now" ? ' aria-current="step"' : ""}>
+				<div class="mini" data-level="${number}" aria-hidden="true"></div>
+				<b>${number} · ${esc(item.name)}</b>
+				<small class="note">${esc(note)}</small>
+				<small>${esc(item.about)}</small>
+			</li>`;
+		})
+		.join("")}</ol>`;
+}
+
 function render() {
 	if (!state) return;
 	const { model, plain, still, view, offline } = state;
@@ -67,18 +111,12 @@ function render() {
 		level.next === undefined
 			? 100
 			: Math.round((100 * level.steps) / Math.max(1, level.next));
-	const needs = model.needs
-		.map((item) => {
-			const busy = pending.has(item.requestId) ? " disabled" : "";
-			return line(
-				item,
-				`<span class="decide">
-					<button type="button" class="btn" data-deny="${esc(item.requestId)}"${busy}>Deny</button>
-					<button type="button" class="btn primary" data-approve="${esc(item.requestId)}"${busy}>Approve</button>
-				</span>`,
-			);
-		})
-		.join("");
+	const needs = model.needs.map(card).join("");
+	const views = [
+		["outside", "Outside"],
+		["inside", "Inside"],
+		["evolution", "Evolution"],
+	];
 	const date = new Date()
 		.toLocaleDateString(undefined, {
 			weekday: "long",
@@ -107,14 +145,28 @@ function render() {
 				: `<div class="map ${esc(view)} mood-${esc(model.mood)}">
 			<div class="toolbar row spread">
 				<div class="segment" role="group" aria-label="View">
-					<button type="button" data-view="outside" aria-pressed="${view !== "inside"}" class="${view !== "inside" ? "picked" : ""}">Outside</button>
-					<button type="button" data-view="inside" aria-pressed="${view === "inside"}" class="${view === "inside" ? "picked" : ""}">Inside</button>
-				</div>
+${views
+	.map(
+		([id, label]) =>
+			`<button type="button" data-view="${id}" aria-pressed="${view === id}" class="${view === id ? "picked" : ""}">${label}</button>`,
+	)
+	.join("")}</div>
 				<button type="button" class="ib float" data-still aria-label="${still ? "Resume motion" : "Pause motion"}" title="${still ? "Resume motion" : "Pause motion"}">${icon(still ? "play" : "pause")}</button>
 			</div>
-			<div class="art ${view === "inside" ? "interior" : ""}" aria-hidden="true"></div>
+			${
+				view === "evolution"
+					? evolution(model)
+					: `<div class="art ${view === "inside" ? "interior" : ""}" aria-hidden="true"></div>`
+			}
 			<div class="bottomHud row spread">
 				<span class="statusMood">${avatar(model.mood, "mark")}<span class="cap">${esc(model.mood)}</span></span>
+				${
+					view === "outside"
+						? `<button type="button" class="btn go" data-view="inside">${icon("door")}Go inside</button>`
+						: view === "inside"
+							? `<button type="button" class="btn go" data-view="outside">${icon("chevron-left")}Step outside</button>`
+							: ""
+				}
 				<span class="lvBtn">Level ${level.number} · ${esc(level.name)}</span>
 			</div>
 		</div>`
@@ -122,7 +174,7 @@ function render() {
 		<aside class="rightHQ">
 			<div class="row spread"><h2>Needs you <span class="count">${model.needs.length}</span></h2>
 				<button type="button" class="ib" data-activity aria-label="All approvals and activity" title="All approvals and activity">${icon("external")}</button></div>
-			<div role="list" aria-label="Waiting on you">${needs || `<div class="allclear">${avatar("happy", "mark")}<h3>All clear</h3><small>Nothing is waiting on you.</small></div>`}</div>
+			<div role="list" class="needs" aria-label="Waiting on you">${needs || `<div class="allclear">${avatar("happy", "mark")}<h3>All clear</h3><small>Nothing is waiting on you.</small></div>`}</div>
 			<div class="row spread mt"><h2>In progress</h2><button type="button" class="sub" data-workspace>Workspace ${icon("chevron-right")}</button></div>
 			<div role="list" aria-label="In progress">${model.working.map((item) => line(item)).join("") || "<p class='muted'>Nothing is running.</p>"}</div>
 		</aside>
@@ -143,6 +195,8 @@ function render() {
 	if (bar) bar.style.width = `${progress}%`;
 	const map = app.querySelector(".map");
 	if (map) map.style.setProperty("--lamp", LAMP[model.mood] ?? LAMP.ready);
+	for (const mini of app.querySelectorAll(".mini"))
+		setArt(mini, campus(Number(mini.dataset.level), "ready", true));
 	const art = app.querySelector(".art");
 	if (art)
 		setArt(

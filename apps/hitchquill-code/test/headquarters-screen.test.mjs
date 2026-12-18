@@ -172,3 +172,32 @@ test("the page keeps to its policy: no inline styles, escaped text, motion can s
 	const screen = extension("src/headquarters.ts");
 	assert.doesNotMatch(screen, /unsafe-inline/);
 });
+
+test("decisions are cards, the building can be entered, and every level can be seen", () => {
+	const model = headquartersModel({
+		now: NOW,
+		approvals: [],
+		chats: [],
+		runs: [],
+	});
+	assert.deepEqual(
+		model.levels.map((item) => item.at),
+		[0, 5, 15, 30, 60],
+	);
+	const page = extension("media/headquarters/hq.js");
+	// Each decision: its chat, why, the exact command, and both answers.
+	assert.match(page, /<article class="need" role="listitem">/);
+	assert.match(page, /data-open="\$\{esc\(item\.sessionId\)\}">Open chat/);
+	// Outside, Inside and Evolution; Go inside and back from the art.
+	assert.match(page, /\["evolution", "Evolution"\]/);
+	assert.match(page, /data-view="inside">\$\{icon\("door"\)\}Go inside/);
+	assert.match(
+		page,
+		/data-view="outside">\$\{icon\("chevron-left"\)\}Step outside/,
+	);
+	assert.match(page, /aria-current="step"/);
+	assert.match(
+		extension("src/headquarters.ts"),
+		/message\.value === "evolution"/,
+	);
+});

@@ -1370,6 +1370,18 @@ const server = createServer(async (req, res) => {
 				"application/json",
 			);
 		}
+		// Design mocks: /mock/cloud-run?style=dialog|page.
+		if (url.pathname.startsWith("/mock/")) {
+			const name = url.pathname.slice("/mock/".length);
+			if (!/^[a-z-]+$/.test(name))
+				return res.writeHead(404).end("No such mock");
+			const file = fileURLToPath(
+				new URL(`./preview-mocks/${name}.html`, import.meta.url),
+			);
+			return existsSync(file)
+				? send(readFileSync(file, "utf8"))
+				: res.writeHead(404).end("No such mock");
+		}
 		// Headquarters' fixtures: /city/new, two, three, growing, busy, tower, mature, skyline.
 		if (url.pathname.startsWith("/city/")) {
 			const name = url.pathname.slice("/city/".length);

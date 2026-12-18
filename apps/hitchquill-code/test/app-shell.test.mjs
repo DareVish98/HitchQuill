@@ -82,9 +82,9 @@ test("the top bar is the editor's own title bar, in the main window only", () =>
 		assert.ok(bar.includes(`'${key}'`), key);
 	// Admin is drawn only for admins.
 	assert.match(bar, /if \(tab\.adminOnly && !admin\)/);
-	// Search, theme, notifications: the editor's own commands.
+	// Search is the shell's own ⌘K; theme and notifications are the editor's.
 	for (const command of [
-		"workbench.action.quickOpen",
+		"hitchquill.shell.search",
 		"workbench.action.toggleLightDarkThemes",
 		"notifications.toggleList",
 	])
@@ -129,8 +129,7 @@ test("every screen has a route and opens an existing surface", () => {
 		command: "hitchquill.openLibrary",
 	});
 	assert.deepEqual(routeTarget("scheduled"), {
-		command: "hitchquill.openLibrary",
-		arg: "scheduled",
+		command: "hitchquill.openScheduled",
 	});
 	assert.equal(
 		routeTarget("headquarters").command,
@@ -237,21 +236,48 @@ test("the business composer is the mock's rounded box", () => {
 	);
 });
 
-test("Orchestrations opens the Grid's orchestration list", () => {
+test("Orchestrations and Scheduled are full pages of their own", () => {
 	const manifest = JSON.parse(extension("package.json"));
-	assert.ok(
-		manifest.contributes.commands.some(
-			(command) => command.command === "hitchquill.openOrchestrations",
-		),
+	for (const id of [
+		"hitchquill.openOrchestrations",
+		"hitchquill.openScheduled",
+	])
+		assert.ok(
+			manifest.contributes.commands.some((command) => command.command === id),
+			id,
+		);
+	const main = extension("src/extension.ts");
+	assert.match(
+		main,
+		/"hitchquill\.openOrchestrations", \(\) => orchestrationsPage\.open\(\)/,
 	);
 	assert.match(
-		extension("src/extension.ts"),
-		/"hitchquill\.openOrchestrations", \(\) => chat\.openOrchestrations\(\)/,
+		main,
+		/"hitchquill\.openScheduled", \(\) => scheduledPage\.open\(\)/,
 	);
+	// Each page is the Library's section on its own, restored after a restart.
+	assert.match(main, /viewType: "hitchquill\.orchestrationsScreen"/);
+	assert.match(main, /viewType: "hitchquill\.scheduledScreen"/);
+	assert.match(
+		main,
+		/registerWebviewPanelSerializer\(\s*"hitchquill\.scheduledScreen"/,
+	);
+	const panel = extension("src/library.ts");
+	assert.match(panel, /page: this\.page\?\.tab/);
+	assert.match(panel, /case "openOrchestration":/);
+	const view = extension("media/library.js");
+	assert.match(view, /orchestrations: renderOrchestrations/);
+	assert.match(view, /newOrchestrationFromTemplate/);
+	// Opening one goes to the Board, which still counts as Orchestrations.
 	assert.match(
 		extension("src/multiChat.ts"),
-		/async openOrchestrations\(\)[^}]*this\.openNavigatorBoard\(\)/,
+		/async openOrchestration\(id: string\)[^}]*this\.openNavigatorBoard\(id\)/,
 	);
+	assert.equal(
+		routeForViewType("mainThreadWebview-hitchquill.orchestrationsScreen"),
+		"orchestrations",
+	);
+	assert.equal(routeForViewType("hitchquill.scheduledScreen"), "scheduled");
 });
 
 test("the Library takes the shell's catalog look, with Scheduled in the business view", () => {

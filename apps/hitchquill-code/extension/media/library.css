@@ -3054,3 +3054,29 @@ body[data-shell="on"] .lib-row {
 body[data-shell="on"] .lib-row:hover {
 	background: color-mix(in srgb, var(--t-hover) 44%, transparent);
 }
+
+/* A page of its own (the shell's Orchestrations or Scheduled screen): the
+ * section fills the page; the top bar is the way to the other screens. */
+body[data-page="on"] .library {
+	grid-template-columns: minmax(0, 1fr);
+}
+
+body[data-page="on"] .lib-nav {
+	display: none;
+}
+
+body[data-page="on"] .lib-main {
+	max-width: 1120px;
+	width: 100%;
+	margin: 0 auto;
+	box-sizing: border-box;
+}
+
+.lib-state {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--t-muted);
+	font-size: var(--t-text-sm);
+	white-space: nowrap;
+}

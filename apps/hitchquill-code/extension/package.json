@@ -126,6 +126,11 @@
 				"category": "HitchQuill"
 			},
 			{
+				"command": "hitchquill.openScheduled",
+				"title": "Open Scheduled",
+				"category": "HitchQuill"
+			},
+			{
 				"command": "hitchquill.headquarters.open",
 				"title": "Open Headquarters",
 				"category": "HitchQuill"

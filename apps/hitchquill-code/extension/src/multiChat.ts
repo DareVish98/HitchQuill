@@ -3029,6 +3029,41 @@ export class MultiChatManager
 		await this.openNavigatorBoard();
 	}
 
+	/** Every orchestration in this window, newest first, for the Orchestrations page. */
+	orchestrationList(): Array<{
+		id: string;
+		title: string;
+		objective: string;
+		status: string;
+		steps: number;
+		done: number;
+		stopped: boolean;
+		startedAt?: string;
+	}> {
+		const root = this.daemon.workspaceRoot;
+		const folders = root ? readChatFolders(root).folders : [];
+		return this.orchestrationSummaries(folders)
+			.map((item) => ({
+				id: item.id,
+				title: item.title,
+				objective: item.objective,
+				status: String(item.parentStatus),
+				steps: item.children.length,
+				done: item.children.filter((child) => child.status === "completed")
+					.length,
+				stopped: Boolean(item.stopped),
+				startedAt: item.startedAt,
+			}))
+			.sort((a, b) =>
+				String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")),
+			);
+	}
+
+	/** Open one orchestration on the Board. */
+	async openOrchestration(id: string): Promise<void> {
+		await this.openNavigatorBoard(id);
+	}
+
 	/** Open the Board on an orchestration (or the orchestration list). */
 	private async openNavigatorBoard(folderId?: string): Promise<void> {
 		this.pendingBoardOrchestrationId = folderId ?? null;

@@ -37,10 +37,10 @@ export function routeTarget(route: ShellRoute): ShellTarget {
 		case "workspace":
 			return { command: "workbench.view.extension.hitchquill" };
 		case "orchestrations":
-			// The Grid's orchestration list: every orchestration and its steps.
+			// Its own page: every orchestration, how far along, and what it needs.
 			return { command: "hitchquill.openOrchestrations" };
 		case "scheduled":
-			return { command: "hitchquill.openLibrary", arg: "scheduled" };
+			return { command: "hitchquill.openScheduled" };
 		case "library":
 			return { command: "hitchquill.openLibrary" };
 		case "admin":
@@ -60,7 +60,12 @@ export function routeForViewType(
 		return "headquarters";
 	if (type === "hitchquill.library")
 		return librarySection === "scheduled" ? "scheduled" : "library";
-	if (type === "hitchquill.orchestration") return "orchestrations";
+	if (
+		type === "hitchquill.orchestration" ||
+		type === "hitchquill.orchestrationsScreen"
+	)
+		return "orchestrations";
+	if (type === "hitchquill.scheduledScreen") return "scheduled";
 	if (type.startsWith("hitchquill.")) return "workspace";
 	return undefined;
 }

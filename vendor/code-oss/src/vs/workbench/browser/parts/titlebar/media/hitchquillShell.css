@@ -92,13 +92,16 @@
 .hq-shell-tabs {
 	display: flex;
 	height: 100%;
-	gap: 21px;
+	gap: 6px;
 }
 
 .hq-shell-tab {
 	position: relative;
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
 	height: 100%;
-	padding: 0 4px !important;
+	padding: 0 9px !important;
 	border-radius: 0 !important;
 	color: var(--vscode-descriptionForeground) !important;
 	font-weight: 550;
@@ -110,11 +113,21 @@
 	color: var(--vscode-foreground) !important;
 }
 
+.hq-shell-tab .hq-shell-icon {
+	width: 15px;
+	height: 15px;
+	opacity: 0.85;
+}
+
+.hq-shell-tab.active .hq-shell-icon {
+	opacity: 1;
+}
+
 .hq-shell-tab.active::after {
 	content: '';
 	position: absolute;
-	left: 2px;
-	right: 2px;
+	left: 6px;
+	right: 6px;
 	bottom: -1px;
 	height: 2px;
 	background: var(--vscode-button-background);
@@ -208,11 +221,18 @@
 
 @media (max-width: 1120px) {
 	.hq-shell { gap: 9px; }
-	.hq-shell-tabs { gap: 12px; }
+	.hq-shell-tabs { gap: 2px; }
+	.hq-shell-tab { padding: 0 7px !important; }
 	.hq-shell-brand { margin-right: 5px; }
 	.hq-shell-wordmark { width: 112px; }
 	.hq-shell-search { min-width: 0; }
 	.hq-shell-search kbd { display: none; }
+}
+
+/* Six screens: below this width the tabs keep their icons and drop the words
+ * (each still has its name as its accessible label and tooltip). */
+@media (max-width: 1240px) {
+	.hq-shell-tab-label { display: none; }
 }
 
 @media (max-width: 860px) {

@@ -488,7 +488,7 @@ test("session restore reopens Grid and Library in their windows, never as main-w
 	);
 	assert.match(
 		libraryRestore,
-		/showInWindow\(\s*libraryWindow\(LibraryPanel\.viewType\),\s*panel,\s*\(\) => panel,\s*\{\s*preserveFocus: true,/,
+		/showInWindow\(\s*this\.windowSpec\(\),\s*panel,\s*\(\) => panel,\s*\{\s*preserveFocus: true,/,
 	);
 	// Enter / double-click on a tile opens the chat in the main window and focuses it.
 	assert.match(

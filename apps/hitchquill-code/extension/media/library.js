@@ -123,6 +123,13 @@ const TABS = [
 		search: "Filter canvases and artifacts…",
 	},
 	{
+		id: "orchestrations",
+		label: "Orchestrations",
+		icon: "orchestration",
+		about: "Work handed across several agents, and which steps need you.",
+		search: "Filter orchestrations…",
+	},
+	{
 		id: "memory",
 		label: "Memory",
 		icon: "memory",
@@ -192,6 +199,7 @@ const BUSINESS_TABS = [
 	"connectors",
 	"skills",
 	"canvases",
+	"orchestrations",
 	"activity",
 	"scheduled",
 	"memory",
@@ -205,6 +213,9 @@ let EDITION = "developer";
 // Whether the app shell (the business view's top bar) is on: the Library then
 // takes the shell's catalog look, with a title and a line about each section.
 let SHELL = false;
+// A page of its own (the shell's Orchestrations or Scheduled screen): one
+// section, no section list.
+let PAGE;
 // Whether this install has a HitchQuill server. Without one, Sign-ins and Feedback
 // are left out and nothing asks the person to sign in.
 let SERVER = true;
@@ -227,6 +238,10 @@ function applyEdition(edition) {
 				business && tab.id === "history" ? { ...tab, label: "Chats" } : tab,
 			),
 	);
+	if (PAGE) {
+		const only = ALL_TABS.find((tab) => tab.id === PAGE);
+		if (only) TABS.splice(0, TABS.length, only);
+	}
 	void DEVELOPER_TABS;
 }
 
@@ -684,6 +699,17 @@ function tabActions() {
 		{ key: "refresh" },
 	);
 	const actions = {
+		orchestrations: [
+			button("Start from template", () => act("newOrchestrationFromTemplate"), {
+				iconName: "board",
+				key: "template",
+			}),
+			button("New orchestration", () => act("newOrchestration"), {
+				kind: "t-primary",
+				iconName: "plus",
+				key: "new",
+			}),
+		],
 		agents: [
 			button("Start agent", () => act("startAgent"), {
 				kind: "t-primary",
@@ -951,6 +977,7 @@ function renderPanel() {
 			skills: renderSkills,
 			connectors: renderConnectors,
 			canvases: renderCanvases,
+			orchestrations: renderOrchestrations,
 			usage: (usage) => [budgetCard(), ...[renderUsage(usage)].flat()],
 			activity: renderActivity,
 			history: renderHistory,
@@ -1162,6 +1189,75 @@ function runRow(run) {
 				]
 			: [],
 	});
+}
+
+/** The shell's Orchestrations page: each orchestration, how far it has got,
+ * and whether it needs you. A click opens it on the Grid. */
+const ORCHESTRATION_STATE = {
+	running: ["running", "Running"],
+	starting: ["running", "Running"],
+	queued: ["", "Queued"],
+	waiting_approval: ["waiting", "Needs you"],
+	needs_input: ["waiting", "Needs you"],
+	completed: ["done", "Complete"],
+	done: ["done", "Complete"],
+	failed: ["failed", "Failed"],
+	cancelled: ["", "Stopped"],
+	interrupted: ["", "Stopped"],
+};
+
+function renderOrchestrations(data) {
+	const items = (data.items ?? []).filter((item) =>
+		matches(item.title, item.objective),
+	);
+	if (!(data.items ?? []).length)
+		return [
+			empty(
+				"No orchestrations yet. Start one when the work needs several agents, each on its own step.",
+				button("New orchestration", () => act("newOrchestration"), {
+					kind: "t-primary",
+					iconName: "plus",
+				}),
+			),
+		];
+	if (!items.length) return [noMatches()];
+	return [
+		section(
+			"Orchestrations",
+			items.length,
+			[],
+			h(
+				"div",
+				{ class: "lib-list" },
+				items.map((item) => {
+					const [tone, label] = item.stopped
+						? ["", "Stopped"]
+						: (ORCHESTRATION_STATE[item.status] ?? ["", "Idle"]);
+					return row({
+						key: `orchestration:${item.id}`,
+						lead: icon("orchestration", { size: "sm" }),
+						title: item.title || "Orchestration",
+						titleAction: () => act("openOrchestration", { id: item.id }),
+						sub: item.objective || undefined,
+						meta: [
+							item.steps
+								? h("span", {
+										class: "lib-faint",
+										text: `${item.done} of ${plural(item.steps, "step")}`,
+									})
+								: null,
+							h("span", { class: "lib-state" }, dot(tone), label),
+						],
+						actions: [
+							iconButton("chevron-right", "Open", () =>
+								act("openOrchestration", { id: item.id }),
+							),
+						],
+					});
+				}),
+			),
+		),
+	];
 }
 
 function renderAgents(data) {
@@ -8878,6 +8974,14 @@ window.addEventListener("message", (event) => {
 		const server = message.server !== false;
 		const shell = message.shell === true;
 		document.body.dataset.shell = shell ? "on" : "off";
+		const page = typeof message.page === "string" ? message.page : undefined;
+		if (page !== PAGE) {
+			PAGE = page;
+			document.body.dataset.page = page ? "on" : "off";
+			applyEdition(next);
+			if (page) state.tab = page;
+			renderShell();
+		}
 		if (shell !== SHELL && next === EDITION && server === SERVER) {
 			SHELL = shell;
 			renderShell();

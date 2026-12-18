@@ -79,7 +79,7 @@ import {
 	migrateLegacySettings,
 	renameLegacySecrets,
 } from "./legacyMigration";
-import { LibraryPanel } from "./library";
+import { type LibraryDependencies, LibraryPanel } from "./library";
 import { LibrarySectionsTree } from "./librarySections";
 import { runLoginGate } from "./loginGate";
 import {
@@ -663,7 +663,7 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 		dispose: () => clearTimeout(offerWaiting),
 	});
 	extensionContext.subscriptions.push(scheduledTasks);
-	const library = new LibraryPanel(extensionContext, {
+	const libraryDeps: LibraryDependencies = {
 		edition,
 		cloud: cloudTasks,
 		scheduled: scheduledTasks,
@@ -679,8 +679,31 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 		sessions,
 		approvals,
 		repoWorkspaces: () => repoWorkspaces,
+		orchestrations: {
+			list: () => chat.orchestrationList(),
+			open: (id) => chat.openOrchestration(id),
+		},
+	};
+	const library = new LibraryPanel(extensionContext, libraryDeps);
+	// The shell's Orchestrations and Scheduled screens: one Library section
+	// each, as a page of its own.
+	const orchestrationsPage = new LibraryPanel(extensionContext, libraryDeps, {
+		viewType: "hitchquill.orchestrationsScreen",
+		title: "Orchestrations",
+		tab: "orchestrations",
 	});
-	extensionContext.subscriptions.push(mcps, agents, library);
+	const scheduledPage = new LibraryPanel(extensionContext, libraryDeps, {
+		viewType: "hitchquill.scheduledScreen",
+		title: "Scheduled",
+		tab: "scheduled",
+	});
+	extensionContext.subscriptions.push(
+		mcps,
+		agents,
+		library,
+		orchestrationsPage,
+		scheduledPage,
+	);
 	const inlineCompletion = new HitchQuillInlineCompletionProvider(daemon);
 	const updates = new HitchQuillUpdateService(extensionContext, output);
 	startLearnedMemoryStatus(extensionContext, () => daemon.workspaceRoot);
@@ -1222,6 +1245,14 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 		vscode.window.registerWebviewPanelSerializer(
 			LibraryPanel.viewType,
 			library,
+		),
+		vscode.window.registerWebviewPanelSerializer(
+			"hitchquill.orchestrationsScreen",
+			orchestrationsPage,
+		),
+		vscode.window.registerWebviewPanelSerializer(
+			"hitchquill.scheduledScreen",
+			scheduledPage,
 		),
 		vscode.window.registerTreeDataProvider(
 			"hitchquill.librarySections",
@@ -1965,7 +1996,8 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 		command("hitchquill.closeChat", () => chat.closeCurrent()),
 		command("hitchquill.reopenClosedChat", () => chat.reopenClosed()),
 		command("hitchquill.openAgentsWorkspace", () => chat.openAgentsWorkspace()),
-		command("hitchquill.openOrchestrations", () => chat.openOrchestrations()),
+		command("hitchquill.openOrchestrations", () => orchestrationsPage.open()),
+		command("hitchquill.openScheduled", () => scheduledPage.open()),
 		command("hitchquill.openChatInNewWindow", () =>
 			chat.openCurrentChatInNewWindow(),
 		),

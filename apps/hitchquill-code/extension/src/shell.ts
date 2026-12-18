@@ -57,8 +57,7 @@ export function registerShell(
 			input instanceof vscode.TabInputWebview ? input.viewType : undefined,
 		);
 		if (!next) return;
-		// Library → Scheduled is still the Library tab.
-		if (next === "library" && route === "scheduled") return;
+		// The Board opened from the Orchestrations page is still that screen.
 		if (next === "workspace" && route === "orchestrations") return;
 		show(next);
 	};

@@ -44,20 +44,23 @@ export const enum HitchQuillShellContext {
 
 export const HITCHQUILL_SHELL_NAVIGATE = 'hitchquill.shell.navigate';
 const HITCHQUILL_SHELL_ACCOUNT = 'hitchquill.shell.account';
+/** ⌘K: screens, chats, Library sections, then files and commands (the extension's list). */
+const HITCHQUILL_SHELL_SEARCH = 'hitchquill.shell.search';
 
 interface IShellTab {
 	readonly id: string;
 	readonly label: string;
-	/** Other screens that light this tab up. */
-	readonly also?: readonly string[];
+	readonly icon: string;
 	readonly adminOnly?: boolean;
 }
 
 const TABS: readonly IShellTab[] = [
-	{ id: 'headquarters', label: localize('hq.headquarters', "Headquarters") },
-	{ id: 'workspace', label: localize('hq.workspace', "Workspace"), also: ['orchestrations'] },
-	{ id: 'library', label: localize('hq.library', "Library"), also: ['scheduled'] },
-	{ id: 'admin', label: localize('hq.admin', "Admin"), adminOnly: true },
+	{ id: 'headquarters', label: localize('hq.headquarters', "Headquarters"), icon: 'home' },
+	{ id: 'workspace', label: localize('hq.workspace', "Workspace"), icon: 'chat' },
+	{ id: 'orchestrations', label: localize('hq.orchestrations', "Orchestrations"), icon: 'orchestration' },
+	{ id: 'scheduled', label: localize('hq.scheduled', "Scheduled"), icon: 'clock' },
+	{ id: 'library', label: localize('hq.library', "Library"), icon: 'library' },
+	{ id: 'admin', label: localize('hq.admin', "Admin"), icon: 'sliders', adminOnly: true },
 ];
 
 const KEYS = new Set<string>([
@@ -93,6 +96,12 @@ const ICONS: Record<string, readonly string[]> = {
 	sun: ['M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', 'M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3 3l1 1M12 12l1 1M3 13l1-1M12 4l1-1'],
 	moon: ['M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7Z'],
 	bell: ['M4 11V7a4 4 0 0 1 8 0v4l1.5 1.5h-11Z', 'M6.5 14a1.5 1.5 0 0 0 3 0'],
+	home: ['M2.5 7.5 8 3l5.5 4.5', 'M4 6.5V13h8V6.5', 'M6.75 13v-3.5h2.5V13'],
+	chat: ['M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2Z'],
+	orchestration: ['M6.5 3.5a1.5 1.5 0 1 0 3.0 0a1.5 1.5 0 1 0 -3.0 0', 'M2.0 12a1.5 1.5 0 1 0 3.0 0a1.5 1.5 0 1 0 -3.0 0', 'M6.5 12a1.5 1.5 0 1 0 3.0 0a1.5 1.5 0 1 0 -3.0 0', 'M11.0 12a1.5 1.5 0 1 0 3.0 0a1.5 1.5 0 1 0 -3.0 0', 'M8 5v5.5M8 7.5 3.5 10.5M8 7.5l4.5 3'],
+	clock: ['M2.5 8a5.5 5.5 0 1 0 11.0 0a5.5 5.5 0 1 0 -11.0 0', 'M8 5v3.2l2 1.3'],
+	library: ['M3 2.5v11M6 2.5v11M9 3l3.5 10'],
+	sliders: ['M2.5 4h11M2.5 8h11M2.5 12h11', 'M4.5 4a1.5 1.5 0 1 0 3.0 0a1.5 1.5 0 1 0 -3.0 0', 'M8.5 8a1.5 1.5 0 1 0 3.0 0a1.5 1.5 0 1 0 -3.0 0', 'M3.5 12a1.5 1.5 0 1 0 3.0 0a1.5 1.5 0 1 0 -3.0 0'],
 };
 
 function svg(tag: string, attributes: Record<string, string>): SVGElement {
@@ -154,11 +163,11 @@ export class HitchQuillShellBar extends Disposable {
 		append(this.element, $('div.hq-shell-spacer'));
 
 		const search = append(this.element, $('button.hq-shell-search', { type: 'button' })) as HTMLButtonElement;
-		search.setAttribute('aria-label', localize('hq.searchLabel', "Search chats, files and commands"));
+		search.setAttribute('aria-label', localize('hq.searchLabel', "Search chats, screens, Library and commands"));
 		search.appendChild(icon('search'));
 		append(search, $('span.hq-shell-search-label')).textContent = localize('hq.search', "Search");
 		append(search, $('kbd')).textContent = isMacintosh ? '\u2318 K' : 'Ctrl K';
-		this.onClick(search, () => this.commandService.executeCommand('workbench.action.quickOpen'));
+		this.onClick(search, () => this.commandService.executeCommand(HITCHQUILL_SHELL_SEARCH));
 
 		this.themeButton = append(this.element, $('button.hq-shell-icon-button', { type: 'button' })) as HTMLButtonElement;
 		this.onClick(this.themeButton, () => this.commandService.executeCommand('workbench.action.toggleLightDarkThemes'));
@@ -221,12 +230,15 @@ export class HitchQuillShellBar extends Disposable {
 				continue;
 			}
 			const button = $('button.hq-shell-tab', { type: 'button' }) as HTMLButtonElement;
-			const active = tab.id === route || !!tab.also?.includes(route);
+			const active = tab.id === route;
 			button.classList.toggle('active', active);
 			if (active) {
 				button.setAttribute('aria-current', 'page');
 			}
-			append(button, $('span')).textContent = tab.label;
+			button.title = tab.label;
+			button.setAttribute('aria-label', tab.label);
+			button.appendChild(icon(tab.icon));
+			append(button, $('span.hq-shell-tab-label')).textContent = tab.label;
 			if (tab.id === 'headquarters' && attention > 0) {
 				const badge = append(button, $('span.hq-shell-badge'));
 				badge.textContent = attention > 99 ? '99+' : String(attention);

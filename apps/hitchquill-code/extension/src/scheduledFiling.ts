@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import {
 	type ChatFolder,
 	type ChatFolderLayout,
@@ -152,6 +153,9 @@ export function fileScheduledChat(
 ): string | undefined {
 	try {
 		if (task.filingFolderId === NO_FILING) return undefined;
+		// A project folder that is gone (moved, deleted, another machine's path)
+		// is never made again just to hold a folder file.
+		if (!statSync(projectRoot).isDirectory()) return undefined;
 		const layout = readChatFolders(projectRoot, true);
 		const picked = pickFilingFolder(layout, task);
 		const ownFolder =

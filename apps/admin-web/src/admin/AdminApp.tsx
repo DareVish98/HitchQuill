@@ -1371,8 +1371,36 @@ const CONNECTOR_TEMPLATES: CatalogEntry[] = [
 	},
 ];
 
+/** An organization's own quick-add templates: `/connector-templates.json`, a
+ * list of catalog entries a deployment serves beside this page. None when it
+ * does not (the site's page comes back instead, or nothing). */
+async function siteConnectorTemplates(): Promise<CatalogEntry[]> {
+	try {
+		const response = await fetch("/connector-templates.json", {
+			headers: { accept: "application/json" },
+		});
+		if (!response.ok) return [];
+		const list = (await response.json()) as unknown;
+		return Array.isArray(list)
+			? (list as CatalogEntry[]).filter(
+					(entry) => entry && typeof entry.id === "string" && entry.id,
+				)
+			: [];
+	} catch {
+		return [];
+	}
+}
+
 function ConnectorsPage({ identity }: { identity: Identity }) {
 	const catalog = useLoad(() => api<CatalogEntry[]>("/v1/mcp-servers"), []);
+	const siteTemplates = useLoad(siteConnectorTemplates, []);
+	const templates = [
+		...CONNECTOR_TEMPLATES,
+		...(siteTemplates.data ?? []).filter(
+			(template) =>
+				!CONNECTOR_TEMPLATES.some((builtIn) => builtIn.id === template.id),
+		),
+	];
 	const [draft, setDraft] = useState<CatalogEntry | null>(null);
 	const [error, setError] = useState("");
 	const save = async () => {
@@ -1430,7 +1458,7 @@ function ConnectorsPage({ identity }: { identity: Identity }) {
 				</p>
 				<p className="quick-add">
 					Quick add:{" "}
-					{CONNECTOR_TEMPLATES.filter(
+					{templates.filter(
 						(template) =>
 							!catalog.data?.some((entry) => entry.id === template.id),
 					).map((template) => (

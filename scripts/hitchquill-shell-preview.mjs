@@ -864,8 +864,105 @@ function scheduled(id, name, when, lastMinutes, status, enabled = true) {
 
 // ---------- the stand-in host ----------
 
+// The cloud task page's made-up run: its row and its log, in the worker's format.
+const CLOUD_MODELS = [
+	{ id: "opus", label: "Opus" },
+	{ id: "sonnet", label: "Sonnet" },
+	{ id: "haiku", label: "Haiku" },
+];
+const CLOUD_TASK = {
+	id: "ct-nightly",
+	title: "Nightly dependency review",
+	status: "running",
+	label: "Needs you",
+	state: "running",
+	live: true,
+	branch: "hitchquill/941a517f",
+	branchUrl: "https://example.invalid/branch",
+	mergeRequestUrl: "https://example.invalid/mr",
+	mergeTarget: "main",
+	createdAt: minutes(18),
+	updatedAt: minutes(1),
+	spend: "$4.20 of $50",
+	hidden: false,
+	model: "opus",
+	cancelling: false,
+	terminal: true,
+	approval: {
+		requestId: "ap-1",
+		summary: "npm audit fix --dry-run",
+		always: "npm audit fix",
+	},
+	activity: [{ at: minutes(1), text: "Waiting for approval" }],
+	subAgents: { started: 1, running: 1, waiting: 0 },
+};
+const CLOUD_LOG = [
+	"∴ checking which merge requests changed lockfiles since yesterday",
+	"Three merge requests need action: two can be approved, one needs a review. Pulling their details.",
+	"▶ writeFile /tmp/sweep/list.json",
+	"◀ done in 0.1s",
+	"▶ $ git log --since=yesterday --name-only",
+	"package-lock.json",
+	"package.json",
+	"◀ done in 2.1s",
+	"∴ the bot's status note mentions the approve command, so it looks like a pending approval",
+	"The bot's own note is showing up as a stale approval on every merge request. Checking one to confirm it's a false positive.",
+	"▶ readFile notes/4387.json",
+	"◀ done in 0.2s",
+	"▶ $ git -C /workspace worktree list",
+	"/workspace  3f2a91c [main]",
+	"◀ done in 0.3s",
+	"No virtualenv in this checkout and the note is a false positive. Starting the review of the third merge request in a sub-agent.",
+	"▷ sub-agent: Review merge request 4476",
+	"↳ read 9 files, ran 3 commands",
+	"? asked for approval: npm audit fix --dry-run",
+].map((text, index) => ({
+	seq: index + 1,
+	at: minutes(18 - Math.min(17, index)),
+	text: `${text}\n`,
+}));
+const POD_LOG = [
+	"pod scheduled on worker-pool-b",
+	"pulling image hitchquill-worker:1.0.5",
+	"container started",
+	"spawned child process for sub-agent",
+	"approval requested, run paused",
+].map((text, index) => ({ seq: index + 1, at: minutes(18 - index), text: `${text}\n` }));
+
 function hostReplies(screen, message) {
 	const type = message?.type;
+	if (screen === "cloudtask") {
+		const taskMessage = () => ({
+			type: "task",
+			task: CLOUD_TASK,
+			models: CLOUD_MODELS,
+		});
+		if (type === "ready") return { replies: [taskMessage()] };
+		if (type === "act" && message.kind === "model") {
+			if (CLOUD_MODELS.some((model) => model.id === message.modelId))
+				CLOUD_TASK.model = message.modelId;
+			return { replies: [taskMessage()] };
+		}
+		if (type === "readLog") {
+			const chunks = message.stream === "pod" ? POD_LOG : CLOUD_LOG;
+			const after = Number(message.after ?? 0);
+			const page = chunks.filter((chunk) => chunk.seq > after);
+			return {
+				replies: [
+					{
+						type: "logPage",
+						reqId: message.reqId,
+						stream: message.stream,
+						chunks: page,
+						next: chunks.length,
+						first: 1,
+						truncated: false,
+					},
+				],
+			};
+		}
+		return { replies: [] };
+	}
 	if (screen === "headquarters") {
 		if (type === "ready") return { replies: [hqModel()] };
 		if (type === "decide") {
@@ -1102,6 +1199,13 @@ function screenPage(screen, theme) {
 			theme,
 			css("tokens.css") + css("library.css") + css("budget.css"),
 			`<body><main id="app" class="library" aria-busy="true"><p class="lib-loading">Loading Library…</p></main>${js("library.js")}</body>`,
+		);
+	if (screen === "cloudtask")
+		return page(
+			screen,
+			theme,
+			css("tokens.css") + css("cloud-task.css"),
+			`<body><main id="app" aria-live="off"><p class="ct-quiet">Loading…</p></main>${js("cloud-task.js")}</body>`,
 		);
 	if (screen === "chat") return chatPage(theme);
 	return undefined;

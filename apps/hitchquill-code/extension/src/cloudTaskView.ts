@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
-import { cleanActKind, cleanLogRequest } from "./cloudTaskMessages";
+import {
+	cleanActKind,
+	cleanLogRequest,
+	cleanModelId,
+} from "./cloudTaskMessages";
 import type { CloudAction, CloudTaskRow, CloudView } from "./cloudTasks";
 import { isBusiness } from "./edition";
 import { trackPanel } from "./uiViews";
@@ -133,11 +137,13 @@ export class CloudTaskTabs implements vscode.Disposable {
 	private post(taskId: string): void {
 		const tab = this.tabs.get(taskId);
 		if (!tab?.ready) return;
-		const row = this.row(taskId);
+		const view = this.source.view(taskId);
+		const row = view.tasks.find((task) => task.id === taskId);
 		tab.panel.title = tabTitle(row);
 		void tab.panel.webview.postMessage({
 			type: "task",
 			task: row ? pageTask(row) : null,
+			models: view.models ?? [],
 		});
 	}
 
@@ -197,6 +203,24 @@ export class CloudTaskTabs implements vscode.Disposable {
 			await this.source.act({ type: "cloudOpenBranch", id: taskId });
 		else if (kind === "cancel")
 			await this.source.act({ type: "cloudCancel", id: taskId });
+		else if (kind === "openResults")
+			await this.source.act({ type: "cloudOpenResults", id: taskId });
+		else if (kind === "terminal")
+			await this.source.act({ type: "cloudTerminal", id: taskId });
+		else if (kind === "copyBranch")
+			await this.source.act({ type: "cloudCopyBranch", id: taskId });
+		else if (kind === "model") {
+			// Only a model the person may pick, and only for a task still running.
+			const modelId = cleanModelId(message);
+			const allowed = this.source.view(taskId).models ?? [];
+			if (
+				modelId &&
+				row.live &&
+				modelId !== row.model &&
+				allowed.some((model) => model.id === modelId)
+			)
+				await this.source.act({ type: "cloudModel", id: taskId, modelId });
+		}
 		else if (row.approval)
 			// The request answered is the one the task is waiting on now, from the
 			// service's own state, never one the page names.

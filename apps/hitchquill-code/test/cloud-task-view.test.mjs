@@ -22,7 +22,7 @@ const read = (relative) =>
 	readFileSync(new URL(relative, import.meta.url), "utf8");
 const require = createRequire(import.meta.url);
 
-const { cleanActKind, cleanLogRequest } = (() => {
+const { cleanActKind, cleanLogRequest, cleanModelId } = (() => {
 	const module = { exports: {} };
 	new Function(
 		"module",
@@ -382,9 +382,13 @@ test("the page's actions are one of a few words, and never carry an id", () => {
 		"approve",
 		"deny",
 		"always",
+		"openResults",
+		"terminal",
+		"copyBranch",
+		"model",
 	])
 		assert.equal(cleanActKind({ kind }), kind);
-	for (const bad of ["cloudCancel", "", undefined, 3, "terminal"])
+	for (const bad of ["cloudCancel", "", undefined, 3, "shell", "changeModel"])
 		assert.equal(cleanActKind({ kind: bad }), undefined);
 	assert.equal(cleanActKind(undefined), undefined);
 });
@@ -525,4 +529,28 @@ test("the styles use the design tokens, light and dark, with no colours of their
 	assert.match(css, /@media \(max-width: 560px\)/);
 	// Long output scrolls inside its own box.
 	assert.match(css, /\.ct-out\.capped \{\s*max-height: 14em;/);
+});
+
+test("a model switch names a plain model, checked against the list, for a running task only", () => {
+	assert.equal(cleanModelId({ modelId: "claude-opus-5-5" }), "claude-opus-5-5");
+	for (const bad of ["", "a b", "x".repeat(201), 3, undefined, "<img>"])
+		assert.equal(cleanModelId({ modelId: bad }), undefined);
+	// The host switches only to a model the view offers, on a live task, and
+	// the service itself opens no picker.
+	assert.match(
+		tabs,
+		/kind === "model"[\s\S]{0,400}row\.live[\s\S]{0,200}allowed\.some\(\(model\) => model\.id === modelId\)[\s\S]{0,120}type: "cloudModel"/,
+	);
+	assert.doesNotMatch(service, /showQuickPick/);
+	assert.match(tabs, /models: view\.models \?\? \[\]/);
+	assert.match(page, /kind: "model", modelId: select\.value/);
+});
+
+test("the page is two columns: the run on the left, what it is and its tools on the right", () => {
+	assert.match(page, /"aside", "ct-side"/);
+	for (const title of ["Run", "Sub-agents", "Tools"])
+		assert.match(page, new RegExp(`card\\("${title}"\\)`));
+	assert.match(page, /kind: "terminal"/);
+	assert.match(page, /kind: "copyBranch"/);
+	assert.match(css, /#app\.ct-layout \{[\s\S]{0,120}grid-template-columns: minmax\(0, 1fr\) 300px/);
 });

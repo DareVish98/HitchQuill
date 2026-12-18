@@ -57,6 +57,10 @@ function button(label, onClick, className = "ct-btn") {
 
 /** undefined until the host has said; null when the task is not in the list. */
 let task;
+/** The models the person may switch a running task to, from the host. */
+let models = [];
+/** The model asked for and not yet in use. */
+let pendingModel = "";
 let wasLive = false;
 let needFinal = false;
 let confirmCancel = false;
@@ -161,7 +165,13 @@ const latest = button(
 	"ct-latest",
 );
 latest.hidden = true;
-root.append(head, bar, views.activity.scroll, views.pod.scroll, latest);
+// Two columns: the run and its logs, then what to know about it beside them.
+const main = el("div", "ct-main");
+main.append(head, bar, views.activity.scroll, views.pod.scroll, latest);
+const side = el("aside", "ct-side");
+side.setAttribute("aria-label", "About this run");
+root.classList.add("ct-layout");
+root.append(main, side);
 
 // -------------------------------------------------------- host conversation
 
@@ -187,8 +197,10 @@ function request(stream, options) {
 window.addEventListener("message", (event) => {
 	const message = event.data;
 	if (!message || typeof message !== "object") return;
-	if (message.type === "task") onTask(message.task);
-	else if (
+	if (message.type === "task") {
+		models = Array.isArray(message.models) ? message.models : [];
+		onTask(message.task);
+	} else if (
 		message.type === "logPage" ||
 		message.type === "logMatches" ||
 		message.type === "logError"
@@ -202,12 +214,16 @@ window.addEventListener("message", (event) => {
 // ------------------------------------------------------------------ header
 
 function renderHead() {
+	renderSide();
 	head.replaceChildren();
 	if (task === undefined) {
 		head.append(el("p", "ct-quiet", "Loading…"));
 		return;
 	}
 	const pill = statusPill(task);
+	const eyebrow = el("div", "ct-eyebrow");
+	eyebrow.append(el("span", "ct-slashes", "///"), "Cloud run");
+	head.append(eyebrow);
 	const titleRow = el("div", "ct-titlerow");
 	const title = el("h1", "ct-title", task ? task.title : "Cloud task");
 	if (task) title.title = task.title;
@@ -234,7 +250,11 @@ function renderHead() {
 		branch.append("Branch ", el("code", "ct-code", task.branch));
 		meta.append(branch);
 	}
-	add(task.model ? `Model ${task.model}` : "");
+	add(
+		task.model
+			? `Model ${models.find((model) => model.id === task.model)?.label ?? task.model}`
+			: "",
+	);
 	add(task.spend);
 	add(elapsedLine(task), "ct-chip ct-elapsed");
 	const quiet = quietMinutes({
@@ -293,6 +313,12 @@ function renderHead() {
 					vscode.postMessage({ type: "act", kind: "openBranch" }),
 				),
 			);
+		if (task.results || !task.branch)
+			actions.append(
+				button("Open output", () =>
+					vscode.postMessage({ type: "act", kind: "openResults" }),
+				),
+			);
 		if (task.live && !task.cancelling)
 			actions.append(
 				button("Cancel…", () => {
@@ -302,6 +328,120 @@ function renderHead() {
 			);
 	}
 	head.append(actions);
+}
+
+/** Beside the logs: the run's facts, its sub-agents and its tools. */
+/** The task's model; while it runs, a list to switch it to another. */
+function modelPicker() {
+	const names = new Map(models.map((model) => [model.id, model.label]));
+	const nameOf = (id) => names.get(id) ?? id;
+	if (pendingModel === task.model) pendingModel = "";
+	if (!task.live || task.cancelling || !models.length)
+		return task.model ? nameOf(task.model) : "Chosen by the pod";
+	const select = el("select", "ct-select");
+	select.setAttribute("aria-label", "Model for this run");
+	const ids = models.map((model) => model.id);
+	// A model the list does not have (one typed with --model) still shows.
+	if (task.model && !ids.includes(task.model)) ids.unshift(task.model);
+	if (!task.model) {
+		const none = el("option", "", "Chosen by the pod");
+		none.value = "";
+		select.append(none);
+	}
+	for (const id of ids) {
+		const option = el("option", "", nameOf(id));
+		option.value = id;
+		select.append(option);
+	}
+	select.value = pendingModel || task.model || "";
+	select.disabled = Boolean(pendingModel);
+	select.addEventListener("change", () => {
+		if (!select.value || select.value === task.model) return;
+		pendingModel = select.value;
+		vscode.postMessage({ type: "act", kind: "model", modelId: select.value });
+		renderSide();
+	});
+	if (!pendingModel) return select;
+	const box = el("span", "ct-stack");
+	box.append(select, el("span", "ct-quiet", "Switching…"));
+	return box;
+}
+
+function renderSide() {
+	side.replaceChildren();
+	if (!task) return;
+	const card = (title) => {
+		const box = el("section", "ct-card");
+		box.append(el("h2", "ct-card-title", title));
+		side.append(box);
+		return box;
+	};
+	const facts = (box, rows) => {
+		const list = el("dl", "ct-facts");
+		for (const [label, value] of rows) {
+			if (!value) continue;
+			list.append(el("dt", "", label));
+			const dd = el("dd", "");
+			if (typeof value === "string") dd.textContent = value;
+			else dd.append(value);
+			list.append(dd);
+		}
+		box.append(list);
+	};
+	const pill = statusPill(task);
+	const status = el("span", "ct-pill", pill.text);
+	status.dataset.state = pill.state;
+	const clock = (iso) => {
+		const at = Date.parse(iso ?? "");
+		return Number.isFinite(at)
+			? new Date(at).toLocaleString([], {
+					weekday: "short",
+					hour: "2-digit",
+					minute: "2-digit",
+				})
+			: "";
+	};
+	facts(card("Run"), [
+		["Status", status],
+		["Started", clock(task.createdAt)],
+		["Last change", clock(task.updatedAt)],
+		["Model", modelPicker()],
+		["Where", "Cloud worker"],
+		["Merges into", task.mergeTarget ?? ""],
+		[
+			"Output",
+			task.results
+				? `${task.results.files} ${task.results.files === 1 ? "file" : "files"}`
+				: "",
+		],
+	]);
+	const agents = card("Sub-agents");
+	const counts = task.subAgents;
+	if (!counts?.started)
+		agents.append(el("p", "ct-quiet ct-flat", "None started."));
+	else
+		facts(agents, [
+			["Started", String(counts.started)],
+			["Running", String(counts.running)],
+			["Waiting", counts.waiting ? String(counts.waiting) : ""],
+		]);
+	const tools = card("Tools");
+	const row = el("div", "ct-actions ct-stack");
+	if (task.terminal)
+		row.append(
+			button("Terminal on its pod", () =>
+				vscode.postMessage({ type: "act", kind: "terminal" }),
+			),
+		);
+	if (task.branch)
+		row.append(
+			button("Copy branch name", () =>
+				vscode.postMessage({ type: "act", kind: "copyBranch" }),
+			),
+		);
+	if (!row.childElementCount)
+		tools.append(el("p", "ct-quiet ct-flat", "Nothing to open yet."));
+	else tools.append(row);
 }
 
 function approvalBlock(approval) {

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	adoptLegacyEnv,
+	migrateLegacyBusinessFolder,
 	migrateLegacyDir,
 	migrateLegacyStateFolder,
 } from "./legacy.js";
@@ -110,15 +111,126 @@ describe("migrateLegacyStateFolder", () => {
 		expect(read("MEMORY.md")).toBe("remember this\n\nmine");
 	});
 
-	it("keeps HitchQuill's own chat history when it has some", () => {
+	it("adds Tandem's chats to the ones HitchQuill already has", () => {
 		const root = fixture();
 		const hq = join(root, ".hitchquill");
+		const tandem = join(root, ".tandem");
 		mkdirSync(join(hq, "sessions"), { recursive: true });
 		writeFileSync(join(hq, "sessions", "mine.json"), "{}");
+		writeFileSync(join(hq, "session-events.sqlite"), "hq-db");
+		const index = (entries: Record<string, unknown>) =>
+			JSON.stringify({ version: 1, entries });
+		writeFileSync(
+			join(hq, "sessions", "index.json"),
+			index({ mine: { id: "mine" }, a: { id: "a", title: "hq" } }),
+		);
+		writeFileSync(
+			join(tandem, "sessions", "index.json"),
+			index({ a: { id: "a", title: "old" }, b: { id: "b" } }),
+		);
+		writeFileSync(join(tandem, "sessions", "b.json"), "b");
+		writeFileSync(join(tandem, "session-events.sqlite"), "tandem-db");
+
 		expect(migrateLegacyStateFolder(root)).toBe(true);
-		expect(existsSync(join(hq, "sessions", "mine.json"))).toBe(true);
-		expect(existsSync(join(hq, "sessions", "a.json"))).toBe(false);
-		expect(readFileSync(join(hq, "MEMORY.md"), "utf8")).toBe("remember this");
+		const read = (...path: string[]) => readFileSync(join(hq, ...path), "utf8");
+		expect(read("sessions", "mine.json")).toBe("{}");
+		expect(read("sessions", "a.json")).toBe("{}");
+		expect(read("sessions", "b.json")).toBe("b");
+		expect(JSON.parse(read("sessions", "index.json")).entries).toEqual({
+			a: { id: "a", title: "hq" },
+			b: { id: "b" },
+			mine: { id: "mine" },
+		});
+		expect(read("session-events.sqlite")).toBe("hq-db");
+	});
+
+	it("merges again over an older release's marker, adding only what is missing", () => {
+		const root = fixture();
+		const hq = join(root, ".hitchquill");
+		const tandem = join(root, ".tandem");
+		mkdirSync(join(hq, "sessions"), { recursive: true });
+		writeFileSync(join(hq, "sessions", "mine.json"), "{}");
+		writeFileSync(join(hq, "MEMORY.md"), "edited since");
+		writeFileSync(join(hq, ".migrated-from-tandem"), '{"from":"x"}\n');
+		writeFileSync(
+			join(tandem, "chat-folders.json"),
+			JSON.stringify({
+				version: 1,
+				folders: [{ id: "f1", name: "Reviews" }],
+				membership: { a: "f1" },
+			}),
+		);
+
+		expect(migrateLegacyStateFolder(root)).toBe(true);
+		const read = (...path: string[]) => readFileSync(join(hq, ...path), "utf8");
+		expect(read("sessions", "a.json")).toBe("{}");
+		expect(read("MEMORY.md")).toBe("edited since");
+		expect(JSON.parse(read("chat-folders.json")).folders).toEqual([
+			{ id: "f1", name: "Reviews" },
+		]);
+		expect(JSON.parse(read(".migrated-from-tandem")).version).toBe(2);
+		expect(migrateLegacyStateFolder(root)).toBe(false);
+	});
+
+	it("merges chat folders when both sides have some", () => {
+		const root = fixture();
+		const hq = join(root, ".hitchquill");
+		mkdirSync(hq, { recursive: true });
+		writeFileSync(
+			join(hq, "chat-folders.json"),
+			JSON.stringify({
+				version: 1,
+				folders: [{ id: "f2", name: "New" }],
+				membership: { a: "f2" },
+			}),
+		);
+		writeFileSync(
+			join(root, ".tandem", "chat-folders.json"),
+			JSON.stringify({
+				version: 1,
+				folders: [{ id: "f1", name: "Old" }],
+				membership: { a: "f1", b: "f1" },
+			}),
+		);
+		expect(migrateLegacyStateFolder(root)).toBe(true);
+		const merged = JSON.parse(
+			readFileSync(join(hq, "chat-folders.json"), "utf8"),
+		);
+		expect(merged.folders.map((f: { id: string }) => f.id)).toEqual([
+			"f2",
+			"f1",
+		]);
+		expect(merged.membership).toEqual({ a: "f2", b: "f1" });
+	});
+
+	it("brings the business view's folders from ~/Tandem", () => {
+		const home = fixture();
+		mkdirSync(join(home, "Tandem", ".tandem"), { recursive: true });
+		writeFileSync(join(home, "Tandem", ".tandem", "chat-folders.json"), "{}");
+		expect(migrateLegacyBusinessFolder(home)).toBe(true);
+		expect(
+			readFileSync(
+				join(home, "HitchQuill", ".hitchquill", "chat-folders.json"),
+				"utf8",
+			),
+		).toBe("{}");
+	});
+
+	it("leaves git checkouts (chat worktrees) where they are", () => {
+		const root = fixture();
+		const tandem = join(root, ".tandem");
+		mkdirSync(join(tandem, "worktrees", "chat-1"), { recursive: true });
+		writeFileSync(join(tandem, "worktrees", "chat-1", ".git"), "gitdir: x");
+		mkdirSync(join(tandem, "review-1"), { recursive: true });
+		writeFileSync(join(tandem, "review-1", ".git"), "gitdir: y");
+		mkdirSync(join(tandem, "checkpoints", "c1", ".git"), { recursive: true });
+		expect(migrateLegacyStateFolder(root)).toBe(true);
+		const hq = join(root, ".hitchquill");
+		expect(existsSync(join(hq, "worktrees"))).toBe(false);
+		expect(existsSync(join(hq, "review-1"))).toBe(false);
+		expect(existsSync(join(hq, "checkpoints"))).toBe(true);
+		expect(existsSync(join(hq, "checkpoints", "c1", ".git"))).toBe(true);
+		expect(existsSync(join(hq, "sessions", "a.json"))).toBe(true);
 	});
 
 	it("does nothing without a legacy folder", () => {

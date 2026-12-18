@@ -44,11 +44,11 @@ test("finished work raises the tower and each facility, with no levels to chase"
 		GROWTH.maxSiteFloors,
 	]);
 	assert.equal(towerFloors(-3), 1);
-	// More folders and floors open more of the tower inside.
-	assert.equal(insideScale(1, 1), 1);
-	assert.equal(insideScale(3, 2), 2);
-	assert.equal(insideScale(5, 3), 3);
-	assert.equal(insideScale(6, 12), 5);
+	// Inside is as tall as the tower outside, up to the full cutaway.
+	assert.deepEqual(
+		[0, 1, 2, 3, 4, 5, 6, 27].map(insideScale),
+		[1, 1, 2, 3, 4, 4, 5, 5],
+	);
 });
 
 test("a step's state comes from its status, and a held step is Blocked", () => {

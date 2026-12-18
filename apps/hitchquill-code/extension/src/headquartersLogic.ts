@@ -43,14 +43,14 @@ export function siteFloors(successes: number): number {
 	);
 }
 
-/** The cutaway's size (1 to 5, the art's own scale): enough offices for the
- * rooms in use, and the upper floors once the tower is tall enough. */
-export function insideScale(rooms: number, floors: number): number {
-	if (floors >= 10) return 5;
-	if (floors >= 6) return 4;
-	if (rooms > 4) return 3;
-	if (rooms > 2) return 2;
-	return 1;
+/** The cutaway's size (1 to 5, the art's own scale), the same height as the
+ * tower outside: one storey per floor up to four, then the full cutaway (three
+ * office storeys, Cloud jobs, Archive, Command centre) from six floors up. A
+ * taller tower shows its busiest offices; the rest are in the directory. */
+export function insideScale(floors: number): number {
+	if (floors >= 6) return 5;
+	if (floors >= 4) return 4;
+	return Math.max(1, Math.min(3, Math.floor(floors)));
 }
 
 /** The building's face: what is going on, in one word. */
@@ -485,7 +485,7 @@ export function headquartersModel(input: {
 			finishedToday,
 		}),
 		floors,
-		inside: insideScale(Math.min(rooms.length, GROWTH.offices), floors),
+		inside: insideScale(floors),
 		line:
 			[
 				working.length

@@ -385,6 +385,11 @@ const SITES = [
 // Each stage of the city: what is set up, how much is finished, what needs you.
 const CITY = {
 	new: { sites: 0, runs: 0, approvals: 0, folders: 0 },
+	// Two and three storeys, a tall tower and the tallest it gets.
+	two: { sites: 1, runs: 2, approvals: 0, folders: 1 },
+	three: { sites: 2, runs: 8, approvals: 1, folders: 2 },
+	tower: { sites: 9, runs: 200, approvals: 1, folders: 5 },
+	skyline: { sites: 12, runs: 2000, approvals: 3, folders: 6 },
 	growing: { sites: 2, runs: 6, approvals: 1, folders: 2 },
 	busy: { sites: 7, runs: 60, approvals: 2, folders: 4 },
 	mature: { sites: 12, runs: 600, approvals: 2, folders: 6 },
@@ -1364,7 +1369,7 @@ const server = createServer(async (req, res) => {
 				"application/json",
 			);
 		}
-		// Headquarters' fixtures: /city/new, /city/growing, /city/busy, /city/mature.
+		// Headquarters' fixtures: /city/new, two, three, growing, busy, tower, mature, skyline.
 		if (url.pathname.startsWith("/city/")) {
 			const name = url.pathname.slice("/city/".length);
 			if (name in CITY) state.city = name;

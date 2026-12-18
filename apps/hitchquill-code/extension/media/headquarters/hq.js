@@ -241,7 +241,9 @@ function toolbar() {
 		ui.mode === "HQ detail"
 			? "Click headquarters to go inside"
 			: ui.mode === "Inside"
-				? "Select an office to see its chats"
+				? state.model.floors > 6
+					? `${state.model.floors} floors · the busiest offices are shown · select one to see its chats`
+					: "Select an office to see its chats"
 				: "Drag to pan · Scroll to zoom · Right-click for actions";
 }
 
@@ -490,8 +492,9 @@ function offices(model) {
 	const rooms = model.rooms.slice(0, 6);
 	const names = rooms.map((room) => room.name);
 	if (names.length < 6) names.push("Reception");
-	// A spare office in a small tower is waiting for the next folder.
-	while (names.length < 2) names.push("Free office");
+	// Spare offices are waiting for the next folder.
+	const storeys = [1, 2, 3, 4, 6][model.inside - 1] ?? 1;
+	while (names.length < Math.min(3, storeys) * 2) names.push("Free office");
 	const assignments = rooms.map((room) =>
 		room.working
 			? room.waiting
@@ -556,6 +559,7 @@ function cutaway(box) {
 				true,
 				assignments,
 				names,
+				UPPER,
 			),
 		);
 	}

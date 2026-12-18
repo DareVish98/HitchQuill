@@ -3,7 +3,7 @@
 // work lights it. Every action goes back to the extension, which checks it.
 import { campus, icon } from "./art.js";
 import { interior } from "./interior.js";
-import { active, createMap, TYPE } from "./map.js";
+import { active, createMap, TYPE, WINDOWS } from "./map.js";
 
 const vscode = acquireVsCodeApi();
 const app = document.getElementById("app");
@@ -508,25 +508,29 @@ function closeup(box) {
 	const { model } = state;
 	const count = model.needs.length;
 	const mood = count ? "alert" : model.working.length ? "working" : "ready";
-	const stories = Math.max(1, Math.min(3, model.floors));
+	// The same tower as in the city: every floor it has earned, lit the same.
+	const stories = Math.max(1, model.floors);
+	const rise = 20 * (stories - 3);
+	const busy = Boolean(count || model.working.length);
 	const key = `${mood}${count}${stories}${ui.prefs.reduce}`;
 	const hero = app.querySelector("#hero");
 	if (key !== heroKey) {
 		heroKey = key;
-		setArt(
-			hero,
-			campus(3, mood, false, "", stories)
-				.replace("39 -69 526 351", "-45 -51 694 356")
-				.replace(
-					"</svg>",
-					`${count ? `<g transform="translate(297 6)"><circle r="10" fill="#ea3f47"/><text text-anchor="middle" font-size="12" y="4" font-weight="700" fill="white">${Number(count)}</text></g>` : ""}</svg>`,
-				),
-		);
+		let art = campus(3, mood, false, "", stories)
+			.replace("39 -69 526 351", `-45 ${-51 - rise} 694 ${356 + rise}`)
+			.replace(
+				"</svg>",
+				`${count ? `<g transform="translate(297 ${6 - rise})"><circle r="10" fill="#ea3f47"/><text text-anchor="middle" font-size="12" y="4" font-weight="700" fill="white">${Number(count)}</text></g>` : ""}</svg>`,
+			);
+		if (busy) art = art.replace("><defs>", `><style>${WINDOWS}</style><defs>`);
+		if (ui.prefs.reduce) art = art.replace(/<animate .*?[/]>/g, "");
+		setArt(hero, art);
 	}
-	const k = Math.min((box[1] - 87) / 356, box[0] / 620) * ui.zoom;
+	const height = 356 + rise;
+	const k = Math.min((box[1] - 87) / height, box[0] / 694) * ui.zoom;
 	const x = box[0] / 2 + ui.pan[0];
 	const y = box[1] / 2 + ui.pan[1];
-	hero.style.transform = `translate(${x - 347 * k}px,${y - 178 * k}px) scale(${k})`;
+	hero.style.transform = `translate(${x - 347 * k}px,${y - (height / 2) * k}px) scale(${k})`;
 }
 
 function cutaway(box) {

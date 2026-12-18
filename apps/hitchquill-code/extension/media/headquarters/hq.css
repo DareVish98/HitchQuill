@@ -463,16 +463,6 @@ em.blocked {
 	overflow: visible;
 }
 
-#hero .pane:nth-of-type(3n) {
-	fill: #e1814d;
-}
-
-#hero .pane:nth-of-type(4n + 1),
-#hero .pane:nth-of-type(5n) {
-	fill: #ff7946;
-	animation: window 5s infinite;
-}
-
 #hero .fan {
 	transform-box: fill-box;
 	transform-origin: center;
@@ -556,18 +546,6 @@ em.blocked {
 	100% {
 		r: 17;
 		opacity: 0;
-	}
-}
-
-@keyframes window {
-	0%,
-	65%,
-	100% {
-		fill: #ff7946;
-	}
-
-	80% {
-		fill: #ffdaad;
 	}
 }
 

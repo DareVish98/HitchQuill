@@ -15,6 +15,10 @@ export const COLORS = {
 	Blocked: "#ffa85b",
 };
 /** The model's kinds as the design's building types. */
+/** Lit windows on a busy tower: the city and the close-up share them. */
+export const WINDOWS =
+	'.pane:nth-of-type(3n){fill:#634c42}.pane[data-k="3"],.pane[data-k="8"],.pane[data-k="20"]{fill:#ffe2b1}.pane:nth-of-type(4n+1),.pane:nth-of-type(5n){fill:#ff8051}';
+
 export const TYPE = { tower: 0, schedule: 1, agent: 2, crew: 3, cloud: 4 };
 const CONSTRUCTION_MS = 10_000;
 
@@ -351,10 +355,7 @@ export function createMap(canvas, live) {
 					`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="${(300 + rise) * 3}" `,
 				)
 				.replace("107 -26 390 275", `102 ${-45 - rise} 400 ${300 + rise}`)
-				.replace(
-					"><defs>",
-					'><style>.pane:nth-of-type(3n){fill:#634c42}.pane[data-k="3"],.pane[data-k="8"],.pane[data-k="20"]{fill:#ffe2b1}.pane:nth-of-type(4n+1),.pane:nth-of-type(5n){fill:#ff8051}</style><defs>',
-				)
+				.replace("><defs>", `><style>${WINDOWS}</style><defs>`)
 				.replaceAll("var(--lamp)", "#ff6842")
 				.replaceAll("var(--faint)", "#afada2");
 			if (!active(s) && !alert) svg = svg.replace(/<style>.*?<[/]style>/, "");

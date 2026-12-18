@@ -88,8 +88,14 @@ jobs:
           pnpm build
       - name: Install Code OSS dependencies
         working-directory: vendor/code-oss
+        # @vscode/ripgrep's postinstall asks the GitHub API for its binary;
+        # without a token the shared runner IPs hit the anonymous rate limit.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: npm ci
       - name: Package
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/code-oss-build.sh package
       - name: Archive
         run: |

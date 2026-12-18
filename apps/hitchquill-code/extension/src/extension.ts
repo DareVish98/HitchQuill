@@ -428,7 +428,11 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 	});
 	const edition = new EditionService(extensionContext, daemon, output);
 	registerEditionCommands(extensionContext, edition);
-	registerShell(extensionContext, edition);
+	registerShell(
+		extensionContext,
+		edition,
+		async () => (await daemon.listSessionSummaries({ limit: 200 })) ?? [],
+	);
 	const headquarters = new HeadquartersScreen(
 		extensionContext,
 		daemon,

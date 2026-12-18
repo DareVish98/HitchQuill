@@ -4,11 +4,14 @@ import type { EditionService } from "./editionService";
 import {
 	accountItems,
 	findAccountItem,
+	findSearchItem,
 	initials,
 	parseRoute,
 	routeForViewType,
 	routeTarget,
+	type SearchItem,
 	type ShellRoute,
+	searchItems,
 } from "./shellLogic";
 import { shellOn } from "./windows";
 
@@ -27,9 +30,13 @@ const setContext = (key: string, value: unknown) =>
  * and the footer. The bar is the editor's own; this decides what each screen
  * opens and tells the bar which one is showing.
  */
+type ChatSummary = Parameters<typeof searchItems>[0]["chats"][number];
+
 export function registerShell(
 	context: vscode.ExtensionContext,
 	edition: EditionService,
+	/** The newest chats for ⌘K; a failure just leaves them out. */
+	recentChats: () => Promise<readonly ChatSummary[]> = async () => [],
 ): void {
 	let route: ShellRoute = "workspace";
 	const show = (next: ShellRoute) => {
@@ -74,10 +81,27 @@ export function registerShell(
 				);
 			},
 		),
-		// ⌘K in the shell: the editor's own quick open (chats, files and commands).
-		vscode.commands.registerCommand("hitchquill.shell.search", () =>
-			vscode.commands.executeCommand("workbench.action.quickOpen"),
-		),
+		// ⌘K in the shell: jump to a screen, a chat or a Library section, or on
+		// to the editor's own file and command search.
+		vscode.commands.registerCommand("hitchquill.shell.search", async () => {
+			const chats = await recentChats().catch(() => []);
+			const items = searchItems({
+				admin: edition.isAdmin,
+				chats,
+				now: Date.now(),
+			});
+			const picked = await showQuickPick(withSeparators(items), {
+				title: "Search",
+				placeHolder: "Search chats, screens, Library and commands",
+				matchOnDescription: true,
+			});
+			const item = findSearchItem(items, picked?.id);
+			if (!item) return;
+			await vscode.commands.executeCommand(
+				item.command,
+				...(item.arg === undefined ? [] : [item.arg]),
+			);
+		}),
 		vscode.commands.registerCommand("hitchquill.shell.account", async () => {
 			const items = accountItems({
 				canSwitchView: edition.canSwitchView,
@@ -164,4 +188,24 @@ class ShellFooter implements vscode.Disposable {
 		this.view.dispose();
 		this.usage.dispose();
 	}
+}
+
+/** The picker's rows with a heading before each group. */
+function withSeparators(
+	items: readonly SearchItem[],
+): Array<vscode.QuickPickItem & { id?: string }> {
+	const rows: Array<vscode.QuickPickItem & { id?: string }> = [];
+	let group: string | undefined;
+	for (const item of items) {
+		if (item.group !== group) {
+			group = item.group;
+			rows.push({ label: group, kind: vscode.QuickPickItemKind.Separator });
+		}
+		rows.push({
+			label: item.label,
+			...(item.description ? { description: item.description } : {}),
+			id: item.id,
+		});
+	}
+	return rows;
 }

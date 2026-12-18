@@ -141,3 +141,127 @@ export function findAccountItem(
 ): AccountItem | undefined {
 	return items.find((item) => item.id === id);
 }
+
+/** One row of ⌘K: a screen, a chat, a Library section or a way into the editor's own search. */
+export type SearchItem = {
+	id: string;
+	label: string;
+	description?: string;
+	group: "Go to" | "Chats" | "Library" | "More";
+	command: string;
+	arg?: string;
+};
+
+const SEARCH_SCREENS: ReadonlyArray<readonly [ShellRoute, string, string]> = [
+	["headquarters", "Headquarters", "What needs you and what is working"],
+	["workspace", "Workspace", "Your chats"],
+	["orchestrations", "Orchestrations", "Work across several agents"],
+	["scheduled", "Scheduled", "Recurring work"],
+	["library", "Library", "Skills, connectors, canvases and more"],
+	["admin", "Admin", "Usage and policy for everyone"],
+];
+
+const SEARCH_LIBRARY: ReadonlyArray<readonly [string, string]> = [
+	["history", "Chats"],
+	["connectors", "Connectors"],
+	["skills", "Skills"],
+	["canvases", "Canvases & artifacts"],
+	["activity", "Activity"],
+	["memory", "Memory"],
+	["usage", "Usage"],
+	["notifications", "Notifications"],
+	["feedback", "My feedback"],
+];
+
+/**
+ * What ⌘K lists in the shell: the screens, a new chat, the newest chats,
+ * the Library's sections, then files and commands through the editor's own
+ * pickers. Admin only for admins; side chats and sub-chats stay with their parent.
+ */
+export function searchItems(options: {
+	admin: boolean;
+	chats: ReadonlyArray<{
+		id: string;
+		title: string;
+		updatedAt: string;
+		parentSessionId?: string;
+		sideChat?: boolean;
+	}>;
+	now?: number;
+	limit?: number;
+}): SearchItem[] {
+	const screens: SearchItem[] = SEARCH_SCREENS.filter(
+		([route]) => route !== "admin" || options.admin,
+	).map(([route, label, description]) => ({
+		id: `screen:${route}`,
+		label,
+		description,
+		group: "Go to",
+		command: "hitchquill.shell.navigate",
+		arg: route,
+	}));
+	screens.push({
+		id: "new-chat",
+		label: "New chat",
+		group: "Go to",
+		command: "hitchquill.newChat",
+	});
+	const chats: SearchItem[] = [...options.chats]
+		.filter((chat) => !chat.sideChat && !chat.parentSessionId)
+		.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+		.slice(0, options.limit ?? 30)
+		.map((chat) => ({
+			id: `chat:${chat.id}`,
+			label: chat.title.trim() || "Untitled chat",
+			...(options.now === undefined
+				? {}
+				: { description: relativeTime(chat.updatedAt, options.now) }),
+			group: "Chats",
+			command: "hitchquill.openSession",
+			arg: chat.id,
+		}));
+	const library: SearchItem[] = SEARCH_LIBRARY.map(([tab, label]) => ({
+		id: `library:${tab}`,
+		label,
+		description: "Library",
+		group: "Library",
+		command: "hitchquill.openLibrary",
+		arg: tab,
+	}));
+	const more: SearchItem[] = [
+		{
+			id: "files",
+			label: "Search files…",
+			group: "More",
+			command: "workbench.action.quickOpen",
+		},
+		{
+			id: "commands",
+			label: "Run a command…",
+			group: "More",
+			command: "workbench.action.showCommands",
+		},
+	];
+	return [...screens, ...chats, ...library, ...more];
+}
+
+export function findSearchItem(
+	items: readonly SearchItem[],
+	id: unknown,
+): SearchItem | undefined {
+	return typeof id === "string"
+		? items.find((item) => item.id === id)
+		: undefined;
+}
+
+function relativeTime(iso: string, now: number): string {
+	const then = Date.parse(iso);
+	if (!Number.isFinite(then)) return "";
+	const minutes = Math.max(0, Math.round((now - then) / 60_000));
+	if (minutes < 1) return "just now";
+	if (minutes < 60) return `${minutes} min ago`;
+	const hours = Math.round(minutes / 60);
+	if (hours < 24) return `${hours} h ago`;
+	const days = Math.round(hours / 24);
+	return days === 1 ? "yesterday" : `${days} days ago`;
+}

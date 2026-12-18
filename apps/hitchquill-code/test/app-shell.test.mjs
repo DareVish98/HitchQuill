@@ -5,11 +5,13 @@ import { BUSINESS_WORKBENCH_SETTINGS } from "../extension/src/edition.ts";
 import {
 	accountItems,
 	findAccountItem,
+	findSearchItem,
 	initials,
 	parseRoute,
 	routeForViewType,
 	routeTarget,
 	SHELL_ROUTES,
+	searchItems,
 } from "../extension/src/shellLogic.ts";
 
 const vendor = (path) =>
@@ -274,4 +276,75 @@ test("the Library takes the shell's catalog look, with Scheduled in the business
 	assert.match(view, /class: "lib-page-title"/);
 	assert.match(css, /body\[data-shell="on"\] \.library/);
 	assert.match(css, /\.lib-page-about/);
+});
+
+test("⌘K jumps to screens, chats and Library sections, then files and commands", () => {
+	const now = Date.parse("2026-12-18T12:00:00Z");
+	const items = searchItems({
+		admin: false,
+		now,
+		chats: [
+			{ id: "a", title: "Older", updatedAt: "2026-12-17T12:00:00Z" },
+			{ id: "b", title: "Newer", updatedAt: "2026-12-18T11:55:00Z" },
+			{
+				id: "s",
+				title: "Side",
+				updatedAt: "2026-12-18T11:59:00Z",
+				sideChat: true,
+			},
+			{
+				id: "c",
+				title: "Step",
+				updatedAt: "2026-12-18T11:59:00Z",
+				parentSessionId: "b",
+			},
+		],
+	});
+	const groups = [...new Set(items.map((item) => item.group))];
+	assert.deepEqual(groups, ["Go to", "Chats", "Library", "More"]);
+	// No Admin screen for someone who is not an admin.
+	assert.equal(findSearchItem(items, "screen:admin"), undefined);
+	assert.ok(
+		findSearchItem(searchItems({ admin: true, chats: [] }), "screen:admin"),
+	);
+	assert.deepEqual(
+		items.filter((item) => item.group === "Chats").map((item) => item.label),
+		["Newer", "Older"],
+	);
+	assert.equal(findSearchItem(items, "chat:b")?.description, "5 min ago");
+	assert.deepEqual(findSearchItem(items, "chat:b"), {
+		id: "chat:b",
+		label: "Newer",
+		description: "5 min ago",
+		group: "Chats",
+		command: "hitchquill.openSession",
+		arg: "b",
+	});
+	assert.equal(
+		findSearchItem(items, "screen:scheduled")?.command,
+		"hitchquill.shell.navigate",
+	);
+	assert.equal(findSearchItem(items, "library:skills")?.arg, "skills");
+	assert.equal(
+		findSearchItem(items, "files")?.command,
+		"workbench.action.quickOpen",
+	);
+	assert.equal(findSearchItem(items, { id: "files" }), undefined);
+	// Every command it runs is one the extension or the editor has.
+	const manifest = JSON.parse(extension("package.json"));
+	const contributed = new Set(
+		manifest.contributes.commands.map((command) => command.command),
+	);
+	for (const item of searchItems({ admin: true, chats: [] }))
+		if (item.command.startsWith("hitchquill."))
+			assert.ok(
+				contributed.has(item.command) ||
+					item.command === "hitchquill.shell.navigate",
+				item.command,
+			);
+	assert.match(extension("src/shell.ts"), /searchItems\(/);
+	assert.match(
+		extension("src/extension.ts"),
+		/registerShell\(\s*extensionContext,\s*edition,\s*async/,
+	);
 });

@@ -74,7 +74,9 @@ import { registerHitchQuillLanguageModelProvider } from "./languageModelProvider
 import { startLearnedMemoryStatus } from "./learnedMemory";
 import {
 	copyLegacyGlobalStorage,
+	migrateLegacyGlobalState,
 	migrateLegacySettings,
+	renameLegacySecrets,
 } from "./legacyMigration";
 import { LibraryPanel } from "./library";
 import { LibrarySectionsTree } from "./librarySections";
@@ -191,6 +193,14 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 	// Before anything reads its storage: what Tandem Code stored (scheduled
 	// tasks, saved keys, drafts) is copied over once.
 	copyLegacyGlobalStorage(extensionContext.globalStorageUri.fsPath);
+	// ...and its saved keys get their HitchQuill names (connector sign-ins, the
+	// key older chats are encrypted with), before anything asks for one.
+	renameLegacySecrets(extensionContext.globalStorageUri.fsPath);
+	// Tandem's saved state (deliverables, remembered cloud tasks, the theme,
+	// connectors turned on) comes over once, in the background.
+	void migrateLegacyGlobalState(extensionContext.globalState).catch(
+		() => undefined,
+	);
 	// First: whether this profile existed before is read from what is already
 	// saved, and everything below saves something.
 	// Take over what the keychain holds in one go, in the background, so no key is

@@ -1,4 +1,11 @@
-import { cpSync, existsSync, readdirSync, readFileSync } from "node:fs";
+import {
+	cpSync,
+	existsSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, sep } from "node:path";
 
@@ -141,5 +148,106 @@ export async function migrateLegacySettings(
 		}
 	}
 	await memory.update(MIGRATED_KEY, true);
+	return applied;
+}
+
+/**
+ * The saved keys came over with the storage folder under their Tandem names
+ * (`tandem.mcp.oauth.atlassian`, `tandem.session.encryptionKey`, ...), which
+ * HitchQuill never asks for: connector sign-ins were lost and older chats,
+ * encrypted with that session key, could not be opened. Each gets its
+ * HitchQuill name when that is not set yet. Returns the names it added.
+ */
+export function renameLegacySecrets(globalStoragePath: string): string[] {
+	const file = join(globalStoragePath, "secrets.json");
+	try {
+		if (!existsSync(file)) return [];
+		const document = JSON.parse(readFileSync(file, "utf8")) as {
+			values?: Record<string, string>;
+		};
+		const values = document.values ?? {};
+		const added: string[] = [];
+		for (const [key, value] of Object.entries(values)) {
+			if (!key.startsWith("tandem.")) continue;
+			const name = `hitchquill.${key.slice("tandem.".length)}`;
+			if (values[name] !== undefined) continue;
+			values[name] = value;
+			added.push(name);
+		}
+		if (added.length === 0) return [];
+		document.values = values;
+		const temporary = `${file}.${process.pid}.tmp`;
+		writeFileSync(temporary, `${JSON.stringify(document, null, 2)}\n`, {
+			mode: 0o600,
+		});
+		renameSync(temporary, file);
+		return added;
+	} catch {
+		return [];
+	}
+}
+
+/** Tandem's saved state that belongs to the person, not to Tandem's server or
+ * its updater: what they made, hid, chose and turned on. */
+const STATE_KEPT = [
+	/^cloudTasks\./,
+	/^deliverables\./,
+	/^theme\./,
+	/^edition\.(enabledConnectors|seenConnectors|learnedMemory|view|welcomed)$/,
+	/^welcomeShown$/,
+	/^shellCommand\./,
+	/^migrated\./,
+];
+export const MIGRATED_STATE_KEY = "hitchquill.migratedStateFromTandem";
+
+/** The Tandem extension's saved state (its `globalState`), keys renamed for
+ * HitchQuill. Empty when Tandem Code is not installed or it cannot be read. */
+export function legacyGlobalState(
+	legacyUser: string = legacyUserDir(),
+): Record<string, unknown> {
+	const database = join(legacyUser, "globalStorage", "state.vscdb");
+	if (!existsSync(database)) return {};
+	try {
+		const { DatabaseSync } =
+			require("node:sqlite") as typeof import("node:sqlite");
+		const db = new DatabaseSync(database, { readOnly: true });
+		try {
+			const row = db
+				.prepare("SELECT value FROM ItemTable WHERE key = ?")
+				.get(LEGACY_EXTENSION_ID) as { value?: string } | undefined;
+			const saved = JSON.parse(String(row?.value ?? "{}")) as Record<
+				string,
+				unknown
+			>;
+			const kept: Record<string, unknown> = {};
+			for (const [key, value] of Object.entries(saved)) {
+				if (!key.startsWith("tandem.")) continue;
+				const rest = key.slice("tandem.".length);
+				if (STATE_KEPT.some((pattern) => pattern.test(rest)))
+					kept[`hitchquill.${rest}`] = value;
+			}
+			return kept;
+		} finally {
+			db.close();
+		}
+	} catch {
+		return {};
+	}
+}
+
+/** Applies Tandem's saved state once, never over a value HitchQuill has.
+ * Returns the keys it set. */
+export async function migrateLegacyGlobalState(
+	memory: MigrationMemory,
+	state: Record<string, unknown> = legacyGlobalState(),
+): Promise<string[]> {
+	if (memory.get(MIGRATED_STATE_KEY)) return [];
+	const applied: string[] = [];
+	for (const [key, value] of Object.entries(state)) {
+		if (memory.get(key) !== undefined) continue;
+		await memory.update(key, value);
+		applied.push(key);
+	}
+	await memory.update(MIGRATED_STATE_KEY, true);
 	return applied;
 }

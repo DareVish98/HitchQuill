@@ -127,3 +127,73 @@ test("applies settings once, skipping what is already set and what cannot be wri
 	set.delete("hitchquill.toolset");
 	assert.deepEqual(await m.migrateLegacySettings(target, memo, legacy), []);
 });
+
+test("gives Tandem's saved keys their HitchQuill names, never over one set", () => {
+	const storage = mkdtempSync(path.join(tmpdir(), "hq-mig-secrets-"));
+	const file = path.join(storage, "secrets.json");
+	writeFileSync(
+		file,
+		JSON.stringify({
+			version: 1,
+			values: {
+				"tandem.mcp.oauth.atlassian": "oauth",
+				"tandem.session.encryptionKey": "key",
+				"tandem.provider.databricksOAuthRefreshToken": "old",
+				"hitchquill.provider.databricksOAuthRefreshToken": "new",
+			},
+		}),
+	);
+	assert.deepEqual(m.renameLegacySecrets(storage).sort(), [
+		"hitchquill.mcp.oauth.atlassian",
+		"hitchquill.session.encryptionKey",
+	]);
+	const values = JSON.parse(readFileSync(file, "utf8")).values;
+	assert.equal(values["hitchquill.session.encryptionKey"], "key");
+	assert.equal(
+		values["hitchquill.provider.databricksOAuthRefreshToken"],
+		"new",
+	);
+	assert.equal(values["tandem.mcp.oauth.atlassian"], "oauth");
+	assert.deepEqual(m.renameLegacySecrets(storage), []);
+	assert.deepEqual(m.renameLegacySecrets(path.join(storage, "none")), []);
+});
+
+test("takes the Tandem extension's saved state once, only what is the person's", async () => {
+	const user = mkdtempSync(path.join(tmpdir(), "hq-mig-state-"));
+	mkdirSync(path.join(user, "globalStorage"), { recursive: true });
+	const { DatabaseSync } = await import("node:sqlite");
+	const db = new DatabaseSync(path.join(user, "globalStorage", "state.vscdb"));
+	db.exec(
+		"CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)",
+	);
+	db.prepare("INSERT INTO ItemTable VALUES (?, ?)").run(
+		"tandem-dev.tandem",
+		JSON.stringify({
+			"tandem.deliverables.v1": [{ id: "d1" }],
+			"tandem.theme.choice": "dusk",
+			"tandem.edition.enabledConnectors": ["jira"],
+			"tandem.edition.catalog": ["server's"],
+			"tandem.update.lastCheck": 1,
+			"tandem.login.state": "signed-in",
+		}),
+	);
+	db.close();
+	const state = m.legacyGlobalState(user);
+	assert.deepEqual(Object.keys(state).sort(), [
+		"hitchquill.deliverables.v1",
+		"hitchquill.edition.enabledConnectors",
+		"hitchquill.theme.choice",
+	]);
+	const saved = new Map([["hitchquill.theme.choice", "mine"]]);
+	const memory = {
+		get: (key) => saved.get(key),
+		update: async (key, value) => void saved.set(key, value),
+	};
+	assert.deepEqual((await m.migrateLegacyGlobalState(memory, state)).sort(), [
+		"hitchquill.deliverables.v1",
+		"hitchquill.edition.enabledConnectors",
+	]);
+	assert.equal(saved.get("hitchquill.theme.choice"), "mine");
+	assert.deepEqual(await m.migrateLegacyGlobalState(memory, state), []);
+	assert.deepEqual(m.legacyGlobalState(path.join(user, "none")), {});
+});

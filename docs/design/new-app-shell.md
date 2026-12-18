@@ -130,3 +130,28 @@ and screenshots of the packaged app in light and dark.
   becomes the 30px footer. In the shell the Library is a main-window tab, not
   a separate window. Screenshots: `node scripts/hitchquill-shell-screenshots.mjs
   "<HitchQuill Code.app>"`.
+- **Phase 3, done.** The chat navigator and composer take the shell's look:
+  a taller header without the Library and menu buttons (the top bar has
+  them), and a rounded prompt box.
+- **Phase 4, done.** Headquarters is a screen of its own
+  (`src/headquarters.ts`, `media/headquarters/`). It shows decisions waiting
+  on you, with Approve and Deny. A decision runs only on an approval the
+  daemon still lists. It also shows chats working, recent chats, finished
+  work, and the building, which grows a level with finished main chats in
+  the person's own history (so levels follow the person, not the folder).
+  Plain view hides the building. Motion can be paused and follows reduced
+  motion. The page's policy refuses inline styles, so the art's styles are
+  moved onto the CSS object model.
+- **Phase 5, done.** With the shell on, the Library uses the mock's catalog
+  look: an icon section list beside a page with a title and a line about the
+  section. The business view now lists Activity and Scheduled, so the
+  Scheduled route opens there. Orchestrations opens the Grid's orchestration
+  list (`hitchquill.openOrchestrations`).
+- **Phase 6, done.** The admin web app takes the same palette, in light and
+  dark, following the system setting.
+- **Phase 7, done.** ⌘K in the shell lists the screens, New chat, the newest
+  chats, the Library's sections, and then the editor's own file and command
+  search.
+
+Still to do once the shell is accepted: build HitchQuill as a separate app, as
+agreed. That work has not started.

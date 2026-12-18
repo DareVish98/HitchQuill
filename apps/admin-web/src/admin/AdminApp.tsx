@@ -1458,18 +1458,20 @@ function ConnectorsPage({ identity }: { identity: Identity }) {
 				</p>
 				<p className="quick-add">
 					Quick add:{" "}
-					{templates.filter(
-						(template) =>
-							!catalog.data?.some((entry) => entry.id === template.id),
-					).map((template) => (
-						<button
-							type="button"
-							key={template.id}
-							onClick={() => setDraft({ ...template })}
-						>
-							{template.name}
-						</button>
-					))}
+					{templates
+						.filter(
+							(template) =>
+								!catalog.data?.some((entry) => entry.id === template.id),
+						)
+						.map((template) => (
+							<button
+								type="button"
+								key={template.id}
+								onClick={() => setDraft({ ...template })}
+							>
+								{template.name}
+							</button>
+						))}
 				</p>
 				{!catalog.data ? (
 					catalog.error ? null : (

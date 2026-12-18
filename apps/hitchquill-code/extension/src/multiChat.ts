@@ -140,6 +140,7 @@ import {
 	chatWindow,
 	focusMainWindow,
 	gridWindow,
+	shellOn,
 	showInWindow,
 	staleWebviewTabs,
 } from "./windows";
@@ -649,11 +650,20 @@ export class MultiChatManager
 			vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
 		// The sidebar swaps its menu for a plain Menu button in the business view.
 		if (isBusiness()) seedBusinessFolders(workspaceRoot);
-		this.stopEditionWatch = onEditionChanged(() => {
+		const stopEdition = onEditionChanged(() => {
 			if (isBusiness()) seedBusinessFolders(this.sessions.repoRoot);
 			void this.refreshForeignChats();
 			void this.refreshLauncher();
 		});
+		// The app shell turns on after the view switch writes its settings.
+		const shellWatch = vscode.workspace.onDidChangeConfiguration((event) => {
+			if (event.affectsConfiguration("workbench.hitchquill.shell"))
+				void this.refreshLauncher();
+		});
+		this.stopEditionWatch = () => {
+			stopEdition();
+			shellWatch.dispose();
+		};
 		this.foreignTimer = setInterval(() => {
 			if (isBusiness() && this.launcher?.visible)
 				void this.refreshForeignChats();
@@ -5841,6 +5851,8 @@ export class MultiChatManager
 		const update = {
 			type: "sessions",
 			edition: isBusiness() ? "business" : "developer",
+			// The app shell's top bar has Headquarters and the Library already.
+			shell: shellOn(),
 			folders: folderLayout?.folders ?? [],
 			orchestrations: this.orchestrationSummaries(folderLayout?.folders),
 			folderEnabled: Boolean(root),

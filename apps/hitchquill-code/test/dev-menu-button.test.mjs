@@ -8,9 +8,10 @@ const read = (path) =>
 // The developer edition had no way to the Menu (HitchQuill Home) with editors
 // open: the button and the Command Palette entry were business only.
 
-test("the Menu button in the chat list is shown in both editions", () => {
+test("the Menu button in the chat list is shown in both editions (the app shell's top bar has its own)", () => {
 	const launcher = read("media/launcher.js");
-	assert.match(launcher, /menuButton\.hidden = false;/);
+	// Hidden only in the app shell, whatever the edition.
+	assert.match(launcher, /menuButton\.hidden = shell;/);
 	assert.doesNotMatch(launcher, /menuButton\.hidden = !business/);
 	// Library stays a business shortcut; the developer edition has the activity bar.
 	assert.match(launcher, /libraryButton\.hidden = !business/);

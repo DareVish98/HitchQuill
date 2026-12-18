@@ -868,6 +868,37 @@ details.new-more {
 	align-items: center;
 	gap: 14px;
 	min-width: 0;
+	/* A narrow navigator clips the tabs instead of drawing them under New. */
+	overflow: hidden;
+}
+
+/* The app shell (business view): the mock's header row, a line under it. */
+body[data-shell="on"] .chats-head {
+	min-height: 58px;
+	box-sizing: border-box;
+	padding: 10px 16px;
+	gap: 8px;
+	border-bottom: 1px solid var(--t-line);
+	margin-bottom: 10px;
+}
+body[data-shell="on"] .nav-tabs {
+	align-self: stretch;
+	gap: 18px;
+}
+body[data-shell="on"] .nav-tab {
+	align-self: stretch;
+	padding: 0 2px;
+	margin-bottom: -11px;
+	font-size: 14px;
+	font-weight: 550;
+}
+body[data-shell="on"] .nav-tab.active {
+	font-weight: 630;
+}
+body[data-shell="on"] .head-btn.t-btn {
+	padding: 6px 12px;
+	font-size: 13px;
+	font-weight: 650;
 }
 .nav-tab {
 	display: inline-flex;

@@ -59,6 +59,11 @@ test("the top bar is the editor's own title bar, in the main window only", () =>
 	assert.match(titlebar, /new MutableDisposable<HitchQuillShellBar>/);
 	assert.match(titlebar, /const on = !this\.isAuxiliary &&/);
 	assert.match(titlebar, /this\.shellBar\?\.value \? HITCHQUILL_SHELL_HEIGHT/);
+	// macOS draws its own title bar size; the shell's height wins there too.
+	assert.match(
+		vendor("electron-browser/parts/titlebar/titlebarPart.ts"),
+		/this\.isShellVisible \? HITCHQUILL_SHELL_HEIGHT/,
+	);
 	const bar = vendor("browser/parts/titlebar/hitchquillShell.ts");
 	assert.match(bar, /HITCHQUILL_SHELL_HEIGHT = 64/);
 	// The bar never builds a screen: it asks the extension to navigate.
@@ -194,5 +199,31 @@ test("the account menu offers the developer view only to those who may switch", 
 	assert.equal(
 		findAccountItem(developer, "workbench.action.reloadWindow"),
 		undefined,
+	);
+});
+
+test("in the shell the navigator leaves Headquarters and the Library to the top bar", () => {
+	const launcher = extension("media/launcher.js");
+	assert.match(launcher, /const shell = data\.shell === true;/);
+	assert.match(launcher, /menuButton\.hidden = shell;/);
+	assert.match(launcher, /libraryButton\.hidden = !business \|\| shell;/);
+	const multiChat = extension("src/multiChat.ts");
+	assert.match(multiChat, /shell: shellOn\(\),/);
+	assert.match(
+		multiChat,
+		/affectsConfiguration\("workbench\.hitchquill\.shell"\)\)\s*void this\.refreshLauncher\(\)/,
+	);
+	// A narrow navigator clips its tabs rather than drawing them under New.
+	assert.match(
+		extension("media/launcher.css"),
+		/\.nav-tabs \{[^}]*overflow: hidden;/,
+	);
+});
+
+test("the business composer is the mock's rounded box", () => {
+	const css = extension("media/chat.css");
+	assert.match(
+		css,
+		/body\[data-edition="business"\] \.prompt-bubble \{[^}]*border-radius: 15px;/,
 	);
 });

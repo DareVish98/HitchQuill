@@ -1825,10 +1825,14 @@ function renderIncomingSessions(data) {
 	document.body.dataset.edition = business ? "business" : "developer";
 	// The Menu (HitchQuill Home) is for both editions: with editors open, the
 	// developer edition had no way to it but closing every tab.
+	// In the app shell the top bar carries Headquarters (the Menu) and the
+	// Library, so the navigator does not repeat them.
+	const shell = data.shell === true;
+	document.body.dataset.shell = shell ? "on" : "off";
 	const menuButton = document.getElementById("businessMenu");
-	if (menuButton) menuButton.hidden = false;
+	if (menuButton) menuButton.hidden = shell;
 	const libraryButton = document.getElementById("businessLibrary");
-	if (libraryButton) libraryButton.hidden = !business;
+	if (libraryButton) libraryButton.hidden = !business || shell;
 	const more = document.querySelector(".new-more");
 	if (more) more.hidden = business;
 	const signature = sessionsSignature(data);

@@ -7021,3 +7021,22 @@ body[data-edition="business"] .business-hidden {
 .running-indicator-label[data-waiting="true"]:hover {
 	text-decoration: underline;
 }
+
+/* ---------- The app shell (business view): the mock's composer ---------- */
+
+body[data-edition="business"] #composer {
+	padding: 0 clamp(14px, 2vw, 32px) 22px;
+	margin-top: 12px;
+}
+
+body[data-edition="business"] .prompt-bubble {
+	gap: 8px;
+	padding: 13px;
+	border-radius: 15px;
+	background: var(--t-surface-1);
+	box-shadow: inset 0 0 0 1px var(--vscode-widget-border, var(--t-line));
+}
+
+body[data-edition="business"] .prompt-bubble:focus-within {
+	box-shadow: inset 0 0 0 1px var(--t-focus);
+}

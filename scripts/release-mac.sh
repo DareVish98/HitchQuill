@@ -63,11 +63,23 @@ for ARCH in $ARCHES; do
 		pkill -f "$REPO_ROOT/apps/hitchquill-code/.build/VSCode-darwin-$ARCH" 2>/dev/null || true
 	}
 	trap stop_smoke_app EXIT
-	if ! node scripts/hitchquill-code-renderer-smoke.mjs "$APP" "$REPO_ROOT"; then
+	# Its own home folder too: on a release Mac someone also uses, the smoke
+	# app would otherwise share ~/.hitchquill (and its running agent daemons)
+	# with the installed HitchQuill, restart them under that person, and carry
+	# their Tandem folders over as a side effect.
+	smoke() {
+		SMOKE_HOME="$(mktemp -d "${TMPDIR:-/tmp}/hitchquill-smoke-home-XXXXXX")"
+		[ -f "$HOME/.gitconfig" ] && cp "$HOME/.gitconfig" "$SMOKE_HOME/"
+		HOME="$SMOKE_HOME" node scripts/hitchquill-code-renderer-smoke.mjs "$APP" "$REPO_ROOT"
+		local status=$?
+		rm -rf "${SMOKE_HOME:?}"
+		return $status
+	}
+	if ! smoke; then
 		echo "The packaged app's smoke test failed; stopping it and trying once more." >&2
 		stop_smoke_app
 		sleep 10
-		node scripts/hitchquill-code-renderer-smoke.mjs "$APP" "$REPO_ROOT"
+		smoke
 	fi
 	stop_smoke_app
 	# Apple silicon won't run unsigned binaries at all, and any signature is

@@ -58,40 +58,40 @@
 	--t-radius-pill: 999px;
 
 	/* Surfaces: separated by tone steps, not lines. */
-	--t-surface-0: var(--vscode-editor-background, #1e1e1d);
-	--t-surface-1: var(--vscode-sideBar-background, #242423);
-	--t-surface-2: var(--vscode-input-background, #302f2d);
-	--t-surface-sunk: var(--vscode-activityBar-background, #1e1d1c);
-	--t-hover: var(--vscode-list-hoverBackground, #373634);
-	--t-selected: var(--vscode-list-activeSelectionBackground, #43413e);
+	--t-surface-0: var(--vscode-editor-background, #131416);
+	--t-surface-1: var(--vscode-sideBar-background, #1a1b1e);
+	--t-surface-2: var(--vscode-input-background, #222428);
+	--t-surface-sunk: var(--vscode-activityBar-background, #101113);
+	--t-hover: var(--vscode-list-hoverBackground, #2b2d32);
+	--t-selected: var(--vscode-list-activeSelectionBackground, #3a1d14);
 	--t-selected-fg: var(--vscode-list-activeSelectionForeground, var(--t-fg));
-	--t-line: var(--vscode-panel-border, #373635);
+	--t-line: var(--vscode-panel-border, #303136);
 
 	/* Ink */
-	--t-fg: var(--vscode-foreground, #e8e6e4);
-	--t-muted: var(--vscode-descriptionForeground, #a2a09d);
-	--t-faint: var(--vscode-disabledForeground, #777572);
-	--t-link: var(--vscode-textLink-foreground, #7b8cff);
+	--t-fg: var(--vscode-foreground, #f6f5f2);
+	--t-muted: var(--vscode-descriptionForeground, #a7a9b1);
+	--t-faint: var(--vscode-disabledForeground, #80848c);
+	--t-link: var(--vscode-textLink-foreground, #ff895f);
 
 	/* One accent: primary actions, focus, the live state. */
-	--t-accent: var(--vscode-button-background, #7b8cff);
-	--t-accent-fg: var(--vscode-button-foreground, #0c1030);
-	--t-accent-hover: var(--vscode-button-hoverBackground, #93a1ff);
-	--t-badge: var(--vscode-activityBarBadge-background, #d9b36c);
-	--t-badge-fg: var(--vscode-activityBarBadge-foreground, #1b1408);
+	--t-accent: var(--vscode-button-background, #ff572c);
+	--t-accent-fg: var(--vscode-button-foreground, #1d1c19);
+	--t-accent-hover: var(--vscode-button-hoverBackground, #ff895f);
+	--t-badge: var(--vscode-activityBarBadge-background, #f4bd70);
+	--t-badge-fg: var(--vscode-activityBarBadge-foreground, #1d1c19);
 	--t-accent-soft: color-mix(in srgb, var(--t-accent) 16%, transparent);
-	--t-focus: var(--vscode-focusBorder, #7b8cff);
+	--t-focus: var(--vscode-focusBorder, #ff572c);
 	/* The halo a running dot wears (mock: 0 0 0 3px rgba(109,172,195,.18)). */
 	--t-live-halo: color-mix(in srgb, var(--t-accent) 18%, transparent);
 
 	/* Semantic state. Amber is reserved for "needs you". */
 	--t-live: var(--t-accent);
-	--t-attn: var(--vscode-editorWarning-foreground, #d9b36c);
+	--t-attn: var(--vscode-editorWarning-foreground, #f4bd70);
 	--t-attn-soft: color-mix(in srgb, var(--t-attn) 14%, transparent);
-	--t-ok: var(--vscode-charts-green, #9aa7ff);
+	--t-ok: var(--vscode-charts-green, #74d8a8);
 	--t-fail: var(--vscode-errorForeground, #d98c8c);
 	--t-fail-soft: color-mix(in srgb, var(--t-fail) 14%, transparent);
-	--t-added: var(--vscode-gitDecoration-addedResourceForeground, #9aa7ff);
+	--t-added: var(--vscode-gitDecoration-addedResourceForeground, #74d8a8);
 	--t-removed: var(--vscode-gitDecoration-deletedResourceForeground, #d98c8c);
 
 	/* Elevation: only for things that float (menus, popovers, dialogs). */

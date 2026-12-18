@@ -3732,6 +3732,7 @@
 				"hitchquill.theme.accent": {
 					"type": "string",
 					"enum": [
+						"ember",
 						"indigo",
 						"sky",
 						"violet",
@@ -3742,7 +3743,8 @@
 						"green"
 					],
 					"enumDescriptions": [
-						"Indigo (default)",
+						"Ember (default): a warm orange",
+						"Indigo",
 						"Sky blue",
 						"Violet",
 						"Rose",
@@ -3751,25 +3753,27 @@
 						"Teal",
 						"Green"
 					],
-					"default": "indigo",
+					"default": "ember",
 					"scope": "application",
 					"markdownDescription": "The accent colour of HitchQuill Soft Dark and HitchQuill Light: buttons, links, focus and the selected row. Also set from **HitchQuill: Theme Colours**."
 				},
 				"hitchquill.theme.grey": {
 					"type": "string",
 					"enum": [
+						"graphite",
 						"charcoal",
 						"slate",
 						"stone",
 						"ink"
 					],
 					"enumDescriptions": [
-						"Charcoal (default): a neutral grey",
+						"Graphite (default): a soft near-black, warm paper in light",
+						"Charcoal: a neutral grey",
 						"Slate: a cool, blue-tinted grey",
 						"Stone: a warm grey",
 						"Ink: near black"
 					],
-					"default": "charcoal",
+					"default": "graphite",
 					"scope": "application",
 					"markdownDescription": "The grey of HitchQuill Soft Dark and HitchQuill Light: every surface, line and text colour. Also set from **HitchQuill: Theme Colours**."
 				}

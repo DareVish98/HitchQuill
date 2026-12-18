@@ -6,7 +6,7 @@ const file = (path) => new URL(`../extension/${path}`, import.meta.url);
 const text = (path) => readFileSync(file(path), "utf8");
 
 // HitchQuill takes the look of the agent-harness benchmark canvas: Hanken Grotesk,
-// 13.5px rows, a warm light theme with one accent (indigo, a setting).
+// 13.5px rows, a warm light theme with one accent (ember, a setting).
 
 test("every panel loads Hanken Grotesk and its page allows the font", () => {
 	assert.ok(existsSync(file("media/fonts/HankenGrotesk.woff2")));
@@ -44,9 +44,11 @@ test("HitchQuill Light is a registered theme in the canvas's warm palette", () =
 	assert.equal(theme?.uiTheme, "vs");
 	const light = JSON.parse(text("media/hitchquill-light.json"));
 	assert.equal(light.type, "light");
-	assert.equal(light.colors["editor.background"], "#ffffff");
-	assert.equal(light.colors["button.background"], "#4256d0");
-	assert.equal(light.colors.foreground, "#2b2622");
+	assert.equal(light.colors["editor.background"], "#fffefa");
+	assert.equal(light.colors["button.background"], "#e8491d");
+	// Accent text on the warm paper uses the deeper ember so it stays readable.
+	assert.equal(light.colors["textLink.foreground"], "#bb3d13");
+	assert.equal(light.colors.foreground, "#1d1c19");
 	// Dark stays the default.
 	assert.equal(
 		manifest.contributes.configurationDefaults["workbench.colorTheme"],
@@ -54,10 +56,12 @@ test("HitchQuill Light is a registered theme in the canvas's warm palette", () =
 	);
 });
 
-test("HitchQuill Soft Dark is charcoal with an indigo accent, never teal", () => {
+test("HitchQuill Soft Dark is graphite with an ember accent, never teal", () => {
 	const dark = JSON.parse(text("media/hitchquill-soft-dark.json")).colors;
-	assert.equal(dark["editor.background"], "#1e1e1d");
-	assert.equal(dark["button.background"], "#7b8cff");
+	assert.equal(dark["editor.background"], "#131416");
+	assert.equal(dark["button.background"], "#ff572c");
+	// Dark text on the orange: white on #ff572c fails contrast.
+	assert.equal(dark["button.foreground"], "#1d1c19");
 	const teal = Object.entries(dark).filter(([, value]) =>
 		/^#6dacc3|^#7db9cf/i.test(value),
 	);

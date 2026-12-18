@@ -14,17 +14,25 @@ server everyone uses the developer edition.
 With a team server, the control plane decides at sign-in, from the token's
 `groups` claim:
 
-| Variable | Meaning |
-|---|---|
+| Variable                                 | Meaning                                                                                                                                      |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `HITCHQUILL_OIDC_EDITION_GROUP_MAP_JSON` | `{"<group>": "business" \| "developer"}`. Group names are trimmed and compared without regard to case. Business wins when someone is in both |
-| `HITCHQUILL_DEFAULT_EDITION` | Edition for everyone not matched: `developer` (default) or `business` |
-| `HITCHQUILL_ADMIN_USERS` | Comma-separated admin emails or subject IDs, in addition to the `HitchQuill.Admin` role claim |
+| `HITCHQUILL_DEFAULT_EDITION`             | Edition for everyone not matched: `developer` (default) or `business`                                                                        |
+| `HITCHQUILL_ADMIN_USERS`                 | Comma-separated admin emails or subject IDs, in addition to the `HitchQuill.Admin` role claim                                                |
 
 To make everyone a business user except one group, set
 `HITCHQUILL_DEFAULT_EDITION=business` and map that group to `developer`. A
 token with no `groups` claim counts as unmatched, so check that your provider
 sends the claim (see [Microsoft Entra ID](self-hosting.md#microsoft-entra-id)
 for group overage).
+
+**Making one person a developer by hand.** On the admin site's Users page, the
+**Developers** panel keeps a list of work emails (`GET`/`PUT /v1/admin/developers`,
+admin only, versioned and audited like the Admins list). Anyone on it gets the
+developer edition whatever their groups say, even a group mapped to `business`.
+Removing them puts them back on what their groups decide. The server reads the
+list every minute, and the window picks the edition up when the person next
+signs in or restarts HitchQuill.
 
 `/auth/me` and `/v1/me/policy` return the edition.
 

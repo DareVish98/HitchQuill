@@ -1123,6 +1123,25 @@ button.link {
 	gap: 10px;
 }
 
+.artifact-row {
+	flex-wrap: wrap;
+}
+
+.artifact-versions {
+	flex-basis: 100%;
+	margin: 8px 0 0;
+	padding: 0 0 0 16px;
+	font-size: 0.8125rem;
+	list-style: none;
+}
+
+.artifact-versions li {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 3px 0;
+}
+
 .sr-only {
 	position: absolute;
 	width: 1px;

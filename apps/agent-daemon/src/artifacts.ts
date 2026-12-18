@@ -17,7 +17,9 @@ import { dirname, join, posix, relative, sep } from "node:path";
 import { secureWorkspacePath } from "@hitchquill/core";
 import type {
 	ArtifactListResult,
+	ArtifactSetLiveVersionResult,
 	ArtifactSummary,
+	ArtifactVersionsResult,
 	ArtifactVisibility,
 } from "@hitchquill/protocol";
 import { SIGN_IN_PAGE_HEADERS, signInPage } from "./sign-in-page.js";
@@ -135,6 +137,7 @@ export type ServerArtifact = {
 	description?: string;
 	visibility: ArtifactVisibility;
 	version: number;
+	latestVersion?: number;
 	owner: string;
 	createdAt: string;
 	updatedAt: string;
@@ -883,6 +886,7 @@ export class ArtifactClient {
 					...(item.description ? { description: item.description } : {}),
 					visibility: item.visibility,
 					version: item.version,
+					...(item.latestVersion ? { latestVersion: item.latestVersion } : {}),
 					owner: item.owner,
 					createdAt: item.createdAt,
 					updatedAt: item.updatedAt,
@@ -894,6 +898,49 @@ export class ArtifactClient {
 
 	async delete(id: string): Promise<void> {
 		await this.request("DELETE", `/v1/artifacts/${encodeURIComponent(id)}`);
+	}
+
+	/** The versions the owner can still go back to, newest first. */
+	async versions(id: string): Promise<ArtifactVersionsResult> {
+		const result = await this.request<{
+			live: number;
+			latest: number;
+			versions: Array<{
+				version: number;
+				live: boolean;
+				sizeBytes: number;
+				fileCount: number;
+				createdAt: string;
+			}>;
+		}>("GET", `/v1/artifacts/${encodeURIComponent(id)}/versions`);
+		return {
+			id,
+			live: result.live,
+			latest: result.latest,
+			versions: result.versions.map((entry) => ({
+				version: entry.version,
+				live: entry.live,
+				sizeBytes: entry.sizeBytes,
+				fileCount: entry.fileCount,
+				createdAt: entry.createdAt,
+			})),
+		};
+	}
+
+	/** Makes a kept version the live one, without publishing anything. */
+	async setLiveVersion(
+		id: string,
+		version: number,
+	): Promise<ArtifactSetLiveVersionResult> {
+		const result = await this.request<{
+			version: number;
+			latestVersion?: number;
+		}>("POST", `/v1/artifacts/${encodeURIComponent(id)}/live`, { version });
+		return {
+			id,
+			version: result.version,
+			latestVersion: result.latestVersion ?? result.version,
+		};
 	}
 
 	/** Who can open an artifact, changed without publishing a new version. */

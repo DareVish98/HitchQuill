@@ -70,6 +70,12 @@ import {
 	withModelLink,
 } from "./cloud-connections.js";
 import {
+	DeveloperOverridesInput,
+	type DeveloperOverridesRepository,
+	InMemoryDeveloperOverrides,
+	PostgresDeveloperOverrides,
+} from "./developer-overrides.js";
+import {
 	applicablePolicies,
 	enforceManagedRunPolicy,
 	ManagedPolicy,
@@ -924,6 +930,8 @@ export function createApp(
 		modelControls?: ModelControlsRepository;
 		/** Test seam; defaults to PostgreSQL. Admins added on the admin site. */
 		adminUsers?: AdminUsersRepository;
+		/** Test seam; defaults to PostgreSQL. People made developers by hand. */
+		developerOverrides?: DeveloperOverridesRepository;
 		/** Test seam; defaults to PostgreSQL. */
 		clientEvents?: ClientEvents;
 		/** Test seam; defaults to PostgreSQL. What cloud-task pods printed. */
@@ -1050,6 +1058,27 @@ export function createApp(
 		}
 	};
 	auth.setExtraAdmins(() => addedAdmins);
+	// People an admin made developers by hand; kept in memory like the admins.
+	const developerOverrides: DeveloperOverridesRepository | undefined =
+		options.developerOverrides ??
+		(usageStore
+			? new PostgresDeveloperOverrides(usageStore.pool)
+			: process.env.NODE_ENV === "test"
+				? new InMemoryDeveloperOverrides()
+				: undefined);
+	let developerEmails: ReadonlySet<string> = new Set();
+	const refreshDeveloperOverrides = async () => {
+		if (!developerOverrides) return;
+		try {
+			developerEmails = new Set(
+				(await developerOverrides.get(adminTenant)).emails,
+			);
+		} catch (error) {
+			// Keep the last list: a database hiccup must not demote anyone.
+			app.log.warn({ err: error }, "could not refresh the developer list");
+		}
+	};
+	auth.setDeveloperOverrides(() => developerEmails);
 	const clientEvents: ClientEvents | undefined =
 		options.clientEvents ??
 		(usageStore ? new PostgresClientEvents(usageStore.pool) : undefined);
@@ -1280,12 +1309,18 @@ export function createApp(
 		: undefined;
 	maintenanceTimer?.unref();
 	void refreshAddedAdmins();
+	void refreshDeveloperOverrides();
 	const adminListTimer = adminUsers
 		? setInterval(() => void refreshAddedAdmins(), 60_000)
 		: undefined;
 	adminListTimer?.unref();
+	const developerListTimer = developerOverrides
+		? setInterval(() => void refreshDeveloperOverrides(), 60_000)
+		: undefined;
+	developerListTimer?.unref();
 	app.addHook("onClose", async () => {
 		if (adminListTimer) clearInterval(adminListTimer);
+		if (developerListTimer) clearInterval(developerListTimer);
 		if (maintenanceTimer) clearInterval(maintenanceTimer);
 		await stopEventSubscription?.();
 		await operationalStore.close();
@@ -5675,6 +5710,33 @@ export function createApp(
 		const saved = await adminUsers.put(context.tenantId, context.userId, input);
 		addedAdmins = new Set(saved.emails);
 		return { ...saved, configured: auth.configuredAdmins() };
+	});
+
+	// People made developers by hand: they get the developer edition whatever
+	// their Entra groups say. Admin only, like the admin list.
+	app.get("/v1/admin/developers", async (request, reply) => {
+		const context = requiredAuth(requestAuth, request);
+		if (!hasRole(context, "admin"))
+			return reply.code(403).send({ error: "admin role required" });
+		if (!developerOverrides)
+			return reply.code(503).send({ error: "developer list unavailable" });
+		return developerOverrides.get(context.tenantId);
+	});
+
+	app.put("/v1/admin/developers", async (request, reply) => {
+		const context = requiredAuth(requestAuth, request);
+		if (!hasRole(context, "admin"))
+			return reply.code(403).send({ error: "admin role required" });
+		const input = DeveloperOverridesInput.parse(request.body);
+		if (!developerOverrides)
+			return reply.code(503).send({ error: "developer list unavailable" });
+		const saved = await developerOverrides.put(
+			context.tenantId,
+			context.userId,
+			input,
+		);
+		developerEmails = new Set(saved.emails);
+		return saved;
 	});
 
 	// Which models people may use. Anyone signed in reads the (small) setting so

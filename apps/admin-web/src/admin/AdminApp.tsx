@@ -29,6 +29,7 @@ import {
 	usd,
 } from "./api";
 import { CloudTasks } from "./CloudTasks";
+import { DeveloperList } from "./DeveloperList";
 import { MemoryPolicy } from "./MemoryPolicy";
 import { ModelAccess } from "./ModelAccess";
 import { Failure, useLoad } from "./shared";
@@ -751,6 +752,7 @@ function UsersPage({ days, identity }: { days: number; identity: Identity }) {
 	return (
 		<>
 			<AdminList identity={identity} />
+			<DeveloperList identity={identity} />
 			<Failure message={users.error} onRetry={users.reload} />
 			<section className="panel">
 				<div className="panel-head">

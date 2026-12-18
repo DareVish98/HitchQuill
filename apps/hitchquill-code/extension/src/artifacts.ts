@@ -76,6 +76,8 @@ export type PublishedArtifact = {
 	url: string;
 	title: string;
 	version: number;
+	/** Above `version` when the owner went back to an older one. */
+	latestVersion?: number;
 	visibility: ArtifactVisibility;
 	updatedAt: string;
 	path?: string;
@@ -110,6 +112,18 @@ export type ArtifactPublishOutcome = {
 	skipped?: string[];
 };
 
+export type ArtifactVersionList = {
+	live: number;
+	latest: number;
+	versions: Array<{
+		version: number;
+		live: boolean;
+		sizeBytes: number;
+		fileCount: number;
+		createdAt: string;
+	}>;
+};
+
 type ArtifactMethods = {
 	listArtifacts?: (params?: {
 		cursor?: string;
@@ -119,6 +133,8 @@ type ArtifactMethods = {
 		params: ArtifactPublishRequest,
 	) => Promise<ArtifactPublishOutcome>;
 	deleteArtifact?: (id: string) => Promise<unknown>;
+	listArtifactVersions?: (id: string) => Promise<ArtifactVersionList>;
+	setArtifactLiveVersion?: (id: string, version: number) => Promise<unknown>;
 	setArtifactVisibility?: (
 		id: string,
 		visibility: ArtifactVisibility,
@@ -215,6 +231,28 @@ export async function setArtifactVisibility(
 	const target = methods(daemon, "setArtifactVisibility");
 	if (!target?.setArtifactVisibility) throw new Error(UNSUPPORTED);
 	await target.setArtifactVisibility.call(target, id, visibility);
+	artifactsChanged.fire();
+}
+
+/** The versions of one artifact the owner can still go back to, newest first. */
+export async function listArtifactVersions(
+	daemon: DaemonClient,
+	id: string,
+): Promise<ArtifactVersionList> {
+	const target = methods(daemon, "listArtifactVersions");
+	if (!target?.listArtifactVersions) throw new Error(UNSUPPORTED);
+	return target.listArtifactVersions.call(target, id);
+}
+
+/** Makes a kept version the live one: what people open. Publishes nothing. */
+export async function setArtifactLiveVersion(
+	daemon: DaemonClient,
+	id: string,
+	version: number,
+): Promise<void> {
+	const target = methods(daemon, "setArtifactLiveVersion");
+	if (!target?.setArtifactLiveVersion) throw new Error(UNSUPPORTED);
+	await target.setArtifactLiveVersion.call(target, id, version);
 	artifactsChanged.fire();
 }
 

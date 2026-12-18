@@ -3611,6 +3611,8 @@ export class MultiChatManager
 		if (!candidates.length) return;
 		this.reconciling = true;
 		try {
+			// One list refresh for every candidate, not one full chat each.
+			await this.refreshSessionsCache().catch(() => undefined);
 			for (const [sessionId, state] of candidates) {
 				let active: boolean;
 				try {
@@ -3634,12 +3636,9 @@ export class MultiChatManager
 	): Promise<void> {
 		const current = this.agentStates.get(sessionId);
 		if (!current || current.status !== "running") return;
-		let session = this.sessionsCache.find((item) => item.id === sessionId);
-		try {
-			session = (await this.daemon.getSession(sessionId)) ?? session;
-		} catch {
-			// The saved session is only for the wording; settle without it.
-		}
+		// The cache (refreshed once by the caller) has each chat's last run; the
+		// whole transcript is never needed just to word the outcome.
+		const session = this.sessionsCache.find((item) => item.id === sessionId);
 		const outcome = settledOutcome(session);
 		const runId = state.runId;
 		this.finishedRuns.add(runId);
@@ -3943,13 +3942,13 @@ export class MultiChatManager
 				// time while its steps work (it answers a check-in, it has just
 				// created them): neither says "completed" until nothing is left.
 				if (event.type === "done" && this.endIsNotNews(sessionId)) return;
-				let notificationTitle = title;
-				try {
-					const session = await this.daemon.getSession(sessionId);
-					notificationTitle = session?.title?.trim() || title;
-				} catch {
-					// The durable session may be unavailable during a daemon reconnect.
-				}
+				// The cached list already has the title. Fetching the whole chat for
+				// it sent megabytes per turn end; enough of them at once got this
+				// window disconnected ("daemon socket closed").
+				let notificationTitle =
+					this.sessionsCache
+						.find((item) => item.id === sessionId)
+						?.title?.trim() || title;
 				if (notificationTitle === `Chat ${sessionId.slice(0, 6)}`) {
 					try {
 						const drafts = await this.draftStore.list();

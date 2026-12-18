@@ -8,6 +8,19 @@ export const ARTIFACT_MAX_VERSION_BYTES = 256 * 1024 * 1024;
 export const ARTIFACT_MAX_FILES = 255;
 /** Files at least this large go to object storage when it is configured. */
 export const ARTIFACT_BLOB_MIN_BYTES = 1024 * 1024;
+/** Versions kept per artifact (the live one is always kept as well). */
+export const ARTIFACT_KEEP_VERSIONS_DEFAULT = 10;
+
+export function artifactKeepVersions(
+	env: NodeJS.ProcessEnv = process.env,
+): number {
+	const configured = Number(env.HITCHQUILL_ARTIFACT_KEEP_VERSIONS);
+	return Number.isInteger(configured) &&
+		configured >= 1 &&
+		env.HITCHQUILL_ARTIFACT_KEEP_VERSIONS !== undefined
+		? configured
+		: ARTIFACT_KEEP_VERSIONS_DEFAULT;
+}
 export const ARTIFACT_MAX_PATH_LENGTH = 512;
 
 /**
@@ -135,7 +148,10 @@ export type ArtifactRecord = {
 	title: string;
 	description?: string;
 	visibility: ArtifactVisibility;
+	/** The live version: what everyone opens. The owner can move it back. */
 	currentVersion: number;
+	/** The highest version number issued; the next publish is this plus one. */
+	latestVersion: number;
 	/** The owner's own folder for it, such as "Campaigns/Q4". Never shown to others. */
 	folder?: string;
 	createdAt: string;
@@ -234,7 +250,23 @@ export interface ArtifactRepository {
 		visibility?: ArtifactVisibility;
 		expectedVersion?: number;
 		bundle: ArtifactBundle;
-	}): Promise<{ artifact: ArtifactRecord; version: ArtifactVersionRecord }>;
+	}): Promise<{
+		artifact: ArtifactRecord;
+		version: ArtifactVersionRecord;
+		/** True when the files matched the live version, so no version was made. */
+		unchanged?: boolean;
+	}>;
+	/** Kept versions of an artifact, newest first. */
+	listVersions(id: string): Promise<ArtifactVersionRecord[]>;
+	/** Makes an older (or newer) kept version the live one. Owner only. */
+	setLiveVersion(
+		tenantId: string,
+		id: string,
+		ownerId: string,
+		version: number,
+	): Promise<
+		{ artifact: ArtifactRecord; version: ArtifactVersionRecord } | undefined
+	>;
 	get(id: string): Promise<ArtifactRecord | undefined>;
 	getVersion(
 		id: string,
@@ -263,8 +295,16 @@ export interface ArtifactRepository {
 		ownerId: string,
 		page: { cursor?: string; limit: number },
 	): Promise<ArtifactPage>;
-	/** Bytes held by all versions of the owner's artifacts (deleted ones do not count). */
-	storageUsedBy(tenantId: string, ownerId: string): Promise<number>;
+	/**
+	 * Bytes of the live version of each of the owner's artifacts (deleted ones
+	 * do not count), optionally leaving one artifact out because a publish is
+	 * about to replace its live version.
+	 */
+	storageUsedBy(
+		tenantId: string,
+		ownerId: string,
+		excludeArtifactId?: string,
+	): Promise<number>;
 	/** Everything in the tenant that was published for the organization. */
 	listPublic(
 		tenantId: string,
@@ -450,6 +490,7 @@ export class InMemoryArtifactRepository implements ArtifactRepository {
 			...(input.description ? { description: input.description } : {}),
 			visibility: input.visibility,
 			currentVersion: 1,
+			latestVersion: 1,
 			createdAt: timestamp,
 			updatedAt: timestamp,
 		};
@@ -474,20 +515,80 @@ export class InMemoryArtifactRepository implements ArtifactRepository {
 		)
 			throw new StoreError(409, "artifact version conflict");
 		const timestamp = this.now().toISOString();
-		const next = artifact.currentVersion + 1;
-		const version = this.storeVersion(
-			artifact.id,
-			next,
-			input.actorId,
-			input.bundle,
-			timestamp,
+		const live = this.versions.get(
+			`${artifact.id}\0${artifact.currentVersion}`,
 		);
-		artifact.currentVersion = next;
-		artifact.updatedAt = timestamp;
+		const unchanged =
+			live !== undefined &&
+			live.sha256 === input.bundle.sha256 &&
+			live.entryPath === input.bundle.entryPath;
+		const metadataChanged =
+			input.title !== undefined ||
+			input.description !== undefined ||
+			input.visibility !== undefined;
+		let version = live as ArtifactVersionRecord;
+		if (!unchanged) {
+			const next =
+				Math.max(artifact.latestVersion, artifact.currentVersion) + 1;
+			version = this.storeVersion(
+				artifact.id,
+				next,
+				input.actorId,
+				input.bundle,
+				timestamp,
+			);
+			artifact.currentVersion = next;
+			artifact.latestVersion = next;
+		}
+		if (!unchanged || metadataChanged) artifact.updatedAt = timestamp;
 		if (input.title) artifact.title = input.title;
 		if (input.description !== undefined)
 			artifact.description = input.description || undefined;
 		if (input.visibility) artifact.visibility = input.visibility;
+		this.prune(artifact);
+		const { deletedAt: _deleted, ...record } = artifact;
+		return { artifact: record, version, ...(unchanged ? { unchanged } : {}) };
+	}
+
+	/** Drops all but the newest N versions; the live one is never dropped. */
+	private prune(artifact: StoredArtifact) {
+		const numbers = [...this.versions.keys()]
+			.filter((key) => key.startsWith(`${artifact.id}\0`))
+			.map((key) => Number(key.split("\0")[1]))
+			.sort((left, right) => right - left);
+		for (const number of numbers.slice(artifactKeepVersions())) {
+			if (number === artifact.currentVersion) continue;
+			this.versions.delete(`${artifact.id}\0${number}`);
+			for (const key of this.files.keys())
+				if (key.startsWith(`${artifact.id}\0${number}\0`))
+					this.files.delete(key);
+		}
+	}
+
+	async listVersions(id: string) {
+		return [...this.versions.values()]
+			.filter((version) => version.artifactId === id)
+			.sort((left, right) => right.version - left.version);
+	}
+
+	async setLiveVersion(
+		tenantId: string,
+		id: string,
+		ownerId: string,
+		versionNumber: number,
+	) {
+		const artifact = this.artifacts.get(id);
+		if (
+			!artifact ||
+			artifact.deletedAt ||
+			artifact.tenantId !== tenantId ||
+			artifact.ownerId !== ownerId
+		)
+			return undefined;
+		const version = this.versions.get(`${id}\0${versionNumber}`);
+		if (!version) throw new StoreError(404, "that version no longer exists");
+		artifact.currentVersion = versionNumber;
+		artifact.updatedAt = this.now().toISOString();
 		const { deletedAt: _deleted, ...record } = artifact;
 		return { artifact: record, version };
 	}
@@ -529,17 +630,23 @@ export class InMemoryArtifactRepository implements ArtifactRepository {
 		return { ...meta, start, end, body: content.subarray(start, end + 1) };
 	}
 
-	async storageUsedBy(tenantId: string, ownerId: string): Promise<number> {
+	async storageUsedBy(
+		tenantId: string,
+		ownerId: string,
+		excludeArtifactId?: string,
+	): Promise<number> {
 		let total = 0;
 		for (const artifact of this.artifacts.values()) {
 			if (
 				artifact.deletedAt ||
 				artifact.tenantId !== tenantId ||
-				artifact.ownerId !== ownerId
+				artifact.ownerId !== ownerId ||
+				artifact.id === excludeArtifactId
 			)
 				continue;
-			for (const [key, version] of this.versions)
-				if (key.startsWith(`${artifact.id}\0`)) total += version.sizeBytes;
+			total +=
+				this.versions.get(`${artifact.id}\0${artifact.currentVersion}`)
+					?.sizeBytes ?? 0;
 		}
 		return total;
 	}
@@ -749,6 +856,7 @@ type ArtifactRow = {
 	description: string | null;
 	visibility: ArtifactVisibility;
 	current_version: number;
+	latest_version: number;
 	folder: string | null;
 	created_at: Date;
 	updated_at: Date;
@@ -766,7 +874,7 @@ type VersionRow = {
 };
 
 const ARTIFACT_COLUMNS =
-	"id,tenant_id,owner_id,owner_name,title,description,visibility,current_version,folder,created_at,updated_at";
+	"id,tenant_id,owner_id,owner_name,title,description,visibility,current_version,latest_version,folder,created_at,updated_at";
 
 export class PostgresArtifactRepository implements ArtifactRepository {
 	constructor(
@@ -775,7 +883,9 @@ export class PostgresArtifactRepository implements ArtifactRepository {
 	) {}
 
 	async create(input: Parameters<ArtifactRepository["create"]>[0]) {
-		return this.withBlobs(input.bundle, (keys) => this.createRow(input, keys));
+		return this.withBlobs(input.bundle, new Map(), (keys) =>
+			this.createRow(input, keys),
+		);
 	}
 
 	private async createRow(
@@ -792,8 +902,8 @@ export class PostgresArtifactRepository implements ArtifactRepository {
 				await client.query<ArtifactRow>(
 					`INSERT INTO artifacts
 					 (id,tenant_id,owner_id,owner_name,title,description,visibility,current_version,
-					  created_at,updated_at)
-					 VALUES($1,$2,$3,$4,$5,$6,$7,1,
+					  latest_version,created_at,updated_at)
+					 VALUES($1,$2,$3,$4,$5,$6,$7,1,1,
 					  date_trunc('milliseconds',now()),date_trunc('milliseconds',now()))
 					 RETURNING ${ARTIFACT_COLUMNS}`,
 					[
@@ -820,34 +930,77 @@ export class PostgresArtifactRepository implements ArtifactRepository {
 	}
 
 	async publish(input: Parameters<ArtifactRepository["publish"]>[0]) {
-		return this.withBlobs(input.bundle, (keys) => this.publishRow(input, keys));
+		const reusable = await this.reusableBlobs(input.id);
+		const outcome = await this.withBlobs(
+			input.bundle,
+			reusable,
+			(keys, fresh) => this.publishRow(input, keys, fresh),
+			(result) => !result.unchanged,
+		);
+		// After the commit: a failed delete leaves an orphan, never a dangling row.
+		if (this.blobs && outcome.orphans.length)
+			await this.blobs.deleteMany(outcome.orphans).catch(() => undefined);
+		const { orphans: _orphans, ...result } = outcome;
+		return result;
+	}
+
+	/** Large bodies this artifact already has, by content hash, to be shared. */
+	private async reusableBlobs(artifactId: string) {
+		const reusable = new Map<string, string>();
+		if (!this.blobs) return reusable;
+		const rows = (
+			await this.pool.query<{ sha256: string; blob_key: string }>(
+				`SELECT DISTINCT sha256,blob_key FROM artifact_files
+				  WHERE artifact_id=$1 AND blob_key IS NOT NULL`,
+				[artifactId],
+			)
+		).rows;
+		for (const row of rows) reusable.set(row.sha256, row.blob_key);
+		return reusable;
 	}
 
 	/**
 	 * Large file bodies go to object storage first, then the rows that point at
-	 * them commit. If the commit fails, the uploads are removed again.
+	 * them commit. A body the artifact already stores (same hash) is shared, not
+	 * uploaded again. If the commit fails, only the new uploads are removed.
 	 */
 	private async withBlobs<T>(
 		bundle: ArtifactBundle,
-		work: (keys: Map<string, string>) => Promise<T>,
+		reusable: Map<string, string>,
+		work: (keys: Map<string, string>, fresh: Set<string>) => Promise<T>,
+		keepsUploads: (result: T) => boolean = () => true,
 	): Promise<T> {
 		const keys = new Map<string, string>();
+		const fresh = new Set<string>();
 		if (this.blobs) {
-			for (const file of bundle.files)
-				if (file.content.byteLength >= ARTIFACT_BLOB_MIN_BYTES)
-					keys.set(file.path, `artifacts/${randomBytes(16).toString("hex")}`);
+			for (const file of bundle.files) {
+				if (file.content.byteLength < ARTIFACT_BLOB_MIN_BYTES) continue;
+				const shared = reusable.get(file.sha256);
+				if (shared) keys.set(file.path, shared);
+				else {
+					const key = `artifacts/${randomBytes(16).toString("hex")}`;
+					keys.set(file.path, key);
+					fresh.add(key);
+				}
+			}
 		}
 		const store = this.blobs;
+		const discard = async () => {
+			if (store && fresh.size)
+				await store.deleteMany([...fresh]).catch(() => undefined);
+		};
 		try {
 			if (store)
 				for (const file of bundle.files) {
 					const key = keys.get(file.path);
-					if (key) await store.put(key, file.content, file.contentType);
+					if (key && fresh.has(key))
+						await store.put(key, file.content, file.contentType);
 				}
-			return await work(keys);
+			const result = await work(keys, fresh);
+			if (!keepsUploads(result)) await discard();
+			return result;
 		} catch (error) {
-			if (store && keys.size)
-				await store.deleteMany([...keys.values()]).catch(() => undefined);
+			await discard();
 			throw error;
 		}
 	}
@@ -855,6 +1008,7 @@ export class PostgresArtifactRepository implements ArtifactRepository {
 	private async publishRow(
 		input: Parameters<ArtifactRepository["publish"]>[0],
 		keys: Map<string, string>,
+		fresh: Set<string>,
 	) {
 		return this.transaction(async (client) => {
 			const current = (
@@ -870,7 +1024,64 @@ export class PostgresArtifactRepository implements ArtifactRepository {
 				input.expectedVersion !== current.current_version
 			)
 				throw new StoreError(409, "artifact version conflict");
-			const next = current.current_version + 1;
+			const metadata = [
+				input.title ?? null,
+				input.description !== undefined,
+				input.description ?? null,
+				input.visibility ?? null,
+			];
+			const live = (
+				await client.query<VersionRow>(
+					`SELECT artifact_id,version,entry_path,sha256,size_bytes,file_count,created_by,created_at
+					   FROM artifact_versions WHERE artifact_id=$1 AND version=$2`,
+					[input.id, current.current_version],
+				)
+			).rows[0];
+			// The same files as the live version: nothing new to keep.
+			if (
+				live &&
+				live.sha256 === input.bundle.sha256 &&
+				live.entry_path === input.bundle.entryPath
+			) {
+				const touched = metadata[0] !== null || metadata[1] || metadata[3];
+				const artifact = touched
+					? ((
+							await client.query<ArtifactRow>(
+								`UPDATE artifacts
+								    SET updated_at=date_trunc('milliseconds',now()),
+								        title=COALESCE($2,title),
+								        description=CASE WHEN $3::boolean THEN NULLIF($4,'') ELSE description END,
+								        visibility=COALESCE($5,visibility)
+								  WHERE id=$1
+								  RETURNING ${ARTIFACT_COLUMNS}`,
+								[input.id, ...metadata],
+							)
+						).rows[0] as ArtifactRow)
+					: current;
+				return {
+					artifact: artifactFromRow(artifact),
+					version: versionFromRow(live),
+					unchanged: true as const,
+					orphans: [] as string[],
+				};
+			}
+			// A shared body must still be there: a publish that ran just before
+			// this one may have pruned the version it belonged to.
+			const shared = [...keys.values()].filter((key) => !fresh.has(key));
+			if (shared.length) {
+				const present = await client.query(
+					`SELECT DISTINCT blob_key FROM artifact_files
+					  WHERE artifact_id=$1 AND blob_key = ANY($2::text[])`,
+					[input.id, shared],
+				);
+				if (present.rowCount !== new Set(shared).size)
+					throw new StoreError(
+						409,
+						"artifact changed while publishing; try again",
+					);
+			}
+			const next =
+				Math.max(current.latest_version, current.current_version) + 1;
 			const version = await this.insertVersion(
 				client,
 				input.id,
@@ -882,7 +1093,8 @@ export class PostgresArtifactRepository implements ArtifactRepository {
 			const artifact = (
 				await client.query<ArtifactRow>(
 					`UPDATE artifacts
-					    SET current_version=$2, updated_at=date_trunc('milliseconds',now()),
+					    SET current_version=$2, latest_version=$2,
+					        updated_at=date_trunc('milliseconds',now()),
 					        title=COALESCE($3,title),
 					        description=CASE WHEN $4::boolean THEN NULLIF($5,'') ELSE description END,
 					        visibility=COALESCE($6,visibility)
@@ -898,7 +1110,103 @@ export class PostgresArtifactRepository implements ArtifactRepository {
 					],
 				)
 			).rows[0] as ArtifactRow;
-			return { artifact: artifactFromRow(artifact), version };
+			const orphans = await this.pruneVersions(client, input.id, next);
+			return { artifact: artifactFromRow(artifact), version, orphans };
+		});
+	}
+
+	/**
+	 * Drops all but the newest N versions (the live one is always kept) and
+	 * returns the object-storage keys nothing refers to any more.
+	 */
+	private async pruneVersions(
+		client: pg.PoolClient,
+		artifactId: string,
+		live: number,
+	): Promise<string[]> {
+		const old = (
+			await client.query<{ version: number }>(
+				`SELECT version FROM artifact_versions
+				  WHERE artifact_id=$1 ORDER BY version DESC OFFSET $2`,
+				[artifactId, artifactKeepVersions()],
+			)
+		).rows
+			.map((row) => row.version)
+			.filter((version) => version !== live);
+		if (old.length === 0) return [];
+		const removed = await client.query<{ blob_key: string | null }>(
+			`DELETE FROM artifact_files
+			  WHERE artifact_id=$1 AND version = ANY($2::int[]) RETURNING blob_key`,
+			[artifactId, old],
+		);
+		await client.query(
+			"DELETE FROM artifact_versions WHERE artifact_id=$1 AND version = ANY($2::int[])",
+			[artifactId, old],
+		);
+		const keys = [
+			...new Set(
+				removed.rows.flatMap((row) => (row.blob_key ? [row.blob_key] : [])),
+			),
+		];
+		if (keys.length === 0) return [];
+		const kept = new Set(
+			(
+				await client.query<{ blob_key: string }>(
+					`SELECT DISTINCT blob_key FROM artifact_files
+					  WHERE artifact_id=$1 AND blob_key = ANY($2::text[])`,
+					[artifactId, keys],
+				)
+			).rows.map((row) => row.blob_key),
+		);
+		return keys.filter((key) => !kept.has(key));
+	}
+
+	async listVersions(id: string) {
+		const rows = (
+			await this.pool.query<VersionRow>(
+				`SELECT artifact_id,version,entry_path,sha256,size_bytes,file_count,created_by,created_at
+				   FROM artifact_versions WHERE artifact_id=$1 ORDER BY version DESC`,
+				[id],
+			)
+		).rows;
+		return rows.map(versionFromRow);
+	}
+
+	async setLiveVersion(
+		tenantId: string,
+		id: string,
+		ownerId: string,
+		versionNumber: number,
+	) {
+		return this.transaction(async (client) => {
+			const current = (
+				await client.query<ArtifactRow>(
+					`SELECT ${ARTIFACT_COLUMNS} FROM artifacts
+					  WHERE id=$1 AND tenant_id=$2 AND owner_id=$3 AND deleted_at IS NULL FOR UPDATE`,
+					[id, tenantId, ownerId],
+				)
+			).rows[0];
+			if (!current) return undefined;
+			const row = (
+				await client.query<VersionRow>(
+					`SELECT artifact_id,version,entry_path,sha256,size_bytes,file_count,created_by,created_at
+					   FROM artifact_versions WHERE artifact_id=$1 AND version=$2`,
+					[id, versionNumber],
+				)
+			).rows[0];
+			if (!row) throw new StoreError(404, "that version no longer exists");
+			const artifact = (
+				await client.query<ArtifactRow>(
+					`UPDATE artifacts SET current_version=$2,
+					        updated_at=date_trunc('milliseconds',now())
+					  WHERE id=$1 RETURNING ${ARTIFACT_COLUMNS}`,
+					[id, versionNumber],
+				)
+			).rows[0] as ArtifactRow;
+			return {
+				artifact: artifactFromRow(artifact),
+				version: versionFromRow(row),
+			};
 		});
 	}
 
@@ -1039,12 +1347,19 @@ export class PostgresArtifactRepository implements ArtifactRepository {
 		return { ...meta, body };
 	}
 
-	async storageUsedBy(tenantId: string, ownerId: string): Promise<number> {
+	async storageUsedBy(
+		tenantId: string,
+		ownerId: string,
+		excludeArtifactId?: string,
+	): Promise<number> {
 		const result = await this.pool.query<{ total: string }>(
 			`SELECT COALESCE(SUM(v.size_bytes), 0)::text AS total
-			   FROM artifact_versions v JOIN artifacts a ON a.id = v.artifact_id
-			  WHERE a.tenant_id = $1 AND a.owner_id = $2 AND a.deleted_at IS NULL`,
-			[tenantId, ownerId],
+			   FROM artifacts a
+			   JOIN artifact_versions v
+			     ON v.artifact_id = a.id AND v.version = a.current_version
+			  WHERE a.tenant_id = $1 AND a.owner_id = $2 AND a.deleted_at IS NULL
+			    AND ($3::text IS NULL OR a.id <> $3)`,
+			[tenantId, ownerId, excludeArtifactId ?? null],
 		);
 		return Number(result.rows[0]?.total ?? 0);
 	}
@@ -1225,9 +1540,11 @@ export class PostgresArtifactRepository implements ArtifactRepository {
 				"DELETE FROM artifact_files WHERE artifact_id=$1 RETURNING blob_key",
 				[id],
 			);
-			blobKeys = removed.rows.flatMap((row) =>
-				row.blob_key ? [row.blob_key] : [],
-			);
+			blobKeys = [
+				...new Set(
+					removed.rows.flatMap((row) => (row.blob_key ? [row.blob_key] : [])),
+				),
+			];
 			return true;
 		});
 		// After the commit: a failed delete leaves an orphan, never a dangling row.
@@ -1315,6 +1632,7 @@ function artifactFromRow(row: ArtifactRow): ArtifactRecord {
 		...(row.description ? { description: row.description } : {}),
 		visibility: row.visibility,
 		currentVersion: row.current_version,
+		latestVersion: Math.max(row.latest_version, row.current_version),
 		...(row.folder ? { folder: row.folder } : {}),
 		createdAt: row.created_at.toISOString(),
 		updatedAt: row.updated_at.toISOString(),

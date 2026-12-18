@@ -8,14 +8,14 @@ const source = (name) =>
 test("the Canvases tab refreshes the published list by itself", async () => {
 	const artifacts = await source("artifacts.ts");
 	const library = await source("library.ts");
-	// A publish, delete or visibility change anywhere in the window fires an event...
+	// A publish, delete, visibility or live-version change anywhere in the window fires an event...
 	assert.match(
 		artifacts,
 		/export const onArtifactsChanged = artifactsChanged\.event/,
 	);
 	assert.equal(
 		(artifacts.match(/artifactsChanged\.fire\(\)/g) ?? []).length,
-		3,
+		4,
 	);
 	// ...the Library listens and redraws at once,
 	assert.match(

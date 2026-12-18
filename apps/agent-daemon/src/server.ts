@@ -168,7 +168,9 @@ import {
 	ArtifactListParams,
 	ArtifactPublishParams,
 	type ArtifactPublishResult,
+	ArtifactSetLiveVersionParams,
 	ArtifactSetVisibilityParams,
+	ArtifactVersionsParams,
 	type AutoCategory,
 	AutoModelPreferences,
 	type AutoModelTaskCategory,
@@ -2543,18 +2545,60 @@ export class AgentServer {
 	/** A chat saved under an old endpoint name (team_gpt-5_6-sol) keeps
 	 * working when the catalog lists the same model under another one. The
 	 * catalog is the one the capability check uses, so both agree. */
+	/** The endpoint ids the provider lists, kept for a while so a message does not
+	 * wait for the listing. Listing takes about 0.8 s and about 2.3 s on a cold
+	 * daemon; before this the result was only reused for 30 s, so every message
+	 * sent after a pause paid it before the model was called. */
+	private endpointIdsCache?: {
+		profile: unknown;
+		ids: string[];
+		at: number;
+	};
+	private endpointIdsRefresh?: Promise<void>;
+	private endpointIdsLoading?: Promise<string[]>;
+
+	private async listEndpointIds(model: string): Promise<string[]> {
+		const profile = this.configuredProviderProfile;
+		// One listing at a time: a message that arrives while the start-up listing
+		// is still running waits for it instead of asking the provider again.
+		const load = (): Promise<string[]> =>
+			(this.endpointIdsLoading ??= (async () => {
+				const ids = profile
+					? (
+							await this.providerRuntime.negotiateCapabilities(profile, model)
+						).models.map((item) => item.id)
+					: this.provider.listModels
+						? (await this.provider.listModels()).map((item) => item.id)
+						: [];
+				this.endpointIdsCache = { profile, ids, at: Date.now() };
+				return ids;
+			})().finally(() => {
+				this.endpointIdsLoading = undefined;
+			}));
+		const cached = this.endpointIdsCache;
+		if (!cached || cached.profile !== profile) return load();
+		// Renamed endpoints change rarely, so a list a few minutes old is as good
+		// as a new one: answer from it and refresh in the background.
+		if (Date.now() - cached.at > 30_000 && !this.endpointIdsRefresh)
+			this.endpointIdsRefresh = load()
+				.then(() => undefined)
+				.catch(() => undefined)
+				.finally(() => {
+					this.endpointIdsRefresh = undefined;
+				});
+		return cached.ids;
+	}
+
+	/** Reads the provider's endpoint list ahead of the first message, so a
+	 * fresh daemon (a one-shot `hitchquill run`, a restarted app) does not make the
+	 * first message wait for it. Never throws. */
+	warmUp(): void {
+		void this.currentEndpointName(this.fallbackModel ?? "");
+	}
+
 	private async currentEndpointName(model: string): Promise<string> {
 		try {
-			const listed = this.configuredProviderProfile
-				? (
-						await this.providerRuntime.negotiateCapabilities(
-							this.configuredProviderProfile,
-							model,
-						)
-					).models.map((item) => item.id)
-				: this.provider.listModels
-					? (await this.provider.listModels()).map((item) => item.id)
-					: [];
+			const listed = await this.listEndpointIds(model);
 			const renamed = renamedEndpoint(model, listed);
 			if (renamed && model === this.fallbackModel) this.fallbackModel = renamed;
 			return renamed ?? model;
@@ -5867,6 +5911,33 @@ export class AgentServer {
 					this.respond(request.id, { id: params.id, visibility });
 					break;
 				}
+				case "artifact/versions": {
+					const params = ArtifactVersionsParams.parse(request.params ?? {});
+					this.respond(
+						request.id,
+						await this.artifactClient.versions(params.id),
+					);
+					break;
+				}
+				case "artifact/setLiveVersion": {
+					const params = ArtifactSetLiveVersionParams.parse(
+						request.params ?? {},
+					);
+					const result = await this.artifactClient.setLiveVersion(
+						params.id,
+						params.version,
+					);
+					await this.audit.record({
+						actor: this.actor,
+						action: "artifact.live_version",
+						effect: "network",
+						resource: `${this.artifactClient.serverUrl}/artifact/${params.id}`,
+						outcome: "success",
+						metadata: { artifactId: params.id, version: result.version },
+					});
+					this.respond(request.id, result);
+					break;
+				}
 				case "artifact/signIn": {
 					this.respond(request.id, await this.artifactClient.beginSignIn());
 					break;
@@ -8117,13 +8188,22 @@ export class AgentServer {
 							),
 						)
 					: "";
+			// Outside a Git repository there is nothing for prepare_worktree to
+			// prepare, and the usual guidance sends the model on an extra round
+			// (about 4 s) before it may edit. Say so instead.
+			const inGitRepository = Boolean(
+				await gitRoot(params.workspaceRootOverride ?? this.workspaceRoot).catch(
+					() => undefined,
+				),
+			);
 			const contextCandidates = [
 				{
 					id: "worktree-workflow",
 					path: "hitchquill://worktree-workflow",
 					reason: "workspace-policy",
-					content:
-						"Answer questions, retrieve MR links, inspect status and investigate without creating a worktree or branch. Determine whether code changes are actually needed first. For existing work, use its existing repository, MR branch and working location; do not create another branch just because a new message arrives. Only for new code changes needing isolation, call prepare_worktree with the issue and task before editing this repository or executing commands that change it. Pass fresh: true when the user asks for a new worktree, or the work is new or unrelated to the chat's current branch, even if the chat already has a worktree; pass existingPath (a worktree of this repository) to continue existing MR work in it. The chat moves to the returned workspace: follow its path and instructions. Do not manually create/rename worktrees (git worktree add) as a substitute; no automatic renaming.",
+					content: !inGitRepository
+						? "This folder is not a Git repository, so there is no worktree or branch to prepare. Do not call prepare_worktree; read and edit files in place."
+						: "Answer questions, retrieve MR links, inspect status and investigate without creating a worktree or branch. Determine whether code changes are actually needed first. For existing work, use its existing repository, MR branch and working location; do not create another branch just because a new message arrives. Only for new code changes needing isolation, call prepare_worktree with the issue and task before editing this repository or executing commands that change it. Pass fresh: true when the user asks for a new worktree, or the work is new or unrelated to the chat's current branch, even if the chat already has a worktree; pass existingPath (a worktree of this repository) to continue existing MR work in it. The chat moves to the returned workspace: follow its path and instructions. Do not manually create/rename worktrees (git worktree add) as a substitute; no automatic renaming.",
 				},
 				...(params.workspaceRootOverride
 					? [
@@ -14624,6 +14704,7 @@ export class AgentServer {
 						event: {
 							type: "progress",
 							taskId: input.taskId,
+							title: input.description,
 							// Reasoning shown live is bounded; the durable event keeps
 							// what the sub-agent produced for the full output tab.
 							message:

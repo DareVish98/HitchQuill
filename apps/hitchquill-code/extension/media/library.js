@@ -2554,7 +2554,12 @@ function renderCanvases(data) {
 					sub: [
 						[
 							artifact.visibility === "org" ? "Organization" : "Private",
-							`v${integer.format(artifact.version)}`,
+							`v${integer.format(artifact.version)}${
+								artifact.latestVersion &&
+								artifact.latestVersion !== artifact.version
+									? ` (latest v${integer.format(artifact.latestVersion)})`
+									: ""
+							}`,
 							`updated ${timeAgo(artifact.updatedAt)}`,
 							artifact.editedAt
 								? `file edited ${timeAgo(artifact.editedAt)}`
@@ -2640,6 +2645,11 @@ function renderCanvases(data) {
 											visibility:
 												artifact.visibility === "org" ? "private" : "org",
 										}),
+								},
+								{
+									label: "Choose live version…",
+									icon: "clock",
+									run: () => act("chooseArtifactVersion", { id: artifact.id }),
 								},
 								{
 									label: "Take down page…",

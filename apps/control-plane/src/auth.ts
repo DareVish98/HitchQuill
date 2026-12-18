@@ -345,6 +345,13 @@ export class OidcAuth {
 		this.extraAdmins = read;
 	}
 
+	/** Emails an admin made developers by hand; same upkeep as the admins. */
+	private developerOverrides: () => ReadonlySet<string> = () => new Set();
+
+	setDeveloperOverrides(read: () => ReadonlySet<string>): void {
+		this.developerOverrides = read;
+	}
+
 	/** The one organisation this server signs people in for. */
 	tenantId(): string | undefined {
 		return this.options.tenantId;
@@ -910,11 +917,18 @@ export class OidcAuth {
 		const editions = groups
 			.map((group) => this.editionByGroup.get(group.trim().toLowerCase()))
 			.filter((edition): edition is HitchQuillEdition => Boolean(edition));
-		const edition: HitchQuillEdition = editions.includes("business")
-			? "business"
-			: editions.includes("developer")
-				? "developer"
-				: (this.options.defaultEdition ?? "developer");
+		// A person an admin made a developer by hand is one whatever their groups say.
+		const overrides = this.developerOverrides();
+		const overridden =
+			overrides.size > 0 &&
+			identitiesOf(userId, claims).some((identity) => overrides.has(identity));
+		const edition: HitchQuillEdition = overridden
+			? "developer"
+			: editions.includes("business")
+				? "business"
+				: editions.includes("developer")
+					? "developer"
+					: (this.options.defaultEdition ?? "developer");
 		return {
 			edition,
 			...(name ? { name: name.slice(0, 200) } : {}),

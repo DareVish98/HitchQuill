@@ -115,6 +115,37 @@ describe("request limits", () => {
 		);
 	});
 
+	it("counts only the live version, and a new version replaces it", async () => {
+		setEnv("HITCHQUILL_ARTIFACT_QUOTA_BYTES", "100");
+		const instance = server();
+		const created = await instance.inject({
+			method: "POST",
+			url: "/v1/artifacts",
+			headers: alice(),
+			payload: { title: "x", html: "a".repeat(60) },
+		});
+		const put = (html: string) =>
+			instance.inject({
+				method: "PUT",
+				url: `/v1/artifacts/${created.json().id}`,
+				headers: alice(),
+				payload: { html },
+			});
+		// 60 + 60 would be over 100 if the old version still counted.
+		for (const letter of ["b", "c", "d"])
+			expect((await put(letter.repeat(60))).statusCode).toBe(200);
+		// Identical to the live version: nothing stored, so no quota check.
+		expect((await put("d".repeat(60))).json().unchanged).toBe(true);
+		// A second artifact does count next to the first one's live version.
+		const second = await instance.inject({
+			method: "POST",
+			url: "/v1/artifacts",
+			headers: alice(),
+			payload: { title: "y", html: "e".repeat(60) },
+		});
+		expect(second.statusCode).toBe(413);
+	});
+
 	it("caps simultaneous event streams per person", async () => {
 		const instance = server({}, { rateLimits: { eventStreamsPerUser: 2 } });
 		await instance.listen({ port: 0, host: "127.0.0.1" });

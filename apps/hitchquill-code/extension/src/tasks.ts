@@ -96,7 +96,7 @@ export class TaskTree implements vscode.TreeDataProvider<TaskRecord> {
 				case "task": {
 					const task = event.event;
 					id = task.taskId;
-					label = "title" in task ? task.title : task.taskId;
+					label = ("title" in task && task.title) || task.taskId;
 					detail =
 						"message" in task
 							? task.message

@@ -155,6 +155,24 @@ export class TaskGraphScheduler {
 			: configured;
 	}
 
+	/** Stamps the task's title on every event so a card is never nameless. */
+	private emitTask(
+		sessionId: string,
+		parentRunId: string,
+		event: TaskEvent,
+	): void {
+		const title =
+			event.type === "started"
+				? event.title
+				: (this.tasks.get(event.taskId)?.description ??
+					this.spawnInputs.get(event.taskId)?.description);
+		this.options.emit?.(
+			sessionId,
+			parentRunId,
+			title && event.type !== "started" ? { ...event, title } : event,
+		);
+	}
+
 	async ready(): Promise<void> {
 		await this.initialized;
 	}
@@ -198,7 +216,7 @@ export class TaskGraphScheduler {
 		});
 		this.addToIndexes(task, input);
 
-		this.options.emit?.(input.sessionId, input.parentRunId, {
+		this.emitTask(input.sessionId, input.parentRunId, {
 			type: "started",
 			taskId,
 			title: input.description,
@@ -245,7 +263,7 @@ export class TaskGraphScheduler {
 		task.recovery = undefined;
 		task.updatedAt = new Date().toISOString();
 		this.releaseActiveSlot(taskId);
-		this.options.emit?.(task.sessionId, task.parentRunId, {
+		this.emitTask(task.sessionId, task.parentRunId, {
 			type: "failed",
 			taskId,
 			error: reason,
@@ -271,7 +289,7 @@ export class TaskGraphScheduler {
 		task.recovery = undefined;
 		task.updatedAt = new Date().toISOString();
 		await this.persist("task.updated", taskId);
-		this.options.emit?.(task.sessionId, task.parentRunId, {
+		this.emitTask(task.sessionId, task.parentRunId, {
 			type: "completed",
 			taskId,
 			result,
@@ -288,7 +306,7 @@ export class TaskGraphScheduler {
 		task.recovery = undefined;
 		task.updatedAt = new Date().toISOString();
 		await this.persist("task.updated", taskId);
-		this.options.emit?.(task.sessionId, task.parentRunId, {
+		this.emitTask(task.sessionId, task.parentRunId, {
 			type: "failed",
 			taskId,
 			error,
@@ -313,7 +331,7 @@ export class TaskGraphScheduler {
 		task.updatedAt = new Date().toISOString();
 		await this.persist("task.updated", taskId);
 		const input = this.spawnInputs.get(taskId);
-		this.options.emit?.(task.sessionId, task.parentRunId, {
+		this.emitTask(task.sessionId, task.parentRunId, {
 			type: "progress",
 			taskId,
 			message: `${input?.description ?? task.description} running`,
@@ -337,7 +355,7 @@ export class TaskGraphScheduler {
 		task.archivedAt = undefined;
 		task.updatedAt = new Date().toISOString();
 		await this.persist("task.updated", taskId);
-		this.options.emit?.(task.sessionId, task.parentRunId, {
+		this.emitTask(task.sessionId, task.parentRunId, {
 			type: "started",
 			taskId,
 			title: task.description,
@@ -455,13 +473,13 @@ export class TaskGraphScheduler {
 			}
 			await this.persist("task.updated", task.taskId);
 			if (task.status === "completed") {
-				this.options.emit?.(task.sessionId, task.parentRunId, {
+				this.emitTask(task.sessionId, task.parentRunId, {
 					type: "completed",
 					taskId: task.taskId,
 					result: task.result,
 				});
 			} else {
-				this.options.emit?.(task.sessionId, task.parentRunId, {
+				this.emitTask(task.sessionId, task.parentRunId, {
 					type: "failed",
 					taskId: task.taskId,
 					error: task.error ?? `task recovered with status ${task.status}`,
@@ -517,7 +535,7 @@ export class TaskGraphScheduler {
 				};
 				task.updatedAt = new Date().toISOString();
 				await this.persist("task.updated", task.taskId);
-				this.options.emit?.(task.sessionId, task.parentRunId, {
+				this.emitTask(task.sessionId, task.parentRunId, {
 					type: "failed",
 					taskId: task.taskId,
 					error: reason,

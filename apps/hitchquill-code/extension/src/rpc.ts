@@ -1714,6 +1714,14 @@ export class DaemonClient implements vscode.Disposable {
 		return this.client.setArtifactVisibility(id, visibility);
 	}
 
+	listArtifactVersions(id: string) {
+		return this.client.listArtifactVersions(id);
+	}
+
+	setArtifactLiveVersion(id: string, version: number) {
+		return this.client.setArtifactLiveVersion(id, version);
+	}
+
 	deleteArtifact(id: string) {
 		return this.client.deleteArtifact(id);
 	}

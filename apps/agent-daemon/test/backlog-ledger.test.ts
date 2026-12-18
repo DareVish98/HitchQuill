@@ -4,7 +4,7 @@ import {
 	describeMessage,
 	formatBacklogSummary,
 } from "../src/backlog-ledger.js";
-import { writeWithinBacklog } from "../src/supervisor.js";
+import { shedOverflowingReply, writeWithinBacklog } from "../src/supervisor.js";
 
 const update = (event: unknown) => ({
 	jsonrpc: "2.0",
@@ -185,5 +185,35 @@ describe("closing a window for falling behind", () => {
 		const detail = vi.fn(() => "never");
 		writeWithinBacklog(fakeClient(0), "x", 100, detail);
 		expect(detail).not.toHaveBeenCalled();
+	});
+});
+
+describe("a reply that would overflow the window", () => {
+	afterEach(() => vi.restoreAllMocks());
+
+	it("fails that request and keeps the window connected", () => {
+		vi.spyOn(process.stderr, "write").mockReturnValue(true);
+		const message = { jsonrpc: "2.0", id: 7, result: { big: "x".repeat(200) } };
+		const shed = shedOverflowingReply(
+			message,
+			`${JSON.stringify(message)}\n`,
+			90,
+			100,
+		);
+		expect(JSON.parse(shed ?? "{}")).toMatchObject({
+			id: 7,
+			error: { code: -32002 },
+		});
+	});
+
+	it("sends a reply that fits, and leaves events alone", () => {
+		const fits = { jsonrpc: "2.0", id: 1, result: {} };
+		expect(
+			shedOverflowingReply(fits, `${JSON.stringify(fits)}\n`, 0, 100),
+		).toBeUndefined();
+		const event = { jsonrpc: "2.0", method: "x", params: "y".repeat(500) };
+		expect(
+			shedOverflowingReply(event, `${JSON.stringify(event)}\n`, 90, 100),
+		).toBeUndefined();
 	});
 });

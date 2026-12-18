@@ -2863,6 +2863,10 @@ export const TaskEvent = z.discriminatedUnion("type", [
 	z.object({
 		type: z.literal("progress"),
 		taskId: z.string(),
+		// Every event carries the task's title, not just "started": a chat that
+		// reconnects mid-run never saw "started" and would otherwise name the
+		// card after its id.
+		title: z.string().optional(),
 		message: z.string(),
 		// "thinking" marks the sub-agent's own reasoning, shown in its card but
 		// never used as the card's status line.
@@ -2871,11 +2875,13 @@ export const TaskEvent = z.discriminatedUnion("type", [
 	z.object({
 		type: z.literal("completed"),
 		taskId: z.string(),
+		title: z.string().optional(),
 		result: z.string().optional(),
 	}),
 	z.object({
 		type: z.literal("failed"),
 		taskId: z.string(),
+		title: z.string().optional(),
 		error: z.string(),
 	}),
 ]);
@@ -3951,7 +3957,10 @@ export const ArtifactSummary = z.object({
 	title: z.string(),
 	description: z.string().optional(),
 	visibility: ArtifactVisibility,
+	/** The live version: what people open. */
 	version: z.number().int().positive(),
+	/** The highest version number; above `version` when the owner went back. */
+	latestVersion: z.number().int().positive().optional(),
 	owner: z.string(),
 	createdAt: z.string().datetime(),
 	updatedAt: z.string().datetime(),
@@ -3992,6 +4001,34 @@ export const ArtifactSetVisibilityResult = z.object({
 });
 export type ArtifactSetVisibilityResult = z.infer<
 	typeof ArtifactSetVisibilityResult
+>;
+export const ArtifactVersionsParams = z.object({ id: ArtifactId });
+export const ArtifactVersionEntry = z.object({
+	version: z.number().int().positive(),
+	live: z.boolean(),
+	sizeBytes: z.number().int().nonnegative(),
+	fileCount: z.number().int().nonnegative(),
+	createdAt: z.string().datetime(),
+});
+export const ArtifactVersionsResult = z.object({
+	id: z.string(),
+	live: z.number().int().positive(),
+	latest: z.number().int().positive(),
+	/** The versions still kept, newest first. */
+	versions: z.array(ArtifactVersionEntry),
+});
+export type ArtifactVersionsResult = z.infer<typeof ArtifactVersionsResult>;
+export const ArtifactSetLiveVersionParams = z.object({
+	id: ArtifactId,
+	version: z.number().int().positive(),
+});
+export const ArtifactSetLiveVersionResult = z.object({
+	id: z.string(),
+	version: z.number().int().positive(),
+	latestVersion: z.number().int().positive(),
+});
+export type ArtifactSetLiveVersionResult = z.infer<
+	typeof ArtifactSetLiveVersionResult
 >;
 export const ArtifactSignInResult = z.object({
 	authorizeUrl: z.string().url(),

@@ -120,4 +120,92 @@ suite("S3 artifact storage", () => {
 			}),
 		).rejects.toThrow();
 	});
+
+	it("shares an unchanged large file across versions and frees it only when nothing uses it", async () => {
+		const previous = process.env.HITCHQUILL_ARTIFACT_KEEP_VERSIONS;
+		process.env.HITCHQUILL_ARTIFACT_KEEP_VERSIONS = "2";
+		try {
+			const video = Buffer.alloc(ARTIFACT_BLOB_MIN_BYTES + 5, 7);
+			const other = Buffer.alloc(ARTIFACT_BLOB_MIN_BYTES + 5, 9);
+			const bundle = (html: string, file: Buffer) =>
+				prepareArtifactBundle({
+					html,
+					files: { "clip.mp4": { base64: file.toString("base64") } },
+				});
+			const tenant = `s3-${randomUUID()}`;
+			const { artifact } = await repository.create({
+				tenantId: tenant,
+				ownerId: "owner",
+				title: "Clip",
+				visibility: "private",
+				bundle: bundle("<!doctype html><title>1</title>", video),
+			});
+			const keys = async () =>
+				(
+					await database.pool.query<{ version: number; blob_key: string }>(
+						"SELECT version, blob_key FROM artifact_files WHERE artifact_id=$1 AND path='clip.mp4' ORDER BY version",
+						[artifact.id],
+					)
+				).rows;
+			const publish = (html: string, file: Buffer) =>
+				repository.publish({
+					id: artifact.id,
+					tenantId: tenant,
+					actorId: "owner",
+					bundle: bundle(html, file),
+				});
+
+			// Only the page changed: the video is the same object, not a new upload.
+			const second = await publish("<!doctype html><title>2</title>", video);
+			expect(second.version.version).toBe(2);
+			const shared = await keys();
+			expect(shared).toHaveLength(2);
+			expect(shared[0]?.blob_key).toBe(shared[1]?.blob_key);
+			const sharedKey = shared[0]?.blob_key as string;
+
+			// Same files again: no new version, nothing uploaded.
+			const same = await publish("<!doctype html><title>2</title>", video);
+			expect(same.unchanged).toBe(true);
+			expect(same.version.version).toBe(2);
+			expect((await keys()).length).toBe(2);
+
+			// v3 keeps v2 and v3 (N=2); v1 is pruned but the video is still used.
+			await publish("<!doctype html><title>3</title>", video);
+			expect((await keys()).map((row) => row.version)).toEqual([2, 3]);
+			expect(await blobs.get(sharedKey)).toBeDefined();
+
+			// A different video: v4 keeps v3, v4. v2 goes, v3 still uses the old one.
+			await publish("<!doctype html><title>4</title>", other);
+			expect(await blobs.get(sharedKey)).toBeDefined();
+			// v5 drops v3, the last user of the first video: its object is deleted.
+			await publish("<!doctype html><title>5</title>", other);
+			expect(await blobs.get(sharedKey)).toBeUndefined();
+			const rest = await keys();
+			expect(rest.map((row) => row.version)).toEqual([4, 5]);
+			expect(rest[0]?.blob_key).toBe(rest[1]?.blob_key);
+
+			// Going back to v4 and publishing again keeps it; delete frees the rest.
+			const back = await repository.setLiveVersion(
+				tenant,
+				artifact.id,
+				"owner",
+				4,
+			);
+			expect(back?.artifact.currentVersion).toBe(4);
+			expect(back?.artifact.latestVersion).toBe(5);
+			expect(await repository.storageUsedBy(tenant, "owner")).toBe(
+				back?.version.sizeBytes,
+			);
+			expect(await repository.storageUsedBy(tenant, "owner", artifact.id)).toBe(
+				0,
+			);
+			const liveKey = rest[0]?.blob_key as string;
+			expect(await repository.delete(artifact.id)).toBe(true);
+			expect(await blobs.get(liveKey)).toBeUndefined();
+		} finally {
+			if (previous === undefined)
+				delete process.env.HITCHQUILL_ARTIFACT_KEEP_VERSIONS;
+			else process.env.HITCHQUILL_ARTIFACT_KEEP_VERSIONS = previous;
+		}
+	});
 });

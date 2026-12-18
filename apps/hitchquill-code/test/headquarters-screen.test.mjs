@@ -5,9 +5,12 @@ import {
 	ago,
 	findApproval,
 	greeting,
+	growthFor,
 	headquartersModel,
 	levelFor,
 	moodFor,
+	placeSites,
+	roomFor,
 } from "../extension/src/headquartersLogic.ts";
 import { routeForViewType, routeTarget } from "../extension/src/shellLogic.ts";
 
@@ -106,10 +109,11 @@ test("the model lists decisions, running chats, recent chats and finished work",
 		],
 	);
 	assert.equal(model.needs[1].command, "npm test");
-	// Side chats and sub-chats belong to their parent.
+	// Running sub-chats (orchestration steps) are in progress too; side chats
+	// belong to their parent.
 	assert.deepEqual(
 		model.working.map((item) => item.sessionId),
-		["c1"],
+		["sub", "c1"],
 	);
 	assert.deepEqual(
 		model.recent.map((item) => item.chat),
@@ -122,7 +126,7 @@ test("the model lists decisions, running chats, recent chats and finished work",
 	);
 	assert.equal(model.level.steps, 1);
 	assert.equal(model.mood, "alert");
-	assert.equal(model.summary, "2 decisions waiting. 1 chat working.");
+	assert.equal(model.summary, "2 decisions waiting. 2 chats working.");
 	assert.match(model.greeting, /, Sam\.$/);
 });
 
@@ -164,40 +168,65 @@ test("the page keeps to its policy: no inline styles, escaped text, motion can s
 	assert.doesNotMatch(page, /style="/);
 	assert.match(page, /DOMParser/);
 	assert.match(page, /style\.cssText/);
-	assert.match(page, /esc\(model\.greeting\)/);
+	assert.match(page, /esc\(\s*offline[\s\S]*model\.line/);
 	assert.match(page, /prefers-reduced-motion/);
 	assert.match(css, /\.still \*/);
 	assert.match(css, /prefers-reduced-motion: reduce/);
-	assert.match(css, /\.plain \.campus/);
 	const screen = extension("src/headquarters.ts");
 	assert.doesNotMatch(screen, /unsafe-inline/);
 });
 
-test("decisions are cards, the building can be entered, and every level can be seen", () => {
+test("the district grows, every building opens what it stands for, and the rooms show their work", () => {
+	assert.deepEqual([0, 30, 60, 500].map(growthFor), [12, 56, 100, 100]);
+	// A building keeps its plot; a new one takes the first free plot.
+	const site = (id) => ({
+		id,
+		kind: "schedule",
+		label: "Scheduled task",
+		name: id,
+		status: "Active",
+	});
+	const first = placeSites([site("a"), site("b")], {});
+	assert.deepEqual(first.plots, { a: 0, b: 1 });
+	const second = placeSites([site("b"), site("c")], first.plots);
+	assert.deepEqual(second.plots, { b: 1, c: 0 });
+	assert.equal(roomFor("Fix the retry test"), 1);
+	assert.equal(roomFor("Anything", { orchestration: true }), 2);
+	assert.equal(roomFor("Scheduled: morning digest"), 4);
 	const model = headquartersModel({
 		now: NOW,
 		approvals: [],
-		chats: [],
+		chats: [
+			{ id: "o", title: "Launch review", updatedAt: at(5), isRunning: false },
+			{
+				id: "s",
+				title: "Check the list",
+				updatedAt: at(2),
+				isRunning: true,
+				parentSessionId: "o",
+			},
+		],
 		runs: [],
+		sites: placeSites([site("a")], {}).sites,
 	});
+	assert.equal(model.line, "1 run in progress");
 	assert.deepEqual(
-		model.levels.map((item) => item.at),
-		[0, 5, 15, 30, 60],
+		model.working.map((item) => [item.room, item.detail]),
+		[[2, "Step of Launch review"]],
 	);
+	assert.equal(model.rooms.length, 6);
+	assert.equal(model.sites[0].plot, 0);
 	const page = extension("media/headquarters/hq.js");
-	// Each decision: its chat, why, the exact command, and both answers.
-	assert.match(page, /<article class="need" role="listitem">/);
-	assert.match(page, /data-open="\$\{esc\(item\.sessionId\)\}">Open chat/);
-	// Outside, Inside and Evolution; Go inside and back from the art.
-	assert.match(page, /\["evolution", "Evolution"\]/);
-	assert.match(page, /data-view="inside">\$\{icon\("door"\)\}Go inside/);
+	// The district from the design: the tower goes inside, the antenna to the
+	// approvals, and a building opens through the host, never a page command.
+	assert.match(page, /cityGrowth\(model\.growth/);
+	assert.match(page, /action === "hq:inside"/);
+	assert.match(page, /action === "hq-alerts"/);
+	assert.match(page, /type: "building", id: action\.slice\(5\)/);
+	const host = extension("src/headquarters.ts");
 	assert.match(
-		page,
-		/data-view="outside">\$\{icon\("chevron-left"\)\}Step outside/,
+		host,
+		/this\.sites\.find\(\(item\) => item\.id === message\.id\)/,
 	);
-	assert.match(page, /aria-current="step"/);
-	assert.match(
-		extension("src/headquarters.ts"),
-		/message\.value === "evolution"/,
-	);
+	assert.match(host, /site\.open\.command/);
 });

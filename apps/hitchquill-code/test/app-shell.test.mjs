@@ -5,6 +5,7 @@ import { BUSINESS_WORKBENCH_SETTINGS } from "../extension/src/edition.ts";
 import {
 	accountItems,
 	adminPage,
+	FULL_WIDTH,
 	findAccountItem,
 	findSearchItem,
 	footerWorkspace,
@@ -130,12 +131,21 @@ test("every screen has a route and opens an existing surface", () => {
 			"admin",
 		],
 	);
-	assert.deepEqual(routeTarget("library"), {
-		command: "hitchquill.openLibrary",
-	});
-	assert.deepEqual(routeTarget("scheduled"), {
-		command: "hitchquill.openScheduled",
-	});
+	assert.equal(routeTarget("library").command, "hitchquill.openLibrary");
+	assert.equal(routeTarget("scheduled").command, "hitchquill.openScheduled");
+	// Every screen but the Workspace is full width: no chat list, no Review.
+	for (const route of [
+		"headquarters",
+		"orchestrations",
+		"scheduled",
+		"library",
+		"admin",
+	])
+		assert.deepEqual(routeTarget(route).after, FULL_WIDTH, route);
+	assert.deepEqual(FULL_WIDTH, [
+		"workbench.action.closeSidebar",
+		"workbench.action.closeAuxiliaryBar",
+	]);
 	assert.equal(
 		routeTarget("headquarters").command,
 		"hitchquill.headquarters.open",
@@ -251,7 +261,7 @@ test("the business composer is the mock's rounded box", () => {
 });
 
 test("Admin opens inside the app, in the editor's own browser", () => {
-	assert.deepEqual(routeTarget("admin"), { command: "hitchquill.shell.admin" });
+	assert.equal(routeTarget("admin").command, "hitchquill.shell.admin");
 	assert.deepEqual(adminPage("https://hq.example.org/"), {
 		url: "https://hq.example.org/admin",
 		reuse: "https://hq.example.org/admin*",

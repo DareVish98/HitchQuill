@@ -36,6 +36,21 @@ export type ShellTarget = {
  * orchestration list.
  */
 export function routeTarget(route: ShellRoute): ShellTarget {
+	const target = screenTarget(route);
+	// Only the Workspace keeps the chat list and Review beside it; every other
+	// screen is a full-width page, as in the design.
+	return route === "workspace"
+		? target
+		: { ...target, after: [...(target.after ?? []), ...FULL_WIDTH] };
+}
+
+/** Hides the side bars around a full-width screen. */
+export const FULL_WIDTH = [
+	"workbench.action.closeSidebar",
+	"workbench.action.closeAuxiliaryBar",
+];
+
+function screenTarget(route: ShellRoute): ShellTarget {
 	switch (route) {
 		case "headquarters":
 			return { command: "hitchquill.headquarters.open" };

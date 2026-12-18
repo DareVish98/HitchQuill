@@ -5,7 +5,9 @@ import {
 	type ApprovalInput,
 	findApproval,
 	headquartersModel,
+	placeSites,
 	type RunInput,
+	type SiteInput,
 } from "./headquartersLogic";
 import type { DaemonClient } from "./rpc";
 import { trackPanel } from "./uiViews";
@@ -14,6 +16,12 @@ const VIEW_TYPE = "hitchquill.headquarters";
 const PLAIN = "hitchquill.headquarters.plain";
 const STILL_KEY = "hitchquill.headquarters.still";
 const VIEW_KEY = "hitchquill.headquarters.view";
+const PLOTS_KEY = "hitchquill.headquarters.plots";
+
+/** A building, and the command its click runs (never one the page names). */
+export type HeadquartersSite = SiteInput & {
+	open: { command: string; args?: unknown[] };
+};
 
 type Daemon = Pick<
 	DaemonClient,
@@ -33,6 +41,7 @@ type Daemon = Pick<
 export class HeadquartersScreen implements vscode.Disposable {
 	private panel: vscode.WebviewPanel | undefined;
 	private approvals: ApprovalInput[] = [];
+	private sites: HeadquartersSite[] = [];
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private readonly disposables: vscode.Disposable[] = [];
 
@@ -40,6 +49,10 @@ export class HeadquartersScreen implements vscode.Disposable {
 		private readonly context: vscode.ExtensionContext,
 		private readonly daemon: Daemon,
 		private readonly edition: EditionService,
+		/** Scheduled tasks, orchestrations, cloud tasks and running agents. */
+		private readonly listSites: () => Promise<
+			HeadquartersSite[]
+		> = async () => [],
 	) {
 		// The count on the Headquarters tab stays current with the screen closed.
 		this.disposables.push(
@@ -130,6 +143,22 @@ export class HeadquartersScreen implements vscode.Disposable {
 						message.sessionId,
 					);
 				return;
+			case "building": {
+				// Only a building this screen listed, with the command it was given.
+				const site = this.sites.find((item) => item.id === message.id);
+				if (site)
+					await vscode.commands.executeCommand(
+						site.open.command,
+						...(site.open.args ?? []),
+					);
+				return;
+			}
+			case "orchestrations":
+				await vscode.commands.executeCommand(
+					"hitchquill.shell.navigate",
+					"orchestrations",
+				);
+				return;
 			case "newChat":
 				await vscode.commands.executeCommand("hitchquill.newChat");
 				return;
@@ -162,11 +191,7 @@ export class HeadquartersScreen implements vscode.Disposable {
 				await this.refresh();
 				return;
 			case "view":
-				if (
-					message.value === "outside" ||
-					message.value === "inside" ||
-					message.value === "evolution"
-				) {
+				if (message.value === "outside" || message.value === "inside") {
 					await this.context.globalState.update(VIEW_KEY, message.value);
 					await this.refresh();
 				}
@@ -197,7 +222,16 @@ export class HeadquartersScreen implements vscode.Disposable {
 			this.approvals.length,
 		);
 		if (!this.panel) return;
+		this.sites = await Promise.resolve()
+			.then(() => this.listSites())
+			.catch(() => []);
+		const placed = placeSites(
+			this.sites,
+			this.context.globalState.get<Record<string, number>>(PLOTS_KEY) ?? {},
+		);
+		void this.context.globalState.update(PLOTS_KEY, placed.plots);
 		const model = headquartersModel({
+			sites: placed.sites.map(({ open: _open, ...site }) => site),
 			approvals: this.approvals,
 			chats: chats.status === "fulfilled" ? chats.value : [],
 			runs:
@@ -221,6 +255,7 @@ export class HeadquartersScreen implements vscode.Disposable {
 			plain: vscode.workspace.getConfiguration().get<boolean>(PLAIN) === true,
 			still: this.context.globalState.get<boolean>(STILL_KEY) === true,
 			view: this.context.globalState.get<string>(VIEW_KEY) ?? "outside",
+			workspace: vscode.workspace.name?.replace(/\s*\(Workspace\)$/, ""),
 		});
 	}
 

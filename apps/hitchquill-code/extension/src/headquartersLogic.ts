@@ -106,14 +106,94 @@ export type RunInput = {
 	updatedAt: string;
 };
 
+/** A building in the district: something set up to work on its own. */
+export type SiteInput = {
+	id: string;
+	kind: "schedule" | "agent" | "crew" | "cloud";
+	/** What it is: "Scheduled task", "Orchestration", "Cloud task", "Background agent". */
+	label: string;
+	name: string;
+	/** Running, Active, Needs you, Paused, Complete, Ready… */
+	status: string;
+};
+
+/** The rooms inside, with what each one works on. */
+export const ROOMS: ReadonlyArray<readonly [string, string]> = [
+	["Writing", "Drafts, release notes, and messages."],
+	["Engineering", "Code changes, merge requests, tests, and fixes."],
+	["Orchestration", "Coordinated work, child chats, and handoffs."],
+	["Research", "Investigations, comparisons, and source review."],
+	["Operations", "Scheduled jobs, cloud tasks, and background processes."],
+	["Studio", "Documents, spreadsheets, canvases, and published work."],
+];
+
+/** The room a chat works in, from what it is and its title. */
+export function roomFor(
+	title: string,
+	hints: { orchestration?: boolean; scheduled?: boolean } = {},
+): number {
+	if (hints.orchestration) return 2;
+	if (hints.scheduled || /^scheduled\b/i.test(title)) return 4;
+	if (
+		/(code|debug|test|git|retry|fix|engineering|merge|pipeline|bug)/i.test(
+			title,
+		)
+	)
+		return 1;
+	if (/(research|investigate|compare|analy[sz]e|audit|review)/i.test(title))
+		return 3;
+	if (
+		/(canvas|spreadsheet|design|presentation|deck|artifact|page|slides)/i.test(
+			title,
+		)
+	)
+		return 5;
+	return 0;
+}
+
+/** How far the district has grown, 0 to 100: twelve to start, the rest with
+ * finished chats, all of it at sixty. */
+export function growthFor(finished: number): number {
+	return Math.round(12 + 88 * Math.min(1, Math.max(0, finished) / 60));
+}
+
+/** Every building keeps its plot: new ones take the first free plot. */
+export function placeSites<T extends SiteInput>(
+	sites: readonly T[],
+	plots: Readonly<Record<string, number>>,
+): { sites: Array<T & { plot: number }>; plots: Record<string, number> } {
+	const kept: Record<string, number> = {};
+	for (const site of sites)
+		if (Number.isInteger(plots[site.id]))
+			kept[site.id] = plots[site.id] as number;
+	const used = new Set(Object.values(kept));
+	let free = 0;
+	const placed = sites.map((site) => {
+		if (!Number.isInteger(kept[site.id])) {
+			while (used.has(free)) free++;
+			kept[site.id] = free;
+			used.add(free);
+		}
+		return { ...site, plot: kept[site.id] as number };
+	});
+	return { sites: placed, plots: kept };
+}
+
 export type HeadquartersModel = {
 	greeting: string;
 	summary: string;
 	mood: Mood;
 	level: Level;
-	/** Every level, for the Evolution view: name, finished chats it needs, what it adds. */
+	/** Every level: name, finished chats it needs, what it adds. */
 	levels: Array<{ name: string; at: number; about: string }>;
+	/** How far the district has grown, 0 to 100. */
+	growth: number;
+	/** "2 runs in progress · 1 approval waiting", or "All quiet." */
+	line: string;
+	sites: Array<SiteInput & { plot: number }>;
+	rooms: Array<{ name: string; about: string }>;
 	needs: Array<{
+		room: number;
 		requestId: string;
 		sessionId: string;
 		chat: string;
@@ -121,7 +201,13 @@ export type HeadquartersModel = {
 		command?: string;
 		age: string;
 	}>;
-	working: Array<{ sessionId: string; chat: string; age: string }>;
+	working: Array<{
+		sessionId: string;
+		chat: string;
+		age: string;
+		room: number;
+		detail: string;
+	}>;
 	recent: Array<{ sessionId: string; chat: string; age: string }>;
 	activity: Array<{ sessionId: string; text: string; age: string }>;
 };
@@ -148,6 +234,7 @@ export function headquartersModel(input: {
 	runs: RunInput[];
 	now: number;
 	name?: string;
+	sites?: Array<SiteInput & { plot: number }>;
 }): HeadquartersModel {
 	const { now } = input;
 	// Side chats and sub-chats belong to their parent; the screen lists chats.
@@ -155,10 +242,21 @@ export function headquartersModel(input: {
 		(chat) => !chat.sideChat && !chat.parentSessionId,
 	);
 	const titles = new Map(input.chats.map((chat) => [chat.id, chat.title]));
+	// Orchestration steps (sub-chats) and the chats that started them.
+	const orchestrationChats = new Set(
+		input.chats.flatMap((chat) =>
+			chat.parentSessionId && !chat.sideChat
+				? [chat.id, chat.parentSessionId]
+				: [],
+		),
+	);
 	const title = (id: string) => titles.get(id)?.trim() || "A chat";
 	const needs = [...input.approvals]
 		.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 		.map((approval) => ({
+			room: roomFor(title(approval.sessionId), {
+				orchestration: orchestrationChats.has(approval.sessionId),
+			}),
 			requestId: approval.requestId,
 			sessionId: approval.sessionId,
 			chat: title(approval.sessionId),
@@ -175,13 +273,25 @@ export function headquartersModel(input: {
 	const byRecent = [...chats].sort((a, b) =>
 		b.updatedAt.localeCompare(a.updatedAt),
 	);
-	const working = byRecent
-		.filter((chat) => chat.isRunning)
-		.map((chat) => ({
-			sessionId: chat.id,
-			chat: chat.title.trim() || "A chat",
-			age: ago(chat.updatedAt, now),
-		}));
+	// Running chats, and running orchestration steps with them.
+	const working = [...input.chats]
+		.filter((chat) => chat.isRunning && !chat.sideChat)
+		.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+		.map((chat) => {
+			const step = Boolean(chat.parentSessionId);
+			const name = chat.title.trim() || "A chat";
+			return {
+				sessionId: chat.id,
+				chat: name,
+				age: ago(chat.updatedAt, now),
+				room: roomFor(name, {
+					orchestration: step || orchestrationChats.has(chat.id),
+				}),
+				detail: step
+					? `Step of ${title(chat.parentSessionId as string)}`
+					: "Chat in progress",
+			};
+		});
 	const recent = byRecent.slice(0, 4).map((chat) => ({
 		sessionId: chat.id,
 		chat: chat.title.trim() || "A chat",
@@ -219,6 +329,20 @@ export function headquartersModel(input: {
 		}),
 		level: levelFor(finished.length),
 		levels: LEVELS.map(([name, at, about]) => ({ name, at, about })),
+		growth: growthFor(finished.length),
+		line:
+			[
+				working.length
+					? `${plural(working.length, "run", "runs")} in progress`
+					: "",
+				needs.length
+					? `${plural(needs.length, "approval", "approvals")} waiting`
+					: "",
+			]
+				.filter(Boolean)
+				.join(" · ") || "All quiet.",
+		sites: input.sites ?? [],
+		rooms: ROOMS.map(([name, about]) => ({ name, about })),
 		needs,
 		working,
 		recent,

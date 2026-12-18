@@ -1,22 +1,17 @@
 // Headquarters: draws the model the extension sends (src/headquartersLogic.ts).
 // Every action goes back to the extension, which checks it before it runs.
-import { avatar, campus, icon } from "./art.js";
+import { icon } from "./art.js";
+import { cityGrowth } from "./city.js";
 import { interior } from "./interior.js";
 
 const vscode = acquireVsCodeApi();
 const app = document.getElementById("app");
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-const LAMP = {
-	ready: "#78dbab",
-	alert: "#ff5a2e",
-	working: "#ff9f45",
-	thinking: "#bc9aff",
-	happy: "#ffc550",
-	resting: "#8b9af4",
-};
 
 let state;
 let pending = new Set();
+// Inside: the room picked in the art or the list (-1: all rooms).
+let room = -1;
 
 const esc = (value) =>
 	String(value ?? "").replace(
@@ -46,177 +41,269 @@ function setArt(container, markup) {
 	for (const [element, css] of styled) element.style.cssText = css;
 }
 
-function line(item, actions) {
-	return `<div class="line" role="listitem">
-		<button type="button" class="grow open" data-open="${esc(item.sessionId)}">
-			<b class="clip">${esc(item.chat ?? item.text)}</b>
-			<small>${esc(item.reason ?? item.age)}</small>
-			${item.command ? `<code class="clip">${esc(item.command)}</code>` : ""}
-		</button>
-		${actions ?? icon("chevron-right")}
+const TONE = {
+	Active: "ok",
+	Complete: "ok",
+	Ready: "ok",
+	Running: "blue",
+	"Needs you": "warm",
+	Waiting: "warm",
+	Paused: "muted",
+};
+const chip = (text, tone = "") =>
+	`<span class="chip ${tone || TONE[text] || "muted"}">${esc(text)}</span>`;
+const count = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+/** A row: icon, name, a line under it, and what trails it. `data` is the
+ * attribute the click carries (data-open, data-building, data-room…). */
+function record(glyph, name, copy, trailing = "", data = "") {
+	const tag = data ? "button" : "div";
+	return `<div class="record"><${tag}${data ? ` type="button" ${data}` : ""} class="record-main"><span class="record-icon">${icon(glyph)}</span><span class="record-text"><strong>${esc(name)}</strong>${copy ? `<small>${esc(copy)}</small>` : ""}</span></${tag}><span class="record-tail">${trailing}</span></div>`;
+}
+
+function button(label, data, { cls = "", glyph = "", iconOnly = false } = {}) {
+	return `<button type="button" class="btn ${cls}" ${data}${iconOnly ? ` title="${esc(label)}" aria-label="${esc(label)}"` : ""}>${glyph ? icon(glyph) : ""}${iconOnly ? "" : esc(label)}</button>`;
+}
+
+function statuses(model, index) {
+	return {
+		active: model.working.filter((item) => item.room === index),
+		waiting: model.needs.filter((item) => item.room === index),
+	};
+}
+
+function chips(model) {
+	return `<div class="hq-status-cluster" aria-live="polite">
+		${model.working.length ? `<span class="chip ok"><i class="hq-signal working"></i> Working · ${count(model.working.length, "run")}</span>` : ""}
+		${model.needs.length ? `<span class="chip warm"><i class="hq-signal attention"></i> Needs you · ${count(model.needs.length, "approval")}</span>` : ""}
+		${!model.working.length && !model.needs.length ? '<span class="chip muted">Ready</span>' : ""}
 	</div>`;
 }
 
-/** A decision waiting on you, as a card: which chat, why, and exactly what. */
-function card(item) {
-	const busy = pending.has(item.requestId) ? " disabled" : "";
-	return `<article class="need" role="listitem">
-		<header class="row spread">
-			<span class="needChat clip">${icon("chat")}${esc(item.chat)}</span>
-			<small>${esc(item.age)}</small>
-		</header>
-		<p>${esc(item.reason)}</p>
-		${item.command ? `<code class="clip" title="${esc(item.command)}">${esc(item.command)}</code>` : ""}
-		<footer class="row spread">
-			<button type="button" class="sub" data-open="${esc(item.sessionId)}">Open chat ${icon("chevron-right")}</button>
-			<span class="decide">
-				<button type="button" class="btn" data-deny="${esc(item.requestId)}"${busy}>Deny</button>
-				<button type="button" class="btn primary" data-approve="${esc(item.requestId)}"${busy}>Approve</button>
-			</span>
-		</footer>
-	</article>`;
+function roomsPanel(model) {
+	if (room < 0)
+		return `<section class="hq-room-list"><h2>Rooms</h2>${model.rooms
+			.map(({ name, about }, i) => {
+				const { active, waiting } = statuses(model, i);
+				return record(
+					"door",
+					name,
+					about,
+					[
+						active.length ? chip(`${active.length} active`, "blue") : "",
+						waiting.length ? chip(`${waiting.length} waiting`, "warm") : "",
+					].join(""),
+					`data-room="${i}"`,
+				);
+			})
+			.join("")}</section>`;
+	const { active, waiting } = statuses(model, room);
+	const items =
+		active
+			.map((item) =>
+				record(
+					"pulse",
+					item.chat,
+					item.detail,
+					chip("Running"),
+					`data-open="${esc(item.sessionId)}"`,
+				),
+			)
+			.join("") +
+		waiting
+			.map((item) =>
+				record(
+					"bell",
+					item.chat,
+					item.reason,
+					chip("Needs you"),
+					`data-open="${esc(item.sessionId)}"`,
+				),
+			)
+			.join("");
+	const upcoming =
+		room === 4
+			? model.sites
+					.filter(
+						(site) => site.kind === "schedule" && site.status === "Active",
+					)
+					.slice(0, 3)
+					.map((site) =>
+						record(
+							"clock",
+							site.name,
+							site.label,
+							"",
+							`data-building="${esc(site.id)}"`,
+						),
+					)
+					.join("")
+			: "";
+	return `<section><div class="section-title"><h2>${esc(model.rooms[room]?.name)}</h2>${button("All rooms", 'data-room="-1"', { cls: "ghost" })}</div><p>${esc(model.rooms[room]?.about)}</p>
+		${items || '<p class="muted">No active work in this room.</p>'}
+		${upcoming ? `<h3 class="top-space">Upcoming schedules</h3>${upcoming}` : ""}</section>`;
 }
 
-/** Every level side by side: where the building has been and where it goes next. */
-function evolution(model) {
-	const current = model.level.number;
-	return `<ol class="levels" aria-label="How the building grows">${model.levels
-		.map((item, index) => {
-			const number = index + 1;
-			const stage =
-				number < current ? "past" : number === current ? "now" : "next";
-			const note =
-				stage === "now"
-					? "You are here"
-					: stage === "past"
-						? "Unlocked"
-						: `At ${item.at} finished ${item.at === 1 ? "chat" : "chats"}`;
-			return `<li class="stage ${stage}"${stage === "now" ? ' aria-current="step"' : ""}>
-				<div class="mini" data-level="${number}" aria-hidden="true"></div>
-				<b>${number} · ${esc(item.name)}</b>
-				<small class="note">${esc(note)}</small>
-				<small>${esc(item.about)}</small>
-			</li>`;
-		})
-		.join("")}</ol>`;
+function approvals(model) {
+	return `<section id="hq-approvals" tabindex="-1"><h2>Needs you ${chip(model.needs.length, "warm")}</h2>
+		${
+			model.needs
+				.map((item) => {
+					const busy = pending.has(item.requestId) ? " disabled" : "";
+					return `<article class="approval">${button(item.reason, `data-open="${esc(item.sessionId)}"`, { cls: "ghost" })}<small>${esc(item.chat)}${item.command ? ` · ${esc(item.command)}` : ""}</small><div class="actions"><button type="button" class="btn subtle-primary" data-approve="${esc(item.requestId)}"${busy}>Approve</button><button type="button" class="btn" data-deny="${esc(item.requestId)}"${busy}>Deny</button></div></article>`;
+				})
+				.join("") || '<p class="muted">No approvals waiting.</p>'
+		}</section>`;
 }
+
+const SITE_ICON = {
+	schedule: "clock",
+	agent: "agent",
+	crew: "orchestration",
+	cloud: "cloud",
+};
 
 function render() {
 	if (!state) return;
-	const { model, plain, still, view, offline } = state;
-	const level = model.level;
-	const toNext =
-		level.next === undefined ? 0 : Math.max(0, level.next - level.steps);
-	const progress =
-		level.next === undefined
-			? 100
-			: Math.round((100 * level.steps) / Math.max(1, level.next));
-	const needs = model.needs.map(card).join("");
-	const views = [
-		["outside", "Outside"],
-		["inside", "Inside"],
-		["evolution", "Evolution"],
-	];
-	const date = new Date()
-		.toLocaleDateString(undefined, {
-			weekday: "long",
-			day: "numeric",
-			month: "long",
-		})
-		.toUpperCase();
+	const { model, still, offline } = state;
+	const inside = state.view === "inside";
+	const view = inside ? "inside" : "outside";
+	const activity = `${model.working.length ? " has-work" : ""}${model.needs.length ? " has-alert" : ""}`;
+	const eyebrow = (state.workspace || "Your workspace").toUpperCase();
 	app.removeAttribute("aria-busy");
-	app.className = `hq${plain ? " plain" : ""}${still || reducedMotion.matches ? " still" : ""}`;
+	app.className = `page dashboard${still || reducedMotion.matches ? " still" : ""}`;
 	app.innerHTML = `
-	<div class="greet row spread">
-		<div>
-			<div class="eyebrow"><em></em>${esc(date)}</div>
-			<h1>${esc(model.greeting)}</h1>
-			<p class="muted">${esc(offline ? "HitchQuill is starting. Your work appears here in a moment." : model.summary)}</p>
-		</div>
-		<div class="row">
-			<button type="button" class="btn ghost" data-plain>${plain ? "Show the building" : "Plain view"}</button>
-			<button type="button" class="btn primary" data-new>${icon("plus")}New chat</button>
-		</div>
-	</div>
-	<div class="campus">
+	<header class="page-head"><div><div class="eyebrow">${esc(eyebrow)}</div><h1>Your headquarters</h1><p>${esc(offline ? "HitchQuill is starting. Your work appears here in a moment." : model.line)}</p></div>
+		<div class="actions">${button("New chat", "data-new", { cls: "primary", glyph: "plus" })}</div></header>
+	<section class="hq-board"><div class="scene ${still ? "paused" : ""} ${view}${activity}"><div class="scene-art"></div>
+		<div class="scene-toolbar"><div class="seg">${["outside", "inside"]
+			.map((name, i) =>
+				button(name[0].toUpperCase() + name.slice(1), `data-view="${name}"`, {
+					cls: view === name ? "selected" : "ghost",
+					glyph: ["tower", "door"][i],
+				}),
+			)
+			.join("")}</div>
+		${button(still ? "Play animation" : "Pause animation", "data-still", { cls: "ghost icon-button", glyph: still ? "play" : "pause", iconOnly: true })}</div>
+		<div class="scene-bottom">${chips(model)}${button(inside ? "Go outside" : "Go inside", `data-view="${inside ? "outside" : "inside"}"`, { glyph: "door" })}</div></div>
+	<aside class="hq-side">${inside ? roomsPanel(model) : ""}${approvals(model)}
 		${
-			plain
+			inside
 				? ""
-				: `<div class="map ${esc(view)} mood-${esc(model.mood)}">
-			<div class="toolbar row spread">
-				<div class="segment" role="group" aria-label="View">
-${views
-	.map(
-		([id, label]) =>
-			`<button type="button" data-view="${id}" aria-pressed="${view === id}" class="${view === id ? "picked" : ""}">${label}</button>`,
-	)
-	.join("")}</div>
-				<button type="button" class="ib float" data-still aria-label="${still ? "Resume motion" : "Pause motion"}" title="${still ? "Resume motion" : "Pause motion"}">${icon(still ? "play" : "pause")}</button>
-			</div>
-			${
-				view === "evolution"
-					? evolution(model)
-					: `<div class="art ${view === "inside" ? "interior" : ""}" aria-hidden="true"></div>`
-			}
-			<div class="bottomHud row spread">
-				<span class="statusMood">${avatar(model.mood, "mark")}<span class="cap">${esc(model.mood)}</span></span>
-				${
-					view === "outside"
-						? `<button type="button" class="btn go" data-view="inside">${icon("door")}Go inside</button>`
-						: view === "inside"
-							? `<button type="button" class="btn go" data-view="outside">${icon("chevron-left")}Step outside</button>`
-							: ""
-				}
-				<span class="lvBtn">Level ${level.number} · ${esc(level.name)}</span>
-			</div>
-		</div>`
-		}
-		<aside class="rightHQ">
-			<div class="row spread"><h2>Needs you <span class="count">${model.needs.length}</span></h2>
-				<button type="button" class="ib" data-activity aria-label="All approvals and activity" title="All approvals and activity">${icon("external")}</button></div>
-			<div role="list" class="needs" aria-label="Waiting on you">${needs || `<div class="allclear">${avatar("happy", "mark")}<h3>All clear</h3><small>Nothing is waiting on you.</small></div>`}</div>
-			<div class="row spread mt"><h2>In progress</h2><button type="button" class="sub" data-workspace>Workspace ${icon("chevron-right")}</button></div>
-			<div role="list" aria-label="In progress">${model.working.map((item) => line(item)).join("") || "<p class='muted'>Nothing is running.</p>"}</div>
-		</aside>
-	</div>
-	<div class="levelbar row" role="group" aria-label="Your building">
-		<span class="num">${level.number}</span>
-		<b>Level ${level.number} · ${esc(level.name)}</b>
-		<span class="track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}" aria-label="Progress to the next level"><i></i></span>
-		<small>${level.next === undefined ? "Every upgrade unlocked" : `${toNext} finished ${toNext === 1 ? "chat" : "chats"} to ${esc(level.nextName?.toLowerCase())}`}</small>
-	</div>
-	<div class="below">
-		<section><div class="row spread"><h2>Recent chats</h2><button type="button" class="sub" data-workspace>Workspace ${icon("chevron-right")}</button></div>
-			<div role="list" aria-label="Recent chats">${model.recent.map((item) => line(item)).join("") || "<p class='muted'>No chats yet.</p>"}</div></section>
-		<section><div class="row spread"><h2>Recent activity</h2></div>
-			<div role="list" aria-label="Recent activity">${model.activity.map((item) => line(item)).join("") || "<p class='muted'>Finished work shows up here.</p>"}</div></section>
-	</div>`;
-	const bar = app.querySelector(".track i");
-	if (bar) bar.style.width = `${progress}%`;
-	const map = app.querySelector(".map");
-	if (map) map.style.setProperty("--lamp", LAMP[model.mood] ?? LAMP.ready);
-	for (const mini of app.querySelectorAll(".mini"))
-		setArt(mini, campus(Number(mini.dataset.level), "ready", true));
-	const art = app.querySelector(".art");
-	if (art)
+				: `<section><div class="section-title"><h2>In progress</h2>${button("All runs", "data-orchestrations", { cls: "ghost", glyph: "arrow" })}</div>${
+						model.working
+							.map((item) =>
+								record(
+									item.room === 2 ? "orchestration" : "chat",
+									item.chat,
+									item.detail,
+									chip("Running"),
+									`data-open="${esc(item.sessionId)}"`,
+								),
+							)
+							.join("") || '<p class="muted">No active runs.</p>'
+					}</section>`
+		}</aside></section>
+	${
+		inside
+			? ""
+			: `<details class="hq-buildings panel pad"><summary>Buildings</summary><div class="hq-building-list">${
+					model.sites
+						.map((site) =>
+							record(
+								SITE_ICON[site.kind] ?? "cloud",
+								site.name,
+								site.label,
+								chip(site.status),
+								`data-building="${esc(site.id)}"`,
+							),
+						)
+						.join("") ||
+					'<p class="muted">Set up a scheduled task, an agent, or an orchestration to add a building.</p>'
+				}</div></details>`
+	}
+	<div class="dashboard-bottom"><section><div class="section-title"><h2>Recent chats</h2>${button("Workspace", "data-workspace", { cls: "ghost", glyph: "arrow" })}</div>${
+		model.recent
+			.map((item) =>
+				record(
+					"chat",
+					item.chat,
+					item.age,
+					"",
+					`data-open="${esc(item.sessionId)}"`,
+				),
+			)
+			.join("") || '<p class="muted">No chats yet.</p>'
+	}</section>
+	<section><div class="section-title"><h2>Recent activity</h2>${button("All activity", "data-activity", { cls: "ghost", glyph: "arrow" })}</div>${
+		model.activity
+			.map((item) =>
+				record(
+					"pulse",
+					item.text,
+					item.age,
+					"",
+					`data-open="${esc(item.sessionId)}"`,
+				),
+			)
+			.join("") || '<p class="muted">Finished work shows up here.</p>'
+	}</section></div>`;
+	const art = app.querySelector(".scene-art");
+	if (inside) {
+		const assignments = model.rooms.map((_, i) => {
+			const { active, waiting } = statuses(model, i);
+			return active.length
+				? waiting.length
+					? "active-alert"
+					: "active"
+				: waiting.length
+					? "alert"
+					: "";
+		});
+		setArt(art, interior(room, [], [], 3, false, [], null, true, assignments));
+	} else
 		setArt(
 			art,
-			view === "inside"
-				? interior(
-						-1,
-						[],
-						[],
-						level.number,
-						model.needs.length === 0,
-						[],
-						"day",
-						model.working.length > 0,
-					)
-				: campus(level.number, model.mood, model.needs.length === 0),
+			cityGrowth(model.growth, {
+				sites: model.sites.map((site) => ({
+					...site,
+					action: `site:${site.id}`,
+				})),
+				alertCount: model.needs.length,
+			}),
 		);
 }
 
+function send(view) {
+	vscode.postMessage({ type: "view", value: view });
+}
+
+/** A building, the tower or the antenna in the district. */
+function cityAction(action) {
+	if (action === "hq:inside") send("inside");
+	else if (action === "hq-alerts") {
+		const section = document.getElementById("hq-approvals");
+		section?.scrollIntoView({ block: "nearest" });
+		section?.focus({ preventScroll: true });
+	} else if (action.startsWith("site:"))
+		vscode.postMessage({ type: "building", id: action.slice(5) });
+}
+
 app.addEventListener("click", (event) => {
+	const building = event.target.closest("[data-city-action]");
+	if (building) {
+		cityAction(building.dataset.cityAction);
+		return;
+	}
+	const office = event.target.closest("[data-agent]");
+	if (office?.closest(".inside")) {
+		const index = Number(office.dataset.agent);
+		if (index >= 0 && index < (state?.model.rooms.length ?? 0)) {
+			room = index;
+			render();
+		}
+		return;
+	}
 	const target = event.target.closest("button");
 	if (!target) return;
 	const { dataset } = target;
@@ -229,17 +316,30 @@ app.addEventListener("click", (event) => {
 			requestId,
 			approve: Boolean(dataset.approve),
 		});
+	} else if (dataset.room !== undefined) {
+		room = Number(dataset.room);
+		render();
 	} else if (dataset.open)
 		vscode.postMessage({ type: "open", sessionId: dataset.open });
+	else if (dataset.building)
+		vscode.postMessage({ type: "building", id: dataset.building });
 	else if ("new" in dataset) vscode.postMessage({ type: "newChat" });
 	else if ("workspace" in dataset) vscode.postMessage({ type: "workspace" });
+	else if ("orchestrations" in dataset)
+		vscode.postMessage({ type: "orchestrations" });
 	else if ("activity" in dataset) vscode.postMessage({ type: "activity" });
-	else if ("plain" in dataset)
-		vscode.postMessage({ type: "plain", value: !state?.plain });
 	else if ("still" in dataset)
 		vscode.postMessage({ type: "still", value: !state?.still });
-	else if (dataset.view)
-		vscode.postMessage({ type: "view", value: dataset.view });
+	else if (dataset.view) send(dataset.view);
+});
+
+// Buildings and rooms are reachable from the keyboard too.
+app.addEventListener("keydown", (event) => {
+	if (!["Enter", " "].includes(event.key)) return;
+	const target = event.target.closest?.("[data-city-action],[data-agent]");
+	if (!target) return;
+	event.preventDefault();
+	target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 });
 
 window.addEventListener("message", ({ data }) => {

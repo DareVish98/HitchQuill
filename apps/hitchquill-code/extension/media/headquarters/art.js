@@ -161,7 +161,7 @@ function logo(name) {
 		'<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">' + g + "</svg>"
 	);
 }
-function campus(level = 3, mood = "alert", earned = false) {
+function campus(level = 3, mood = "alert", earned = false, miniature = "") {
 	const floors = [1, 2, 3, 4, 6][level - 1],
 		rise = 20 * (floors - 3),
 		zoom = level === 1 ? 0.76 : level === 2 ? 0.88 : 1;
@@ -178,7 +178,11 @@ function campus(level = 3, mood = "alert", earned = false) {
 		lit = "#ff8150";
 	let a =
 		'<svg class="heroArt" viewBox="' +
-		(level === 5 ? "25 -80 628 375" : "39 -69 526 351") +
+		(miniature
+			? "107 -26 390 275"
+			: level === 5
+				? "25 -80 628 375"
+				: "39 -69 526 351") +
 		'" preserveAspectRatio="xMidYMid meet" aria-label="Isometric HitchQuill headquarters with a rooftop beacon" role="img"><defs><radialGradient id="hq-live-glow"><stop stop-color="#ff5724" stop-opacity=".65"/><stop offset="1" stop-color="#ff5724" stop-opacity="0"/></radialGradient></defs>';
 	const poly = (pts, col, stroke = "none", sw = 0.65) => {
 		a +=
@@ -257,154 +261,156 @@ function campus(level = 3, mood = "alert", earned = false) {
 	const metal = [ash, ink, dark],
 		cream = [ice, "#dedbd2", "#999993"],
 		flame = [lit, brick, "#a93316"];
-	a += '<g opacity=".2">';
-	for (let i = -330; i <= 330; i += 24) {
-		line(
-			[
-				[i, -350],
-				[i, 350],
-			],
-			"currentColor",
-			0.6,
-		);
-		line(
-			[
-				[-350, i],
-				[350, i],
-			],
-			"currentColor",
-			0.6,
-		);
-	}
-	a += '</g><g opacity=".5">';
-	for (let x = -240; x <= 240; x += 48)
-		for (let y = -192; y <= 192; y += 48) {
+	if (!miniature) {
+		a += '<g opacity=".2">';
+		for (let i = -330; i <= 330; i += 24) {
 			line(
 				[
-					[x - 2, y],
-					[x + 2, y],
+					[i, -350],
+					[i, 350],
 				],
 				"currentColor",
-				0.85,
+				0.6,
 			);
 			line(
 				[
-					[x, y - 2],
-					[x, y + 2],
+					[-350, i],
+					[350, i],
 				],
 				"currentColor",
-				0.85,
+				0.6,
 			);
 		}
-	a += "</g>";
-	for (const [x, y, dx, dy] of [
-		[-74, 9, -99, 0],
-		[69, -29, 64, 0],
-		[-25, -66, 0, -85],
-		[43, 62, 0, 74],
-		[-46, 55, 0, 44],
-	]) {
-		const side = dx ? 0 : 31,
-			up = dx ? 30 : 0;
-		line(
-			[
-				[x, y],
-				[x + dx, y + dy],
-				[x + dx + side, y + dy + up],
-				[x + dx * 1.9 + side, y + dy * 1.9 + up],
-			],
-			"var(--line)",
-			3,
-		);
-		line(
-			[
-				[x, y],
-				[x + dx, y + dy],
-				[x + dx + side, y + dy + up],
-				[x + dx * 1.9 + side, y + dy * 1.9 + up],
-			],
-			"var(--faint)",
-			0.75,
-			"12 5 2 5",
-		);
-		a +=
-			'<path class="packet" fill="none" stroke="var(--lamp)" stroke-linecap="round" stroke-width="1.9" stroke-dasharray="10 190" pathLength="200" d="M' +
-			p(x, y) +
-			" L" +
-			p(x + dx, y + dy) +
-			" L" +
-			p(x + dx + side, y + dy + up) +
-			" L" +
-			p(x + dx * 1.9 + side, y + dy * 1.9 + up) +
-			'"/>';
-		circ(x + dx, y + dy, 0, 4, "var(--paper)");
-		circ(x + dx, y + dy, 0, 2.4, "var(--lamp)");
-	}
-	for (const [x, y, w, h, t] of [
-		[-125, 5, 25, 24, 9],
-		[-117, 11, 12, 10, 14],
-		[60, -107, 28, 22, 13],
-		[73, -104, 9, 12, 17],
-		[115, -6, 26, 17, 8],
-		[-86, -107, 16, 9, 7],
-		[-135, -32, 11, 13, 9],
-	]) {
-		a += '<g opacity=".65">';
-		box(
-			x,
-			y,
-			w,
-			h,
-			0,
-			t,
-			["var(--hi)", "var(--panel)", "var(--lift)"],
-			"var(--faint)",
-		);
-		for (let j = 3; j < w - 1; j += 5)
+		a += '</g><g opacity=".5">';
+		for (let x = -240; x <= 240; x += 48)
+			for (let y = -192; y <= 192; y += 48) {
+				line(
+					[
+						[x - 2, y],
+						[x + 2, y],
+					],
+					"currentColor",
+					0.85,
+				);
+				line(
+					[
+						[x, y - 2],
+						[x, y + 2],
+					],
+					"currentColor",
+					0.85,
+				);
+			}
+		a += "</g>";
+		for (const [x, y, dx, dy] of [
+			[-74, 9, -99, 0],
+			[69, -29, 64, 0],
+			[-25, -66, 0, -85],
+			[43, 62, 0, 74],
+			[-46, 55, 0, 44],
+		]) {
+			const side = dx ? 0 : 31,
+				up = dx ? 30 : 0;
 			line(
 				[
-					[x + j, y + h, 2],
-					[x + j, y + h, t - 2],
+					[x, y],
+					[x + dx, y + dy],
+					[x + dx + side, y + dy + up],
+					[x + dx * 1.9 + side, y + dy * 1.9 + up],
+				],
+				"var(--line)",
+				3,
+			);
+			line(
+				[
+					[x, y],
+					[x + dx, y + dy],
+					[x + dx + side, y + dy + up],
+					[x + dx * 1.9 + side, y + dy * 1.9 + up],
 				],
 				"var(--faint)",
-				0.7,
+				0.75,
+				"12 5 2 5",
 			);
-		a += "</g>";
-	}
-	if (level >= 4) {
-		for (const dir of level === 5 ? [-1, 1] : [-1]) {
-			const l = dir < 0 ? -132 : 118,
-				b = dir < 0 ? -37 : -78;
-			box(l, b, 61, 59, 0, 5, metal);
-			box(l + 1, b + 1, 59, 57, 5, 1, cream);
-			box(l + 7, b + 7, 45, 42, 6, 32, metal);
-			for (let j = 0; j < 2; j++) {
-				for (let x = 0; x < 7; x++)
-					box(l + 10 + x * 5.6, b + 49, 4, 1, 9 + j * 15, 10, [
-						ice,
-						x % 3 === 0 ? lit : "#445059",
-						ink,
-					]);
-				for (let y = 0; y < 6; y++)
-					box(l + 52, b + 9 + y * 6.6, 1, 4.8, 9 + j * 15, 10, [
-						ice,
-						ink,
-						y % 2 === 0 ? "#53656d" : "#9c593a",
-					]);
-				box(l + 5, b + 5, 50, 46, 20 + 15 * j, 3, cream);
-			}
-			box(l + 6, b + 6, 48, 44, 38, 2, cream);
-			box(l + 9, b + 9, 42, 38, 40, 1, metal);
-			for (let j = 0; j < 3; j++)
-				box(l + 13 + j * 11, b + 14, 9, 25, 41, 1.8, ["#53687a", ink, ash]);
-			if (dir === 1) {
-				const [cx, cy] = p(l + 30, b + 26, 43).split(",");
-				a +=
-					'<g transform="translate(' +
-					cx +
-					" " +
-					cy +
-					')"><path d="M-6 0L0-19 6 0Z" fill="#b2b2ad" stroke="#383839"/><g transform="translate(0 -17) rotate(-23)"><path d="M-21 0Q0 29 21 0Z" fill="#e2e2d7" stroke="#383839"/><ellipse rx="21" ry="6" fill="#abb0ae" stroke="#383839"/><path d="M-6 1L0-15 6 1" fill="none" stroke="#faf9f0" stroke-width="1.4"/><circle cy="-15" r="2.6" fill="#ff5730"/></g></g>';
+			a +=
+				'<path class="packet" fill="none" stroke="var(--lamp)" stroke-linecap="round" stroke-width="1.9" stroke-dasharray="10 190" pathLength="200" d="M' +
+				p(x, y) +
+				" L" +
+				p(x + dx, y + dy) +
+				" L" +
+				p(x + dx + side, y + dy + up) +
+				" L" +
+				p(x + dx * 1.9 + side, y + dy * 1.9 + up) +
+				'"/>';
+			circ(x + dx, y + dy, 0, 4, "var(--paper)");
+			circ(x + dx, y + dy, 0, 2.4, "var(--lamp)");
+		}
+		for (const [x, y, w, h, t] of [
+			[-125, 5, 25, 24, 9],
+			[-117, 11, 12, 10, 14],
+			[60, -107, 28, 22, 13],
+			[73, -104, 9, 12, 17],
+			[115, -6, 26, 17, 8],
+			[-86, -107, 16, 9, 7],
+			[-135, -32, 11, 13, 9],
+		]) {
+			a += '<g opacity=".65">';
+			box(
+				x,
+				y,
+				w,
+				h,
+				0,
+				t,
+				["var(--hi)", "var(--panel)", "var(--lift)"],
+				"var(--faint)",
+			);
+			for (let j = 3; j < w - 1; j += 5)
+				line(
+					[
+						[x + j, y + h, 2],
+						[x + j, y + h, t - 2],
+					],
+					"var(--faint)",
+					0.7,
+				);
+			a += "</g>";
+		}
+		if (level >= 4) {
+			for (const dir of level === 5 ? [-1, 1] : [-1]) {
+				const l = dir < 0 ? -132 : 118,
+					b = dir < 0 ? -37 : -78;
+				box(l, b, 61, 59, 0, 5, metal);
+				box(l + 1, b + 1, 59, 57, 5, 1, cream);
+				box(l + 7, b + 7, 45, 42, 6, 32, metal);
+				for (let j = 0; j < 2; j++) {
+					for (let x = 0; x < 7; x++)
+						box(l + 10 + x * 5.6, b + 49, 4, 1, 9 + j * 15, 10, [
+							ice,
+							x % 3 === 0 ? lit : "#445059",
+							ink,
+						]);
+					for (let y = 0; y < 6; y++)
+						box(l + 52, b + 9 + y * 6.6, 1, 4.8, 9 + j * 15, 10, [
+							ice,
+							ink,
+							y % 2 === 0 ? "#53656d" : "#9c593a",
+						]);
+					box(l + 5, b + 5, 50, 46, 20 + 15 * j, 3, cream);
+				}
+				box(l + 6, b + 6, 48, 44, 38, 2, cream);
+				box(l + 9, b + 9, 42, 38, 40, 1, metal);
+				for (let j = 0; j < 3; j++)
+					box(l + 13 + j * 11, b + 14, 9, 25, 41, 1.8, ["#53687a", ink, ash]);
+				if (dir === 1) {
+					const [cx, cy] = p(l + 30, b + 26, 43).split(",");
+					a +=
+						'<g transform="translate(' +
+						cx +
+						" " +
+						cy +
+						')"><path d="M-6 0L0-19 6 0Z" fill="#b2b2ad" stroke="#383839"/><g transform="translate(0 -17) rotate(-23)"><path d="M-21 0Q0 29 21 0Z" fill="#e2e2d7" stroke="#383839"/><ellipse rx="21" ry="6" fill="#abb0ae" stroke="#383839"/><path d="M-6 1L0-15 6 1" fill="none" stroke="#faf9f0" stroke-width="1.4"/><circle cy="-15" r="2.6" fill="#ff5730"/></g></g>';
+				}
 			}
 		}
 	}
@@ -645,6 +651,11 @@ function campus(level = 3, mood = "alert", earned = false) {
 		a +=
 			'<g transform="translate(277.68 7.8)"><circle r="17" fill="url(#hq-live-glow)"/><circle class="pulse" r="6" fill="none" stroke="var(--lamp)"/><circle r="3" fill="var(--lamp)"/><circle r="1" fill="white"/></g>';
 	}
+	a +=
+		'<g class="hq-alert-beacon" transform="translate(' +
+		p(-32, -13, 113) +
+		')"><circle class="hq-alert-ring" r="7" fill="none" stroke="#ff7147" stroke-width="1.4"/><circle r="4" fill="#ff5633"/><circle r="1.6" fill="#ffe7db"/></g>';
+
 	line(
 		[
 			[33, -22, 76],
@@ -690,7 +701,10 @@ function campus(level = 3, mood = "alert", earned = false) {
 	}
 	for (let j = 0; j < 6; j++) top(3 + j * 4, 59, 2, 13, 0.2, "var(--faint)");
 	a += "</g>";
-	return a + "</svg>";
+	return (a + "</svg>").replaceAll(
+		"hq-live-glow",
+		miniature ? "hq-live-glow-" + miniature : "hq-live-glow",
+	);
 }
 
 const extra = {

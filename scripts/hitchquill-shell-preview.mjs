@@ -21,7 +21,7 @@ const shellDir = join(
 	root,
 	"vendor/code-oss/src/vs/workbench/browser/parts/titlebar",
 );
-const { headquartersModel } = await import(
+const { headquartersModel, placeSites } = await import(
 	join(extension, "src/headquartersLogic.ts")
 );
 const portArg = process.argv.indexOf("--port");
@@ -191,6 +191,65 @@ const statusOf = (chat) =>
 			? "running"
 			: chat.status;
 
+// The district's buildings, and where each one opens.
+const SITES = [
+	[
+		"task:daily",
+		"schedule",
+		"Scheduled task",
+		"Morning pipeline check",
+		"Active",
+		{ route: "scheduled" },
+	],
+	[
+		"task:weekly",
+		"schedule",
+		"Scheduled task",
+		"Weekly metrics digest",
+		"Paused",
+		{ route: "scheduled" },
+	],
+	[
+		"cloud:smoke",
+		"cloud",
+		"Cloud task",
+		"Integration smoke test",
+		"Running",
+		{ route: "library", tab: "activity" },
+	],
+	[
+		"crew:launch",
+		"crew",
+		"Orchestration",
+		"Launch readiness review",
+		"Running",
+		{ route: "orchestrations" },
+	],
+	[
+		"cloud:schema",
+		"cloud",
+		"Cloud task",
+		"Validate warehouse schema",
+		"Complete",
+		{ route: "library", tab: "activity" },
+	],
+	[
+		"crew:quarter",
+		"crew",
+		"Orchestration",
+		"Quarterly report pack",
+		"Complete",
+		{ route: "orchestrations" },
+	],
+].map(([id, kind, label, name, status, nav]) => ({
+	id,
+	kind,
+	label,
+	name,
+	status,
+	nav,
+}));
+
 function hqModel() {
 	return {
 		type: "model",
@@ -205,7 +264,12 @@ function hqModel() {
 			runs,
 			now: Date.now(),
 			name: "Alex Morgan",
+			sites: placeSites(
+				SITES.map(({ nav: _nav, ...site }) => site),
+				{},
+			).sites,
 		}),
+		workspace: "Demo workspace",
 		plain: state.plain,
 		still: state.still,
 		view: state.view,
@@ -542,9 +606,7 @@ function hostReplies(screen, message) {
 		if (type === "plain") state.plain = message.value === true;
 		if (type === "still") state.still = message.value === true;
 		if (type === "view")
-			state.view = ["inside", "evolution"].includes(message.value)
-				? message.value
-				: "outside";
+			state.view = message.value === "inside" ? "inside" : "outside";
 		if (["plain", "still", "view"].includes(type))
 			return { replies: [hqModel()] };
 		if (type === "open")
@@ -553,6 +615,9 @@ function hostReplies(screen, message) {
 			return { nav: { route: "workspace" } };
 		if (type === "activity")
 			return { nav: { route: "library", tab: "activity" } };
+		if (type === "orchestrations") return { nav: { route: "orchestrations" } };
+		if (type === "building")
+			return { nav: SITES.find((site) => site.id === message.id)?.nav };
 	}
 	if (screen === "navigator") {
 		if (type === "ready") return { replies: [navigatorSessions()] };
@@ -882,7 +947,8 @@ function src(screen, extra = "") { return "/screen/" + screen + "?theme=" + them
 let current = {};
 function load(force) {
 	const body = document.getElementById("body"), side = document.getElementById("side"), main = document.getElementById("main");
-	body.classList.toggle("no-side", route === "admin");
+	// Only the Workspace keeps the chat list; other screens are full width.
+	body.classList.toggle("no-side", route !== "workspace");
 	// The Workspace is three panes: chats, the chat, and Review (Made for you).
 	body.classList.toggle("three", route === "workspace");
 	if (force || !side.src) side.src = src("navigator");

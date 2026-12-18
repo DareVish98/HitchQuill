@@ -9,7 +9,7 @@
 @font-face {
 	font-family: "Hanken Grotesk";
 	font-style: normal;
-	font-weight: 400 500;
+	font-weight: 100 900;
 	font-display: swap;
 	src: url("fonts/HankenGrotesk.woff2") format("woff2");
 }
@@ -48,7 +48,7 @@
 	--t-leading: 1.45;
 	--t-leading-read: 1.55;
 	--t-weight-medium: 500;
-	--t-weight-strong: 500; /* Hanken Grotesk stops at 500, as the canvas does */
+	--t-weight-strong: 650; /* the variable font covers 100-900, as the mock uses */
 	--t-measure: 720px;
 
 	/* Radius: tight inside, softer on containers. */
@@ -58,40 +58,40 @@
 	--t-radius-pill: 999px;
 
 	/* Surfaces: separated by tone steps, not lines. */
-	--t-surface-0: var(--vscode-editor-background, #131416);
-	--t-surface-1: var(--vscode-sideBar-background, #1a1b1e);
+	--t-surface-0: var(--vscode-editor-background, #151618);
+	--t-surface-1: var(--vscode-sideBar-background, #1b1c1f);
 	--t-surface-2: var(--vscode-input-background, #222428);
-	--t-surface-sunk: var(--vscode-activityBar-background, #101113);
-	--t-hover: var(--vscode-list-hoverBackground, #2b2d32);
-	--t-selected: var(--vscode-list-activeSelectionBackground, #3a1d14);
+	--t-surface-sunk: var(--vscode-activityBar-background, #141517);
+	--t-hover: var(--vscode-list-hoverBackground, #2c2e33);
+	--t-selected: var(--vscode-list-activeSelectionBackground, #2c2e33);
 	--t-selected-fg: var(--vscode-list-activeSelectionForeground, var(--t-fg));
-	--t-line: var(--vscode-panel-border, #303136);
+	--t-line: var(--vscode-panel-border, #303237);
 
 	/* Ink */
-	--t-fg: var(--vscode-foreground, #f6f5f2);
-	--t-muted: var(--vscode-descriptionForeground, #a7a9b1);
-	--t-faint: var(--vscode-disabledForeground, #80848c);
-	--t-link: var(--vscode-textLink-foreground, #ff895f);
+	--t-fg: var(--vscode-foreground, #f5f3f0);
+	--t-muted: var(--vscode-descriptionForeground, #adb1bb);
+	--t-faint: var(--vscode-disabledForeground, #8c919b);
+	--t-link: var(--vscode-textLink-foreground, #ff9a7e);
 
 	/* One accent: primary actions, focus, the live state. */
-	--t-accent: var(--vscode-button-background, #ff572c);
-	--t-accent-fg: var(--vscode-button-foreground, #1d1c19);
-	--t-accent-hover: var(--vscode-button-hoverBackground, #ff895f);
-	--t-badge: var(--vscode-activityBarBadge-background, #f4bd70);
-	--t-badge-fg: var(--vscode-activityBarBadge-foreground, #1d1c19);
+	--t-accent: var(--vscode-button-background, #ff643e);
+	--t-accent-fg: var(--vscode-button-foreground, #18110e);
+	--t-accent-hover: var(--vscode-button-hoverBackground, #ff7957);
+	--t-badge: var(--vscode-activityBarBadge-background, #edb87f);
+	--t-badge-fg: var(--vscode-activityBarBadge-foreground, #18110e);
 	--t-accent-soft: color-mix(in srgb, var(--t-accent) 16%, transparent);
-	--t-focus: var(--vscode-focusBorder, #ff572c);
+	--t-focus: var(--vscode-focusBorder, #ff643e);
 	/* The halo a running dot wears (mock: 0 0 0 3px rgba(109,172,195,.18)). */
 	--t-live-halo: color-mix(in srgb, var(--t-accent) 18%, transparent);
 
 	/* Semantic state. Amber is reserved for "needs you". */
 	--t-live: var(--t-accent);
-	--t-attn: var(--vscode-editorWarning-foreground, #f4bd70);
+	--t-attn: var(--vscode-editorWarning-foreground, #edb87f);
 	--t-attn-soft: color-mix(in srgb, var(--t-attn) 14%, transparent);
-	--t-ok: var(--vscode-charts-green, #74d8a8);
+	--t-ok: var(--vscode-charts-green, #80d8ad);
 	--t-fail: var(--vscode-errorForeground, #d98c8c);
 	--t-fail-soft: color-mix(in srgb, var(--t-fail) 14%, transparent);
-	--t-added: var(--vscode-gitDecoration-addedResourceForeground, #74d8a8);
+	--t-added: var(--vscode-gitDecoration-addedResourceForeground, #80d8ad);
 	--t-removed: var(--vscode-gitDecoration-deletedResourceForeground, #d98c8c);
 
 	/* Elevation: only for things that float (menus, popovers, dialogs). */

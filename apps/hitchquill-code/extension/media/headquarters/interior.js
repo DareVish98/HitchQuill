@@ -7,9 +7,9 @@ const palette = [
 	"#80cfcf",
 ];
 const rooms = [
-	"Comms",
+	"Writing",
 	"Engineering",
-	"Planning",
+	"Orchestration",
 	"Research",
 	"Operations",
 	"Studio",
@@ -268,7 +268,9 @@ function interior(
 					c = palette[i],
 					sel = active === i,
 					wait = i < 3 && !done[i],
-					still = live ? assignments[i] !== "active" : stopped[i] || done[i];
+					still = live
+						? !assignments[i]?.startsWith("active")
+						: stopped[i] || done[i];
 				let b =
 					rect(0, -3, 263, 109, sel ? "#50535a" : "#34373d") +
 					rect(0, -3, 263, 109, c, 0, 'opacity="' + (sel ? 0.23 : 0.06) + '"') +
@@ -284,7 +286,7 @@ function interior(
 					rect(99, 2, 88, 3, "#fff4ca", 1) +
 					path("M99 5H187L211 78H77Z", "#fff8d60a");
 				b +=
-					rect(43, 12, 94, 19, "#171c22", 3) +
+					rect(43, 12, 119, 19, "#171c22", 3) +
 					rect(49, 17, 3, 9, c, 1) +
 					'<text x="58" y="25.5" font-size="11.5" font-weight="600" fill="#f7f4ea">' +
 					rooms[i] +
@@ -386,9 +388,9 @@ function interior(
 				b += rect(191, 68, 9, 10, c, 2) + line("M200 70q8 3 0 6", c, 1.5);
 				if (guests.includes(rooms[i]))
 					b += group(209, 100, 0.82, bot(0, 0, i, "#fed569", false));
-				if (wait && !live)
+				if ((wait && !live) || (live && assignments[i]?.includes("alert")))
 					b +=
-						'<g class="bob">' +
+						'<g class="room-alert">' +
 						dot(25, 32, 9, "#ff572c") +
 						line("M25 28v4M25 36v.1", "#141517", 2) +
 						"</g>";

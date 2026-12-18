@@ -67,7 +67,7 @@ import {
 	onEditionChanged,
 } from "./edition";
 import { EditionService, registerEditionCommands } from "./editionService";
-import { HeadquartersScreen } from "./headquarters";
+import { HeadquartersScreen, type HeadquartersSite } from "./headquarters";
 import { registerHitchQuillSessionsBridge } from "./hitchquillSessionsBridge";
 import { HitchQuillInlineCompletionProvider } from "./inline";
 import { JiraEditTabs } from "./jiraEditTab";
@@ -433,15 +433,102 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 		edition,
 		async () => (await daemon.listSessionSummaries({ limit: 200 })) ?? [],
 	);
+	// The district's buildings: what is set up to work on its own. Read when the
+	// screen refreshes, after everything below exists.
+	const headquartersSites = async (): Promise<HeadquartersSite[]> => {
+		const [scheduled, orchestrations] = await Promise.all([
+			scheduledTasks.snapshot().catch(() => undefined),
+			Promise.resolve().then(() => chat.orchestrationList()),
+		]);
+		const cloud = cloudTasks.view().tasks.filter((task) => !task.hidden);
+		const running = agents
+			.list()
+			.filter((run) => run.mode === "background" && run.status === "running");
+		const cap = (text: string) =>
+			text ? text[0]?.toUpperCase() + text.slice(1) : text;
+		return [
+			...(scheduled?.tasks ?? []).map(
+				(task): HeadquartersSite => ({
+					id: `task:${task.id}`,
+					kind: "schedule",
+					label: "Scheduled task",
+					name: task.name,
+					status: task.enabled ? "Active" : "Paused",
+					open: { command: "hitchquill.openScheduled" },
+				}),
+			),
+			...orchestrations.map(
+				(item): HeadquartersSite => ({
+					id: `crew:${item.id}`,
+					kind: "crew",
+					label: "Orchestration",
+					name: item.title,
+					status:
+						item.status === "running"
+							? "Running"
+							: item.status === "waiting_approval"
+								? "Needs you"
+								: item.status === "completed"
+									? "Complete"
+									: cap(item.status.replaceAll("_", " ")),
+					open: {
+						command: "hitchquill.headquarters.openOrchestration",
+						args: [item.id],
+					},
+				}),
+			),
+			...cloud.map(
+				(task): HeadquartersSite => ({
+					id: `cloud:${task.id}`,
+					kind: "cloud",
+					label: "Cloud task",
+					name: task.title,
+					status:
+						task.state === "running"
+							? "Running"
+							: task.state === "done"
+								? "Complete"
+								: cap(task.state),
+					open: {
+						command: "hitchquill.headquarters.openCloud",
+						args: [task.id, task.title],
+					},
+				}),
+			),
+			...running.map(
+				(run): HeadquartersSite => ({
+					id: `agent:${run.id}`,
+					kind: "agent",
+					label: "Background agent",
+					name: run.objective.slice(0, 80) || run.definitionId,
+					status: "Running",
+					open: { command: "hitchquill.openLibrary", args: ["agents"] },
+				}),
+			),
+		];
+	};
 	const headquarters = new HeadquartersScreen(
 		extensionContext,
 		daemon,
 		edition,
+		headquartersSites,
 	);
 	extensionContext.subscriptions.push(
 		headquarters,
 		vscode.commands.registerCommand("hitchquill.headquarters.open", () =>
 			headquarters.show(),
+		),
+		vscode.commands.registerCommand(
+			"hitchquill.headquarters.openOrchestration",
+			(id: unknown) =>
+				typeof id === "string" ? chat.openOrchestration(id) : undefined,
+		),
+		vscode.commands.registerCommand(
+			"hitchquill.headquarters.openCloud",
+			(id: unknown, title: unknown) =>
+				typeof id === "string"
+					? cloudTasks.openRun(id, typeof title === "string" ? title : "")
+					: undefined,
 		),
 	);
 	// Tasks that run in the cloud while this computer is off. Shares the

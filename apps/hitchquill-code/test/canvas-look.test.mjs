@@ -45,10 +45,10 @@ test("HitchQuill Light is a registered theme in the canvas's warm palette", () =
 	const light = JSON.parse(text("media/hitchquill-light.json"));
 	assert.equal(light.type, "light");
 	assert.equal(light.colors["editor.background"], "#fffefa");
-	assert.equal(light.colors["button.background"], "#e8491d");
-	// Accent text on the warm paper uses the deeper ember so it stays readable.
-	assert.equal(light.colors["textLink.foreground"], "#bb3d13");
-	assert.equal(light.colors.foreground, "#1d1c19");
+	assert.equal(light.colors["button.background"], "#ff643e");
+	// Accent text on the warm paper uses the deeper coral so it stays readable.
+	assert.equal(light.colors["textLink.foreground"], "#982e14");
+	assert.equal(light.colors.foreground, "#292825");
 	// Dark stays the default.
 	assert.equal(
 		manifest.contributes.configurationDefaults["workbench.colorTheme"],
@@ -58,10 +58,10 @@ test("HitchQuill Light is a registered theme in the canvas's warm palette", () =
 
 test("HitchQuill Soft Dark is graphite with an ember accent, never teal", () => {
 	const dark = JSON.parse(text("media/hitchquill-soft-dark.json")).colors;
-	assert.equal(dark["editor.background"], "#131416");
-	assert.equal(dark["button.background"], "#ff572c");
-	// Dark text on the orange: white on #ff572c fails contrast.
-	assert.equal(dark["button.foreground"], "#1d1c19");
+	assert.equal(dark["editor.background"], "#151618");
+	assert.equal(dark["button.background"], "#ff643e");
+	// Dark text on the orange: white on #ff643e fails contrast.
+	assert.equal(dark["button.foreground"], "#18110e");
 	const teal = Object.entries(dark).filter(([, value]) =>
 		/^#6dacc3|^#7db9cf/i.test(value),
 	);

@@ -348,7 +348,8 @@ export const BUSINESS_WORKBENCH_SETTINGS: Record<string, unknown> = {
 	// entries are hidden while the activity bar is hidden; see statusbarModel.ts).
 	"workbench.statusBar.visible": true,
 	"workbench.activityBar.location": "hidden",
-	"workbench.editor.showTabs": "multiple",
+	// No tab strip: the top bar's screens are the way around, as in the design.
+	"workbench.editor.showTabs": "none",
 	"workbench.layoutControl.enabled": false,
 	"workbench.startupEditor": "none",
 	"window.commandCenter": false,

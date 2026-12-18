@@ -15,8 +15,14 @@ import {
 	type SearchItem,
 	type ShellRoute,
 	searchItems,
+	workspaceChat,
 } from "./shellLogic";
 import { shellOn } from "./windows";
+import {
+	closeWorkspaceEmpty,
+	showWorkspaceEmpty,
+	WORKSPACE_EMPTY_VIEW,
+} from "./workspaceEmpty";
 
 /** Context keys the editor's top bar reads (vendor titlebar/hitchquillShell.ts). */
 const CONTEXT = {
@@ -60,6 +66,13 @@ export function registerShell(
 			input instanceof vscode.TabInputWebview ? input.viewType : undefined,
 		);
 		if (!next) return;
+		// A chat in front: the empty Workspace page has done its job.
+		if (
+			next === "workspace" &&
+			input instanceof vscode.TabInputWebview &&
+			!input.viewType.endsWith(WORKSPACE_EMPTY_VIEW)
+		)
+			closeWorkspaceEmpty();
 		// The Board opened from the Orchestrations page is still that screen.
 		if (next === "workspace" && route === "orchestrations") return;
 		show(next);
@@ -85,6 +98,25 @@ export function registerShell(
 					await vscode.commands.executeCommand(command);
 			},
 		),
+		// The Workspace's middle: the chat in front stays; otherwise the newest
+		// chat, or "Open a chat" when there is none. With no tab strip, the
+		// screen left in front would otherwise show here.
+		vscode.commands.registerCommand("hitchquill.shell.workspace", async () => {
+			const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+			const type =
+				input instanceof vscode.TabInputWebview ? input.viewType : undefined;
+			if (
+				type &&
+				!type.endsWith(WORKSPACE_EMPTY_VIEW) &&
+				routeForViewType(type) === "workspace"
+			)
+				return;
+			const id = workspaceChat(await recentChats().catch(() => []));
+			if (id) {
+				closeWorkspaceEmpty();
+				await vscode.commands.executeCommand("hitchquill.openSession", id);
+			} else showWorkspaceEmpty(context);
+		}),
 		// ⌘K in the shell: jump to a screen, a chat or a Library section, or on
 		// to the editor's own file and command search.
 		vscode.commands.registerCommand("hitchquill.shell.search", async () => {

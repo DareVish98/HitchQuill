@@ -15,6 +15,7 @@ import {
 	routeTarget,
 	SHELL_ROUTES,
 	searchItems,
+	workspaceChat,
 } from "../extension/src/shellLogic.ts";
 
 const vendor = (path) =>
@@ -150,15 +151,27 @@ test("every screen has a route and opens an existing surface", () => {
 		routeTarget("headquarters").command,
 		"hitchquill.headquarters.open",
 	);
-	assert.equal(
-		routeTarget("workspace").command,
-		"workbench.view.extension.hitchquill",
-	);
+	// The Workspace's middle is the newest chat, or "Open a chat" with none.
+	assert.equal(routeTarget("workspace").command, "hitchquill.shell.workspace");
 	// The Workspace is three panes: Review (Made for you) opens on the right.
 	assert.deepEqual(routeTarget("workspace").after, [
+		"workbench.view.extension.hitchquill",
 		"workbench.view.extension.hitchquillReview",
 		"workbench.view.extension.hitchquill",
 	]);
+	assert.equal(
+		workspaceChat([
+			{ id: "old", updatedAt: "2026-12-17T10:00:00Z" },
+			{ id: "step", updatedAt: "2026-12-18T10:00:00Z", parentSessionId: "old" },
+			{ id: "side", updatedAt: "2026-12-18T11:00:00Z", sideChat: true },
+			{ id: "new", updatedAt: "2026-12-18T09:00:00Z" },
+		]),
+		"new",
+	);
+	assert.equal(workspaceChat([]), undefined);
+	const empty = extension("src/workspaceEmpty.ts");
+	assert.match(empty, /Open a chat/);
+	assert.match(empty, /hitchquill\.newChat/);
 	assert.match(
 		extension("src/shell.ts"),
 		/for \(const command of target\.after \?\? \[\]\)/,

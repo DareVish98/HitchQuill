@@ -1,0 +1,72 @@
+/* The Workspace with no chat open, as in the design mocks. */
+html,
+body {
+	height: 100%;
+	margin: 0;
+	background: var(--t-surface-0);
+	color: var(--t-fg);
+	font-family: var(--t-font);
+}
+
+.ws-empty {
+	display: grid;
+	justify-items: start;
+	align-content: center;
+	gap: 0;
+	max-width: 560px;
+	min-height: 100%;
+	margin: 0 auto;
+	padding: 23px;
+	box-sizing: border-box;
+	color: var(--t-muted);
+}
+
+.ws-empty h1 {
+	margin: 0;
+	color: var(--t-fg);
+	font-size: 15px;
+	font-weight: 670;
+	letter-spacing: -0.025em;
+	line-height: 1.15;
+}
+
+.ws-empty p {
+	margin: 8px 0 12px;
+	font-size: 14px;
+	line-height: 1.45;
+}
+
+.ws-new {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	min-height: 33px;
+	padding: 6px 11px;
+	border: 1px solid var(--t-accent);
+	border-radius: 7px;
+	background: var(--t-accent);
+	color: var(--t-accent-fg);
+	font: inherit;
+	font-size: 13px;
+	font-weight: 750;
+	cursor: pointer;
+}
+
+.ws-new:hover {
+	background: var(--t-accent-hover);
+	border-color: var(--t-accent-hover);
+}
+
+.ws-new:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: 2px;
+}
+
+.ws-new svg {
+	width: 16px;
+	height: 16px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.45;
+	stroke-linecap: round;
+}

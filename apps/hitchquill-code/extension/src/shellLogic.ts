@@ -57,9 +57,11 @@ function screenTarget(route: ShellRoute): ShellTarget {
 		case "workspace":
 			// Three panes: chats on the left, the chat in the middle, and Review
 			// (Made for you in the business view) on the right; focus ends on the chats.
+			// The middle is the newest chat, or "Open a chat" when there is none.
 			return {
-				command: "workbench.view.extension.hitchquill",
+				command: "hitchquill.shell.workspace",
 				after: [
+					"workbench.view.extension.hitchquill",
 					"workbench.view.extension.hitchquillReview",
 					"workbench.view.extension.hitchquill",
 				],
@@ -104,6 +106,21 @@ export function routeForViewType(
 	if (type === "hitchquill.scheduledScreen") return "scheduled";
 	if (type.startsWith("hitchquill.")) return "workspace";
 	return undefined;
+}
+
+/** The chat the Workspace shows in the middle: the newest one of the person's
+ * own (not a step or a side chat); undefined shows "Open a chat". */
+export function workspaceChat(
+	chats: ReadonlyArray<{
+		id: string;
+		updatedAt: string;
+		parentSessionId?: string;
+		sideChat?: boolean;
+	}>,
+): string | undefined {
+	return [...chats]
+		.filter((chat) => !chat.sideChat && !chat.parentSessionId)
+		.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.id;
 }
 
 /** Up to two initials for the account button: "Ada Lovelace" → "AL", "ada@x.org" → "A". */

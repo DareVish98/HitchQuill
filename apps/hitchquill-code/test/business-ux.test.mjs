@@ -344,11 +344,8 @@ test("My feedback is a conversation: the sender can add to an item and answer th
 	);
 });
 
-test("business windows show tabs for chats, and Fork is the one way to branch a chat", () => {
-	assert.match(
-		read("src/edition.ts"),
-		/"workbench\.editor\.showTabs": "multiple"/,
-	);
+test("business windows have no tab strip (the top bar is the way around), and Fork is the one way to branch a chat", () => {
+	assert.match(read("src/edition.ts"), /"workbench\.editor\.showTabs": "none"/);
 	const pkg = JSON.parse(read("package.json"));
 	const commands = pkg.contributes.commands.map((entry) => entry.command);
 	for (const gone of [

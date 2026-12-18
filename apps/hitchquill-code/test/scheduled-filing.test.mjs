@@ -228,6 +228,13 @@ test("a scheduled chat goes in its task's folder, made when it is missing", asyn
 			undefined,
 		);
 		assert.equal(readFileSync(brokenFile, "utf8"), "{ not json");
+		// A project folder that no longer exists is not made again.
+		const gone = join(project, "moved-away");
+		assert.equal(
+			fileScheduledChat(gone, "chat-7", { name: "Weekly" }),
+			undefined,
+		);
+		assert.equal((await import("node:fs")).existsSync(gone), false);
 		await rm(broken, { recursive: true, force: true });
 	} finally {
 		await rm(project, { recursive: true, force: true });

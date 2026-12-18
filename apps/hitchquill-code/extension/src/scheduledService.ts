@@ -1877,7 +1877,17 @@ export function catchUpPrompt(
 function defaultFileChat(task: ScheduledTask, sessionId: string): void {
 	// A task with no project files its chats in the person's own folders, the
 	// ones the business view and a window with no folder show.
-	fileScheduledChat(task.folder || businessFolderRoot(), sessionId, task);
+	if (task.folder) {
+		fileScheduledChat(task.folder, sessionId, task);
+		return;
+	}
+	const own = businessFolderRoot();
+	try {
+		mkdirSync(own, { recursive: true });
+	} catch {
+		return;
+	}
+	fileScheduledChat(own, sessionId, task);
 }
 
 /** How much of a run's answer the tab carries. */

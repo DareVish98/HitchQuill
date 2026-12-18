@@ -689,7 +689,7 @@ test("a task with no project is the form's own choice, handled by any window", (
 	assert.match(service, /"No project"/);
 	assert.match(
 		service,
-		/fileScheduledChat\(task\.folder \|\| businessFolderRoot\(\)/,
+		/const own = businessFolderRoot\(\);[\s\S]*fileScheduledChat\(own, sessionId, task\)/,
 	);
 	// A cloud task needs none either: it starts empty unless files are added, in
 	// a field of its own, and the form says so.

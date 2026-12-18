@@ -149,7 +149,10 @@ test("gives Tandem's saved keys their HitchQuill names, never over one set", () 
 	]);
 	const values = JSON.parse(readFileSync(file, "utf8")).values;
 	assert.equal(values["hitchquill.session.encryptionKey"], "key");
-	assert.equal(values["hitchquill.provider.databricksOAuthRefreshToken"], "new");
+	assert.equal(
+		values["hitchquill.provider.databricksOAuthRefreshToken"],
+		"new",
+	);
 	assert.equal(values["tandem.mcp.oauth.atlassian"], "oauth");
 	assert.deepEqual(m.renameLegacySecrets(storage), []);
 	assert.deepEqual(m.renameLegacySecrets(path.join(storage, "none")), []);
@@ -160,7 +163,9 @@ test("takes the Tandem extension's saved state once, only what is the person's",
 	mkdirSync(path.join(user, "globalStorage"), { recursive: true });
 	const { DatabaseSync } = await import("node:sqlite");
 	const db = new DatabaseSync(path.join(user, "globalStorage", "state.vscdb"));
-	db.exec("CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)");
+	db.exec(
+		"CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)",
+	);
 	db.prepare("INSERT INTO ItemTable VALUES (?, ?)").run(
 		"tandem-dev.tandem",
 		JSON.stringify({

@@ -1,13 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420">
   <title>Welcome to HitchQuill</title>
-  <defs>
-    <linearGradient id="i" x1="230" y1="90" x2="470" y2="350" gradientUnits="userSpaceOnUse"><stop stop-color="#151C76"/><stop offset="1" stop-color="#1D237F"/></linearGradient>
-    <linearGradient id="c" x1="400" y1="110" x2="600" y2="270" gradientUnits="userSpaceOnUse"><stop stop-color="#08A5DE"/><stop offset="1" stop-color="#12AEE8"/></linearGradient>
-  </defs>
-  <rect width="800" height="420" rx="28" fill="#F7F9FC"/>
-  <circle cx="330" cy="92" r="29" fill="url(#i)"/>
-  <circle cx="488" cy="92" r="29" fill="url(#c)"/>
-  <path fill="url(#i)" d="M251 139h164c10 0 18 8 18 18v25c0 10-8 18-18 18h-49v201c0 10-8 18-18 18h-26c-10 0-18-8-18-18V200h-53c-9 0-16-7-16-16v-29c0-9 7-16 16-16Zm115 106h54c10 0 18 8 18 18v29c0 10-8 18-18 18h-54v-65Z"/>
-  <path fill="url(#c)" d="M446 139h121c9 0 16 7 16 16v29c0 9-7 16-16 16h-52v45H389c-10 0-18-8-18-18v-9c0-10 8-18 18-18h40c11 0 20-9 20-20v-23c0-7-1-13-3-18Z"/>
-  <path fill="url(#i)" d="M454 245h61v156c0 10-8 18-18 18h-25c-10 0-18-8-18-18V275c0-9-7-16-16-16h-10c6-9 15-14 26-14Z"/>
+  <rect width="800" height="420" rx="28" fill="#0C0C10"/>
+  <g transform="translate(203 91) scale(1.2)"><g fill="#FFFEFC"><path d="M8 75L69 31V91H113V31L174 75V175H120V128H62V175H8Z"/><path fill-rule="evenodd" d="M264 168A81 81 0 1 1 295 144L311 184Z M235 140A45 45 0 1 0 235 50A45 45 0 1 0 235 140Z"/></g><g fill="#FF3915"><rect x="212" y="79" width="14" height="30" rx="7"/><rect x="244" y="79" width="14" height="30" rx="7"/></g></g>
 </svg>

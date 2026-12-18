@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -53,6 +53,12 @@ const fakes = {
 	"./scheduledCloud": cloudModule,
 	"./scheduledFiling": filing,
 	"./chatFolders": chatFolders,
+	// A task with no project files its chats in the person's own folders: a
+	// temporary one here, never the real home folder.
+	"./chatDirectory": {
+		businessFolderRoot: () =>
+			mkdtempSync(join(tmpdir(), "hitchquill-business-folders-")),
+	},
 	"./dialogs": {
 		showModalWarning: async (message, options, ...buttons) => {
 			asked.push({ message, options, buttons });
@@ -1058,10 +1064,14 @@ test("the editor is told whether a project has a Scheduled tasks folder, and can
 		);
 		await svc2.runNow(row.id);
 		const layout = chatFolders.readChatFolders(f.project);
+		const taskFolder = layout.folders.find(
+			(folder) => folder.name === "Brand new",
+		);
+		assert.equal(taskFolder?.parentId, layout.folders[0].id);
 		assert.deepEqual(
 			Object.values(layout.membership),
-			[layout.folders[0].id],
-			"one chat, filed in the folder just made",
+			[taskFolder.id],
+			"one chat, filed in a folder made for its task inside Scheduled tasks",
 		);
 	} finally {
 		await f.done();

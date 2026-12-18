@@ -173,41 +173,61 @@ test("the choices read as paths", () => {
 	]);
 });
 
-test("a scheduled chat is filed in the project's folder file, and only there", async () => {
+test("a scheduled chat goes in its task's folder, made when it is missing", async () => {
 	const project = await mkdtemp(join(tmpdir(), "hitchquill-filing-"));
 	try {
-		// No folders yet: nothing is created.
-		assert.equal(
-			fileScheduledChat(project, "chat-1", { name: "Weekly" }),
-			undefined,
-		);
-		assert.deepEqual(folders.readChatFolders(project).folders, []);
-		const root = folders.createChatFolder(project, "Scheduled tasks");
-		const weekly = folders.createChatFolder(project, "Weekly", root.id);
+		// No folders yet: "Scheduled tasks / Weekly" is made for it.
+		const first = fileScheduledChat(project, "chat-1", { name: "Weekly" });
+		const made = folders.readChatFolders(project);
+		const root = made.folders.find((f) => f.name === "Scheduled tasks");
+		const weekly = made.folders.find((f) => f.name === "Weekly");
+		assert.ok(root && weekly);
+		assert.equal(weekly.parentId, root.id);
+		assert.equal(first, weekly.id);
+		// The next run finds the same folder: nothing is made twice.
 		assert.equal(
 			fileScheduledChat(project, "chat-2", { name: "Weekly" }),
 			weekly.id,
 		);
+		assert.equal(folders.readChatFolders(project).folders.length, 2);
+		// Another task gets a folder of its own inside Scheduled tasks.
+		const other = fileScheduledChat(project, "chat-3", { name: "Other" });
+		const otherFolder = folders
+			.readChatFolders(project)
+			.folders.find((f) => f.id === other);
+		assert.equal(otherFolder?.name, "Other");
+		assert.equal(otherFolder?.parentId, root.id);
+		// A chosen folder that was deleted falls back to the task's folder too.
 		assert.equal(
-			fileScheduledChat(project, "chat-3", { name: "Other" }),
+			fileScheduledChat(project, "chat-4", {
+				name: "Weekly",
+				filingFolderId: "gone",
+			}),
+			weekly.id,
+		);
+		// A task that chose Scheduled tasks itself keeps it.
+		assert.equal(
+			fileScheduledChat(project, "chat-5", {
+				name: "Weekly",
+				filingFolderId: root.id,
+			}),
 			root.id,
 		);
 		const layoutNow = folders.readChatFolders(project);
-		assert.equal(layoutNow.membership["chat-2"], weekly.id);
-		assert.equal(layoutNow.membership["chat-3"], root.id);
-		assert.equal(layoutNow.membership["chat-1"], undefined);
-		// A folder file that cannot be read never stops a run.
+		assert.equal(layoutNow.membership["chat-1"], weekly.id);
+		assert.equal(layoutNow.membership["chat-3"], other);
+		// A folder file that cannot be read never stops a run, and is not
+		// written over.
 		const broken = await mkdtemp(join(tmpdir(), "hitchquill-filing-broken-"));
-		const { mkdirSync, writeFileSync } = await import("node:fs");
+		const { mkdirSync, writeFileSync, readFileSync } = await import("node:fs");
 		mkdirSync(join(broken, ".hitchquill"));
-		writeFileSync(
-			join(broken, ".hitchquill", "chat-folders.json"),
-			"{ not json",
-		);
+		const brokenFile = join(broken, ".hitchquill", "chat-folders.json");
+		writeFileSync(brokenFile, "{ not json");
 		assert.equal(
-			fileScheduledChat(broken, "chat-4", { name: "Weekly" }),
+			fileScheduledChat(broken, "chat-6", { name: "Weekly" }),
 			undefined,
 		);
+		assert.equal(readFileSync(brokenFile, "utf8"), "{ not json");
 		await rm(broken, { recursive: true, force: true });
 	} finally {
 		await rm(project, { recursive: true, force: true });

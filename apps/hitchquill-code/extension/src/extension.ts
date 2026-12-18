@@ -67,6 +67,7 @@ import {
 	onEditionChanged,
 } from "./edition";
 import { EditionService, registerEditionCommands } from "./editionService";
+import { HeadquartersScreen } from "./headquarters";
 import { registerHitchQuillSessionsBridge } from "./hitchquillSessionsBridge";
 import { HitchQuillInlineCompletionProvider } from "./inline";
 import { JiraEditTabs } from "./jiraEditTab";
@@ -428,6 +429,17 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 	const edition = new EditionService(extensionContext, daemon, output);
 	registerEditionCommands(extensionContext, edition);
 	registerShell(extensionContext, edition);
+	const headquarters = new HeadquartersScreen(
+		extensionContext,
+		daemon,
+		edition,
+	);
+	extensionContext.subscriptions.push(
+		headquarters,
+		vscode.commands.registerCommand("hitchquill.headquarters.open", () =>
+			headquarters.show(),
+		),
+	);
 	// Tasks that run in the cloud while this computer is off. Shares the
 	// artifacts sign-in; does nothing until someone is signed in.
 	const cloudTasks = new CloudTasks(

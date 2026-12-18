@@ -236,7 +236,7 @@ function interior(
 					rect(182, 5, 293, 64, "#374957", 4) +
 					rect(186, 9, 285, 56, "#101e2b", 2);
 				for (let a = 0; a < 29; a++) {
-					let h = 10 + ((a * 37) % 37) + Math.sin(a) * 8;
+					const h = 10 + ((a * 37) % 37) + Math.sin(a) * 8;
 					extra += rect(192 + a * 9.5, 60 - h, 6, h, a % 3 ? c : "#62ccba", 1);
 				}
 				extra += plant(515, 88, 1.4);

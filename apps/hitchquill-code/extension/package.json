@@ -121,6 +121,11 @@
 		],
 		"commands": [
 			{
+				"command": "hitchquill.headquarters.open",
+				"title": "Open Headquarters",
+				"category": "HitchQuill"
+			},
+			{
 				"command": "hitchquill.shell.search",
 				"title": "Search Chats, Files and Commands",
 				"category": "HitchQuill"
@@ -3739,6 +3744,12 @@
 					"default": "",
 					"scope": "machine",
 					"description": "Optional operational-only update telemetry endpoint. HitchQuill never sends transcripts, prompts, source, or paths."
+				},
+				"hitchquill.headquarters.plain": {
+					"type": "boolean",
+					"default": false,
+					"scope": "application",
+					"markdownDescription": "Show Headquarters as plain lists, without the building and its animation."
 				},
 				"hitchquill.theme.accent": {
 					"type": "string",

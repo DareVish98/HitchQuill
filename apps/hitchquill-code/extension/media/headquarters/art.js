@@ -719,4 +719,5 @@ function icon(n) {
 		"</svg>"
 	);
 }
+
 export { avatar, campus, icon, wordmark };

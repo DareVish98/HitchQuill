@@ -130,7 +130,10 @@ test("every screen has a route and opens an existing surface", () => {
 		command: "hitchquill.openLibrary",
 		arg: "scheduled",
 	});
-	assert.equal(routeTarget("headquarters").command, "hitchquill.businessMenu");
+	assert.equal(
+		routeTarget("headquarters").command,
+		"hitchquill.headquarters.open",
+	);
 	assert.equal(
 		routeTarget("workspace").command,
 		"workbench.view.extension.hitchquill",

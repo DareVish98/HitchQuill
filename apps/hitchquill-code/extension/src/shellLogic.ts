@@ -33,7 +33,7 @@ export type ShellTarget = { command: string; arg?: string };
 export function routeTarget(route: ShellRoute): ShellTarget {
 	switch (route) {
 		case "headquarters":
-			return { command: "hitchquill.businessMenu" };
+			return { command: "hitchquill.headquarters.open" };
 		case "workspace":
 		case "orchestrations":
 			// The chat navigator lists chats and orchestrations side by side.
@@ -55,7 +55,8 @@ export function routeForViewType(
 	if (!viewType) return undefined;
 	// Webview tabs report their type with the editor's own prefix.
 	const type = viewType.replace(/^mainThreadWebview-/, "");
-	if (type === "hitchquill.businessHome") return "headquarters";
+	if (type === "hitchquill.headquarters" || type === "hitchquill.businessHome")
+		return "headquarters";
 	if (type === "hitchquill.library")
 		return librarySection === "scheduled" ? "scheduled" : "library";
 	if (type === "hitchquill.orchestration") return "orchestrations";

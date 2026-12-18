@@ -263,7 +263,7 @@ test("the business composer is the mock's rounded box", () => {
 test("Admin opens inside the app, in the editor's own browser", () => {
 	assert.equal(routeTarget("admin").command, "hitchquill.shell.admin");
 	assert.deepEqual(adminPage("https://hq.example.org/"), {
-		url: "https://hq.example.org/admin",
+		url: "https://hq.example.org/admin?in=app",
 		reuse: "https://hq.example.org/admin*",
 	});
 	const shell = extension("src/shell.ts");

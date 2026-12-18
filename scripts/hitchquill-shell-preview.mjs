@@ -955,7 +955,7 @@ function load(force) {
 	const review = document.getElementById("review");
 	if (route === "workspace") review.src = src("review");
 	const want = route === "workspace" ? "chat" : route;
-	if (want === "admin") { main.src = "http://localhost:4311/admin/overview"; current = { want }; return; }
+	if (want === "admin") { main.src = "http://localhost:4311/admin/overview?in=app"; current = { want }; return; }
 	const key = want + ":" + chat + ":" + theme;
 	if (force || current.key !== key) { main.src = src(want); current = { want, key }; }
 }

@@ -3080,3 +3080,337 @@ body[data-page="on"] .lib-main {
 	font-size: var(--t-text-sm);
 	white-space: nowrap;
 }
+
+/* ---------- the design mocks' look ----------
+ * With the app shell on, the Library and its pages (Orchestrations,
+ * Scheduled) take the mocks' page: an eyebrow over a large title with the
+ * actions beside it, lists in bordered panels of rows, and state as chips. */
+body[data-shell="on"] {
+	font-size: 14px;
+	line-height: 1.45;
+}
+
+body[data-shell="on"] .library {
+	grid-template-columns: 205px minmax(0, 1fr);
+	width: 100%;
+	max-width: 1500px;
+	margin: 0 auto;
+	box-sizing: border-box;
+}
+
+body[data-shell="on"] .lib-nav {
+	gap: 3px;
+	padding: 18px 12px;
+	background: var(--t-surface-1);
+	border-right: 1px solid var(--t-line);
+}
+
+body[data-shell="on"] .lib-title {
+	padding: 0 9px 11px;
+	font-size: 19px;
+	font-weight: 670;
+	letter-spacing: -0.025em;
+	line-height: 1.15;
+}
+
+body[data-shell="on"] .lib-tab {
+	min-height: 33px;
+	padding: 6px 11px;
+	border: 1px solid transparent;
+	border-radius: 7px;
+	color: var(--t-muted);
+	font-size: 13px;
+	font-weight: 625;
+}
+
+body[data-shell="on"] .lib-tab:hover {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+
+body[data-shell="on"] .lib-tab[aria-selected="true"] {
+	background: var(--t-hover);
+	border-color: var(--t-line);
+	color: var(--t-fg);
+	font-weight: 625;
+}
+
+body[data-shell="on"] .lib-main {
+	max-width: none;
+	padding: 25px clamp(16px, 3vw, 44px) 40px;
+}
+
+body[data-page="on"] .library {
+	grid-template-columns: minmax(0, 1fr);
+}
+
+body[data-page="on"] .lib-main {
+	width: 100%;
+	max-width: 1160px;
+	margin: 0 auto;
+	padding: 36px clamp(20px, 4vw, 62px) 52px;
+}
+
+body[data-shell="on"] .lib-head {
+	position: static;
+	margin: 0;
+	padding: 0;
+	gap: 0;
+	background: none;
+	border: 0;
+}
+
+body[data-shell="on"] .lib-page-head {
+	display: flex;
+	justify-content: space-between;
+	align-items: flex-end;
+	gap: 15px;
+	margin: 0 0 24px;
+}
+
+body[data-shell="on"] .lib-page-heading {
+	flex: 1;
+	min-width: 0;
+}
+
+body[data-shell="on"] .lib-page-head .lib-toolbar-actions {
+	flex: none;
+	justify-content: flex-end;
+}
+
+.lib-eyebrow {
+	margin-bottom: 9px;
+	color: var(--t-faint);
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0.12em;
+}
+
+body[data-shell="on"] .lib-page-title {
+	font-size: 40px;
+	font-weight: 670;
+	letter-spacing: -0.025em;
+	line-height: 1.15;
+}
+
+body[data-shell="on"] .lib-page-about {
+	margin: 8px 0 0;
+	color: var(--t-muted);
+	font-size: 15px;
+}
+
+body[data-shell="on"] .lib-toolbar-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+body[data-shell="on"] .lib-toolbar {
+	margin: 0 0 16px;
+	padding: 0;
+}
+
+body[data-shell="on"] .lib-search {
+	min-height: 35px;
+	padding: 5px 8px;
+	background: var(--t-surface-2);
+	border: 1px solid var(--t-line);
+	border-radius: 7px;
+}
+
+body[data-shell="on"] .lib-search:focus-within {
+	border-color: var(--t-accent);
+}
+
+/* Buttons, as the mocks draw them. */
+body[data-shell="on"] .t-btn {
+	min-height: 33px;
+	gap: 7px;
+	padding: 6px 11px;
+	border: 1px solid var(--t-line);
+	border-radius: 7px;
+	background: var(--t-surface-1);
+	color: var(--t-fg);
+	font-size: 13px;
+	font-weight: 625;
+	line-height: 1.15;
+}
+
+body[data-shell="on"] .t-btn:hover:not(:disabled) {
+	background: var(--t-hover);
+	border-color: color-mix(in srgb, var(--t-fg) 22%, var(--t-line));
+}
+
+body[data-shell="on"] .t-btn.t-primary {
+	background: var(--t-accent);
+	border-color: var(--t-accent);
+	color: var(--t-accent-fg);
+	font-weight: 750;
+}
+
+body[data-shell="on"] .t-btn.t-primary:hover:not(:disabled) {
+	background: var(--t-accent-hover);
+	border-color: var(--t-accent-hover);
+}
+
+body[data-shell="on"] .t-btn.t-ghost {
+	background: transparent;
+	border-color: transparent;
+	color: var(--t-muted);
+}
+
+body[data-shell="on"] .t-btn.t-ghost:hover:not(:disabled) {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+
+/* Sections and their lists: a panel of rows. */
+body[data-shell="on"] .lib-section-title,
+.lib-sched-group-title {
+	font-size: 19px;
+	font-weight: 670;
+	letter-spacing: -0.025em;
+	line-height: 1.15;
+}
+
+body[data-shell="on"] .lib-section-head {
+	margin-bottom: 8px;
+}
+
+body[data-shell="on"] .lib-list {
+	overflow: hidden;
+	background: var(--t-surface-1);
+	border: 1px solid var(--t-line);
+	border-radius: 9px;
+}
+
+body[data-shell="on"] .lib-row {
+	min-height: 54px;
+	padding: 2px 9px;
+	gap: 9px;
+	background: transparent;
+	border-radius: 0;
+	border-bottom: 1px solid var(--t-line);
+}
+
+body[data-shell="on"] .lib-row:last-child {
+	border-bottom: 0;
+}
+
+body[data-shell="on"] .lib-row:hover {
+	background: transparent;
+}
+
+body[data-shell="on"] .lib-row-lead {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 29px;
+	height: 29px;
+	border: 1px solid var(--t-line);
+	border-radius: 6px;
+	background: var(--t-surface-2);
+	color: var(--t-muted);
+}
+
+body[data-shell="on"] .lib-row-title {
+	color: var(--t-fg);
+	font-size: 14px;
+	font-weight: 650;
+}
+
+body[data-shell="on"] .lib-row-title.lib-link:hover {
+	color: var(--t-link);
+	text-decoration: none;
+}
+
+body[data-shell="on"] .lib-row-sub {
+	color: var(--t-muted);
+	font-size: 12px;
+}
+
+.lib-chip {
+	display: inline-flex;
+	align-items: center;
+	min-height: 20px;
+	padding: 1px 7px;
+	border: 1px solid var(--t-line);
+	border-radius: 5px;
+	background: var(--t-surface-2);
+	color: var(--t-muted);
+	font-size: 11px;
+	font-weight: 660;
+	white-space: nowrap;
+}
+
+.lib-chip.is-ok {
+	color: var(--t-ok);
+	background: color-mix(in srgb, var(--t-ok) 9%, var(--t-surface-1));
+}
+
+.lib-chip.is-warm {
+	color: var(--t-attn);
+	background: color-mix(in srgb, var(--t-attn) 9%, var(--t-surface-1));
+}
+
+.lib-chip.is-blue {
+	color: var(--vscode-charts-blue, #a8bfff);
+	background: color-mix(
+		in srgb,
+		var(--vscode-charts-blue, #a8bfff) 9%,
+		var(--t-surface-1)
+	);
+}
+
+.lib-chip.is-fail {
+	color: var(--t-fail);
+	background: color-mix(in srgb, var(--t-fail) 9%, var(--t-surface-1));
+}
+
+/* Scheduled: tasks by folder; a task opens on its own. */
+.lib-sched-group {
+	margin: 0 0 16px;
+}
+
+.lib-sched-group-title {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	margin: 0 0 8px;
+}
+
+.lib-sched-detail {
+	margin-top: 12px;
+}
+
+body[data-shell="on"] .lib-sched-detail .lib-sched-card {
+	background: var(--t-surface-1);
+	border: 1px solid var(--t-line);
+	border-radius: 9px;
+}
+
+body[data-shell="on"] .lib-empty {
+	display: grid;
+	justify-items: start;
+	align-content: center;
+	min-height: 116px;
+	padding: 23px;
+	background: var(--t-surface-1);
+	border: 1px solid var(--t-line);
+	border-radius: 9px;
+	color: var(--t-muted);
+}
+
+body[data-page="on"] .lib-toolbar {
+	display: none;
+}
+
+body[data-shell="on"] .lib-tab .t-icon {
+	display: none;
+}
+
+body[data-shell="on"] .lib-search {
+	max-width: 260px;
+}

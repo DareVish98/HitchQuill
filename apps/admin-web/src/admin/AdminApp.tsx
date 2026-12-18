@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { IN_APP } from "../inApp";
 import { EmptyState, SkeletonFigures, SkeletonRows } from "../ui";
 import { AdminList } from "./AdminList";
 import {
@@ -80,6 +81,30 @@ function DayPicker({
 				<option value={90}>Last 90 days</option>
 			</select>
 		</label>
+	);
+}
+
+/** The period as the app's segmented control (inside the app). */
+function DaySegments({
+	days,
+	onChange,
+}: {
+	days: number;
+	onChange: (days: number) => void;
+}) {
+	return (
+		<fieldset className="seg" aria-label="Period">
+			{[7, 30, 90].map((value) => (
+				<button
+					key={value}
+					type="button"
+					aria-pressed={value === days}
+					onClick={() => onChange(value)}
+				>
+					{value} days
+				</button>
+			))}
+		</fieldset>
 	);
 }
 
@@ -1944,6 +1969,62 @@ export function AdminApp({ identity }: { identity: Identity }) {
 	const usagePage =
 		page !== "connectors" && page !== "budgets" && page !== "feedback";
 	const onDays = useCallback((value: number) => setDays(value), []);
+	const content = (
+		<>
+			{page === "overview" ? <OverviewPage days={days} /> : null}
+			{page === "users" ? <UsersPage days={days} identity={identity} /> : null}
+			{page === "activity" ? <ActivityPage days={days} /> : null}
+			{page === "models" ? (
+				<ModelsPage days={days} identity={identity} />
+			) : null}
+			{page === "connectors" ? <ConnectorsPage identity={identity} /> : null}
+			{page === "cloud" ? <CloudTasks identity={identity} /> : null}
+			{page === "memory" ? <MemoryPolicy identity={identity} /> : null}
+			{page === "health" ? <HealthPage days={days} /> : null}
+			{page === "budgets" ? <BudgetsPage identity={identity} /> : null}
+			{page === "feedback" ? <FeedbackPage identity={identity} /> : null}
+		</>
+	);
+	const tabCount =
+		waiting > 0 ? (
+			<span
+				className="tab-count"
+				role="status"
+				aria-label={`${waiting} waiting for an answer`}
+			>
+				{waiting}
+			</span>
+		) : null;
+	if (IN_APP) {
+		const label = PAGES.find(([id]) => id === page)?.[1] ?? "Overview";
+		return (
+			<div className="app-layout">
+				<nav className="app-nav" aria-label="Admin sections">
+					<h2>Admin</h2>
+					{PAGES.map(([id, name]) => (
+						<a
+							key={id}
+							href={`/admin/${id}`}
+							aria-current={id === page ? "page" : undefined}
+						>
+							{name}
+							{id === "budgets" ? tabCount : null}
+						</a>
+					))}
+				</nav>
+				<div className="app-page">
+					<header className="app-head">
+						<div>
+							<div className="eyebrow">ADMIN</div>
+							<h1>{label}</h1>
+						</div>
+						{usagePage ? <DaySegments days={days} onChange={onDays} /> : null}
+					</header>
+					{content}
+				</div>
+			</div>
+		);
+	}
 	return (
 		<>
 			<div className="page-head">
@@ -1961,31 +2042,12 @@ export function AdminApp({ identity }: { identity: Identity }) {
 						aria-current={id === page ? "page" : undefined}
 					>
 						{label}
-						{id === "budgets" && waiting > 0 ? (
-							<span
-								className="tab-count"
-								role="status"
-								aria-label={`${waiting} waiting for an answer`}
-							>
-								{waiting}
-							</span>
-						) : null}
+						{id === "budgets" ? tabCount : null}
 					</a>
 				))}
 				{usagePage ? <DayPicker days={days} onChange={onDays} /> : null}
 			</nav>
-			{page === "overview" ? <OverviewPage days={days} /> : null}
-			{page === "users" ? <UsersPage days={days} identity={identity} /> : null}
-			{page === "activity" ? <ActivityPage days={days} /> : null}
-			{page === "models" ? (
-				<ModelsPage days={days} identity={identity} />
-			) : null}
-			{page === "connectors" ? <ConnectorsPage identity={identity} /> : null}
-			{page === "cloud" ? <CloudTasks identity={identity} /> : null}
-			{page === "memory" ? <MemoryPolicy identity={identity} /> : null}
-			{page === "health" ? <HealthPage days={days} /> : null}
-			{page === "budgets" ? <BudgetsPage identity={identity} /> : null}
-			{page === "feedback" ? <FeedbackPage identity={identity} /> : null}
+			{content}
 		</>
 	);
 }

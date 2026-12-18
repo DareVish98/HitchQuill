@@ -80,7 +80,8 @@ function screenTarget(route: ShellRoute): ShellTarget {
 /** The admin pages on the HitchQuill server, and the filter that finds an open one. */
 export function adminPage(server: string): { url: string; reuse: string } {
 	const base = server.replace(/\/+$/, "");
-	return { url: `${base}/admin`, reuse: `${base}/admin*` };
+	// `in=app` drops the page's own top bar: the app's is the way between screens.
+	return { url: `${base}/admin?in=app`, reuse: `${base}/admin*` };
 }
 
 /** The screen a tab belongs to, from its webview type; undefined leaves the route as it is. */

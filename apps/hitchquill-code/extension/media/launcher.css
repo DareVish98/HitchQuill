@@ -1178,3 +1178,64 @@ body[data-shell="on"] .head-btn.t-btn {
 .select-act.danger:not(:disabled) {
 	color: var(--t-danger, #e5534b);
 }
+
+/* ---------- the design mocks' chat list (app shell) ----------
+ * One line a chat with its state dot, the open chat on a raised row, and
+ * small uppercase group labels, as the mocks draw the Workspace's chats. */
+body[data-shell="on"] .chats-head {
+	min-height: 50px;
+	padding: 6px 12px 6px 14px;
+	margin-bottom: 0;
+}
+body[data-shell="on"] .nav-tab {
+	color: var(--t-muted);
+	font-size: 15px;
+	font-weight: 600;
+}
+body[data-shell="on"] .nav-tab.active {
+	color: var(--t-fg);
+	font-weight: 670;
+}
+body[data-shell="on"] .find {
+	min-height: 35px;
+	box-sizing: border-box;
+	margin: 10px 10px 6px;
+	padding: 5px 8px;
+	border: 1px solid var(--t-line);
+	border-radius: 7px;
+	color: var(--t-muted);
+}
+body[data-shell="on"] .find:focus-within {
+	border-color: var(--t-accent);
+}
+body[data-shell="on"] .chat-row {
+	contain-intrinsic-size: auto 34px;
+	margin: 0 8px;
+	border: 1px solid transparent;
+	border-radius: 7px;
+}
+body[data-shell="on"] .chat-row.open,
+body[data-shell="on"] .chat-row.selected {
+	--row-bg: var(--t-hover);
+}
+body[data-shell="on"] .chat-row > .row-main {
+	align-items: center;
+	min-height: 32px;
+}
+body[data-shell="on"] .chat-row .row-sub {
+	display: none;
+}
+body[data-shell="on"] .chat-row .row-title {
+	font-size: 13px;
+	font-weight: 560;
+}
+body[data-shell="on"] .chat-row.open .row-title {
+	font-weight: 650;
+}
+body[data-shell="on"] .group-name {
+	color: var(--t-faint);
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}

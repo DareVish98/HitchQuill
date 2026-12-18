@@ -7040,3 +7040,83 @@ body[data-edition="business"] .prompt-bubble {
 body[data-edition="business"] .prompt-bubble:focus-within {
 	box-shadow: inset 0 0 0 1px var(--t-focus);
 }
+
+/* ---------- the design mocks' look (business view) ----------
+ * A head bar with the chat's title and its state as a chip, and the composer
+ * as a raised panel with the coral Send. */
+body[data-edition="business"] #threadbar {
+	min-height: 50px;
+	margin: 0;
+	padding: 0 18px;
+	border-bottom: 1px solid var(--t-line);
+}
+
+body[data-edition="business"] #thread-title {
+	font-size: 15px;
+	font-weight: 670;
+	letter-spacing: -0.01em;
+}
+
+body[data-edition="business"] #thread-state {
+	min-height: 20px;
+	padding: 1px 7px;
+	border: 1px solid var(--t-line);
+	border-radius: 5px;
+	background: var(--t-surface-2);
+	color: var(--t-muted);
+	font-size: 11px;
+	font-weight: 660;
+}
+
+body[data-edition="business"] #thread-state .t-dot {
+	display: none;
+}
+
+body[data-edition="business"] #thread-state[data-state="running"] {
+	color: var(--vscode-charts-blue, #a8bfff);
+	background: color-mix(
+		in srgb,
+		var(--vscode-charts-blue, #a8bfff) 9%,
+		var(--t-surface-1)
+	);
+}
+
+body[data-edition="business"] #thread-state[data-state="waiting"],
+body[data-edition="business"] #thread-state[data-state="review"] {
+	color: var(--t-attn);
+	background: color-mix(in srgb, var(--t-attn) 9%, var(--t-surface-1));
+}
+
+body[data-edition="business"] #messages {
+	padding-top: 18px;
+}
+
+body[data-edition="business"] .prompt-bubble {
+	border: 1px solid var(--t-line);
+	border-radius: 10px;
+	background: var(--t-surface-1);
+}
+
+body[data-edition="business"] .prompt-bubble:focus-within {
+	border-color: color-mix(in srgb, var(--t-fg) 22%, var(--t-line));
+}
+
+body[data-edition="business"] .send-btn:not([hidden]) {
+	min-height: 30px;
+	padding: 5px 11px;
+	border: 1px solid var(--t-accent);
+	border-radius: 7px;
+	background: var(--t-accent);
+	color: var(--t-accent-fg);
+	font-weight: 750;
+}
+
+body[data-edition="business"] #thread-state[data-state="done"] {
+	color: var(--t-ok);
+	background: color-mix(in srgb, var(--t-ok) 9%, var(--t-surface-1));
+}
+
+body[data-edition="business"] #thread-state[data-state="failed"] {
+	color: var(--t-fail);
+	background: color-mix(in srgb, var(--t-fail) 9%, var(--t-surface-1));
+}

@@ -2414,3 +2414,51 @@ details[open] > summary.rv-group-title::before {
 .rv-worker-actions {
 	flex-wrap: nowrap;
 }
+
+/* ---------- the design mocks' look (business view) ----------
+ * The panel's head is the chat's title, then "Made for you" as the selected
+ * tab, then what was made, grouped, each as an icon and two lines. */
+body[data-edition="business"] .rv-identity {
+	min-height: 50px;
+	padding: 0 16px;
+	gap: 9px;
+}
+
+body[data-edition="business"] .rv-identity-title {
+	font-size: 15px;
+	font-weight: 670;
+	letter-spacing: -0.01em;
+}
+
+body[data-edition="business"] .rv-made-title-bar {
+	display: inline-flex;
+	align-self: flex-start;
+	width: max-content;
+	align-items: center;
+	margin: 12px 14px 2px;
+	padding: 5px 9px;
+	border: 1px solid var(--t-line);
+	border-radius: 7px;
+	background: var(--t-hover);
+	font-size: 12px;
+	font-weight: 625;
+}
+
+body[data-edition="business"] .rv-made-title-bar .rv-muted {
+	display: none;
+}
+
+body[data-edition="business"] .rv-made {
+	gap: 18px;
+	padding: 12px 14px 16px;
+}
+
+body[data-edition="business"] .rv-made-group h5 {
+	margin: 0 0 6px;
+	color: var(--t-faint);
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}

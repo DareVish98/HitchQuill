@@ -959,6 +959,8 @@ export class LibraryPanel
 				return void (await run("hitchquill.newOrchestration"));
 			case "newOrchestrationFromTemplate":
 				return void (await run("hitchquill.newOrchestrationFromTemplate"));
+			case "subagentRuns":
+				return void (await run("hitchquill.openLibrary", "agents"));
 			// Agents
 			case "startAgent":
 				return void (await deps.agents.start(id));

@@ -126,7 +126,7 @@ const TABS = [
 		id: "orchestrations",
 		label: "Orchestrations",
 		icon: "orchestration",
-		about: "Work handed across several agents, and which steps need you.",
+		about: "Follow agent handoffs and see which steps need your input.",
 		search: "Filter orchestrations…",
 	},
 	{
@@ -162,7 +162,7 @@ const TABS = [
 		id: "scheduled",
 		label: "Scheduled",
 		icon: "clock",
-		about: "Recurring work that runs on its own.",
+		about: "Recurring work that runs on its own. Missed runs catch up once.",
 		search: "",
 		noSearch: true,
 	},
@@ -448,6 +448,22 @@ function toggle(checked, label, onChange, key) {
 	);
 }
 
+/** A status chip, as the app's screens show state: green when done, blue
+ * while running, amber when it needs the person. */
+function chip(label, tone = "") {
+	return h("span", {
+		class: `lib-chip${tone ? ` is-${tone}` : ""}`,
+		text: label,
+	});
+}
+
+const CHIP_TONE = {
+	done: "ok",
+	running: "blue",
+	waiting: "warm",
+	failed: "fail",
+};
+
 function dot(stateName, label) {
 	return h("span", {
 		class: "t-dot",
@@ -709,6 +725,10 @@ function tabActions() {
 				iconName: "plus",
 				key: "new",
 			}),
+			button("Subagent runs", () => act("subagentRuns"), {
+				iconName: "agent",
+				key: "subagents",
+			}),
 		],
 		agents: [
 			button("Start agent", () => act("startAgent"), {
@@ -802,6 +822,8 @@ function tabActions() {
 			: [],
 	}[state.tab];
 	// Notification settings have nothing to reload.
+	// A page of its own (Orchestrations, Scheduled) refreshes as things change.
+	if (PAGE) return actions ?? [];
 	return state.tab === "notifications" ? [] : [...(actions ?? []), refresh];
 }
 
@@ -911,16 +933,25 @@ function renderShell() {
 					? h(
 							"div",
 							{ class: "lib-page-head" },
-							h("h1", { class: "lib-page-title" }, active.label),
-							active.about
-								? h("p", { class: "lib-page-about" }, active.about)
-								: null,
+							h(
+								"div",
+								{ class: "lib-page-heading" },
+								h("div", {
+									class: "lib-eyebrow",
+									text: PAGE ? "WORKSPACE" : "LIBRARY",
+								}),
+								h("h1", { class: "lib-page-title" }, active.label),
+								active.about
+									? h("p", { class: "lib-page-about" }, active.about)
+									: null,
+							),
+							h("div", { class: "lib-toolbar-actions" }, tabActions()),
 						)
 					: null,
 				h(
 					"div",
 					{ class: "lib-toolbar" },
-					active.noSearch
+					active.noSearch || PAGE
 						? null
 						: h(
 								"label",
@@ -928,7 +959,9 @@ function renderShell() {
 								icon("search", { size: "sm" }),
 								search,
 							),
-					h("div", { class: "lib-toolbar-actions" }, tabActions()),
+					SHELL
+						? null
+						: h("div", { class: "lib-toolbar-actions" }, tabActions()),
 				),
 			),
 			h("div", {
@@ -1221,43 +1254,47 @@ function renderOrchestrations(data) {
 			),
 		];
 	if (!items.length) return [noMatches()];
-	return [
-		section(
-			"Orchestrations",
-			items.length,
-			[],
-			h(
-				"div",
-				{ class: "lib-list" },
-				items.map((item) => {
-					const [tone, label] = item.stopped
-						? ["", "Stopped"]
-						: (ORCHESTRATION_STATE[item.status] ?? ["", "Idle"]);
-					return row({
-						key: `orchestration:${item.id}`,
-						lead: icon("orchestration", { size: "sm" }),
-						title: item.title || "Orchestration",
-						titleAction: () => act("openOrchestration", { id: item.id }),
-						sub: item.objective || undefined,
-						meta: [
-							item.steps
-								? h("span", {
-										class: "lib-faint",
-										text: `${item.done} of ${plural(item.steps, "step")}`,
-									})
-								: null,
-							h("span", { class: "lib-state" }, dot(tone), label),
-						],
-						actions: [
-							iconButton("chevron-right", "Open", () =>
-								act("openOrchestration", { id: item.id }),
-							),
-						],
-					});
-				}),
-			),
-		),
-	];
+	const list = h(
+		"div",
+		{ class: "lib-list" },
+		items.map((item) => {
+			const [tone, label] = item.stopped
+				? ["", "Stopped"]
+				: (ORCHESTRATION_STATE[item.status] ?? ["", "Idle"]);
+			if (SHELL)
+				return row({
+					key: `orchestration:${item.id}`,
+					lead: icon("orchestration", { size: "sm" }),
+					title: item.title || "Orchestration",
+					titleAction: () => act("openOrchestration", { id: item.id }),
+					sub: item.objective || undefined,
+					meta: [chip(label, CHIP_TONE[tone])],
+				});
+			return row({
+				key: `orchestration:${item.id}`,
+				lead: icon("orchestration", { size: "sm" }),
+				title: item.title || "Orchestration",
+				titleAction: () => act("openOrchestration", { id: item.id }),
+				sub: item.objective || undefined,
+				meta: [
+					item.steps
+						? h("span", {
+								class: "lib-faint",
+								text: `${item.done} of ${plural(item.steps, "step")}`,
+							})
+						: null,
+					h("span", { class: "lib-state" }, dot(tone), label),
+				],
+				actions: [
+					iconButton("chevron-right", "Open", () =>
+						act("openOrchestration", { id: item.id }),
+					),
+				],
+			});
+		}),
+	);
+	// The app's page is the list alone, as in the mocks.
+	return PAGE ? [list] : [section("Orchestrations", items.length, [], list)];
 }
 
 function renderAgents(data) {
@@ -6520,6 +6557,8 @@ function renderFeedback(data) {
 // The editor's state lives here, not in the DOM, so the screen can redraw
 // (a run finishing, a refresh) without losing what someone has typed.
 const sched = {
+	/** The task the app's Scheduled screen has open, by id. */
+	detail: undefined,
 	/** A task whose form the agent asked to open, until its data is here. */
 	editWanted: undefined,
 	/** The form being edited; null when the editor is closed. */
@@ -8941,6 +8980,10 @@ function renderScheduled(data) {
 				),
 			),
 		);
+	if (tasks.length && SHELL) {
+		content.push(...scheduledGroups(tasks, now));
+		return content;
+	}
 	if (tasks.length)
 		content.push(
 			section(
@@ -8962,6 +9005,70 @@ function renderScheduled(data) {
 			),
 		);
 	return content;
+}
+
+/** The app's Scheduled screen, as in the mocks: tasks by folder, one row each
+ * with when it runs and its state. A row opens the task: its result, runs and
+ * every action. */
+function scheduledGroups(tasks, now) {
+	const open = tasks.find((task) => task.id === sched.detail);
+	if (open)
+		return [
+			button(
+				"All scheduled tasks",
+				() => {
+					sched.detail = undefined;
+					renderPanel();
+				},
+				{ kind: "t-ghost", iconName: "chevron-left", key: "sched-back" },
+			),
+			h(
+				"div",
+				{ class: "lib-sched-detail" },
+				h("div", { class: "lib-eyebrow", text: "SCHEDULED TASK" }),
+				scheduledCard(open, now),
+			),
+		];
+	const groups = new Map();
+	for (const task of tasks) {
+		const name = task.folderName || task.folder || "No folder";
+		if (!groups.has(name)) groups.set(name, []);
+		groups.get(name).push(task);
+	}
+	return [...groups].map(([name, list]) =>
+		h(
+			"section",
+			{ class: "lib-sched-group" },
+			h("h2", { class: "lib-sched-group-title" }, icon("folder"), name),
+			h(
+				"div",
+				{ class: "lib-list" },
+				list.map((task) => {
+					const last = task.last ?? task.runs?.[0];
+					const [label, tone] =
+						last?.status === "running"
+							? ["Running", "blue"]
+							: last?.status === "failed"
+								? ["Failed", "fail"]
+								: task.enabled
+									? ["Active", "ok"]
+									: ["Paused", ""];
+					const openTask = () => {
+						sched.detail = task.id;
+						renderPanel();
+					};
+					return row({
+						key: `sched-row:${task.id}`,
+						lead: icon("clock", { size: "sm" }),
+						title: task.name,
+						titleAction: openTask,
+						sub: `${task.when} · ${nextText(task, now)}`,
+						meta: [chip(label, tone)],
+					});
+				}),
+			),
+		),
+	);
 }
 
 /* ---------- messages ---------- */

@@ -1239,3 +1239,6 @@ body[data-shell="on"] .group-name {
 	letter-spacing: 0.06em;
 	text-transform: uppercase;
 }
+body[data-shell="on"] #tabOrchestrations {
+	display: none;
+}

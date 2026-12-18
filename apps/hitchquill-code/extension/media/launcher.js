@@ -1829,6 +1829,11 @@ function renderIncomingSessions(data) {
 	// Library, so the navigator does not repeat them.
 	const shell = data.shell === true;
 	document.body.dataset.shell = shell ? "on" : "off";
+	// In the app shell, Orchestrations has its own screen in the top bar: the
+	// list here is chats only.
+	const orchestrationsTab = document.getElementById("tabOrchestrations");
+	if (orchestrationsTab) orchestrationsTab.hidden = shell;
+	if (shell && navTab === "orchestrations") setNavTab("chats");
 	const menuButton = document.getElementById("businessMenu");
 	if (menuButton) menuButton.hidden = shell;
 	const libraryButton = document.getElementById("businessLibrary");

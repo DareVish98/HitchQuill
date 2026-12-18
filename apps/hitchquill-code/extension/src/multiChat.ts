@@ -3039,6 +3039,14 @@ export class MultiChatManager
 		done: number;
 		stopped: boolean;
 		startedAt?: string;
+		parentSessionId?: string;
+		children: Array<{
+			id: string;
+			title: string;
+			status: string;
+			held: boolean;
+			after: string[];
+		}>;
 	}> {
 		const root = this.daemon.workspaceRoot;
 		const folders = root ? readChatFolders(root).folders : [];
@@ -3053,10 +3061,29 @@ export class MultiChatManager
 					.length,
 				stopped: Boolean(item.stopped),
 				startedAt: item.startedAt,
+				parentSessionId: item.parentSessionId,
+				// Each step, for the page's map and execution plan.
+				children: item.children.map((child) => ({
+					id: child.id,
+					title: child.title,
+					status: String(child.status),
+					held: Boolean(child.held),
+					after: child.after.map((step) => step.title),
+				})),
 			}))
 			.sort((a, b) =>
 				String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")),
 			);
+	}
+
+	/** The Orchestrations page's Stop: every run ends, work saved as commits. */
+	async stopOrchestrationFromPage(id: string): Promise<void> {
+		await this.stopOrchestration(id);
+	}
+
+	/** The Orchestrations page's Retry step: a fresh attempt at one step. */
+	async retryOrchestrationStep(id: string, childId: string): Promise<void> {
+		await this.orchestrationStepAction(id, childId, "retry");
 	}
 
 	/** Open one orchestration on the Board. */

@@ -1964,7 +1964,33 @@ function useWaitingCount(): number {
 
 export function AdminApp({ identity }: { identity: Identity }) {
 	const waiting = useWaitingCount();
-	const page = adminPage(window.location.pathname);
+	const [page, setPage] = useState(() => adminPage(window.location.pathname));
+	// Back and forward move between sections without loading the page again.
+	useEffect(() => {
+		const onPop = () => setPage(adminPage(window.location.pathname));
+		window.addEventListener("popstate", onPop);
+		return () => window.removeEventListener("popstate", onPop);
+	}, []);
+	/** A section link switches in place: a full load blanks the page and its
+	 * layout jumps while it comes back. A modified click still opens a tab. */
+	const go = useCallback(
+		(event: React.MouseEvent<HTMLAnchorElement>, id: Page) => {
+			if (
+				event.button !== 0 ||
+				event.metaKey ||
+				event.ctrlKey ||
+				event.shiftKey ||
+				event.altKey
+			)
+				return;
+			event.preventDefault();
+			if (id !== adminPage(window.location.pathname))
+				window.history.pushState(null, "", `/admin/${id}`);
+			setPage(id);
+			window.scrollTo(0, 0);
+		},
+		[],
+	);
 	const [days, setDays] = useState(30);
 	const usagePage =
 		page !== "connectors" && page !== "budgets" && page !== "feedback";
@@ -2005,6 +2031,7 @@ export function AdminApp({ identity }: { identity: Identity }) {
 						<a
 							key={id}
 							href={`/admin/${id}`}
+							onClick={(event) => go(event, id)}
 							aria-current={id === page ? "page" : undefined}
 						>
 							{name}
@@ -2039,6 +2066,7 @@ export function AdminApp({ identity }: { identity: Identity }) {
 					<a
 						key={id}
 						href={`/admin/${id}`}
+						onClick={(event) => go(event, id)}
 						aria-current={id === page ? "page" : undefined}
 					>
 						{label}

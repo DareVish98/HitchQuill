@@ -336,6 +336,31 @@ test("Orchestrations and Scheduled are full pages of their own", () => {
 	assert.equal(routeForViewType("hitchquill.scheduledScreen"), "scheduled");
 });
 
+test("an orchestration and a scheduled task open as pages, as in the mocks", () => {
+	const view = extension("media/library.js");
+	// A row opens the orchestration's map, not the coordination chat.
+	assert.match(view, /function orchestrationDetail\(item\)/);
+	assert.match(view, /orch\.detail = item\.id/);
+	assert.match(view, /import \{ campus \} from "\.\/headquarters\/art\.js"/);
+	assert.match(view, /"Open child chat"/);
+	assert.match(view, /act\("orchestrationRetry"/);
+	assert.match(view, /"Execution plan"/);
+	assert.match(view, /function scheduledDetail\(task, now\)/);
+	assert.match(view, /"Run history"/);
+	assert.match(view, /classList\.toggle\("lib-detail", pageDetail\)/);
+	const panel = extension("src/library.ts");
+	assert.match(panel, /case "orchestrationStop":[\s\S]*?this\.confirm\.ask/);
+	assert.match(panel, /case "orchestrationRetry":/);
+	const chat = extension("src/multiChat.ts");
+	assert.match(chat, /async retryOrchestrationStep\(/);
+	assert.match(chat, /children: item\.children\.map/);
+	// The workspace navigator no longer has an Orchestrations tab.
+	assert.match(
+		extension("media/launcher.css"),
+		/body\[data-shell="on"\] #tabOrchestrations \{\s*display: none;/,
+	);
+});
+
 test("the Library takes the shell's catalog look, with Scheduled in the business view", () => {
 	const view = extension("media/library.js");
 	const css = extension("media/library.css");

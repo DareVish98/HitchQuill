@@ -513,6 +513,30 @@ const LIBRARY = {
 				done: 1,
 				stopped: false,
 				startedAt: minutes(42),
+				parentSessionId: "o-launch",
+				children: [
+					{
+						id: "c-research",
+						title: "Check the launch list",
+						status: "completed",
+						held: false,
+						after: [],
+					},
+					{
+						id: "c-campaign",
+						title: "Rewrite the onboarding copy",
+						status: "running",
+						held: false,
+						after: ["Check the launch list"],
+					},
+					{
+						id: "c-newsletter",
+						title: "Draft the sign-off note",
+						status: "queued",
+						held: true,
+						after: ["Rewrite the onboarding copy"],
+					},
+				],
 			},
 			{
 				id: "f-quarter",
@@ -523,6 +547,37 @@ const LIBRARY = {
 				done: 4,
 				stopped: false,
 				startedAt: minutes(60 * 26),
+				parentSessionId: "o-launch",
+				children: [
+					{
+						id: "c-digest",
+						title: "Pull the numbers",
+						status: "completed",
+						held: false,
+						after: [],
+					},
+					{
+						id: "c-pricing",
+						title: "Draft the summary",
+						status: "completed",
+						held: false,
+						after: ["Pull the numbers"],
+					},
+					{
+						id: "c-links",
+						title: "Build the slides",
+						status: "completed",
+						held: false,
+						after: ["Draft the summary"],
+					},
+					{
+						id: "c-research",
+						title: "Check the figures",
+						status: "completed",
+						held: false,
+						after: ["Build the slides"],
+					},
+				],
 			},
 			{
 				id: "f-vendors",
@@ -534,6 +589,51 @@ const LIBRARY = {
 				done: 2,
 				stopped: false,
 				startedAt: minutes(60 * 3),
+				parentSessionId: "o-launch",
+				children: [
+					{
+						id: "c-pricing",
+						title: "Price comparison",
+						status: "completed",
+						held: false,
+						after: [],
+					},
+					{
+						id: "c-research",
+						title: "Support quality",
+						status: "completed",
+						held: false,
+						after: [],
+					},
+					{
+						id: "c-links",
+						title: "Contract terms",
+						status: "waiting_approval",
+						held: false,
+						after: [],
+					},
+					{
+						id: "c-digest",
+						title: "Recommendation",
+						status: "queued",
+						held: true,
+						after: ["Price comparison", "Support quality", "Contract terms"],
+					},
+					{
+						id: "c-newsletter",
+						title: "Share with finance",
+						status: "queued",
+						held: true,
+						after: ["Recommendation"],
+					},
+					{
+						id: "c-campaign",
+						title: "Sign the contract",
+						status: "queued",
+						held: true,
+						after: ["Share with finance"],
+					},
+				],
 			},
 		],
 	}),
@@ -661,6 +761,12 @@ function hostReplies(screen, message) {
 				message.action === "newOrchestrationFromTemplate")
 		)
 			return { nav: { route: "workspace" } };
+		if (
+			type === "action" &&
+			(message.action === "openSession" ||
+				message.action === "scheduledOpenChat")
+		)
+			return { nav: { route: "workspace", chat: message.sessionId } };
 		if (type === "action" && message.action === "open")
 			return {
 				nav: { route: "workspace", chat: message.id ?? message.sessionId },

@@ -1703,6 +1703,7 @@ html[data-in-app="on"] body {
 .app-layout {
 	display: grid;
 	grid-template-columns: 205px minmax(0, 1fr);
+	width: 100%;
 	min-height: 100vh;
 	max-width: 1500px;
 	margin: 0 auto;
@@ -1832,4 +1833,9 @@ html[data-in-app="on"] .panel {
 	.app-nav a[aria-current="page"] {
 		background: #e4e1db;
 	}
+}
+
+/* The page keeps its width when a section is longer or shorter. */
+html[data-in-app="on"] {
+	scrollbar-gutter: stable;
 }

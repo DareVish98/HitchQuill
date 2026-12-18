@@ -167,6 +167,8 @@ export type LibraryDependencies = {
 	orchestrations?: {
 		list(): OrchestrationListItem[];
 		open(id: string): Promise<void>;
+		stop?(id: string): Promise<void>;
+		retry?(id: string, childId: string): Promise<void>;
 	};
 };
 
@@ -180,6 +182,16 @@ export type OrchestrationListItem = {
 	done: number;
 	stopped: boolean;
 	startedAt?: string;
+	/** The coordination chat. */
+	parentSessionId?: string;
+	/** Each step: its state and the steps it starts after. */
+	children?: Array<{
+		id: string;
+		title: string;
+		status: string;
+		held: boolean;
+		after: string[];
+	}>;
 };
 
 /** The Library as a page of its own: one section, its own tab (the shell's
@@ -212,6 +224,7 @@ type LibraryMessage = {
 	runId?: string;
 	requestId?: string;
 	sessionId?: string;
+	childId?: string;
 	title?: string;
 	query?: string;
 	kind?: string;
@@ -955,12 +968,30 @@ export class LibraryPanel
 			case "openOrchestration":
 				if (id) await deps.orchestrations?.open(id);
 				return;
+			case "orchestrationStop": {
+				if (!id) return;
+				const choice = await this.confirm.ask({
+					title: "Stop this orchestration?",
+					detail:
+						"Every step stops. The work each step has done so far is saved as a commit on its own branch.",
+					buttons: ["Stop", "Cancel"],
+					tone: "warning",
+				});
+				if (choice === 0) await deps.orchestrations?.stop?.(id);
+				return;
+			}
+			case "orchestrationRetry":
+				if (id && typeof message.childId === "string")
+					await deps.orchestrations?.retry?.(id, message.childId);
+				return;
 			case "newOrchestration":
 				return void (await run("hitchquill.newOrchestration"));
 			case "newOrchestrationFromTemplate":
 				return void (await run("hitchquill.newOrchestrationFromTemplate"));
 			case "subagentRuns":
 				return void (await run("hitchquill.openLibrary", "agents"));
+			case "openSignins":
+				return void (await run("hitchquill.openLibrary", "signins"));
 			// Agents
 			case "startAgent":
 				return void (await deps.agents.start(id));

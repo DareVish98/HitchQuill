@@ -161,8 +161,14 @@ function logo(name) {
 		'<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">' + g + "</svg>"
 	);
 }
-function campus(level = 3, mood = "alert", earned = false, miniature = "") {
-	const floors = [1, 2, 3, 4, 6][level - 1],
+function campus(
+	level = 3,
+	mood = "alert",
+	earned = false,
+	miniature = "",
+	stories = 0,
+) {
+	const floors = stories || [1, 2, 3, 4, 6][level - 1],
 		rise = 20 * (floors - 3),
 		zoom = level === 1 ? 0.76 : level === 2 ? 0.88 : 1;
 	const p = (a, b, z = 0) =>

@@ -816,6 +816,30 @@ export class MultiChatManager
 		return chatFolderRoot(isBusiness(), this.sessions.repoRoot);
 	}
 
+	/** The chat folders and which chat is in which, for Headquarters' offices. */
+	chatFolderLayout(): {
+		folders: Array<{
+			id: string;
+			name: string;
+			parentId?: string;
+			kind?: "orchestration";
+		}>;
+		membership: Record<string, string>;
+	} {
+		const root = this.folderRoot();
+		if (!root) return { folders: [], membership: {} };
+		const layout = readChatFolders(root);
+		return {
+			folders: layout.folders.map((folder) => ({
+				id: folder.id,
+				name: folder.name,
+				...(folder.parentId ? { parentId: folder.parentId } : {}),
+				...(folder.kind ? { kind: folder.kind } : {}),
+			})),
+			membership: layout.membership,
+		};
+	}
+
 	/** Lets the business view reach other repositories' chats. */
 	setForeignChatHost(host: ForeignChatHost): void {
 		this.foreignHost = host;

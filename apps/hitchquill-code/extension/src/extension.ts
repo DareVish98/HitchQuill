@@ -68,6 +68,7 @@ import {
 } from "./edition";
 import { EditionService, registerEditionCommands } from "./editionService";
 import { HeadquartersScreen, type HeadquartersSite } from "./headquarters";
+import { siteState } from "./headquartersLogic";
 import { registerHitchQuillSessionsBridge } from "./hitchquillSessionsBridge";
 import { HitchQuillInlineCompletionProvider } from "./inline";
 import { JiraEditTabs } from "./jiraEditTab";
@@ -447,16 +448,27 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 		const cap = (text: string) =>
 			text ? text[0]?.toUpperCase() + text.slice(1) : text;
 		return [
-			...(scheduled?.tasks ?? []).map(
-				(task): HeadquartersSite => ({
+			...(scheduled?.tasks ?? []).map((task): HeadquartersSite => {
+				const last = task.last ?? task.runs[0];
+				return {
 					id: `task:${task.id}`,
 					kind: "schedule",
 					label: "Scheduled task",
 					name: task.name,
 					status: task.enabled ? "Active" : "Paused",
+					state: !task.enabled
+						? "Paused"
+						: last?.status === "waiting"
+							? "Idle"
+							: siteState(last?.status),
+					job: task.when,
+					successes: task.runs.filter((run) => run.status === "completed")
+						.length,
+					...(task.next ? { next: task.next } : {}),
+					...(last?.sessionId ? { sessionId: last.sessionId } : {}),
 					open: { command: "hitchquill.openScheduled" },
-				}),
-			),
+				};
+			}),
 			...orchestrations.map(
 				(item): HeadquartersSite => ({
 					id: `crew:${item.id}`,
@@ -471,6 +483,23 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 								: item.status === "completed"
 									? "Complete"
 									: cap(item.status.replaceAll("_", " ")),
+					state: siteState(item.status, { stopped: item.stopped }),
+					job: item.objective,
+					successes: item.done,
+					...(item.parentSessionId ? { sessionId: item.parentSessionId } : {}),
+					children: item.children.map((child) => ({
+						id: child.id,
+						title: child.title,
+						state: siteState(child.status, {
+							held: child.held,
+							after: child.after.length,
+							stopped: item.stopped,
+						}),
+						job: child.after.length
+							? `Starts after ${child.after.join(", ")}`
+							: "Starts with the orchestration",
+						after: child.after,
+					})),
 					open: {
 						command: "hitchquill.headquarters.openOrchestration",
 						args: [item.id],
@@ -489,6 +518,9 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 							: task.state === "done"
 								? "Complete"
 								: cap(task.state),
+					state: siteState(task.state),
+					job: "Runs in the cloud",
+					successes: task.state === "done" ? 1 : 0,
 					open: {
 						command: "hitchquill.headquarters.openCloud",
 						args: [task.id, task.title],
@@ -502,6 +534,9 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 					label: "Background agent",
 					name: run.objective.slice(0, 80) || run.definitionId,
 					status: "Running",
+					state: "Working",
+					job: run.objective.slice(0, 120) || "Working in the background",
+					successes: 0,
 					open: { command: "hitchquill.openLibrary", args: ["agents"] },
 				}),
 			),
@@ -512,6 +547,7 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 		daemon,
 		edition,
 		headquartersSites,
+		() => chat.chatFolderLayout(),
 	);
 	extensionContext.subscriptions.push(
 		headquarters,

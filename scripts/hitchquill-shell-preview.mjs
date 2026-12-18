@@ -163,17 +163,19 @@ let approvals = [
 	},
 ];
 
-// 18 finished chats: level 3 (Headquarters), 12 to go to the campus.
-const runs = Array.from({ length: 18 }, (_, i) => {
-	const done = chats.filter((chat) => chat.status === "completed");
-	const chat = done[i % done.length];
-	return {
-		threadId: chat.id,
-		kind: "primary",
-		completedAt: minutes(55 + i * 180),
-		updatedAt: minutes(55 + i * 180),
-	};
-});
+// Finished chats: each counts once towards the tower's floors.
+const runsFor = (count) =>
+	Array.from({ length: count }, (_, i) => {
+		const done = chats.filter((chat) => chat.status === "completed");
+		const chat = done[i % done.length];
+		return {
+			threadId: chat.id,
+			kind: "primary",
+			completedAt: minutes(55 + i * 90),
+			updatedAt: minutes(55 + i * 90),
+		};
+	});
+const runs = runsFor(18);
 
 const state = {
 	theme: "dark",
@@ -182,6 +184,8 @@ const state = {
 	view: "outside",
 	libraryTab: "history",
 	chat: "c-campaign",
+	/** Headquarters' fixture: new, growing, busy or mature (GET /city/<name>). */
+	city: "busy",
 };
 
 const statusOf = (chat) =>
@@ -191,83 +195,243 @@ const statusOf = (chat) =>
 			? "running"
 			: chat.status;
 
-// The district's buildings, and where each one opens.
+// The city's buildings, and where each one opens.
+const site = (
+	id,
+	kind,
+	label,
+	name,
+	state,
+	job,
+	successes,
+	nav,
+	extra = {},
+) => ({
+	id,
+	kind,
+	label,
+	name,
+	status: state,
+	state,
+	job,
+	successes,
+	nav,
+	...extra,
+});
 const SITES = [
-	[
+	site(
 		"task:daily",
 		"schedule",
 		"Scheduled task",
 		"Morning pipeline check",
-		"Active",
+		"Complete",
+		"Every weekday at 8:00",
+		22,
 		{ route: "scheduled" },
-	],
-	[
+		{
+			next: new Date(now + 9 * 3_600_000).toISOString(),
+			sessionId: "c-digest",
+		},
+	),
+	site(
+		"crew:launch",
+		"crew",
+		"Orchestration",
+		"Launch readiness review",
+		"Working",
+		"Check the launch list, the onboarding copy and the sign-off note.",
+		1,
+		{ route: "orchestrations" },
+		{
+			sessionId: "o-launch",
+			children: [
+				{
+					id: "c-research",
+					title: "Check the launch list",
+					state: "Complete",
+					job: "Starts with the orchestration",
+					after: [],
+				},
+				{
+					id: "c-campaign",
+					title: "Rewrite the onboarding copy",
+					state: "Working",
+					job: "Starts after Check the launch list",
+					after: ["Check the launch list"],
+				},
+				{
+					id: "c-pricing",
+					title: "Price the launch offer",
+					state: "Working",
+					job: "Starts after Check the launch list",
+					after: ["Check the launch list"],
+				},
+				{
+					id: "c-newsletter",
+					title: "Draft the sign-off note",
+					state: "Blocked",
+					job: "Starts after Rewrite the onboarding copy, Price the launch offer",
+					after: ["Rewrite the onboarding copy", "Price the launch offer"],
+				},
+			],
+		},
+	),
+	site(
+		"cloud:smoke",
+		"cloud",
+		"Cloud task",
+		"Integration smoke test",
+		"Waiting",
+		"Runs in the cloud",
+		3,
+		{ route: "library", tab: "activity" },
+	),
+	site(
 		"task:weekly",
 		"schedule",
 		"Scheduled task",
 		"Weekly metrics digest",
 		"Paused",
+		"Every Monday at 9:00",
+		9,
 		{ route: "scheduled" },
-	],
-	[
-		"cloud:smoke",
-		"cloud",
-		"Cloud task",
-		"Integration smoke test",
-		"Running",
-		{ route: "library", tab: "activity" },
-	],
-	[
-		"crew:launch",
-		"crew",
-		"Orchestration",
-		"Launch readiness review",
-		"Running",
-		{ route: "orchestrations" },
-	],
-	[
+	),
+	site(
+		"agent:review",
+		"agent",
+		"Background agent",
+		"Code reviewer",
+		"Working",
+		"Inspect the retry policy",
+		0,
+		{ route: "library", tab: "agents" },
+	),
+	site(
 		"cloud:schema",
 		"cloud",
 		"Cloud task",
 		"Validate warehouse schema",
-		"Complete",
+		"Failed",
+		"Runs in the cloud",
+		1,
 		{ route: "library", tab: "activity" },
-	],
-	[
+	),
+	site(
 		"crew:quarter",
 		"crew",
 		"Orchestration",
 		"Quarterly report pack",
 		"Complete",
+		"Pull the numbers, draft the summary and build the slides.",
+		4,
 		{ route: "orchestrations" },
-	],
-].map(([id, kind, label, name, status, nav]) => ({
-	id,
-	kind,
-	label,
-	name,
-	status,
-	nav,
-}));
+		{ sessionId: "o-launch", children: [] },
+	),
+	site(
+		"task:sync",
+		"schedule",
+		"Scheduled task",
+		"Jira sync",
+		"Complete",
+		"Every hour",
+		60,
+		{ route: "scheduled" },
+		{ next: new Date(now + 40 * 60_000).toISOString() },
+	),
+	site(
+		"task:notes",
+		"schedule",
+		"Scheduled task",
+		"Release notes",
+		"Complete",
+		"Every Friday at 16:00",
+		12,
+		{ route: "scheduled" },
+		{ next: new Date(now + 2 * 86_400_000).toISOString() },
+	),
+	site(
+		"cloud:nightly",
+		"cloud",
+		"Cloud task",
+		"Nightly build",
+		"Complete",
+		"Runs in the cloud",
+		30,
+		{ route: "library", tab: "activity" },
+	),
+	site(
+		"agent:docs",
+		"agent",
+		"Background agent",
+		"Docs writer",
+		"Complete",
+		"Keeps the guides current",
+		14,
+		{ route: "library", tab: "agents" },
+	),
+	site(
+		"task:cost",
+		"schedule",
+		"Scheduled task",
+		"Cost limits",
+		"Complete",
+		"Every day at 18:00",
+		40,
+		{ route: "scheduled" },
+		{ next: new Date(now + 5 * 3_600_000).toISOString() },
+	),
+];
+
+// Each stage of the city: what is set up, how much is finished, what needs you.
+const CITY = {
+	new: { sites: 0, runs: 0, approvals: 0, folders: 0 },
+	growing: { sites: 2, runs: 6, approvals: 1, folders: 2 },
+	busy: { sites: 7, runs: 60, approvals: 2, folders: 4 },
+	mature: { sites: 12, runs: 600, approvals: 2, folders: 6 },
+};
+const FOLDERS = [
+	{ id: "fd-mr", name: "MR Reviews" },
+	{ id: "fd-bugs", name: "Bugs and issues" },
+	{ id: "fd-launch", name: "Launch" },
+	{ id: "fd-research", name: "Research" },
+	{ id: "fd-ops", name: "Operations" },
+	{ id: "fd-writing", name: "Writing" },
+];
+const MEMBERSHIP = {
+	"c-campaign": "fd-launch",
+	"c-newsletter": "fd-writing",
+	"c-pricing": "fd-research",
+	"c-research": "fd-research",
+	"c-digest": "fd-ops",
+	"c-links": "fd-mr",
+};
 
 function hqModel() {
+	const stage = CITY[state.city] ?? CITY.busy;
+	const placed = placeSites(
+		SITES.slice(0, stage.sites).map(({ nav: _nav, ...item }) => item),
+		{},
+	).sites;
 	return {
 		type: "model",
 		model: headquartersModel({
-			approvals,
-			chats: chats.map((chat) => ({
+			approvals: approvals.slice(0, stage.approvals),
+			chats: (stage.sites || stage.runs ? chats : []).map((chat) => ({
 				id: chat.id,
 				title: chat.title,
 				updatedAt: chat.updatedAt,
 				isRunning: statusOf(chat) === "running",
 			})),
-			runs,
+			runs: runsFor(stage.runs),
 			now: Date.now(),
 			name: "Alex Morgan",
-			sites: placeSites(
-				SITES.map(({ nav: _nav, ...site }) => site),
-				{},
-			).sites,
+			sites: placed,
+			folders: FOLDERS.slice(0, stage.folders),
+			membership: MEMBERSHIP,
+			failedAt: stage.runs ? [minutes(70)] : [],
+			...(stage.runs && !state.awayGone
+				? { lastVisit: Date.now() - 8 * 3_600_000 }
+				: {}),
 		}),
 		workspace: "Demo workspace",
 		plain: state.plain,
@@ -717,7 +881,22 @@ function hostReplies(screen, message) {
 			return { nav: { route: "library", tab: "activity" } };
 		if (type === "orchestrations") return { nav: { route: "orchestrations" } };
 		if (type === "building")
-			return { nav: SITES.find((site) => site.id === message.id)?.nav };
+			return { nav: SITES.find((item) => item.id === message.id)?.nav };
+		if (type === "create")
+			return {
+				nav:
+					message.kind === "schedule"
+						? { route: "scheduled" }
+						: message.kind === "orchestration"
+							? { route: "orchestrations" }
+							: message.kind === "agent"
+								? { route: "library", tab: "agents" }
+								: { route: "workspace" },
+			};
+		if (type === "dismissAway") {
+			state.awayGone = true;
+			return { replies: [hqModel()] };
+		}
 	}
 	if (screen === "navigator") {
 		if (type === "ready") return { replies: [navigatorSessions()] };
@@ -1184,6 +1363,14 @@ const server = createServer(async (req, res) => {
 				hostReplies(url.pathname.slice("/rpc/".length), message),
 				"application/json",
 			);
+		}
+		// Headquarters' fixtures: /city/new, /city/growing, /city/busy, /city/mature.
+		if (url.pathname.startsWith("/city/")) {
+			const name = url.pathname.slice("/city/".length);
+			if (name in CITY) state.city = name;
+			state.awayGone = false;
+			res.writeHead(302, { location: "/" });
+			return res.end();
 		}
 		if (url.pathname === "/state") {
 			if (req.method === "POST") {

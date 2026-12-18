@@ -3,6 +3,8 @@ import * as vscode from "vscode";
 import type { EditionService } from "./editionService";
 import {
 	type ApprovalInput,
+	bornTimes,
+	type FolderInput,
 	findApproval,
 	headquartersModel,
 	placeSites,
@@ -17,6 +19,10 @@ const PLAIN = "hitchquill.headquarters.plain";
 const STILL_KEY = "hitchquill.headquarters.still";
 const VIEW_KEY = "hitchquill.headquarters.view";
 const PLOTS_KEY = "hitchquill.headquarters.plots";
+const SEEN_KEY = "hitchquill.headquarters.seen";
+const VISIT_KEY = "hitchquill.headquarters.lastVisit";
+/** How long a look counts as a visit before the away summary starts again. */
+const VISIT_GAP = 30 * 60_000;
 
 /** A building, and the command its click runs (never one the page names). */
 export type HeadquartersSite = SiteInput & {
@@ -41,6 +47,10 @@ type Daemon = Pick<
 export class HeadquartersScreen implements vscode.Disposable {
 	private panel: vscode.WebviewPanel | undefined;
 	private approvals: ApprovalInput[] = [];
+	/** The last visit this showing of the screen reports changes since. */
+	private away: number | undefined;
+	/** Whether the screen was on view at the last refresh. */
+	private shown = false;
 	private sites: HeadquartersSite[] = [];
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private readonly disposables: vscode.Disposable[] = [];
@@ -53,6 +63,11 @@ export class HeadquartersScreen implements vscode.Disposable {
 		private readonly listSites: () => Promise<
 			HeadquartersSite[]
 		> = async () => [],
+		/** The person's chat folders, for the tower's offices. */
+		private readonly listFolders: () => {
+			folders: FolderInput[];
+			membership: Record<string, string>;
+		} = () => ({ folders: [], membership: {} }),
 	) {
 		// The count on the Headquarters tab stays current with the screen closed.
 		this.disposables.push(
@@ -106,9 +121,11 @@ export class HeadquartersScreen implements vscode.Disposable {
 			undefined,
 			listeners,
 		);
+		panel.onDidChangeViewState(() => void this.refresh(), undefined, listeners);
 		panel.onDidDispose(
 			() => {
 				this.panel = undefined;
+				this.shown = false;
 				for (const listener of listeners) listener.dispose();
 			},
 			undefined,
@@ -153,6 +170,26 @@ export class HeadquartersScreen implements vscode.Disposable {
 					);
 				return;
 			}
+			case "create": {
+				// Only the creations this screen offers, each through its own flow.
+				const command = {
+					chat: "hitchquill.newChat",
+					schedule: "hitchquill.openScheduled",
+					orchestration: "hitchquill.newOrchestration",
+					agent: "hitchquill.openLibrary",
+				}[String(message.kind)];
+				if (command)
+					await vscode.commands.executeCommand(
+						command,
+						...(message.kind === "agent" ? ["agents"] : []),
+					);
+				return;
+			}
+			case "dismissAway":
+				this.away = undefined;
+				await this.context.globalState.update(VISIT_KEY, Date.now());
+				await this.refresh();
+				return;
 			case "orchestrations":
 				await vscode.commands.executeCommand(
 					"hitchquill.shell.navigate",
@@ -209,10 +246,11 @@ export class HeadquartersScreen implements vscode.Disposable {
 	}
 
 	async refresh(): Promise<void> {
-		const [approvals, chats, runs] = await Promise.allSettled([
+		const [approvals, chats, runs, failed] = await Promise.allSettled([
 			this.daemon.listApprovals(),
 			this.daemon.listSessionSummaries({ limit: 500 }),
 			this.daemon.listRuns({ status: "completed", limit: 1000 }),
+			this.daemon.listRuns({ status: "failed", limit: 200 }),
 		]);
 		this.approvals =
 			approvals.status === "fulfilled" ? approvals.value.items : [];
@@ -225,13 +263,49 @@ export class HeadquartersScreen implements vscode.Disposable {
 		this.sites = await Promise.resolve()
 			.then(() => this.listSites())
 			.catch(() => []);
+		const now = Date.now();
 		const placed = placeSites(
 			this.sites,
 			this.context.globalState.get<Record<string, number>>(PLOTS_KEY) ?? {},
 		);
 		void this.context.globalState.update(PLOTS_KEY, placed.plots);
+		// A building the city has not seen before gets its crane.
+		const seen = bornTimes(
+			this.sites.map((site) => site.id),
+			this.context.globalState.get<Record<string, number>>(SEEN_KEY),
+			now,
+		);
+		void this.context.globalState.update(SEEN_KEY, seen);
+		// Changes since the last visit: fixed for as long as this panel shows,
+		// and a new visit starts once the screen has been away a while.
+		const visible = this.panel.visible;
+		if (visible && !this.shown) {
+			const last = this.context.globalState.get<number>(VISIT_KEY);
+			this.away = last && now - last > VISIT_GAP ? last : undefined;
+		}
+		this.shown = visible;
+		if (visible) void this.context.globalState.update(VISIT_KEY, now);
+		let layout: ReturnType<typeof this.listFolders> = {
+			folders: [],
+			membership: {},
+		};
+		try {
+			layout = this.listFolders();
+		} catch {
+			// No folders file yet: every chat is unfiled.
+		}
 		const model = headquartersModel({
-			sites: placed.sites.map(({ open: _open, ...site }) => site),
+			sites: placed.sites.map(({ open: _open, ...site }) => ({
+				...site,
+				...(seen[site.id] ? { born: seen[site.id] } : {}),
+			})),
+			folders: layout.folders,
+			membership: layout.membership,
+			failedAt:
+				failed.status === "fulfilled"
+					? failed.value.map((run) => run.completedAt ?? run.updatedAt)
+					: [],
+			...(this.away !== undefined ? { lastVisit: this.away } : {}),
 			approvals: this.approvals,
 			chats: chats.status === "fulfilled" ? chats.value : [],
 			runs:
@@ -245,7 +319,7 @@ export class HeadquartersScreen implements vscode.Disposable {
 							}),
 						)
 					: [],
-			now: Date.now(),
+			now,
 			...(this.edition.displayName ? { name: this.edition.displayName } : {}),
 		});
 		await this.panel.webview.postMessage({

@@ -24,7 +24,14 @@ function interior(
 	motion = "day",
 	live = false,
 	assignments = [],
+	names = rooms,
+	upper = ["Operations", "Archive", "Command centre"],
 ) {
+	// Room names are the person's folder names: text, never markup.
+	const safe = (text) =>
+		String(text ?? "")
+			.slice(0, 26)
+			.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 	const floors = [1, 2, 3, 4, 6][lv - 1],
 		dy = 125 * (3 - floors);
 	const rect = (x, y, w, h, c, r = 0, extra = "") =>
@@ -184,7 +191,7 @@ function interior(
 			path("M556-7l45-22v111l-45 23Z", "#4a4d50");
 		if (f >= 3) {
 			const c = ["#84efb4", "#fcbd79", "#9dc3ff"][f - 3],
-				title = ["Cloud tasks", "Archive", "Control room"][f - 3];
+				title = safe(upper[f - 3]);
 			let extra =
 				rect(26, -5, 532, 108, "#1b232b") +
 				path("M26 103L61 80H558V103Z", "#4b5259") +
@@ -289,7 +296,7 @@ function interior(
 					rect(43, 12, 119, 19, "#171c22", 3) +
 					rect(49, 17, 3, 9, c, 1) +
 					'<text x="58" y="25.5" font-size="11.5" font-weight="600" fill="#f7f4ea">' +
-					rooms[i] +
+					safe(names[i] ?? "") +
 					"</text>";
 				if (i === 1 || i === 4) {
 					b += plank(210, 14, 40, 71, 6, "#1d242a", "#111619", "#86898b");
@@ -409,7 +416,7 @@ function interior(
 				);
 				shell +=
 					'<g role="button" aria-label="' +
-					rooms[i] +
+					safe(names[i] ?? "") +
 					' room" tabindex="0" class="office" data-agent="' +
 					i +
 					'" transform="translate(' +

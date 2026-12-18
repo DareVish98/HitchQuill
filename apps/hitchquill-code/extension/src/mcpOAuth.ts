@@ -142,6 +142,11 @@ export function requestedScopes(
 			"search:confluence:agent-interface",
 			"offline_access",
 		].filter((scope) => supported.includes(scope));
+	// Neither the challenge nor the config names a scope: the MCP authorization
+	// spec says to ask for what the server's metadata lists. A server behind
+	// Entra ID needs this: it lists its API scope there, and a request for
+	// offline_access alone is refused (AADSTS70011).
+	if (supported.length) return withOfflineAccess(supported);
 	return withOfflineAccess([]);
 }
 

@@ -162,8 +162,16 @@ type ManifestFile = {
 	version: typeof MANIFEST_VERSION;
 	entries: Record<string, ManifestEntry>;
 };
+// Chats Tandem encrypted carry its name for the format and the key id; they
+// are the same AES-GCM envelope and key, so both names are read.
+const ENCRYPTED_SESSION_FORMATS: readonly string[] = [
+	"hitchquill-encrypted-session-store",
+	"tandem-encrypted-session-store",
+];
 type EncryptedEnvelope = {
-	format: "hitchquill-encrypted-session-store";
+	format:
+		| "hitchquill-encrypted-session-store"
+		| "tandem-encrypted-session-store";
 	version: 1;
 	algorithm: "aes-256-gcm";
 	metadata?: SessionStoreMetadata;
@@ -4204,7 +4212,8 @@ export class SessionStore {
 		}
 		if (
 			store.metadata?.keyId &&
-			store.metadata.keyId !== keyIdentifier(this.encryptionKey)
+			store.metadata.keyId !== keyIdentifier(this.encryptionKey) &&
+			store.metadata.keyId !== keyIdentifier(this.encryptionKey, "tandem")
 		) {
 			throw new SessionStoreRecoveryError(
 				"SESSION_STORE_KEY_MISMATCH",
@@ -4950,9 +4959,12 @@ function hasUsableEncryptionKey(value: string | Uint8Array): boolean {
 		: value.byteLength > 0;
 }
 
-function keyIdentifier(key: Uint8Array): string {
+function keyIdentifier(
+	key: Uint8Array,
+	name: "hitchquill" | "tandem" = "hitchquill",
+): string {
 	return createHash("sha256")
-		.update("hitchquill-session-store-key-id-v1\0")
+		.update(`${name}-session-store-key-id-v1\0`)
 		.update(key)
 		.digest("hex")
 		.slice(0, 32);
@@ -4962,8 +4974,9 @@ function isEncryptedEnvelope(value: unknown): value is EncryptedEnvelope {
 	return (
 		typeof value === "object" &&
 		value !== null &&
-		(value as Partial<EncryptedEnvelope>).format ===
-			"hitchquill-encrypted-session-store"
+		ENCRYPTED_SESSION_FORMATS.includes(
+			String((value as Partial<EncryptedEnvelope>).format),
+		)
 	);
 }
 

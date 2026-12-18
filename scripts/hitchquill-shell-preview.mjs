@@ -1,0 +1,933 @@
+#!/usr/bin/env node
+// A clickable preview of the business view's app shell, with made-up data.
+//
+//   node scripts/hitchquill-shell-preview.mjs [--port 4380]
+//
+// The screens are the extension's own pages (Headquarters, the chat list, a
+// chat and the Library), loaded from apps/hitchquill-code/extension/media.
+// A small stand-in host answers their messages with the sample data below,
+// in place of the editor and the daemon. The top bar and footer use the
+// editor's own top-bar stylesheet; the editor around them is left out.
+// Nothing here reads real data: every chat, approval and task is invented.
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { createServer } from "node:http";
+import { extname, join, normalize, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const extension = join(root, "apps/hitchquill-code/extension");
+const media = join(extension, "media");
+const shellDir = join(
+	root,
+	"vendor/code-oss/src/vs/workbench/browser/parts/titlebar",
+);
+const { headquartersModel } = await import(
+	join(extension, "src/headquartersLogic.ts")
+);
+const portArg = process.argv.indexOf("--port");
+const PORT = portArg > 0 ? Number(process.argv[portArg + 1]) : 4380;
+
+// ---------- sample data (all invented) ----------
+
+const now = Date.now();
+const minutes = (n) => new Date(now - n * 60_000).toISOString();
+const MODEL = "Auto";
+
+const chats = [
+	{
+		id: "c-campaign",
+		title: "Q3 campaign performance summary",
+		status: "running",
+		activity: "Reading the weekly export",
+		updatedAt: minutes(1),
+		preview: "Pulling the numbers for each region…",
+		messages: [
+			[
+				"user",
+				"Summarise how the Q3 campaigns did by region, with a short table.",
+			],
+			[
+				"assistant",
+				"Here is where things stand so far:\n\n| Region | Spend | Conversions | Cost per conversion |\n| --- | --- | --- | --- |\n| North | $42,300 | 1,912 | $22.12 |\n| South | $31,800 | 1,204 | $26.41 |\n| West | $27,150 | 1,388 | $19.56 |\n\nWest is the most efficient. I'm reading the weekly export now to check whether that held in September.",
+			],
+		],
+	},
+	{
+		id: "c-newsletter",
+		title: "Draft the partner newsletter",
+		status: "waiting_approval",
+		ask: "Wants to run a command",
+		updatedAt: minutes(4),
+		preview: "Ready to build the preview",
+		messages: [
+			[
+				"user",
+				"Draft this month's partner newsletter from the notes in the shared folder.",
+			],
+			[
+				"assistant",
+				"I've drafted it with three sections: product updates, upcoming webinars and a partner spotlight. I'd like to build a preview so you can see it as partners will.",
+			],
+		],
+	},
+	{
+		id: "c-pricing",
+		title: "Clean up the pricing spreadsheet",
+		status: "completed",
+		updatedAt: minutes(55),
+		preview: "Removed 14 duplicate rows and fixed the currency column.",
+		messages: [
+			[
+				"user",
+				"The pricing sheet has duplicates and mixed currencies. Can you tidy it?",
+			],
+			[
+				"assistant",
+				"Done. I removed 14 duplicate rows, converted every price to USD and added a column with the original currency.",
+			],
+		],
+	},
+	{
+		id: "c-research",
+		title: "Research competitor launches",
+		status: "completed",
+		updatedAt: minutes(60 * 20),
+		preview: "Five launches this quarter, summarised with links.",
+		messages: [
+			["user", "What did competitors launch this quarter?"],
+			[
+				"assistant",
+				"Five launches stood out. The summary is in a canvas, with a link to each announcement.",
+			],
+		],
+	},
+	{
+		id: "c-digest",
+		title: "Weekly metrics digest",
+		status: "completed",
+		updatedAt: minutes(60 * 26),
+		preview: "Traffic up 6%, sign-ups steady.",
+		messages: [
+			["user", "Send me the weekly metrics digest."],
+			[
+				"assistant",
+				"Traffic is up 6% on last week and sign-ups are steady. Two pages lost rank; both are listed below.",
+			],
+		],
+	},
+	{
+		id: "c-links",
+		title: "Fix broken links on the help center",
+		status: "idle",
+		updatedAt: minutes(60 * 50),
+		preview: "Found 9 broken links across 4 articles.",
+		messages: [
+			["user", "Find the broken links on the help center."],
+			[
+				"assistant",
+				"I found 9 broken links across 4 articles. Want me to suggest replacements?",
+			],
+		],
+	},
+	{
+		id: "o-launch",
+		title: "Launch readiness review",
+		status: "running",
+		updatedAt: minutes(2),
+		preview: "3 steps: checklist, copy review, sign-off",
+		orchestrationParent: true,
+		messages: [
+			["user", "Check we're ready to launch the new onboarding flow."],
+		],
+	},
+];
+
+let approvals = [
+	{
+		requestId: "a-1",
+		sessionId: "c-newsletter",
+		runId: "r-1",
+		reason: "Wants to run a command",
+		command: "npm",
+		args: ["run", "preview:newsletter"],
+		createdAt: minutes(4),
+	},
+	{
+		requestId: "a-2",
+		sessionId: "o-launch",
+		runId: "r-2",
+		reason: "Wants to open a page",
+		command: "open",
+		args: ["https://status.example.com"],
+		createdAt: minutes(2),
+	},
+];
+
+// 18 finished chats: level 3 (Headquarters), 12 to go to the campus.
+const runs = Array.from({ length: 18 }, (_, i) => {
+	const done = chats.filter((chat) => chat.status === "completed");
+	const chat = done[i % done.length];
+	return {
+		threadId: chat.id,
+		kind: "primary",
+		completedAt: minutes(55 + i * 180),
+		updatedAt: minutes(55 + i * 180),
+	};
+});
+
+const state = {
+	theme: "dark",
+	plain: false,
+	still: false,
+	view: "outside",
+	libraryTab: "history",
+	chat: "c-campaign",
+};
+
+const statusOf = (chat) =>
+	approvals.some((a) => a.sessionId === chat.id)
+		? "waiting_approval"
+		: chat.status === "waiting_approval"
+			? "running"
+			: chat.status;
+
+function hqModel() {
+	return {
+		type: "model",
+		model: headquartersModel({
+			approvals,
+			chats: chats.map((chat) => ({
+				id: chat.id,
+				title: chat.title,
+				updatedAt: chat.updatedAt,
+				isRunning: statusOf(chat) === "running",
+			})),
+			runs,
+			now: Date.now(),
+			name: "Alex Morgan",
+		}),
+		plain: state.plain,
+		still: state.still,
+		view: state.view,
+		offline: false,
+	};
+}
+
+function navigatorSessions() {
+	return {
+		type: "sessions",
+		edition: "business",
+		shell: true,
+		folders: [
+			{
+				id: "f-launch",
+				name: "Launch readiness review",
+				kind: "orchestration",
+				parentSessionId: "o-launch",
+			},
+		],
+		orchestrations: [
+			{
+				id: "f-launch",
+				title: "Launch readiness review",
+				parentSessionId: "o-launch",
+				children: [
+					{
+						id: "s-1",
+						title: "Go through the launch checklist",
+						status: "completed",
+					},
+					{ id: "s-2", title: "Review the onboarding copy", status: "running" },
+					{ id: "s-3", title: "Prepare the sign-off note", status: "queued" },
+				],
+			},
+		],
+		folderEnabled: true,
+		pinned: ["c-campaign"],
+		connection: "connected",
+		detail: "",
+		items: chats.map((chat) => ({
+			id: chat.id,
+			sessionId: chat.id,
+			title: chat.title,
+			status: statusOf(chat),
+			ask: approvals.find((a) => a.sessionId === chat.id)?.reason,
+			activity: chat.activity,
+			model: MODEL,
+			mode: "agent",
+			preview: chat.preview,
+			activityAt: chat.updatedAt,
+			updatedAt: chat.updatedAt,
+			createdAt: chat.updatedAt,
+			open: chat.id === state.chat,
+			orchestrationParent: chat.orchestrationParent,
+			folderId: chat.orchestrationParent ? "f-launch" : undefined,
+		})),
+	};
+}
+
+const LIBRARY = {
+	history: () => ({
+		roots: [
+			{
+				kind: "folder",
+				id: "f-marketing",
+				title: "Marketing",
+				children: chats
+					.filter((c) =>
+						["c-campaign", "c-newsletter", "c-research"].includes(c.id),
+					)
+					.map(historyNode),
+			},
+			...chats
+				.filter(
+					(c) => !["c-campaign", "c-newsletter", "c-research"].includes(c.id),
+				)
+				.map(historyNode),
+		],
+		query: "",
+		foldersAvailable: true,
+	}),
+	skills: () => ({
+		daemonRunning: true,
+		skills: [
+			[
+				"brand-voice",
+				"Brand voice",
+				"Writes in the company's tone, with its words to use and avoid.",
+			],
+			[
+				"spreadsheet-tidy",
+				"Spreadsheet tidy-up",
+				"Finds duplicates, mixed formats and empty rows in a sheet.",
+			],
+			[
+				"meeting-notes",
+				"Meeting notes",
+				"Turns rough notes into decisions, owners and next steps.",
+			],
+			[
+				"report-charts",
+				"Report charts",
+				"Draws clear charts for a report from a table.",
+			],
+		].map(([id, name, description], i) => ({
+			id,
+			name,
+			description,
+			enabled: i !== 3,
+			trusted: true,
+			status: "ok",
+			source: "workspace",
+		})),
+	}),
+	connectors: () => ({
+		edition: "business",
+		signedIn: true,
+		daemonRunning: true,
+		entries: [
+			["c-docs", "Documents", "Search and read the team's shared documents."],
+			["c-calendar", "Calendar", "See free time and schedule meetings."],
+			[
+				"c-tickets",
+				"Tickets",
+				"Read and update tickets in the team's tracker.",
+			],
+			["c-analytics", "Analytics", "Query traffic and campaign numbers."],
+		].map(([id, name, description], i) => ({
+			id,
+			name,
+			description,
+			enabled: i !== 2,
+			installed: i !== 2,
+			status: i === 3 ? "needs_auth" : "ok",
+		})),
+		// The connected copies of the catalog entries (the last needs a sign-in).
+		servers: [
+			["c-docs", "connected", ["search", "read"]],
+			["c-calendar", "connected", ["free_time", "schedule"]],
+			["c-analytics", "auth-required", []],
+		].map(([id, serverState, tools]) => ({
+			id: `catalog-${id}`,
+			name: id,
+			state: serverState,
+			tools: tools.map((name) => ({ name })),
+			provenance: "catalog",
+		})),
+	}),
+	canvases: () => ({
+		repos: [],
+		madeInChats: [
+			{
+				path: "reports/competitor-launches-q3.canvas",
+				title: "Competitor launches, Q3",
+				kind: "canvas",
+				action: "created",
+				at: now - 60 * 60_000 * 20,
+			},
+			{
+				path: "reports/q3-campaign-summary.md",
+				title: "Q3 campaign summary",
+				kind: "document",
+				action: "updated",
+				at: now - 60 * 60_000,
+			},
+		],
+		artifacts: [],
+		artifactsSupported: false,
+		publishSupported: false,
+	}),
+	activity: () => ({
+		approvals: approvals.map((a) => ({
+			...a,
+			title: chats.find((c) => c.id === a.sessionId)?.title,
+		})),
+		tasks: [],
+		processes: [],
+		health: {
+			connected: true,
+			chats: [],
+			problems: [],
+			memory: { heapUsedMb: 182, heapLimitMb: 4096 },
+			uptimeMs: 3 * 60 * 60_000,
+		},
+	}),
+	scheduled: () => ({
+		tasks: [
+			scheduled(
+				"t-digest",
+				"Weekly metrics digest",
+				"Every Monday at 9:00",
+				60 * 26,
+				"completed",
+			),
+			scheduled(
+				"t-links",
+				"Check the help center for broken links",
+				"Every day at 7:00",
+				60 * 5,
+				"completed",
+			),
+			scheduled(
+				"t-budget",
+				"Budget pacing check",
+				"Every weekday at 16:00",
+				60 * 22,
+				"failed",
+				false,
+			),
+		],
+		canCloud: false,
+		cloudUnavailable: "Cloud tasks are not set up in this preview.",
+		timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+		folders: [],
+		chats: [],
+		chatFolders: [],
+		models: [],
+	}),
+	memory: () => ({
+		enabled: true,
+		allowed: true,
+		own: {
+			chars: 412,
+			limit: 4000,
+			rules:
+				"Write in plain English.\nUse US dollars in every table.\nKeep summaries under 200 words.",
+		},
+		accepted: [],
+		suggestions: [],
+	}),
+	usage: () => ({}),
+	notifications: () => ({
+		style: "quiet",
+		events: { finished: true, needs: true, failed: true },
+	}),
+	feedback: () => ({ signedIn: false, items: [] }),
+};
+
+function historyNode(chat) {
+	return {
+		kind: "session",
+		id: chat.id,
+		title: chat.title,
+		updatedAt: chat.updatedAt,
+		messages: chat.messages.length,
+		model: MODEL,
+		mode: "agent",
+		sideChat: false,
+		fork: false,
+		interrupted: false,
+		children: [],
+	};
+}
+
+function scheduled(id, name, when, lastMinutes, status, enabled = true) {
+	const last = {
+		id: `${id}-run`,
+		taskId: id,
+		slot: minutes(lastMinutes),
+		startedAt: minutes(lastMinutes),
+		finishedAt: minutes(lastMinutes - 3),
+		kind: "scheduled",
+		status,
+		...(status === "failed"
+			? { reason: "The analytics connector needs signing in again." }
+			: {}),
+	};
+	return {
+		id,
+		name,
+		prompt: `${name}.`,
+		folder: "",
+		folderName: "No project",
+		place: "computer",
+		schedule: { kind: "text", text: when },
+		when,
+		next: new Date(now + 60 * 60_000 * 9).toISOString(),
+		enabled,
+		permissions: "read-only",
+		chatMode: "new",
+		last,
+		runs: [last],
+		...(enabled ? {} : { pausedReason: "Paused after the last run failed." }),
+	};
+}
+
+// ---------- the stand-in host ----------
+
+function hostReplies(screen, message) {
+	const type = message?.type;
+	if (screen === "headquarters") {
+		if (type === "ready") return { replies: [hqModel()] };
+		if (type === "decide") {
+			approvals = approvals.filter((a) => a.requestId !== message.requestId);
+			return { replies: [hqModel()], refresh: true };
+		}
+		if (type === "plain") state.plain = message.value === true;
+		if (type === "still") state.still = message.value === true;
+		if (type === "view")
+			state.view = message.value === "inside" ? "inside" : "outside";
+		if (["plain", "still", "view"].includes(type))
+			return { replies: [hqModel()] };
+		if (type === "open")
+			return { nav: { route: "workspace", chat: message.sessionId } };
+		if (type === "newChat" || type === "workspace")
+			return { nav: { route: "workspace" } };
+		if (type === "activity")
+			return { nav: { route: "library", tab: "activity" } };
+	}
+	if (screen === "navigator") {
+		if (type === "ready") return { replies: [navigatorSessions()] };
+		if (type === "open" || type === "openSide") {
+			const id = message.id ?? message.sessionId;
+			return { nav: { route: "workspace", chat: id } };
+		}
+		if (type === "library")
+			return { nav: { route: "library", tab: message.tab } };
+		if (type === "orchestrationBoard" || type === "openOrchestration")
+			return { nav: { route: "workspace", chat: "o-launch" } };
+	}
+	if (screen === "library") {
+		if (type === "ready")
+			return {
+				replies: [
+					{ type: "edition", edition: "business", server: true, shell: true },
+					{ type: "signedIn", value: true },
+					{ type: "tab", tab: state.libraryTab },
+					libraryData(state.libraryTab),
+				],
+			};
+		if (type === "tab" || type === "refresh") {
+			const tab = message.tab ?? message.section ?? state.libraryTab;
+			state.libraryTab = tab;
+			return { replies: [libraryData(tab)] };
+		}
+		if (type === "action" && message.action === "open")
+			return {
+				nav: { route: "workspace", chat: message.id ?? message.sessionId },
+			};
+	}
+	if (screen === "chat" && type === "ready") return { replies: chatReplies() };
+	return { replies: [] };
+}
+
+function libraryData(tab) {
+	const make = LIBRARY[tab];
+	return { type: "data", section: tab, data: make ? make() : {} };
+}
+
+function chatReplies() {
+	const chat = chats.find((c) => c.id === state.chat) ?? chats[0];
+	const replies = [{ type: "reset" }];
+	for (const [i, [role, text]] of chat.messages.entries())
+		replies.push({
+			type: "history",
+			id: `${chat.id}-${i}`,
+			role,
+			text,
+			createdAt: minutes(10 - i),
+		});
+	return replies;
+}
+
+// ---------- pages ----------
+
+function themeVariables(theme) {
+	const file =
+		theme === "light" ? "hitchquill-light.json" : "hitchquill-soft-dark.json";
+	const json = JSON.parse(readFileSync(join(media, file), "utf8"));
+	const vars = Object.entries(json.colors)
+		.map(([key, value]) => `--vscode-${key.replaceAll(".", "-")}: ${value};`)
+		.join("\n");
+	return `:root {\n${vars}\n--vscode-font-family: "Hanken Grotesk", -apple-system, system-ui, sans-serif;\n--vscode-font-size: 13px;\n--vscode-font-weight: normal;\n--vscode-editor-font-family: "SF Mono", Menlo, monospace;\n--vscode-editor-font-size: 12px;\n}\nhtml, body { margin: 0; }`;
+}
+
+// The stand-in for the editor's webview host, loaded before each page's script.
+const HOST_JS = `
+const screen = document.currentScript.dataset.screen;
+const theme = document.currentScript.dataset.theme;
+document.documentElement.classList.add(theme === "light" ? "vscode-light" : "vscode-dark");
+addEventListener("DOMContentLoaded", () =>
+	document.body.classList.add(theme === "light" ? "vscode-light" : "vscode-dark"));
+let saved;
+try { saved = JSON.parse(sessionStorage.getItem("state:" + screen) || "null"); } catch {}
+window.acquireVsCodeApi = () => ({
+	getState: () => saved,
+	setState: (value) => { saved = value; sessionStorage.setItem("state:" + screen, JSON.stringify(value)); return value; },
+	postMessage: async (message) => {
+		const response = await fetch("/rpc/" + screen, { method: "POST", body: JSON.stringify(message ?? null) });
+		const { replies = [], nav, refresh } = await response.json();
+		for (const reply of replies) window.postMessage(reply, "*");
+		if (nav || refresh) parent.postMessage({ preview: true, nav, refresh }, "*");
+	},
+});
+addEventListener("message", (event) => {
+	if (event.data?.previewReload) location.reload();
+});
+`;
+
+function page(screen, theme, head, body) {
+	return `<!doctype html><html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>${themeVariables(theme)}</style>
+<script data-screen="${screen}" data-theme="${theme}">${HOST_JS}</script>
+${head}</head>${body}</html>`;
+}
+
+const css = (name) => `<link rel="stylesheet" href="/media/${name}">`;
+const js = (name) => `<script type="module" src="/media/${name}"></script>`;
+
+function screenPage(screen, theme) {
+	if (screen === "headquarters")
+		return page(
+			screen,
+			theme,
+			css("tokens.css") + css("headquarters/hq.css"),
+			`<body><main id="app" class="hq" aria-busy="true" aria-label="Headquarters"></main>${js("headquarters/hq.js")}</body>`,
+		);
+	if (screen === "navigator")
+		return page(
+			screen,
+			theme,
+			css("tokens.css") + css("launcher.css"),
+			`<body class="side-navigator"><div id="connection" class="connection" data-state="connected" role="status"></div><div class="navigator-content"><nav id="sessions" aria-label="HitchQuill chats"></nav></div>${js("launcher.js")}</body>`,
+		);
+	if (screen === "library")
+		return page(
+			screen,
+			theme,
+			css("tokens.css") + css("library.css") + css("budget.css"),
+			`<body><main id="app" class="library" aria-busy="true"><p class="lib-loading">Loading Library…</p></main>${js("library.js")}</body>`,
+		);
+	if (screen === "chat") return chatPage(theme);
+	return undefined;
+}
+
+function chatPage(theme) {
+	// The chat's own markup, taken from its host (src/chat.ts) so it stays the same.
+	const source = readFileSync(join(extension, "src/chat.ts"), "utf8");
+	const start = source.indexOf("<title>${title}</title></head>");
+	const end = source.indexOf("</html>`;", start);
+	const template = source.slice(start, end + "</html>".length);
+	const chat = chats.find((c) => c.id === state.chat) ?? chats[0];
+	const scope = {
+		title: escapeHtml(chat.title),
+		currentEdition: () => "business",
+		emptyStarters: () => "",
+		isBusiness: () => true,
+		nonce: "",
+		scriptUri: "/media/chat.js",
+		encodeURIComponent,
+	};
+	const self = {
+		sessionId: chat.id,
+		draft: { id: chat.id },
+		isBound: true,
+		daemon: { workspaceRoot: "" },
+		usesOwnFolder: () => true,
+	};
+	const body = template.replace(
+		/\$\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}/g,
+		(_, expression) => {
+			const run = new Function(
+				...Object.keys(scope),
+				`return (${expression});`,
+			);
+			return String(run.call(self, ...Object.values(scope)) ?? "");
+		},
+	);
+	return page(
+		"chat",
+		theme,
+		css("tokens.css") + css("chat.css") + css("budget.css"),
+		body.replace(
+			'<script type="module" nonce="" src="/media/chat.js">',
+			'<script type="module" src="/media/chat.js">',
+		),
+	);
+}
+
+const escapeHtml = (text) =>
+	String(text).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+// The top bar: the editor's own stylesheet and wordmark, drawn by the page.
+function shellPage() {
+	const source = readFileSync(join(shellDir, "hitchquillShell.ts"), "utf8");
+	const grab = (name) => {
+		const match = source.match(
+			new RegExp(
+				`const ${name}[^=]*= (\\[[\\s\\S]*?\\n\\]|\\{[\\s\\S]*?\\n\\});`,
+			),
+		);
+		return match ? match[1] : "[]";
+	};
+	return `<!doctype html><html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HitchQuill — shell preview</title>
+<style id="theme"></style>
+<link rel="stylesheet" href="/media/tokens.css">
+<link rel="stylesheet" href="/shell/hitchquillShell.css">
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--vscode-editor-background); color: var(--vscode-foreground); font-family: "Hanken Grotesk", system-ui, sans-serif; }
+.app { display: grid; grid-template-rows: 64px minmax(0, 1fr) 30px; height: 100vh; }
+.titlebar { display: flex; background: var(--vscode-titleBar-activeBackground); border-bottom: 1px solid var(--vscode-panel-border, transparent); }
+.body { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 0; }
+.body.no-side { grid-template-columns: minmax(0, 1fr); }
+.body.no-side #side { display: none; }
+iframe { border: 0; width: 100%; height: 100%; display: block; }
+#side { background: var(--vscode-sideBar-background); border-right: 1px solid var(--vscode-panel-border, transparent); }
+.footer { display: flex; justify-content: flex-end; align-items: center; gap: 22px; padding: 0 22px; font-size: 11.5px; color: var(--vscode-statusBar-foreground); background: var(--vscode-statusBar-background); border-top: 1px solid var(--vscode-panel-border, transparent); }
+.footer button { all: unset; cursor: pointer; }
+.note { position: fixed; left: 12px; bottom: 40px; font-size: 11px; color: var(--vscode-descriptionForeground); background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-panel-border); border-radius: 8px; padding: 6px 9px; opacity: .85; }
+dialog { background: var(--vscode-quickInput-background, var(--vscode-editorWidget-background)); color: var(--vscode-foreground); border: 1px solid var(--vscode-panel-border); border-radius: 12px; padding: 0; width: min(560px, 90vw); margin-top: 12vh; }
+dialog input { all: unset; display: block; box-sizing: border-box; width: 100%; padding: 14px 16px; border-bottom: 1px solid var(--vscode-panel-border); font-size: 14px; }
+dialog ul { list-style: none; margin: 0; padding: 6px; max-height: 50vh; overflow: auto; }
+dialog li.group { font-size: 11px; color: var(--vscode-descriptionForeground); padding: 8px 10px 4px; }
+dialog li button { all: unset; display: flex; justify-content: space-between; width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 7px; cursor: pointer; font-size: 13px; }
+dialog li button:hover, dialog li button:focus { background: var(--vscode-list-hoverBackground); }
+dialog li small { color: var(--vscode-descriptionForeground); }
+</style></head><body>
+<div class="app">
+	<header class="titlebar"><div class="hq-shell" id="bar"></div></header>
+	<div class="body" id="body"><iframe id="side" title="Chats"></iframe><iframe id="main" title="Screen"></iframe></div>
+	<footer class="footer"><span>v0.1.0</span><button type="button" title="Switch to the developer view (not part of this preview)">Business view</button><button type="button" id="usage">Usage</button></footer>
+</div>
+<div class="note">Preview with made-up data. The screens are the app's own pages; the editor around them is left out.</div>
+<dialog id="search"><input placeholder="Search chats, screens, Library and commands" aria-label="Search"><ul></ul></dialog>
+<script>
+const WORDMARK = ${grab("WORDMARK")};
+const ICONS = ${grab("ICONS")};
+const TABS = [
+	["headquarters", "Headquarters"], ["workspace", "Workspace", ["orchestrations"]],
+	["library", "Library", ["scheduled"]], ["admin", "Admin"],
+];
+let route = "headquarters", theme = "dark", attention = 0, chat = "c-campaign";
+const SVG = "http://www.w3.org/2000/svg";
+const el = (tag, attrs = {}, ns) => { const e = ns ? document.createElementNS(SVG, tag) : document.createElement(tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+function icon(name) { const s = el("svg", { viewBox: "0 0 16 16", class: "hq-shell-icon", "aria-hidden": "true" }, true); for (const d of ICONS[name] || []) s.append(el("path", { d }, true)); return s; }
+function wordmark() { const s = el("svg", { viewBox: "0 0 1042 198", class: "hq-shell-wordmark", "aria-hidden": "true" }, true); for (const part of WORDMARK) { const p = el("path", { d: part.d, "fill-rule": "evenodd", class: part.accent ? "hq-shell-wordmark-accent" : "" }, true); if (part.at) p.setAttribute("transform", "translate(" + part.at + ")"); s.append(p); } return s; }
+function drawBar() {
+	const bar = document.getElementById("bar"); bar.replaceChildren();
+	const brand = el("button", { type: "button", class: "hq-shell-brand", "aria-label": "HitchQuill: go to Headquarters" }); brand.append(wordmark()); brand.onclick = () => go("headquarters"); bar.append(brand);
+	const nav = el("nav", { class: "hq-shell-tabs", "aria-label": "Screens" });
+	for (const [id, label, also = []] of TABS) {
+		const active = id === route || also.includes(route);
+		const b = el("button", { type: "button", class: "hq-shell-tab" + (active ? " active" : "") }); if (active) b.setAttribute("aria-current", "page");
+		b.append(Object.assign(document.createElement("span"), { textContent: label }));
+		if (id === "headquarters" && attention) b.append(Object.assign(el("span", { class: "hq-shell-badge" }), { textContent: String(attention) }));
+		b.onclick = () => go(id); nav.append(b);
+	}
+	bar.append(nav, el("div", { class: "hq-shell-spacer" }));
+	const search = el("button", { type: "button", class: "hq-shell-search" }); search.append(icon("search"), Object.assign(el("span", { class: "hq-shell-search-label" }), { textContent: "Search" }), Object.assign(document.createElement("kbd"), { textContent: "⌘ K" })); search.onclick = openSearch;
+	const themeButton = el("button", { type: "button", class: "hq-shell-icon-button", "aria-label": "Switch to the " + (theme === "dark" ? "light" : "dark") + " theme" }); themeButton.append(icon(theme === "dark" ? "sun" : "moon")); themeButton.onclick = () => { theme = theme === "dark" ? "light" : "dark"; applyTheme(); };
+	const bell = el("button", { type: "button", class: "hq-shell-icon-button" + (attention ? " unread" : ""), "aria-label": "Notifications" }); bell.append(icon("bell")); bell.onclick = () => go("library", { tab: "activity" });
+	const account = el("button", { type: "button", class: "hq-shell-account", "aria-label": "Account" }); account.textContent = "AM";
+	bar.append(search, themeButton, bell, account);
+}
+async function applyTheme() {
+	document.getElementById("theme").textContent = await (await fetch("/theme.css?theme=" + theme)).text();
+	drawBar(); load(true);
+}
+function src(screen, extra = "") { return "/screen/" + screen + "?theme=" + theme + "&v=" + Date.now() + extra; }
+let current = {};
+function load(force) {
+	const body = document.getElementById("body"), side = document.getElementById("side"), main = document.getElementById("main");
+	body.classList.toggle("no-side", route === "admin");
+	if (force || !side.src) side.src = src("navigator");
+	const want = route === "headquarters" ? "headquarters" : route === "workspace" || route === "orchestrations" ? "chat" : route === "admin" ? "admin" : "library";
+	if (want === "admin") { main.src = "http://localhost:4311/admin/overview"; current = { want }; return; }
+	const key = want + ":" + chat + ":" + theme;
+	if (force || current.key !== key) { main.src = src(want); current = { want, key }; }
+}
+async function go(next, options = {}) {
+	if (options.chat) chat = options.chat;
+	await fetch("/state", { method: "POST", body: JSON.stringify({ chat, libraryTab: options.tab ?? (next === "scheduled" ? "scheduled" : undefined) }) });
+	const sameLibrary = (next === "library" || next === "scheduled") && current.want === "library";
+	route = next; drawBar();
+	if (sameLibrary && (options.tab || next === "scheduled")) { current = {}; }
+	load(false);
+	if (options.chat) document.getElementById("side").contentWindow.postMessage({ previewReload: true }, "*");
+}
+addEventListener("message", async (event) => {
+	if (!event.data?.preview) return;
+	const { nav, refresh } = event.data;
+	if (refresh) { await poll(); document.getElementById("side").contentWindow.postMessage({ previewReload: true }, "*"); }
+	if (nav) go(nav.route, { chat: nav.chat, tab: nav.tab });
+});
+async function poll() { const s = await (await fetch("/state")).json(); if (s.attention !== attention) { attention = s.attention; drawBar(); } }
+// ⌘K: the same list the app shows (src/shellLogic.ts searchItems).
+const dialog = document.getElementById("search");
+async function openSearch() {
+	const items = await (await fetch("/search")).json();
+	const input = dialog.querySelector("input"), list = dialog.querySelector("ul");
+	const draw = () => {
+		const q = input.value.toLowerCase(); list.replaceChildren(); let group;
+		for (const item of items.filter((i) => (i.label + " " + (i.description || "")).toLowerCase().includes(q))) {
+			if (item.group !== group) { group = item.group; list.append(Object.assign(el("li", { class: "group" }), { textContent: group })); }
+			const li = el("li"), b = el("button", { type: "button" }); b.append(Object.assign(document.createElement("span"), { textContent: item.label }), Object.assign(document.createElement("small"), { textContent: item.description || "" }));
+			b.onclick = () => { dialog.close(); run(item); }; li.append(b); list.append(li);
+		}
+	};
+	input.value = ""; input.oninput = draw; draw(); dialog.showModal(); input.focus();
+}
+function run(item) {
+	if (item.command === "hitchquill.shell.navigate") go(item.arg);
+	else if (item.command === "hitchquill.openSession") go("workspace", { chat: item.arg });
+	else if (item.command === "hitchquill.openLibrary") go("library", { tab: item.arg });
+	else if (item.command === "hitchquill.newChat") go("workspace");
+}
+addEventListener("keydown", (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openSearch(); } });
+document.getElementById("usage").onclick = () => go("library", { tab: "usage" });
+applyTheme(); poll(); setInterval(poll, 3000);
+</script></body></html>`;
+}
+
+// ---------- server ----------
+
+const TYPES = {
+	".js": "text/javascript",
+	".mjs": "text/javascript",
+	".css": "text/css",
+	".svg": "image/svg+xml",
+	".png": "image/png",
+	".woff2": "font/woff2",
+	".woff": "font/woff",
+	".ttf": "font/ttf",
+	".json": "application/json",
+};
+
+function serveFile(res, base, path) {
+	const file = normalize(join(base, path));
+	if (!file.startsWith(base) || !existsSync(file) || !statSync(file).isFile()) {
+		res.writeHead(404).end("Not found");
+		return;
+	}
+	res.writeHead(200, {
+		"content-type": TYPES[extname(file)] ?? "application/octet-stream",
+		"cache-control": "no-store",
+	});
+	res.end(readFileSync(file));
+}
+
+const readBody = (req) =>
+	new Promise((done) => {
+		let text = "";
+		req.on("data", (chunk) => {
+			text += chunk;
+		});
+		req.on("end", () => {
+			try {
+				done(JSON.parse(text || "null"));
+			} catch {
+				done(null);
+			}
+		});
+	});
+
+const { searchItems } = await import(join(extension, "src/shellLogic.ts"));
+
+const server = createServer(async (req, res) => {
+	const url = new URL(req.url ?? "/", "http://localhost");
+	const send = (body, type = "text/html; charset=utf-8") => {
+		res.writeHead(200, { "content-type": type, "cache-control": "no-store" });
+		res.end(typeof body === "string" ? body : JSON.stringify(body));
+	};
+	try {
+		if (url.pathname === "/") return send(shellPage());
+		if (url.pathname === "/theme.css")
+			return send(
+				themeVariables(url.searchParams.get("theme") ?? "dark"),
+				"text/css",
+			);
+		if (url.pathname.startsWith("/media/"))
+			return serveFile(res, media, url.pathname.slice("/media/".length));
+		if (url.pathname === "/shell/hitchquillShell.css")
+			return serveFile(res, join(shellDir, "media"), "hitchquillShell.css");
+		if (url.pathname.startsWith("/screen/")) {
+			const html = screenPage(
+				url.pathname.slice("/screen/".length),
+				url.searchParams.get("theme") === "light" ? "light" : "dark",
+			);
+			return html ? send(html) : res.writeHead(404).end("No such screen");
+		}
+		if (url.pathname.startsWith("/rpc/") && req.method === "POST") {
+			const message = await readBody(req);
+			return send(
+				hostReplies(url.pathname.slice("/rpc/".length), message),
+				"application/json",
+			);
+		}
+		if (url.pathname === "/state") {
+			if (req.method === "POST") {
+				const next = (await readBody(req)) ?? {};
+				if (typeof next.chat === "string") state.chat = next.chat;
+				if (typeof next.libraryTab === "string")
+					state.libraryTab = next.libraryTab;
+			}
+			return send({ attention: approvals.length }, "application/json");
+		}
+		if (url.pathname === "/search")
+			return send(
+				searchItems({
+					admin: true,
+					now: Date.now(),
+					chats: chats.map((c) => ({
+						id: c.id,
+						title: c.title,
+						updatedAt: c.updatedAt,
+					})),
+				}),
+				"application/json",
+			);
+		res.writeHead(404).end("Not found");
+	} catch (error) {
+		res.writeHead(500).end(String(error?.stack ?? error));
+	}
+});
+
+server.listen(PORT, "127.0.0.1", () => {
+	console.log(`HitchQuill shell preview: http://127.0.0.1:${PORT}/`);
+	console.log(
+		"Admin opens the admin web app at http://localhost:4311 when it runs (see apps/admin-web/preview).",
+	);
+});

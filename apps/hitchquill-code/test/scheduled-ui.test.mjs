@@ -680,13 +680,17 @@ test("a task with no project is the form's own choice, handled by any window", (
 	assert.match(page, /No project \(runs in the open window\)/);
 	assert.doesNotMatch(page, /Open a project in HitchQuill first/);
 	// Any window may start it (the claim in the shared store keeps it to one),
-	// it is named "No project", and it is not filed in a project's chat folders.
+	// it is named "No project", and its chats are filed in the person's own
+	// folders rather than a project's.
 	assert.match(
 		service,
 		/!task\.folder \|\|\s*Boolean\(projectOf\(options\.openFolders\(\)/,
 	);
 	assert.match(service, /"No project"/);
-	assert.match(service, /if \(task\.folder\) fileScheduledChat/);
+	assert.match(
+		service,
+		/fileScheduledChat\(task\.folder \|\| businessFolderRoot\(\)/,
+	);
 	// A cloud task needs none either: it starts empty unless files are added, in
 	// a field of its own, and the form says so.
 	assert.match(page, /No project \(it starts empty\)/);

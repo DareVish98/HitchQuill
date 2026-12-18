@@ -1,0 +1,167 @@
+import * as vscode from "vscode";
+import { showQuickPick } from "./dialogs";
+import type { EditionService } from "./editionService";
+import {
+	accountItems,
+	findAccountItem,
+	initials,
+	parseRoute,
+	routeForViewType,
+	routeTarget,
+	type ShellRoute,
+} from "./shellLogic";
+import { shellOn } from "./windows";
+
+/** Context keys the editor's top bar reads (vendor titlebar/hitchquillShell.ts). */
+const CONTEXT = {
+	route: "hitchquill.shell.route",
+	admin: "hitchquill.shell.admin",
+	initials: "hitchquill.shell.initials",
+} as const;
+
+const setContext = (key: string, value: unknown) =>
+	vscode.commands.executeCommand("setContext", key, value);
+
+/**
+ * The business view's app shell: the screens in the top bar, the account menu
+ * and the footer. The bar is the editor's own; this decides what each screen
+ * opens and tells the bar which one is showing.
+ */
+export function registerShell(
+	context: vscode.ExtensionContext,
+	edition: EditionService,
+): void {
+	let route: ShellRoute = "workspace";
+	const show = (next: ShellRoute) => {
+		route = next;
+		void setContext(CONTEXT.route, next);
+	};
+
+	const identity = () => {
+		void setContext(CONTEXT.admin, edition.isAdmin);
+		void setContext(CONTEXT.initials, initials(edition.displayName));
+		footer.update();
+	};
+
+	// The tab in front says which screen is showing.
+	const follow = () => {
+		const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+		const next = routeForViewType(
+			input instanceof vscode.TabInputWebview ? input.viewType : undefined,
+		);
+		if (!next) return;
+		// Library → Scheduled is still the Library tab.
+		if (next === "library" && route === "scheduled") return;
+		if (next === "workspace" && route === "orchestrations") return;
+		show(next);
+	};
+
+	const footer = new ShellFooter(edition);
+
+	context.subscriptions.push(
+		footer,
+		vscode.commands.registerCommand(
+			"hitchquill.shell.navigate",
+			async (value: unknown) => {
+				const next = parseRoute(value);
+				if (!next) return;
+				if (next === "admin" && !edition.isAdmin) return;
+				show(next);
+				const target = routeTarget(next);
+				await vscode.commands.executeCommand(
+					target.command,
+					...(target.arg === undefined ? [] : [target.arg]),
+				);
+			},
+		),
+		// ⌘K in the shell: the editor's own quick open (chats, files and commands).
+		vscode.commands.registerCommand("hitchquill.shell.search", () =>
+			vscode.commands.executeCommand("workbench.action.quickOpen"),
+		),
+		vscode.commands.registerCommand("hitchquill.shell.account", async () => {
+			const items = accountItems({
+				canSwitchView: edition.canSwitchView,
+				...(edition.displayName ? { name: edition.displayName } : {}),
+			});
+			const picked = await showQuickPick(
+				items.map((item) => ({
+					label: item.label,
+					...(item.description ? { description: item.description } : {}),
+					id: item.id,
+				})),
+				{ title: "Account", placeHolder: "Preferences and profile" },
+			);
+			const item = findAccountItem(items, picked?.id);
+			if (!item) return;
+			await vscode.commands.executeCommand(
+				item.command,
+				...(item.arg === undefined ? [] : [item.arg]),
+			);
+		}),
+		vscode.window.tabGroups.onDidChangeTabGroups(follow),
+		vscode.window.tabGroups.onDidChangeTabs(follow),
+		edition.onDidChange(identity),
+		vscode.workspace.onDidChangeConfiguration((event) => {
+			if (event.affectsConfiguration("workbench.hitchquill.shell"))
+				footer.update();
+		}),
+	);
+	show(route);
+	identity();
+	follow();
+}
+
+/**
+ * The footer: which view this is (a click switches, for those who may) and
+ * usage. Its entries are named "HitchQuill: footer …" so the editor keeps them
+ * in the business view's status bar, where nothing else shows.
+ */
+class ShellFooter implements vscode.Disposable {
+	private readonly view: vscode.StatusBarItem;
+	private readonly usage: vscode.StatusBarItem;
+
+	constructor(private readonly edition: EditionService) {
+		this.view = vscode.window.createStatusBarItem(
+			"hitchquill.footer.view",
+			vscode.StatusBarAlignment.Right,
+			20,
+		);
+		this.view.name = "HitchQuill: footer view";
+		this.usage = vscode.window.createStatusBarItem(
+			"hitchquill.footer.usage",
+			vscode.StatusBarAlignment.Right,
+			19,
+		);
+		this.usage.name = "HitchQuill: footer usage";
+		this.usage.text = "Usage";
+		this.usage.tooltip = "What you have used this month";
+		this.usage.command = {
+			title: "Usage",
+			command: "hitchquill.openLibrary",
+			arguments: ["usage"],
+		};
+	}
+
+	update(): void {
+		if (!shellOn()) {
+			this.view.hide();
+			this.usage.hide();
+			return;
+		}
+		this.view.text = "Business view";
+		if (this.edition.canSwitchView) {
+			this.view.tooltip = "Switch to the developer view: the full editor";
+			this.view.command = "hitchquill.switchToDeveloperView";
+		} else {
+			this.view.tooltip = "Your account uses the business view";
+			this.view.command = undefined;
+		}
+		this.view.show();
+		this.usage.show();
+	}
+
+	dispose(): void {
+		this.view.dispose();
+		this.usage.dispose();
+	}
+}

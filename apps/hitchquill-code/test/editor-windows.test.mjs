@@ -289,6 +289,7 @@ test("window specs: Library is smaller, chats are keyed per draft and never reme
 		viewType: "hitchquill.library",
 		persist: "global",
 		bounds: { width: 900, height: 640 },
+		screen: true,
 	});
 	assert.equal(helpers.gridWindowTitle(""), "HitchQuill Grid");
 	assert.equal(helpers.chatWindowKey("ab12-CD_3.x"), "chat:ab12-CD_3.x");

@@ -1,0 +1,255 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) HitchQuill contributors. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import './media/hitchquillShell.css';
+import { $, addDisposableListener, append, EventType, reset } from '../../../../base/browser/dom.js';
+import { Disposable } from '../../../../base/common/lifecycle.js';
+import { isMacintosh } from '../../../../base/common/platform.js';
+import { localize } from '../../../../nls.js';
+import { ICommandService } from '../../../../platform/commands/common/commands.js';
+import { IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
+import { INotificationService } from '../../../../platform/notification/common/notification.js';
+import { IThemeService } from '../../../../platform/theme/common/themeService.js';
+import { ColorScheme } from '../../../../platform/theme/common/theme.js';
+import { NotificationService } from '../../../services/notification/common/notificationService.js';
+import { NotificationChangeType } from '../../../common/notifications.js';
+import { NotificationsCenterVisibleContext } from '../../../common/contextkeys.js';
+
+/**
+ * HitchQuill's app shell: the business view's top bar. It names the screens
+ * (Headquarters, Workspace, Library and, for admins, Admin), and carries search,
+ * the theme switch, notifications and the account menu.
+ *
+ * The bar draws; the extension decides. A screen button runs
+ * `hitchquill.shell.navigate` with the screen's id, and the extension says which
+ * screen is showing (and whether the person is an admin) through context keys,
+ * so the core never needs to know how a screen is built.
+ */
+
+export const HITCHQUILL_SHELL_HEIGHT = 64;
+
+/** Context keys the extension sets. */
+export const enum HitchQuillShellContext {
+	/** The screen now showing: headquarters, workspace, orchestrations, scheduled, library or admin. */
+	Route = 'hitchquill.shell.route',
+	/** Whether the person is an admin (the Admin screen is shown only then). */
+	Admin = 'hitchquill.shell.admin',
+	/** How many things are waiting on the person (drawn on Headquarters). */
+	Attention = 'hitchquill.shell.attention',
+	/** The person's initials, for the account button. */
+	Initials = 'hitchquill.shell.initials',
+}
+
+export const HITCHQUILL_SHELL_NAVIGATE = 'hitchquill.shell.navigate';
+const HITCHQUILL_SHELL_ACCOUNT = 'hitchquill.shell.account';
+
+interface IShellTab {
+	readonly id: string;
+	readonly label: string;
+	/** Other screens that light this tab up. */
+	readonly also?: readonly string[];
+	readonly adminOnly?: boolean;
+}
+
+const TABS: readonly IShellTab[] = [
+	{ id: 'headquarters', label: localize('hq.headquarters', "Headquarters") },
+	{ id: 'workspace', label: localize('hq.workspace', "Workspace"), also: ['orchestrations'] },
+	{ id: 'library', label: localize('hq.library', "Library"), also: ['scheduled'] },
+	{ id: 'admin', label: localize('hq.admin', "Admin"), adminOnly: true },
+];
+
+const KEYS = new Set<string>([
+	HitchQuillShellContext.Route,
+	HitchQuillShellContext.Admin,
+	HitchQuillShellContext.Attention,
+	HitchQuillShellContext.Initials,
+	NotificationsCenterVisibleContext.key,
+]);
+
+const SVG = 'http://www.w3.org/2000/svg';
+
+/** The HitchQuill wordmark: the house, the quill-eyed Q (two ember eyes) and the name. */
+const WORDMARK: ReadonlyArray<{ d: string; at?: string; accent?: boolean }> = [
+	{ d: 'M8 75L69 31V91H113V31L174 75V175H120V128H62V175H8Z' },
+	{ d: 'M264 168A81 81 0 1 1 295 144L311 184Z M235 140A45 45 0 1 0 235 50A45 45 0 1 0 235 140Z' },
+	{ d: 'M212 86a7 7 0 0 1 14 0v16a7 7 0 0 1-14 0Z M244 86a7 7 0 0 1 14 0v16a7 7 0 0 1-14 0Z', accent: true },
+	{ at: '384 49', d: 'M0 0H24V38H61V0H85V100H61V60H24V100H0Z' },
+	{ at: '482 49', d: 'M0 0H23V19H0Z M0 27H23V100H0Z' },
+	{ at: '513 49', d: 'M11 8H34V27H51V46H34V73Q34 81 43 81H51V100H38Q11 100 11 75V46H0V27H11Z' },
+	{ at: '569 49', d: 'M75 55H52C50 48 45 45 38 45C28 45 22 53 22 63.5S28 82 38 82C45 82 50 79 52 72H75C72 90 58 102 38 102C16 102 0 86 0 63.5S16 25 38 25C58 25 72 37 75 55Z' },
+	{ at: '654 49', d: 'M0 0H23V36C28 29 36 25 45 25C62 25 72 37 72 56V100H49V60C49 50 45 45 37 45C28 45 23 51 23 61V100H0Z' },
+	{ at: '735 49', d: 'M53 -2C83 -2 106 20 106 50C106 64 101 75 93 84L112 104H81L74 98C68 101 61 102 53 102C23 102 0 80 0 50S23 -2 53 -2Z M53 20C36 20 24 33 24 50S36 80 53 80Q56 80 59 79L44 63H73L77 67Q82 60 82 50C82 33 70 20 53 20Z' },
+	{ at: '853 49', d: 'M0 27H23V67C23 77 27 82 35 82C44 82 49 76 49 66V27H72V100H49V91C44 98 36 102 27 102C10 102 0 90 0 71Z' },
+	{ at: '938 49', d: 'M0 0H23V19H0Z M0 27H23V100H0Z' },
+	{ at: '974 49', d: 'M0 0H23V100H0Z' },
+	{ at: '1010 49', d: 'M0 0H23V100H0Z' },
+];
+
+/** 16px line icons, drawn with the current text colour. */
+const ICONS: Record<string, readonly string[]> = {
+	search: ['M7 12.5a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11Z', 'M11 11l3.5 3.5'],
+	sun: ['M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', 'M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3 3l1 1M12 12l1 1M3 13l1-1M12 4l1-1'],
+	moon: ['M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7Z'],
+	bell: ['M4 11V7a4 4 0 0 1 8 0v4l1.5 1.5h-11Z', 'M6.5 14a1.5 1.5 0 0 0 3 0'],
+};
+
+function svg(tag: string, attributes: Record<string, string>): SVGElement {
+	const element = document.createElementNS(SVG, tag);
+	for (const [name, value] of Object.entries(attributes)) {
+		element.setAttribute(name, value);
+	}
+	return element;
+}
+
+function icon(name: string): SVGElement {
+	const root = svg('svg', { viewBox: '0 0 16 16', class: 'hq-shell-icon', 'aria-hidden': 'true' });
+	for (const d of ICONS[name] ?? []) {
+		root.appendChild(svg('path', { d }));
+	}
+	return root;
+}
+
+function wordmark(): SVGElement {
+	const root = svg('svg', { viewBox: '0 0 1042 198', class: 'hq-shell-wordmark', 'aria-hidden': 'true' });
+	for (const part of WORDMARK) {
+		const path = svg('path', { d: part.d, 'fill-rule': 'evenodd', class: part.accent ? 'hq-shell-wordmark-accent' : '' });
+		if (part.at) {
+			path.setAttribute('transform', `translate(${part.at})`);
+		}
+		root.appendChild(path);
+	}
+	return root;
+}
+
+export class HitchQuillShellBar extends Disposable {
+
+	readonly element: HTMLElement;
+
+	private readonly tabsElement: HTMLElement;
+	private readonly themeButton: HTMLButtonElement;
+	private readonly bellButton: HTMLButtonElement;
+	private readonly accountButton: HTMLButtonElement;
+	private unread = 0;
+
+	constructor(
+		@ICommandService private readonly commandService: ICommandService,
+		@IContextKeyService private readonly contextKeyService: IContextKeyService,
+		@INotificationService notificationService: INotificationService,
+		@IThemeService private readonly themeService: IThemeService,
+	) {
+		super();
+
+		this.element = $('div.hq-shell');
+
+		const brand = append(this.element, $('button.hq-shell-brand', { type: 'button', title: localize('hq.home', "Headquarters") })) as HTMLButtonElement;
+		brand.setAttribute('aria-label', localize('hq.homeLabel', "HitchQuill: go to Headquarters"));
+		brand.appendChild(wordmark());
+		this.onClick(brand, () => this.navigate('headquarters'));
+
+		this.tabsElement = append(this.element, $('nav.hq-shell-tabs'));
+		this.tabsElement.setAttribute('aria-label', localize('hq.screens', "Screens"));
+
+		append(this.element, $('div.hq-shell-spacer'));
+
+		const search = append(this.element, $('button.hq-shell-search', { type: 'button' })) as HTMLButtonElement;
+		search.setAttribute('aria-label', localize('hq.searchLabel', "Search chats, files and commands"));
+		search.appendChild(icon('search'));
+		append(search, $('span.hq-shell-search-label')).textContent = localize('hq.search', "Search");
+		append(search, $('kbd')).textContent = isMacintosh ? '\u2318 K' : 'Ctrl K';
+		this.onClick(search, () => this.commandService.executeCommand('workbench.action.quickOpen'));
+
+		this.themeButton = append(this.element, $('button.hq-shell-icon-button', { type: 'button' })) as HTMLButtonElement;
+		this.onClick(this.themeButton, () => this.commandService.executeCommand('workbench.action.toggleLightDarkThemes'));
+
+		this.bellButton = append(this.element, $('button.hq-shell-icon-button', { type: 'button' })) as HTMLButtonElement;
+		this.bellButton.appendChild(icon('bell'));
+		this.onClick(this.bellButton, () => this.commandService.executeCommand('notifications.toggleList'));
+
+		this.accountButton = append(this.element, $('button.hq-shell-account', { type: 'button' })) as HTMLButtonElement;
+		this.accountButton.title = localize('hq.account', "Account, preferences and the developer view");
+		this.onClick(this.accountButton, () => this.commandService.executeCommand(HITCHQUILL_SHELL_ACCOUNT));
+
+		// A dot on the bell for notifications that arrived since the list was last opened.
+		if (notificationService instanceof NotificationService) {
+			this._register(notificationService.model.onDidChangeNotification(e => {
+				if (e.kind === NotificationChangeType.ADD && !this.contextKeyService.getContextKeyValue<boolean>(NotificationsCenterVisibleContext.key)) {
+					this.unread++;
+					this.renderBell();
+				}
+			}));
+		}
+
+		this._register(this.contextKeyService.onDidChangeContext(e => {
+			if (e.affectsSome(KEYS)) {
+				if (this.contextKeyService.getContextKeyValue<boolean>(NotificationsCenterVisibleContext.key)) {
+					this.unread = 0;
+				}
+				this.render();
+			}
+		}));
+		this._register(this.themeService.onDidColorThemeChange(() => this.renderTheme()));
+
+		this.render();
+	}
+
+	private onClick(element: HTMLElement, run: () => unknown): void {
+		this._register(addDisposableListener(element, EventType.CLICK, () => run()));
+	}
+
+	private navigate(route: string): void {
+		this.commandService.executeCommand(HITCHQUILL_SHELL_NAVIGATE, route);
+	}
+
+	private render(): void {
+		this.renderTabs();
+		this.renderTheme();
+		this.renderBell();
+		const initials = this.contextKeyService.getContextKeyValue<string>(HitchQuillShellContext.Initials);
+		this.accountButton.textContent = typeof initials === 'string' && initials.trim() ? initials.trim().slice(0, 2).toUpperCase() : '\u2022';
+		this.accountButton.setAttribute('aria-label', this.accountButton.title);
+	}
+
+	private renderTabs(): void {
+		const route = this.contextKeyService.getContextKeyValue<string>(HitchQuillShellContext.Route) ?? 'workspace';
+		const admin = this.contextKeyService.getContextKeyValue<boolean>(HitchQuillShellContext.Admin) === true;
+		const attention = Number(this.contextKeyService.getContextKeyValue<number>(HitchQuillShellContext.Attention)) || 0;
+		const buttons: HTMLElement[] = [];
+		for (const tab of TABS) {
+			if (tab.adminOnly && !admin) {
+				continue;
+			}
+			const button = $('button.hq-shell-tab', { type: 'button' }) as HTMLButtonElement;
+			const active = tab.id === route || !!tab.also?.includes(route);
+			button.classList.toggle('active', active);
+			if (active) {
+				button.setAttribute('aria-current', 'page');
+			}
+			append(button, $('span')).textContent = tab.label;
+			if (tab.id === 'headquarters' && attention > 0) {
+				const badge = append(button, $('span.hq-shell-badge'));
+				badge.textContent = attention > 99 ? '99+' : String(attention);
+				button.setAttribute('aria-label', localize('hq.attention', "{0}, {1} waiting on you", tab.label, attention));
+			}
+			button.addEventListener('click', () => this.navigate(tab.id));
+			buttons.push(button);
+		}
+		reset(this.tabsElement, ...buttons);
+	}
+
+	private renderTheme(): void {
+		const dark = this.themeService.getColorTheme().type === ColorScheme.DARK || this.themeService.getColorTheme().type === ColorScheme.HIGH_CONTRAST_DARK;
+		reset(this.themeButton, icon(dark ? 'sun' : 'moon'));
+		const label = dark ? localize('hq.light', "Switch to the light theme") : localize('hq.dark', "Switch to the dark theme");
+		this.themeButton.title = label;
+		this.themeButton.setAttribute('aria-label', label);
+	}
+
+	private renderBell(): void {
+		this.bellButton.classList.toggle('unread', this.unread > 0);
+		const label = this.unread > 0 ? localize('hq.notificationsUnread', "Notifications, {0} new", this.unread) : localize('hq.notifications', "Notifications");
+		this.bellButton.title = label;
+		this.bellButton.setAttribute('aria-label', label);
+	}
+}

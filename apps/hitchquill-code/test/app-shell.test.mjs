@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { BUSINESS_WORKBENCH_SETTINGS } from "../extension/src/edition.ts";
+import {
+	accountItems,
+	findAccountItem,
+	initials,
+	parseRoute,
+	routeForViewType,
+	routeTarget,
+	SHELL_ROUTES,
+} from "../extension/src/shellLogic.ts";
+
+const vendor = (path) =>
+	readFileSync(
+		new URL(
+			`../../../vendor/code-oss/src/vs/workbench/${path}`,
+			import.meta.url,
+		),
+		"utf8",
+	);
+const extension = (path) =>
+	readFileSync(new URL(`../extension/${path}`, import.meta.url), "utf8");
+
+test("the business view turns the app shell on, and the developer view gets it back off", () => {
+	assert.equal(BUSINESS_WORKBENCH_SETTINGS["workbench.hitchquill.shell"], true);
+	// The theme button switches between HitchQuill's own two themes.
+	assert.equal(
+		BUSINESS_WORKBENCH_SETTINGS["workbench.preferredDarkColorTheme"],
+		"HitchQuill Soft Dark",
+	);
+	assert.equal(
+		BUSINESS_WORKBENCH_SETTINGS["workbench.preferredLightColorTheme"],
+		"HitchQuill Light",
+	);
+	// Every business setting is snapshotted and restored on the way back, so
+	// the developer view never keeps the shell.
+	assert.match(
+		extension("src/editionService.ts"),
+		/for \(const key of Object\.keys\(BUSINESS_WORKBENCH_SETTINGS\)\)\s*snapshot\[key\]/,
+	);
+});
+
+test("the editor knows the shell setting, and it is off unless the business view sets it", () => {
+	assert.match(
+		vendor("services/layout/browser/layoutService.ts"),
+		/HITCHQUILL_SHELL = 'workbench\.hitchquill\.shell'/,
+	);
+	const contribution = vendor("browser/workbench.contribution.ts");
+	assert.match(
+		contribution,
+		/\[LayoutSettings\.HITCHQUILL_SHELL\]: \{\s*'type': 'boolean',\s*'default': false/,
+	);
+});
+
+test("the top bar is the editor's own title bar, in the main window only", () => {
+	const titlebar = vendor("browser/parts/titlebar/titlebarPart.ts");
+	assert.match(titlebar, /new MutableDisposable<HitchQuillShellBar>/);
+	assert.match(titlebar, /const on = !this\.isAuxiliary &&/);
+	assert.match(titlebar, /this\.shellBar\?\.value \? HITCHQUILL_SHELL_HEIGHT/);
+	const bar = vendor("browser/parts/titlebar/hitchquillShell.ts");
+	assert.match(bar, /HITCHQUILL_SHELL_HEIGHT = 64/);
+	// The bar never builds a screen: it asks the extension to navigate.
+	assert.match(
+		bar,
+		/HITCHQUILL_SHELL_NAVIGATE = 'hitchquill\.shell\.navigate'/,
+	);
+	for (const key of [
+		"hitchquill.shell.route",
+		"hitchquill.shell.admin",
+		"hitchquill.shell.attention",
+		"hitchquill.shell.initials",
+	])
+		assert.ok(bar.includes(`'${key}'`), key);
+	// Admin is drawn only for admins.
+	assert.match(bar, /if \(tab\.adminOnly && !admin\)/);
+	// Search, theme, notifications: the editor's own commands.
+	for (const command of [
+		"workbench.action.quickOpen",
+		"workbench.action.toggleLightDarkThemes",
+		"notifications.toggleList",
+	])
+		assert.ok(bar.includes(`'${command}'`), command);
+	// Every control has a name a screen reader can read.
+	assert.match(bar, /aria-current', 'page'/);
+	assert.match(bar, /setAttribute\('aria-label'/);
+});
+
+test("the footer is taller in the shell and keeps HitchQuill's own entries", () => {
+	const part = vendor("browser/parts/statusbar/statusbarPart.ts");
+	assert.match(part, /SHELL_HEIGHT = 30/);
+	const model = vendor("browser/parts/statusbar/statusbarModel.ts");
+	assert.match(model, /entry\.name\.startsWith\('HitchQuill: footer'\)/);
+	const shell = extension("src/shell.ts");
+	assert.match(shell, /name = "HitchQuill: footer view"/);
+	assert.match(shell, /name = "HitchQuill: footer usage"/);
+});
+
+test("⌘K searches only while the shell is on, so developer chords still work", () => {
+	const manifest = JSON.parse(extension("package.json"));
+	const binding = manifest.contributes.keybindings.find(
+		(entry) => entry.command === "hitchquill.shell.search",
+	);
+	assert.equal(binding?.mac, "cmd+k");
+	assert.equal(binding?.when, "config.workbench.hitchquill.shell");
+});
+
+test("every screen has a route and opens an existing surface", () => {
+	assert.deepEqual(
+		[...SHELL_ROUTES],
+		[
+			"headquarters",
+			"workspace",
+			"orchestrations",
+			"scheduled",
+			"library",
+			"admin",
+		],
+	);
+	assert.deepEqual(routeTarget("library"), {
+		command: "hitchquill.openLibrary",
+	});
+	assert.deepEqual(routeTarget("scheduled"), {
+		command: "hitchquill.openLibrary",
+		arg: "scheduled",
+	});
+	assert.equal(routeTarget("headquarters").command, "hitchquill.businessMenu");
+	assert.equal(
+		routeTarget("workspace").command,
+		"workbench.view.extension.hitchquill",
+	);
+	assert.equal(routeTarget("admin").command, "hitchquill.openDashboard");
+	assert.equal(parseRoute("library"), "library");
+	assert.equal(parseRoute("workbench.action.reloadWindow"), undefined);
+	assert.equal(parseRoute(7), undefined);
+});
+
+test("the screen showing follows the tab in front", () => {
+	assert.equal(
+		routeForViewType("mainThreadWebview-hitchquill.businessHome"),
+		"headquarters",
+	);
+	assert.equal(
+		routeForViewType("mainThreadWebview-hitchquill.library"),
+		"library",
+	);
+	assert.equal(
+		routeForViewType("mainThreadWebview-hitchquill.library", "scheduled"),
+		"scheduled",
+	);
+	assert.equal(
+		routeForViewType("mainThreadWebview-hitchquill.orchestration"),
+		"orchestrations",
+	);
+	assert.equal(
+		routeForViewType("mainThreadWebview-hitchquill.chat"),
+		"workspace",
+	);
+	assert.equal(
+		routeForViewType("mainThreadWebview-markdown.preview"),
+		undefined,
+	);
+	assert.equal(routeForViewType(undefined), undefined);
+});
+
+test("the Library is a screen of the main window while the shell is on", () => {
+	const windows = extension("src/windows.ts");
+	assert.match(windows, /if \(spec\.screen && shellOn\(\)\)/);
+	assert.match(
+		windows,
+		/bounds: \{ \.\.\.LIBRARY_WINDOW_SIZE \},\s*screen: true/,
+	);
+});
+
+test("the account button shows initials", () => {
+	assert.equal(initials("Ada Lovelace"), "AL");
+	assert.equal(initials("Grace Brewster Hopper"), "GH");
+	assert.equal(initials("ada.lovelace@example.org"), "A");
+	assert.equal(initials("Plato"), "P");
+	assert.equal(initials(""), "");
+	assert.equal(initials(undefined), "");
+});
+
+test("the account menu offers the developer view only to those who may switch", () => {
+	const business = accountItems({ canSwitchView: false });
+	assert.ok(!business.some((item) => item.id === "developer"));
+	const developer = accountItems({ canSwitchView: true, name: "Ada Lovelace" });
+	const item = findAccountItem(developer, "developer");
+	assert.equal(item?.command, "hitchquill.switchToDeveloperView");
+	assert.equal(developer.at(-1)?.id, "signout");
+	assert.equal(developer.at(-1)?.description, "Ada Lovelace");
+	// Only items from our own list run.
+	assert.equal(
+		findAccountItem(developer, "workbench.action.reloadWindow"),
+		undefined,
+	);
+});

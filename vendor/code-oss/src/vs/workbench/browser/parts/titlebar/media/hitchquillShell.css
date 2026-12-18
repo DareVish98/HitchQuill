@@ -1,0 +1,224 @@
+/*---------------------------------------------------------------------------------------------
+ *  HitchQuill: the business view's app shell (top bar). Colours come from the
+ *  theme, so the accent and grey choices reach it like every other part.
+ *--------------------------------------------------------------------------------------------*/
+
+.monaco-workbench .part.titlebar.hq-shell-on {
+	box-shadow: none;
+	border-bottom: 1px solid var(--vscode-panel-border, transparent);
+	font-family: "Hanken Grotesk", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+}
+
+/* The shell replaces the title, menu and layout controls; window controls stay. */
+.monaco-workbench .part.titlebar.hq-shell-on > .titlebar-container > .titlebar-left > :not(.window-controls-container):not(.window-appicon),
+.monaco-workbench .part.titlebar.hq-shell-on > .titlebar-container > .titlebar-center,
+.monaco-workbench .part.titlebar.hq-shell-on > .titlebar-container > .titlebar-right > :not(.window-controls-container) {
+	display: none !important;
+}
+
+.monaco-workbench .part.titlebar.hq-shell-on > .titlebar-container > .titlebar-left {
+	flex-grow: 0;
+	width: auto;
+}
+
+.monaco-workbench .part.titlebar.hq-shell-on > .titlebar-container > .titlebar-right {
+	flex-grow: 0;
+	width: auto;
+	min-width: 0;
+}
+
+.hq-shell {
+	display: flex;
+	align-items: center;
+	flex: 1;
+	min-width: 0;
+	height: 100%;
+	gap: 14px;
+	padding: 0 clamp(18px, 2.6vw, 48px);
+	font-size: 14px;
+	line-height: 1.48;
+	letter-spacing: -0.01em;
+	color: var(--vscode-foreground);
+	position: relative;
+	z-index: 1;
+	-webkit-app-region: drag;
+}
+
+/* macOS: room for the traffic lights, which sit centred in the taller bar. */
+.monaco-workbench.mac:not(.fullscreen) .part.titlebar.hq-shell-on .hq-shell {
+	padding-left: 96px;
+}
+
+/* Everything you can press is out of the window's drag region; the gaps drag. */
+.hq-shell button {
+	-webkit-app-region: no-drag;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	font: inherit;
+	letter-spacing: inherit;
+	color: inherit;
+	background: none;
+	border: none;
+	padding: 0;
+	border-radius: 8px;
+	cursor: pointer;
+	transition: background-color 0.15s, color 0.15s;
+}
+
+.hq-shell button:focus-visible {
+	outline: 2px solid var(--vscode-focusBorder);
+	outline-offset: 1px;
+}
+
+.hq-shell-brand {
+	margin-right: 20px;
+	height: 40px;
+	color: var(--vscode-foreground);
+}
+
+.hq-shell-wordmark {
+	display: block;
+	width: 132px;
+	height: auto;
+	fill: currentColor;
+}
+
+.hq-shell-wordmark .hq-shell-wordmark-accent {
+	fill: var(--vscode-button-background);
+}
+
+.hq-shell-tabs {
+	display: flex;
+	height: 100%;
+	gap: 21px;
+}
+
+.hq-shell-tab {
+	position: relative;
+	height: 100%;
+	padding: 0 4px !important;
+	border-radius: 0 !important;
+	color: var(--vscode-descriptionForeground) !important;
+	font-weight: 550;
+	white-space: nowrap;
+}
+
+.hq-shell-tab:hover,
+.hq-shell-tab.active {
+	color: var(--vscode-foreground) !important;
+}
+
+.hq-shell-tab.active::after {
+	content: '';
+	position: absolute;
+	left: 2px;
+	right: 2px;
+	bottom: -1px;
+	height: 2px;
+	background: var(--vscode-button-background);
+}
+
+.hq-shell-badge {
+	min-width: 18px;
+	height: 18px;
+	padding: 0 5px;
+	box-sizing: border-box;
+	border-radius: 9px;
+	font-size: 11px;
+	font-weight: 650;
+	line-height: 18px;
+	text-align: center;
+	background: var(--vscode-activityBarBadge-background);
+	color: var(--vscode-activityBarBadge-foreground);
+}
+
+.hq-shell-spacer {
+	flex: 1;
+	min-width: 0;
+}
+
+.hq-shell-search {
+	min-width: 160px;
+	height: 32px;
+	padding: 0 9px !important;
+	justify-content: flex-start !important;
+	background: var(--vscode-input-background) !important;
+	border: 1px solid var(--vscode-panel-border) !important;
+	color: var(--vscode-descriptionForeground) !important;
+	font-size: 13px;
+}
+
+.hq-shell-search:hover {
+	border-color: var(--vscode-disabledForeground) !important;
+}
+
+.hq-shell-search kbd {
+	margin-left: auto;
+	font: 11px system-ui, sans-serif;
+	color: var(--vscode-disabledForeground);
+}
+
+.hq-shell-icon {
+	width: 17px;
+	height: 17px;
+	flex-shrink: 0;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.4;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+.hq-shell-icon-button {
+	position: relative;
+	width: 32px;
+	height: 32px;
+	flex-shrink: 0;
+	color: var(--vscode-descriptionForeground) !important;
+}
+
+.hq-shell-icon-button:hover,
+.hq-shell-account:hover {
+	background: var(--vscode-toolbar-hoverBackground) !important;
+	color: var(--vscode-foreground) !important;
+}
+
+.hq-shell-icon-button.unread::after {
+	content: '';
+	position: absolute;
+	right: 5px;
+	top: 5px;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--vscode-button-background);
+}
+
+.hq-shell-account {
+	width: 32px;
+	height: 32px;
+	flex-shrink: 0;
+	border-radius: 50% !important;
+	background: var(--vscode-list-hoverBackground) !important;
+	font-size: 12px;
+	font-weight: 650;
+}
+
+@media (max-width: 1120px) {
+	.hq-shell { gap: 9px; }
+	.hq-shell-tabs { gap: 12px; }
+	.hq-shell-brand { margin-right: 5px; }
+	.hq-shell-wordmark { width: 112px; }
+	.hq-shell-search { min-width: 0; }
+	.hq-shell-search kbd { display: none; }
+}
+
+@media (max-width: 860px) {
+	.hq-shell-search-label { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.hq-shell button { transition: none; }
+}

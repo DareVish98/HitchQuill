@@ -40,6 +40,7 @@ const KEY = {
 	server: "hitchquill.edition.server",
 	view: "hitchquill.edition.view",
 	admin: "hitchquill.edition.admin",
+	name: "hitchquill.edition.name",
 	enabled: "hitchquill.edition.enabledConnectors",
 	seen: "hitchquill.edition.seenConnectors",
 	catalog: "hitchquill.edition.catalog",
@@ -115,6 +116,17 @@ export class EditionService implements vscode.Disposable {
 	/** The edition from the control plane, as last seen. */
 	get serverEdition(): Edition {
 		return parseEdition(this.context.globalState.get(KEY.server));
+	}
+
+	/** Whether the control plane says this person is an admin, as last seen. */
+	get isAdmin(): boolean {
+		return this.context.globalState.get(KEY.admin) === true;
+	}
+
+	/** The person's name (or email) from the control plane, as last seen. */
+	get displayName(): string | undefined {
+		const name = this.context.globalState.get(KEY.name);
+		return typeof name === "string" ? name : undefined;
 	}
 
 	/** Admins can look at either view; other business users cannot leave theirs. */
@@ -316,15 +328,26 @@ export class EditionService implements vscode.Disposable {
 		this.token = token;
 		if (!token) return;
 		try {
-			const me = await this.get<{ edition?: string; roles?: string[] }>(
-				"/auth/me",
-				token,
-			);
+			const me = await this.get<{
+				edition?: string;
+				roles?: string[];
+				name?: string;
+				email?: string;
+			}>("/auth/me", token);
 			const edition = parseEdition(me.edition);
 			await this.context.globalState.update(KEY.server, edition);
 			await this.context.globalState.update(
 				KEY.admin,
 				Array.isArray(me.roles) && me.roles.includes("admin"),
+			);
+			// Only for the initials on the account button; never sent anywhere.
+			await this.context.globalState.update(
+				KEY.name,
+				typeof me.name === "string" && me.name.trim()
+					? me.name.trim()
+					: typeof me.email === "string"
+						? me.email
+						: undefined,
 			);
 			this.error = undefined;
 			try {

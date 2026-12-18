@@ -121,6 +121,11 @@
 		],
 		"commands": [
 			{
+				"command": "hitchquill.shell.search",
+				"title": "Search Chats, Files and Commands",
+				"category": "HitchQuill"
+			},
+			{
 				"command": "hitchquill.chat.worktreeMenu",
 				"title": "Chat Branch and Worktree Menu",
 				"category": "HitchQuill"
@@ -2270,6 +2275,12 @@
 			]
 		},
 		"keybindings": [
+			{
+				"command": "hitchquill.shell.search",
+				"key": "ctrl+k",
+				"mac": "cmd+k",
+				"when": "config.workbench.hitchquill.shell"
+			},
 			{
 				"command": "hitchquill.toggleAgentPane",
 				"key": "ctrl+alt+b",

@@ -39,7 +39,7 @@ export class StatusbarViewModel extends Disposable {
 
 	constructor(
 		private readonly storageService: IStorageService,
-		/** HitchQuill business view: the only entry shown is the HitchQuill version. */
+		/** HitchQuill business view: the only entries shown are HitchQuill's version and its footer ("HitchQuill: footer …"). */
 		private readonly versionOnly: () => boolean = () => false
 	) {
 		super();
@@ -135,7 +135,7 @@ export class StatusbarViewModel extends Disposable {
 
 	isHidden(id: string): boolean {
 		if (this.versionOnly()) {
-			return !this._entries.some(entry => entry.id === id && entry.extensionId === 'hitchquill-dev.hitchquill' && entry.name === 'HitchQuill: version');
+			return !this._entries.some(entry => entry.id === id && entry.extensionId === 'hitchquill-dev.hitchquill' && (entry.name === 'HitchQuill: version' || entry.name.startsWith('HitchQuill: footer')));
 		}
 		return this.hidden.has(id);
 	}

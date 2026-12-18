@@ -141,6 +141,7 @@ import { type ScheduledForm, ScheduledTasksService } from "./scheduledService";
 import { ScheduledTaskStore } from "./scheduledTasks";
 import { appSecrets } from "./secretFile";
 import { type ChatFolderNode, type SessionNode, SessionTree } from "./sessions";
+import { registerShell } from "./shell";
 import { installShim, pathAdvice, removeOldNpmCli } from "./shellCommand";
 import { waitForSignedIn } from "./signInWait";
 import { SkillNode, SkillsTree } from "./skills";
@@ -426,6 +427,7 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 	});
 	const edition = new EditionService(extensionContext, daemon, output);
 	registerEditionCommands(extensionContext, edition);
+	registerShell(extensionContext, edition);
 	// Tasks that run in the cloud while this computer is off. Shares the
 	// artifacts sign-in; does nothing until someone is signed in.
 	const cloudTasks = new CloudTasks(

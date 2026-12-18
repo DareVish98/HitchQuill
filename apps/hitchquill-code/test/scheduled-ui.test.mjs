@@ -395,7 +395,7 @@ test("the screen is wired into the Library without jargon", async () => {
 		new URL("../extension/media/library.js", import.meta.url),
 		"utf8",
 	);
-	assert.match(library, /id: "scheduled", label: "Scheduled"/);
+	assert.match(library, /id: "scheduled",\s*label: "Scheduled"/);
 	assert.match(library, /scheduled: renderScheduled/);
 	// A card's own actions go through schedAct, which shows them pending.
 	for (const action of [

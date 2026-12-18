@@ -1961,6 +1961,7 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 		command("hitchquill.closeChat", () => chat.closeCurrent()),
 		command("hitchquill.reopenClosedChat", () => chat.reopenClosed()),
 		command("hitchquill.openAgentsWorkspace", () => chat.openAgentsWorkspace()),
+		command("hitchquill.openOrchestrations", () => chat.openOrchestrations()),
 		command("hitchquill.openChatInNewWindow", () =>
 			chat.openCurrentChatInNewWindow(),
 		),

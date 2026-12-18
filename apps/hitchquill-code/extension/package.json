@@ -121,6 +121,11 @@
 		],
 		"commands": [
 			{
+				"command": "hitchquill.openOrchestrations",
+				"title": "Open Orchestrations",
+				"category": "HitchQuill"
+			},
+			{
 				"command": "hitchquill.headquarters.open",
 				"title": "Open Headquarters",
 				"category": "HitchQuill"

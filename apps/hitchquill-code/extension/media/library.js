@@ -94,31 +94,95 @@ let budgetDialogHandle;
 const budgetAnswers = new Map();
 
 const TABS = [
-	{ id: "agents", label: "Agents", search: "Filter agents…" },
-	{ id: "skills", label: "Skills", search: "Filter skills…" },
-	{ id: "connectors", label: "Connectors", search: "Filter connectors…" },
+	{
+		id: "agents",
+		label: "Agents",
+		icon: "agent",
+		about: "Your agents and the rooms they work in.",
+		search: "Filter agents…",
+	},
+	{
+		id: "skills",
+		label: "Skills",
+		icon: "skill",
+		about: "Choose which skills your agents can use.",
+		search: "Filter skills…",
+	},
+	{
+		id: "connectors",
+		label: "Connectors",
+		icon: "plug",
+		about: "Manage the tools available to your agents.",
+		search: "Filter connectors…",
+	},
 	{
 		id: "canvases",
 		label: "Canvases & artifacts",
+		icon: "canvas",
+		about: "Browse your canvases, files and the team directory.",
 		search: "Filter canvases and artifacts…",
 	},
-	{ id: "memory", label: "Memory", search: "", noSearch: true },
-	{ id: "usage", label: "Usage", search: "Filter workspaces and models…" },
 	{
-		id: "activity",
-		label: "Activity",
-		search: "Filter approvals, tasks, processes…",
-	},
-	{ id: "history", label: "History", search: "Search conversations…" },
-	{ id: "scheduled", label: "Scheduled", search: "", noSearch: true },
-	{ id: "signins", label: "Sign-ins", search: "", noSearch: true },
-	{
-		id: "notifications",
-		label: "Notifications",
+		id: "memory",
+		label: "Memory",
+		icon: "memory",
+		about: "What HitchQuill remembers for you, and what it suggests.",
 		search: "",
 		noSearch: true,
 	},
-	{ id: "feedback", label: "My feedback", search: "", noSearch: true },
+	{
+		id: "usage",
+		label: "Usage",
+		icon: "chart",
+		about: "What you have used this month, and your limits.",
+		search: "Filter workspaces and models…",
+	},
+	{
+		id: "activity",
+		label: "Activity",
+		icon: "process",
+		about: "Decisions waiting on you, running processes and recent work.",
+		search: "Filter approvals, tasks, processes…",
+	},
+	{
+		id: "history",
+		label: "History",
+		icon: "chat",
+		about: "Every chat, newest first.",
+		search: "Search conversations…",
+	},
+	{
+		id: "scheduled",
+		label: "Scheduled",
+		icon: "clock",
+		about: "Recurring work that runs on its own.",
+		search: "",
+		noSearch: true,
+	},
+	{
+		id: "signins",
+		label: "Sign-ins",
+		icon: "lock",
+		about: "Services HitchQuill is signed in to for you.",
+		search: "",
+		noSearch: true,
+	},
+	{
+		id: "notifications",
+		label: "Notifications",
+		icon: "info",
+		about: "Choose what HitchQuill tells you about.",
+		search: "",
+		noSearch: true,
+	},
+	{
+		id: "feedback",
+		label: "My feedback",
+		icon: "chat",
+		about: "Send a note to your workspace administrators.",
+		search: "",
+		noSearch: true,
+	},
 ];
 
 // Business edition: a short left rail and plain names. The edition arrives
@@ -128,6 +192,8 @@ const BUSINESS_TABS = [
 	"connectors",
 	"skills",
 	"canvases",
+	"activity",
+	"scheduled",
 	"memory",
 	"usage",
 	"notifications",
@@ -136,6 +202,9 @@ const BUSINESS_TABS = [
 // Suggestions waiting for the person, shown on the Memory section.
 let memoryCount = 0;
 let EDITION = "developer";
+// Whether the app shell (the business view's top bar) is on: the Library then
+// takes the shell's catalog look, with a title and a line about each section.
+let SHELL = false;
 // Whether this install has a HitchQuill server. Without one, Sign-ins and Feedback
 // are left out and nothing asks the person to sign in.
 let SERVER = true;
@@ -764,7 +833,8 @@ function renderShell() {
 						}
 					},
 				},
-				tab.label,
+				tab.icon ? icon(tab.icon, { size: "sm" }) : null,
+				h("span", { class: "lib-tab-label" }, tab.label),
 				tab.id === "memory" && memoryCount
 					? h("span", { class: "lib-tab-count", text: String(memoryCount) })
 					: null,
@@ -792,7 +862,7 @@ function renderShell() {
 		h(
 			"nav",
 			{ class: "lib-nav", "aria-label": "Library" },
-			h("h1", { class: "lib-title" }, "Library"),
+			h(SHELL ? "h2" : "h1", { class: "lib-title" }, "Library"),
 			tabs,
 			// Not a section: it asks first, then signs out of HitchQuill.
 			signedIn
@@ -811,6 +881,16 @@ function renderShell() {
 			h(
 				"header",
 				{ class: "lib-head" },
+				SHELL
+					? h(
+							"div",
+							{ class: "lib-page-head" },
+							h("h1", { class: "lib-page-title" }, active.label),
+							active.about
+								? h("p", { class: "lib-page-about" }, active.about)
+								: null,
+						)
+					: null,
 				h(
 					"div",
 					{ class: "lib-toolbar" },
@@ -8796,7 +8876,14 @@ window.addEventListener("message", (event) => {
 	if (message.type === "edition") {
 		const next = message.edition === "business" ? "business" : "developer";
 		const server = message.server !== false;
+		const shell = message.shell === true;
+		document.body.dataset.shell = shell ? "on" : "off";
+		if (shell !== SHELL && next === EDITION && server === SERVER) {
+			SHELL = shell;
+			renderShell();
+		}
 		if (next !== EDITION || server !== SERVER) {
+			SHELL = shell;
 			SERVER = server;
 			applyEdition(next);
 			if (!TABS.some((tab) => tab.id === state.tab)) state.tab = TABS[0].id;

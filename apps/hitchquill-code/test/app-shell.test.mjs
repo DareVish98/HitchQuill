@@ -138,6 +138,10 @@ test("every screen has a route and opens an existing surface", () => {
 		routeTarget("workspace").command,
 		"workbench.view.extension.hitchquill",
 	);
+	assert.equal(
+		routeTarget("orchestrations").command,
+		"hitchquill.openOrchestrations",
+	);
 	assert.equal(routeTarget("admin").command, "hitchquill.openDashboard");
 	assert.equal(parseRoute("library"), "library");
 	assert.equal(parseRoute("workbench.action.reloadWindow"), undefined);
@@ -229,4 +233,45 @@ test("the business composer is the mock's rounded box", () => {
 		css,
 		/body\[data-edition="business"\] \.prompt-bubble \{[^}]*border-radius: 15px;/,
 	);
+});
+
+test("Orchestrations opens the Grid's orchestration list", () => {
+	const manifest = JSON.parse(extension("package.json"));
+	assert.ok(
+		manifest.contributes.commands.some(
+			(command) => command.command === "hitchquill.openOrchestrations",
+		),
+	);
+	assert.match(
+		extension("src/extension.ts"),
+		/"hitchquill\.openOrchestrations", \(\) => chat\.openOrchestrations\(\)/,
+	);
+	assert.match(
+		extension("src/multiChat.ts"),
+		/async openOrchestrations\(\)[^}]*this\.openNavigatorBoard\(\)/,
+	);
+});
+
+test("the Library takes the shell's catalog look, with Scheduled in the business view", () => {
+	const view = extension("media/library.js");
+	const css = extension("media/library.css");
+	const panel = extension("src/library.ts");
+	// The Scheduled tab of the shell opens the Library at Scheduled, so the
+	// business view lists it (and Activity, as in the design).
+	const business = view.match(/const BUSINESS_TABS = \[([^\]]*)\]/)?.[1] ?? "";
+	for (const tab of ["scheduled", "activity", "history", "canvases"])
+		assert.match(business, new RegExp(`"${tab}"`));
+	// Every section has an icon and a line about it for the page title.
+	for (const match of view.matchAll(/\{\s*id: "(\w+)",([^}]*)\}/g)) {
+		if (!/label:/.test(match[2])) continue;
+		assert.match(match[2], /icon: "[a-z-]+"/, match[1]);
+		assert.match(match[2], /about: "[^"]+\."/, match[1]);
+	}
+	// The panel tells the page whether the shell is on, and again when it changes.
+	assert.equal(panel.match(/shell: shellOn\(\)/g)?.length, 3);
+	assert.match(panel, /affectsConfiguration\("workbench\.hitchquill\.shell"\)/);
+	assert.match(view, /document\.body\.dataset\.shell = shell \? "on" : "off"/);
+	assert.match(view, /class: "lib-page-title"/);
+	assert.match(css, /body\[data-shell="on"\] \.library/);
+	assert.match(css, /\.lib-page-about/);
 });

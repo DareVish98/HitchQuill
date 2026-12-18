@@ -3024,6 +3024,11 @@ export class MultiChatManager
 			);
 	}
 
+	/** The shell's Orchestrations screen: the Board's orchestration list. */
+	async openOrchestrations(): Promise<void> {
+		await this.openNavigatorBoard();
+	}
+
 	/** Open the Board on an orchestration (or the orchestration list). */
 	private async openNavigatorBoard(folderId?: string): Promise<void> {
 		this.pendingBoardOrchestrationId = folderId ?? null;

@@ -27,17 +27,18 @@ export type ShellTarget = { command: string; arg?: string };
 
 /**
  * Where each screen goes today. The screens are the surfaces HitchQuill already
- * has; later phases give Headquarters, Orchestrations and Admin screens of their
- * own without changing the routes.
+ * has; Headquarters has a screen of its own, and Orchestrations opens the Grid's
+ * orchestration list.
  */
 export function routeTarget(route: ShellRoute): ShellTarget {
 	switch (route) {
 		case "headquarters":
 			return { command: "hitchquill.headquarters.open" };
 		case "workspace":
-		case "orchestrations":
-			// The chat navigator lists chats and orchestrations side by side.
 			return { command: "workbench.view.extension.hitchquill" };
+		case "orchestrations":
+			// The Grid's orchestration list: every orchestration and its steps.
+			return { command: "hitchquill.openOrchestrations" };
 		case "scheduled":
 			return { command: "hitchquill.openLibrary", arg: "scheduled" };
 		case "library":

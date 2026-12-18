@@ -2961,3 +2961,96 @@ body.vscode-light .library {
 	height: 100%;
 	background: var(--t-accent);
 }
+
+/* Each section carries its icon in the list. */
+.lib-tab:has(.t-icon) {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2);
+}
+
+.lib-tab .t-icon {
+	flex-shrink: 0;
+	opacity: 0.8;
+}
+
+.lib-tab-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* ---------- the app shell's catalog look ----------
+ * With the business view's top bar on, the Library is one of the app's
+ * screens: a quiet section list beside a page with a title and a line about
+ * the section, like the rest of the shell. */
+body[data-shell="on"] .library {
+	grid-template-columns: 232px minmax(0, 1fr);
+}
+
+body[data-shell="on"] .lib-nav {
+	gap: 3px;
+	padding: 26px 14px;
+	background: var(--t-surface-0);
+	border-right: 1px solid var(--t-line);
+}
+
+body[data-shell="on"] .lib-title {
+	padding: 0 10px 14px;
+	font-size: 17px;
+}
+
+body[data-shell="on"] .lib-tab {
+	padding: 8px 10px;
+	border-radius: 9px;
+	font-size: 13px;
+}
+
+body[data-shell="on"] .lib-tab[aria-selected="true"] {
+	background: var(--t-surface-2);
+	font-weight: var(--t-weight-strong);
+}
+
+body[data-shell="on"] .lib-tab[aria-selected="true"] .t-icon {
+	color: var(--t-link);
+	opacity: 1;
+}
+
+body[data-shell="on"] .lib-main {
+	max-width: 1080px;
+	padding: 0 clamp(22px, 4vw, 64px) 64px;
+}
+
+body[data-shell="on"] .lib-head {
+	margin: 0 calc(clamp(22px, 4vw, 64px) * -1);
+	padding: 30px clamp(22px, 4vw, 64px) 14px;
+	gap: 16px;
+}
+
+.lib-page-head {
+	display: grid;
+	gap: 6px;
+}
+
+.lib-page-title {
+	margin: 0;
+	font-size: clamp(22px, 2vw, 28px);
+	font-weight: 650;
+	letter-spacing: -0.01em;
+}
+
+.lib-page-about {
+	margin: 0;
+	color: var(--t-muted);
+	font-size: 14px;
+}
+
+body[data-shell="on"] .lib-row {
+	background: transparent;
+	border-radius: 0;
+	border-bottom: 1px solid var(--t-line);
+}
+
+body[data-shell="on"] .lib-row:hover {
+	background: color-mix(in srgb, var(--t-hover) 44%, transparent);
+}

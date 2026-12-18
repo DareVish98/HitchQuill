@@ -313,7 +313,7 @@ test("published rows say when the file was edited and offer an update when it ch
 
 test("every edition has a My feedback section at the end of the Library, with text and several attachments", () => {
 	const ui = read("media/library.js");
-	assert.match(ui, /id: "feedback", label: "My feedback"/);
+	assert.match(ui, /id: "feedback",\s*label: "My feedback"/);
 	assert.match(ui, /"usage",\s*"notifications",\s*"feedback",\s*\]/);
 	assert.match(ui, /type: "file",\s*multiple: ""/);
 	assert.match(ui, /onpaste/);

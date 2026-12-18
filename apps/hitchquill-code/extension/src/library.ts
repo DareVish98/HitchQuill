@@ -78,7 +78,7 @@ import type { AgentTerminalTree } from "./terminals";
 import { moveToTrash, offerUndo } from "./trash";
 import { trackPanel } from "./uiViews";
 import type { UsageTree } from "./usage";
-import { libraryWindow, showInWindow } from "./windows";
+import { libraryWindow, shellOn, showInWindow } from "./windows";
 
 /** Library tabs, in display order. The ids are the `hitchquill.openLibrary` deep-link argument. */
 export const LIBRARY_TABS = [
@@ -289,6 +289,7 @@ export class LibraryPanel
 						type: "edition",
 						edition: deps.edition?.effective(),
 						server: serverConfigured(),
+						shell: shellOn(),
 					});
 					this.markDirty("connectors");
 				}),
@@ -296,12 +297,16 @@ export class LibraryPanel
 		// Adding or removing a server shows or hides what needs one.
 		this.disposables.push(
 			vscode.workspace.onDidChangeConfiguration((event) => {
-				if (!event.affectsConfiguration("hitchquill.artifacts.serverUrl"))
+				if (
+					!event.affectsConfiguration("hitchquill.artifacts.serverUrl") &&
+					!event.affectsConfiguration("workbench.hitchquill.shell")
+				)
 					return;
 				void this.post({
 					type: "edition",
 					edition: deps.edition?.effective() ?? "developer",
 					server: serverConfigured(),
+					shell: shellOn(),
 				});
 				this.markDirty("connectors");
 				this.markDirty("canvases");
@@ -796,6 +801,7 @@ export class LibraryPanel
 				type: "edition",
 				edition: this.deps.edition?.effective() ?? "developer",
 				server: serverConfigured(),
+				shell: shellOn(),
 			});
 			await this.post({ type: "tab", tab: this.tab });
 			await this.postSignedIn();

@@ -437,6 +437,42 @@ const LIBRARY = {
 		accepted: [],
 		suggestions: [],
 	}),
+	orchestrations: () => ({
+		items: [
+			{
+				id: "f-launch",
+				title: "Launch readiness review",
+				objective:
+					"Check the launch list, the onboarding copy and the sign-off note.",
+				status: "running",
+				steps: 3,
+				done: 1,
+				stopped: false,
+				startedAt: minutes(42),
+			},
+			{
+				id: "f-quarter",
+				title: "Quarterly report pack",
+				objective: "Pull the numbers, draft the summary and build the slides.",
+				status: "completed",
+				steps: 4,
+				done: 4,
+				stopped: false,
+				startedAt: minutes(60 * 26),
+			},
+			{
+				id: "f-vendors",
+				title: "Vendor comparison",
+				objective:
+					"Compare three vendors on price, support and contract terms.",
+				status: "waiting_approval",
+				steps: 3,
+				done: 2,
+				stopped: false,
+				startedAt: minutes(60 * 3),
+			},
+		],
+	}),
 	usage: () => ({}),
 	notifications: () => ({
 		style: "quiet",
@@ -529,28 +565,92 @@ function hostReplies(screen, message) {
 		if (type === "orchestrationBoard" || type === "openOrchestration")
 			return { nav: { route: "workspace", chat: "o-launch" } };
 	}
-	if (screen === "library") {
+	if (LIBRARY_SCREENS.includes(screen)) {
+		// Orchestrations and Scheduled are the Library's section as a page of its own.
+		const page = screen === "library" ? undefined : screen;
 		if (type === "ready")
 			return {
 				replies: [
-					{ type: "edition", edition: "business", server: true, shell: true },
+					{
+						type: "edition",
+						edition: "business",
+						server: true,
+						shell: true,
+						page,
+					},
 					{ type: "signedIn", value: true },
-					{ type: "tab", tab: state.libraryTab },
-					libraryData(state.libraryTab),
+					{ type: "tab", tab: page ?? state.libraryTab },
+					libraryData(page ?? state.libraryTab),
 				],
 			};
 		if (type === "tab" || type === "refresh") {
-			const tab = message.tab ?? message.section ?? state.libraryTab;
-			state.libraryTab = tab;
+			const tab = page ?? message.tab ?? message.section ?? state.libraryTab;
+			if (!page) state.libraryTab = tab;
 			return { replies: [libraryData(tab)] };
 		}
+		if (type === "action" && message.action === "openOrchestration")
+			return { nav: { route: "workspace", chat: "o-launch" } };
+		if (
+			type === "action" &&
+			(message.action === "newOrchestration" ||
+				message.action === "newOrchestrationFromTemplate")
+		)
+			return { nav: { route: "workspace" } };
 		if (type === "action" && message.action === "open")
 			return {
 				nav: { route: "workspace", chat: message.id ?? message.sessionId },
 			};
 	}
 	if (screen === "chat" && type === "ready") return { replies: chatReplies() };
+	if (screen === "review" && type === "ready")
+		return { replies: [reviewReply()] };
 	return { replies: [] };
+}
+
+const LIBRARY_SCREENS = ["library", "orchestrations", "scheduled"];
+
+// What each chat made, for Review's Made for you tab.
+const MADE = {
+	"c-campaign": [
+		["presentation", "Q3 campaign summary", "q3-campaign-summary.pptx", 8],
+		["spreadsheet", "Campaign results by channel", "campaign-results.xlsx", 9],
+		["page", "Campaign one-pager", "campaign-one-pager.html", 12, true],
+	],
+	"c-newsletter": [
+		["document", "Partner newsletter draft", "newsletter.docx", 6],
+	],
+	"c-pricing": [["spreadsheet", "Pricing comparison", "pricing.xlsx", 30]],
+	"o-launch": [["document", "Launch sign-off note", "sign-off.docx", 20]],
+};
+
+function reviewReply() {
+	const chat = chats.find((c) => c.id === state.chat) ?? chats[0];
+	return {
+		type: "review",
+		business: true,
+		following: true,
+		snapshot: {
+			sessionId: chat.id,
+			title: chat.title,
+			state: statusOf(chat),
+			deliverables: (MADE[chat.id] ?? []).map(
+				([kind, title, path, ago, shared], index) => ({
+					id: `${chat.id}-made-${index}`,
+					kind,
+					title,
+					path: `/Users/alex/Documents/${path}`,
+					at: Date.now() - ago * 60_000,
+					action: "created",
+					...(shared
+						? {
+								shared: "https://pages.example.org/campaign",
+								sharedAt: Date.now() - ago * 60_000,
+							}
+						: {}),
+				}),
+			),
+		},
+	};
 }
 
 function libraryData(tab) {
@@ -634,7 +734,14 @@ function screenPage(screen, theme) {
 			css("tokens.css") + css("launcher.css"),
 			`<body class="side-navigator"><div id="connection" class="connection" data-state="connected" role="status"></div><div class="navigator-content"><nav id="sessions" aria-label="HitchQuill chats"></nav></div>${js("launcher.js")}</body>`,
 		);
-	if (screen === "library")
+	if (screen === "review")
+		return page(
+			screen,
+			theme,
+			css("tokens.css") + css("diff-render.css") + css("review.css"),
+			`<body><main id="review" aria-label="Review" aria-live="polite"></main>${js("review.js")}</body>`,
+		);
+	if (LIBRARY_SCREENS.includes(screen))
 		return page(
 			screen,
 			theme,
@@ -714,10 +821,13 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--vscode
 .app { display: grid; grid-template-rows: 64px minmax(0, 1fr) 30px; height: 100vh; }
 .titlebar { display: flex; background: var(--vscode-titleBar-activeBackground); border-bottom: 1px solid var(--vscode-panel-border, transparent); }
 .body { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 0; }
+.body.three { grid-template-columns: 300px minmax(0, 1fr) 340px; }
 .body.no-side { grid-template-columns: minmax(0, 1fr); }
-.body.no-side #side { display: none; }
+.body.no-side #side, .body:not(.three) #review { display: none; }
+#review { background: var(--vscode-sideBar-background); border-left: 1px solid var(--vscode-panel-border, transparent); }
 iframe { border: 0; width: 100%; height: 100%; display: block; }
 #side { background: var(--vscode-sideBar-background); border-right: 1px solid var(--vscode-panel-border, transparent); }
+.footer .grow { flex: 1; }
 .footer { display: flex; justify-content: flex-end; align-items: center; gap: 22px; padding: 0 22px; font-size: 11.5px; color: var(--vscode-statusBar-foreground); background: var(--vscode-statusBar-background); border-top: 1px solid var(--vscode-panel-border, transparent); }
 .footer button { all: unset; cursor: pointer; }
 .note { position: fixed; left: 12px; bottom: 40px; font-size: 11px; color: var(--vscode-descriptionForeground); background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-panel-border); border-radius: 8px; padding: 6px 9px; opacity: .85; }
@@ -731,18 +841,16 @@ dialog li small { color: var(--vscode-descriptionForeground); }
 </style></head><body>
 <div class="app">
 	<header class="titlebar"><div class="hq-shell" id="bar"></div></header>
-	<div class="body" id="body"><iframe id="side" title="Chats"></iframe><iframe id="main" title="Screen"></iframe></div>
-	<footer class="footer"><span>v0.1.0</span><button type="button" title="Switch to the developer view (not part of this preview)">Business view</button><button type="button" id="usage">Usage</button></footer>
+	<div class="body" id="body"><iframe id="side" title="Chats"></iframe><iframe id="main" title="Screen"></iframe><iframe id="review" title="Review"></iframe></div>
+	<footer class="footer"><span title="This window works in Demo workspace">&#128193; Demo workspace</span><span class="grow"></span><span>v0.1.0</span><button type="button" title="Switch to the developer view (not part of this preview)">Business view</button><button type="button" id="usage">Usage</button></footer>
 </div>
 <div class="note">Preview with made-up data. The screens are the app's own pages; the editor around them is left out.</div>
 <dialog id="search"><input placeholder="Search chats, screens, Library and commands" aria-label="Search"><ul></ul></dialog>
 <script>
 const WORDMARK = ${grab("WORDMARK")};
 const ICONS = ${grab("ICONS")};
-const TABS = [
-	["headquarters", "Headquarters"], ["workspace", "Workspace", ["orchestrations"]],
-	["library", "Library", ["scheduled"]], ["admin", "Admin"],
-];
+const localize = (_key, text) => text;
+const TABS = ${grab("TABS")};
 let route = "headquarters", theme = "dark", attention = 0, chat = "c-campaign";
 const SVG = "http://www.w3.org/2000/svg";
 const el = (tag, attrs = {}, ns) => { const e = ns ? document.createElementNS(SVG, tag) : document.createElement(tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
@@ -752,10 +860,10 @@ function drawBar() {
 	const bar = document.getElementById("bar"); bar.replaceChildren();
 	const brand = el("button", { type: "button", class: "hq-shell-brand", "aria-label": "HitchQuill: go to Headquarters" }); brand.append(wordmark()); brand.onclick = () => go("headquarters"); bar.append(brand);
 	const nav = el("nav", { class: "hq-shell-tabs", "aria-label": "Screens" });
-	for (const [id, label, also = []] of TABS) {
-		const active = id === route || also.includes(route);
-		const b = el("button", { type: "button", class: "hq-shell-tab" + (active ? " active" : "") }); if (active) b.setAttribute("aria-current", "page");
-		b.append(Object.assign(document.createElement("span"), { textContent: label }));
+	for (const { id, label, icon: glyph } of TABS) {
+		const active = id === route;
+		const b = el("button", { type: "button", class: "hq-shell-tab" + (active ? " active" : ""), title: label, "aria-label": label }); if (active) b.setAttribute("aria-current", "page");
+		b.append(icon(glyph), Object.assign(el("span", { class: "hq-shell-tab-label" }), { textContent: label }));
 		if (id === "headquarters" && attention) b.append(Object.assign(el("span", { class: "hq-shell-badge" }), { textContent: String(attention) }));
 		b.onclick = () => go(id); nav.append(b);
 	}
@@ -775,18 +883,22 @@ let current = {};
 function load(force) {
 	const body = document.getElementById("body"), side = document.getElementById("side"), main = document.getElementById("main");
 	body.classList.toggle("no-side", route === "admin");
+	// The Workspace is three panes: chats, the chat, and Review (Made for you).
+	body.classList.toggle("three", route === "workspace");
 	if (force || !side.src) side.src = src("navigator");
-	const want = route === "headquarters" ? "headquarters" : route === "workspace" || route === "orchestrations" ? "chat" : route === "admin" ? "admin" : "library";
+	const review = document.getElementById("review");
+	if (route === "workspace") review.src = src("review");
+	const want = route === "workspace" ? "chat" : route;
 	if (want === "admin") { main.src = "http://localhost:4311/admin/overview"; current = { want }; return; }
 	const key = want + ":" + chat + ":" + theme;
 	if (force || current.key !== key) { main.src = src(want); current = { want, key }; }
 }
 async function go(next, options = {}) {
 	if (options.chat) chat = options.chat;
-	await fetch("/state", { method: "POST", body: JSON.stringify({ chat, libraryTab: options.tab ?? (next === "scheduled" ? "scheduled" : undefined) }) });
-	const sameLibrary = (next === "library" || next === "scheduled") && current.want === "library";
+	await fetch("/state", { method: "POST", body: JSON.stringify({ chat, libraryTab: options.tab }) });
+	if (next === "library" && options.tab && current.want === "library") current = {};
+	if (next === "workspace" && options.chat) current = {};
 	route = next; drawBar();
-	if (sameLibrary && (options.tab || next === "scheduled")) { current = {}; }
 	load(false);
 	if (options.chat) document.getElementById("side").contentWindow.postMessage({ previewReload: true }, "*");
 }
@@ -816,6 +928,8 @@ function run(item) {
 	if (item.command === "hitchquill.shell.navigate") go(item.arg);
 	else if (item.command === "hitchquill.openSession") go("workspace", { chat: item.arg });
 	else if (item.command === "hitchquill.openLibrary") go("library", { tab: item.arg });
+	else if (item.command === "hitchquill.openScheduled") go("scheduled");
+	else if (item.command === "hitchquill.openOrchestrations") go("orchestrations");
 	else if (item.command === "hitchquill.newChat") go("workspace");
 }
 addEventListener("keydown", (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openSearch(); } });

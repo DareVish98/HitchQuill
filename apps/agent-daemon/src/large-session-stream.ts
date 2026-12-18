@@ -22,7 +22,11 @@ async function encryptedHeader(
 		const buffer = Buffer.alloc(64 * 1024);
 		const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
 		const prefix = buffer.toString("ascii", 0, bytesRead);
-		if (!/"format"\s*:\s*"hitchquill-encrypted-session-store"/.test(prefix))
+		if (
+			!/"format"\s*:\s*"(?:hitchquill|tandem)-encrypted-session-store"/.test(
+				prefix,
+			)
+		)
 			return undefined;
 		const ciphertext = /"ciphertext"\s*:\s*"/.exec(prefix);
 		const iv = /"iv"\s*:\s*"([A-Za-z0-9+/=]+)"/.exec(prefix);

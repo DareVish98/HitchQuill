@@ -745,7 +745,11 @@ export class RunStore {
 				"canonical run history requires its encryption key",
 			);
 		}
-		if (row && row.value !== keyId(this.encryptionKey as Buffer)) {
+		if (
+			row &&
+			row.value !== keyId(this.encryptionKey as Buffer) &&
+			row.value !== keyId(this.encryptionKey as Buffer, "tandem")
+		) {
 			throw new RunStoreEncryptionError(
 				"RUN_STORE_KEY_MISMATCH",
 				"canonical run history key does not match this store",
@@ -1081,9 +1085,13 @@ function normalizeKey(value?: string | Uint8Array): Buffer | undefined {
 		: createHash("sha256").update(bytes).digest();
 }
 
-function keyId(key: Buffer): string {
+/** Stores Tandem made hold its name in the key id; same key, so both match. */
+function keyId(
+	key: Buffer,
+	name: "hitchquill" | "tandem" = "hitchquill",
+): string {
 	return createHash("sha256")
-		.update("hitchquill-run-store-key-id-v1\0")
+		.update(`${name}-run-store-key-id-v1\0`)
 		.update(key)
 		.digest("base64url")
 		.slice(0, 22);

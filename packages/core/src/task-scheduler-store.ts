@@ -31,7 +31,9 @@ type TaskSchedulerFile = {
 };
 
 type EncryptedTaskSchedulerFile = {
-	format: "hitchquill-encrypted-task-scheduler-store";
+	format:
+		| "hitchquill-encrypted-task-scheduler-store"
+		| "tandem-encrypted-task-scheduler-store";
 	version: 1;
 	algorithm: "aes-256-gcm";
 	keyId: string;
@@ -296,7 +298,10 @@ export class TaskSchedulerStore {
 				"encrypted task scheduler store requires its session encryption key",
 			);
 		}
-		if (envelope.keyId !== encryptionKeyId(this.encryptionKey)) {
+		if (
+			envelope.keyId !== encryptionKeyId(this.encryptionKey) &&
+			envelope.keyId !== encryptionKeyId(this.encryptionKey, "tandem")
+		) {
 			throw new TaskSchedulerStoreError(
 				"TASK_SCHEDULER_ENCRYPTION_KEY_MISMATCH",
 				"task scheduler encryption key does not match this store",
@@ -363,9 +368,13 @@ function normalizeEncryptionKey(
 	return createHash("sha256").update(bytes).digest();
 }
 
-function encryptionKeyId(key: Buffer): string {
+/** A store Tandem wrote holds its name in the key id; same key, both match. */
+function encryptionKeyId(
+	key: Buffer,
+	name: "hitchquill" | "tandem" = "hitchquill",
+): string {
 	return createHash("sha256")
-		.update("hitchquill-task-scheduler-key-id\0")
+		.update(`${name}-task-scheduler-key-id\0`)
 		.update(key)
 		.digest("base64url")
 		.slice(0, 22);
@@ -376,7 +385,10 @@ function isEncryptedTaskSchedulerFile(
 ): value is EncryptedTaskSchedulerFile {
 	if (!value || typeof value !== "object") return false;
 	const envelope = value as Partial<EncryptedTaskSchedulerFile>;
-	if (envelope.format !== "hitchquill-encrypted-task-scheduler-store") {
+	if (
+		envelope.format !== "hitchquill-encrypted-task-scheduler-store" &&
+		envelope.format !== "tandem-encrypted-task-scheduler-store"
+	) {
 		return false;
 	}
 	if (

@@ -121,7 +121,13 @@ try {
 			);
 			await delay(1_500);
 		}
-		for (const screen of ["Workspace", "Library", "Headquarters"]) {
+		for (const screen of [
+			"Workspace",
+			"Orchestrations",
+			"Scheduled",
+			"Library",
+			"Headquarters",
+		]) {
 			await evaluate(
 				cdp,
 				`[...document.querySelectorAll('.hq-shell-tab')].find((tab) => tab.textContent.startsWith(${JSON.stringify(screen)}))?.click()`,

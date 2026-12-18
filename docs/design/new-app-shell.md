@@ -121,7 +121,7 @@ and screenshots of the packaged app in light and dark.
   readable on the warm paper; buttons carry dark text in both modes.
 - **Phase 2, done.** The editor's title bar draws the top bar when
   `workbench.hitchquill.shell` is on, which only the business view sets (the
-  developer view restores the setting). The bar shows four tabs, as the mock
+  developer view restores the setting). The bar first showed four tabs, as the mock
   does: Headquarters, Workspace, Library and (admins only) Admin. Behind them
   are six routes: Orchestrations lights up Workspace and Scheduled lights up
   Library. A tab runs `hitchquill.shell.navigate`. The extension opens that
@@ -152,6 +152,26 @@ and screenshots of the packaged app in light and dark.
 - **Phase 7, done.** ⌘K in the shell lists the screens, New chat, the newest
   chats, the Library's sections, and then the editor's own file and command
   search.
+- **Phase 8, done (after comparing with the other prototype).**
+  - **Top bar.** It shows all six screens as tabs with icons. Labels fold
+    away below 1240px. Search runs the shell's own ⌘K.
+  - **Orchestrations and Scheduled pages.** Each is a page of its own: the
+    Library's section by itself, with its own title, window and restore
+    (`LibraryPanel` with a `page`). The Orchestrations page lists every
+    orchestration with its progress. It can start a new one from scratch or
+    from a template, and opening one goes to the Board.
+  - **Headquarters.** Decisions are cards showing the chat, the reason, the
+    exact command, Open chat, Deny and Approve. The building has Go inside
+    and Step outside buttons. A third view, Evolution, lays every level side
+    by side.
+  - **Workspace.** It is three panes: the chats, the chat, and Review on the
+    right (Made for you in the business view).
+  - **Admin.** It opens in the editor's own browser. That is a real browser
+    tab, so the server's sign-in cookie works; a webview frame cannot carry
+    it. If that browser is missing, Admin opens the system browser.
+  - **Footer.** It shows the folder the window works in.
+  - **Preview.** `node scripts/hitchquill-shell-preview.mjs` serves every
+    screen with made-up data on http://127.0.0.1:4380.
 
 Still to do once the shell is accepted: build HitchQuill as a separate app, as
 agreed. That work has not started.

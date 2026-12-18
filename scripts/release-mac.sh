@@ -70,6 +70,11 @@ for ARCH in $ARCHES; do
 	smoke() {
 		SMOKE_HOME="$(mktemp -d "${TMPDIR:-/tmp}/hitchquill-smoke-home-XXXXXX")"
 		[ -f "$HOME/.gitconfig" ] && cp "$HOME/.gitconfig" "$SMOKE_HOME/"
+		# macOS looks for keychains under $HOME: without them Electron's safe
+		# storage puts up a "Keychain Not Found" dialog (whose default button
+		# resets the person's login keychain) and the smoke test stalls.
+		mkdir -p "$SMOKE_HOME/Library"
+		ln -s "$HOME/Library/Keychains" "$SMOKE_HOME/Library/Keychains"
 		HOME="$SMOKE_HOME" node scripts/hitchquill-code-renderer-smoke.mjs "$APP" "$REPO_ROOT"
 		local status=$?
 		rm -rf "${SMOKE_HOME:?}"

@@ -30,9 +30,13 @@ import {
 	type ArtifactListResult,
 	ArtifactPublishParams,
 	type ArtifactPublishResult,
+	ArtifactSetLiveVersionParams,
+	type ArtifactSetLiveVersionResult,
 	ArtifactSetVisibilityParams,
 	type ArtifactSetVisibilityResult,
 	type ArtifactSignInResult,
+	ArtifactVersionsParams,
+	type ArtifactVersionsResult,
 	AutoRoutingTestParams,
 	BrowserActionParams,
 	BrowserCaptureParams,
@@ -2275,6 +2279,25 @@ export class HitchQuillClient {
 		return this.rpc.request(
 			"artifact/setVisibility",
 			ArtifactSetVisibilityParams.parse({ id, visibility }),
+		);
+	}
+
+	/** The versions of an artifact the owner can still go back to. */
+	listArtifactVersions(id: string): Promise<ArtifactVersionsResult> {
+		return this.rpc.request(
+			"artifact/versions",
+			ArtifactVersionsParams.parse({ id }),
+		);
+	}
+
+	/** Makes a kept version the live one (what people open) without publishing. */
+	setArtifactLiveVersion(
+		id: string,
+		version: number,
+	): Promise<ArtifactSetLiveVersionResult> {
+		return this.rpc.request(
+			"artifact/setLiveVersion",
+			ArtifactSetLiveVersionParams.parse({ id, version }),
 		);
 	}
 

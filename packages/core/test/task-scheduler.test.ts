@@ -246,6 +246,23 @@ describe("TaskGraphScheduler", () => {
 		await waitFor(() => scheduler.get(second.taskId)?.status === "running");
 	});
 
+	it("stamps the task title on every event so a late-joining chat can name the card", async () => {
+		const events: { type: string; title?: string }[] = [];
+		const scheduler = new TaskGraphScheduler({
+			spawn: async ({ taskId }) => ({ subagentRunId: `child-${taskId}` }),
+			cancelSubagent: async () => true,
+			emit: (_sessionId, _runId, event) => {
+				events.push(event);
+			},
+		});
+		const task = scheduler.register(input("titled"));
+		await waitFor(() => scheduler.get(task.taskId)?.status === "running");
+		await scheduler.cancel(task.taskId);
+		const titles = events.map((event) => event.title);
+		expect(events.length).toBeGreaterThan(1);
+		expect(titles.every((title) => title === task.description)).toBe(true);
+	});
+
 	it("starts a task even when its state cannot be persisted", async () => {
 		const directory = await mkdtemp(
 			join(tmpdir(), "hitchquill-scheduler-bad-"),

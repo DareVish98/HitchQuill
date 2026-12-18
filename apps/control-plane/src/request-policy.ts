@@ -109,7 +109,7 @@ export function isOperatorOnlyRoute(routePattern: string | undefined): boolean {
 }
 
 export function isArtifactApiRoute(routePattern: string | undefined): boolean {
-	return /^\/v1\/artifact(?:s(?:\/:[A-Za-z]+(?:\/(?:folder|visibility))?)?|-folders)$/.test(
+	return /^\/v1\/artifact(?:s(?:\/:[A-Za-z]+(?:\/(?:folder|visibility|live|versions))?)?|-folders)$/.test(
 		routePattern ?? "",
 	);
 }

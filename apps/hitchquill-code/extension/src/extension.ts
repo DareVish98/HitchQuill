@@ -245,8 +245,16 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 	let defaultsSettled = false;
 	const heldRestartReasons = new Set<string>();
 	let repoWorkspaces: RepoWorkspaceRegistry | undefined;
-	if (!startedWithoutPrimaryWorkspace)
-		installMcpJsonSync(extensionContext, daemon, output);
+	// Also for a window with no folder: its daemon runs in the home folder and
+	// still needs the user's own servers and the organisation's catalogue, or
+	// every connector sits on "Connecting…". Nothing starts a daemon here; the
+	// sync only acts on one that is already running.
+	installMcpJsonSync(
+		extensionContext,
+		daemon,
+		output,
+		startedWithoutPrimaryWorkspace ? [] : undefined,
+	);
 	const databricksSignIn = new DatabricksSignInHandler();
 	extensionContext.subscriptions.push(databricksSignIn);
 	const tasks = new TaskTree();

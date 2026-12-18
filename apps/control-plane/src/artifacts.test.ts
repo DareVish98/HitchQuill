@@ -239,6 +239,60 @@ describe("HitchQuill Artifacts", () => {
 		expect(unauthenticated.statusCode).toBe(401);
 	});
 
+	it("hands the page's #section to the framed artifact", async () => {
+		const created = await publish("alice", { visibility: "org" });
+		const viewer = await app.inject({
+			method: "GET",
+			url: `/artifact/${created.id}`,
+			headers: { cookie: sessionCookie("bob") },
+		});
+		const script =
+			[...viewer.body.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)]
+				.map((match) => match[1])
+				.find((text) => text?.includes("hashchange")) ?? "";
+		expect(script).not.toBe("");
+		const rawSrc = (
+			viewer.body.match(/<iframe[^>]*\ssrc="([^"]+)"/)?.[1] ?? ""
+		).replaceAll("&amp;", "&");
+		const attributes = new Map<string, string>([["src", rawSrc]]);
+		const frame = {
+			getAttribute: (name: string) => attributes.get(name) ?? null,
+			setAttribute: (name: string, value: string) => {
+				attributes.set(name, value);
+			},
+		};
+		const listeners = new Map<string, () => void>();
+		const location = {
+			hash: "#audience",
+			href: "https://host.test/artifact/x",
+		};
+		const run = (text: string) =>
+			new Function("document", "location", "addEventListener", "URL", text)(
+				{
+					querySelector: (selector: string) =>
+						selector === "iframe" ? frame : null,
+				},
+				location,
+				(name: string, listener: () => void) => listeners.set(name, listener),
+				URL,
+			);
+		run(script);
+		expect(attributes.get("src")).toBe(`${rawSrc}#audience`);
+		// Moving to another section updates the frame; clearing it removes the hash.
+		location.hash = "#budget";
+		listeners.get("hashchange")?.();
+		expect(attributes.get("src")).toBe(`${rawSrc}#budget`);
+		location.hash = "";
+		listeners.get("hashchange")?.();
+		expect(attributes.get("src")).toBe(rawSrc);
+		// A hash cannot break out of the address it is appended to.
+		location.hash = '#a"><script>x</script>';
+		listeners.get("hashchange")?.();
+		expect(attributes.get("src")?.startsWith(`${rawSrc}#a`)).toBe(true);
+		expect(attributes.get("src")).not.toContain('"');
+		expect(attributes.get("src")).not.toContain("<");
+	});
+
 	it("redirects unauthenticated viewers to login and renders a sandboxed shell", async () => {
 		const created = await publish("alice", { visibility: "org" });
 		const anonymous = await app.inject({
@@ -895,5 +949,124 @@ describe("artifacts a cloud task's pod publishes", () => {
 		// Another run, and the person themselves, are not held back.
 		expect((await create(pod("run-2"))).statusCode).toBe(201);
 		expect((await create(bearer("alice"))).statusCode).toBe(201);
+	});
+
+	describe("versions", () => {
+		const put = (id: string, html: string, user = "alice", extra = {}) =>
+			app.inject({
+				method: "PUT",
+				url: `/v1/artifacts/${id}`,
+				headers: { authorization: bearer(user) },
+				payload: { html, ...extra },
+			});
+		const versions = async (id: string, user = "alice") =>
+			app.inject({
+				method: "GET",
+				url: `/v1/artifacts/${id}/versions`,
+				headers: { authorization: bearer(user) },
+			});
+		const goLive = (id: string, version: number, user = "alice") =>
+			app.inject({
+				method: "POST",
+				url: `/v1/artifacts/${id}/live`,
+				headers: { authorization: bearer(user) },
+				payload: { version },
+			});
+		const raw = (id: string, user = "alice") =>
+			app.inject({
+				method: "GET",
+				url: `/artifact/${id}/raw/index.html`,
+				headers: { authorization: bearer(user) },
+			});
+
+		it("makes no new version when the files did not change", async () => {
+			const created = await publish();
+			const same = await put(created.id, page, "alice", {
+				files: {
+					"style.css": {
+						contentType: "text/css",
+						base64: Buffer.from("h1{color:red}").toString("base64"),
+					},
+				},
+			});
+			expect(same.statusCode, same.body).toBe(200);
+			expect(same.json()).toMatchObject({ version: 1, unchanged: true });
+			const changed = await put(created.id, "<h1>v2</h1>");
+			expect(changed.json()).toMatchObject({ version: 2 });
+			expect(changed.json().unchanged).toBeUndefined();
+			// Same files again, but a new title: renamed, still no new version.
+			const renamed = await put(created.id, "<h1>v2</h1>", "alice", {
+				title: "Renamed",
+			});
+			expect(renamed.json()).toMatchObject({
+				version: 2,
+				title: "Renamed",
+				unchanged: true,
+			});
+			expect((await versions(created.id)).json().versions).toHaveLength(2);
+		});
+
+		it("goes back to an older version and forward again", async () => {
+			const created = await publish();
+			for (const html of ["<h1>2</h1>", "<h1>3</h1>"])
+				await put(created.id, html);
+			const back = await goLive(created.id, 1);
+			expect(back.statusCode, back.body).toBe(200);
+			expect(back.json()).toMatchObject({ version: 1, latestVersion: 3 });
+			expect((await raw(created.id)).body).toBe(page);
+			const listed = (await versions(created.id)).json();
+			expect(listed).toMatchObject({ live: 1, latest: 3 });
+			expect(
+				listed.versions.map((v: { version: number; live: boolean }) => [
+					v.version,
+					v.live,
+				]),
+			).toEqual([
+				[3, false],
+				[2, false],
+				[1, true],
+			]);
+			// A new publish after a rollback takes the next number, not a reused one.
+			const next = await put(created.id, "<h1>4</h1>");
+			expect(next.json()).toMatchObject({ version: 4, latestVersion: 4 });
+			expect((await goLive(created.id, 3)).json().version).toBe(3);
+			expect((await raw(created.id)).body).toBe("<h1>3</h1>");
+		});
+
+		it("only lets the owner choose the live version", async () => {
+			const created = await publish("alice", { visibility: "org" });
+			await put(created.id, "<h1>2</h1>");
+			expect((await goLive(created.id, 1, "bob")).statusCode).toBe(403);
+			expect((await versions(created.id, "bob")).statusCode).toBe(403);
+			expect((await goLive(created.id, 9)).statusCode).toBe(404);
+			expect((await raw(created.id, "bob")).body).toBe("<h1>2</h1>");
+		});
+
+		it("keeps the newest versions and the live one, and drops the rest", async () => {
+			const previous = process.env.HITCHQUILL_ARTIFACT_KEEP_VERSIONS;
+			process.env.HITCHQUILL_ARTIFACT_KEEP_VERSIONS = "3";
+			try {
+				const created = await publish();
+				await goLive(created.id, 1);
+				for (let n = 2; n <= 6; n++) await put(created.id, `<h1>${n}</h1>`);
+				// Each publish made its own version live, so v1 is no longer live.
+				const listed = (await versions(created.id)).json();
+				expect(
+					listed.versions.map((v: { version: number }) => v.version),
+				).toEqual([6, 5, 4]);
+				// Going back to a kept version, then publishing more, keeps it.
+				await goLive(created.id, 4);
+				for (let n = 7; n <= 9; n++) await put(created.id, `<h1>${n}</h1>`);
+				const after = (await versions(created.id)).json();
+				expect(
+					after.versions.map((v: { version: number }) => v.version),
+				).toEqual([9, 8, 7]);
+				expect((await goLive(created.id, 4)).statusCode).toBe(404);
+			} finally {
+				if (previous === undefined)
+					delete process.env.HITCHQUILL_ARTIFACT_KEEP_VERSIONS;
+				else process.env.HITCHQUILL_ARTIFACT_KEEP_VERSIONS = previous;
+			}
+		});
 	});
 });

@@ -5995,6 +5995,10 @@ function focusTaskCard(record) {
 function updateTask(event) {
 	const task = event.event || {};
 	let record = taskCards.get(task.taskId);
+	// A card built before its title was known is named after its id; name it
+	// as soon as any event brings the title.
+	if (record && task.title && record.title.textContent === task.taskId)
+		record.title.textContent = task.title;
 	if (record?.terminal && task.type === "started") {
 		// A failed scheduler task can be retried under the same task ID.
 		record.terminal = false;

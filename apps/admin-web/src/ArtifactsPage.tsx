@@ -8,11 +8,25 @@ type ArtifactItem = {
 	description?: string;
 	visibility: "private" | "org";
 	version: number;
+	/** The highest version number; the live one may be older. */
+	latestVersion?: number;
 	owner: string;
 	updatedAt: string;
 	/** Your own folder for it ("A/B"); only present on your own list. */
 	folder?: string;
 };
+
+type VersionInfo = {
+	version: number;
+	live: boolean;
+	sizeBytes: number;
+	createdAt: string;
+};
+
+const sizeLabel = (bytes: number) =>
+	bytes >= 1_048_576
+		? `${(bytes / 1_048_576).toFixed(1)} MB`
+		: `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
 type Listing = {
 	items: ArtifactItem[];
@@ -72,15 +86,24 @@ function ArtifactRow({
 	folders,
 	onMove,
 	onVisibility,
+	onLoadVersions,
+	onSetLive,
 	showFolder,
 }: {
 	item: ArtifactItem;
 	folders: string[];
 	onMove: (id: string, folder: string | null) => void;
 	onVisibility: (id: string, visibility: "private" | "org") => void;
+	onLoadVersions: (id: string) => Promise<VersionInfo[]>;
+	onSetLive: (id: string, version: number) => Promise<void>;
 	showFolder: boolean;
 }) {
 	const isPublic = item.visibility === "org";
+	const [versions, setVersions] = useState<VersionInfo[] | undefined>();
+	const toggleVersions = async () => {
+		if (versions) return setVersions(undefined);
+		setVersions(await onLoadVersions(item.id));
+	};
 	return (
 		// biome-ignore lint/a11y/useSemanticElements: a draggable row; the Move select is the keyboard route
 		<div
@@ -103,8 +126,11 @@ function ArtifactRow({
 					{item.title}
 				</a>
 				<small>
-					{item.visibility === "org" ? "Public" : "Private"} · v{item.version} ·{" "}
-					{new Date(item.updatedAt).toLocaleDateString()}
+					{item.visibility === "org" ? "Public" : "Private"} · v{item.version}
+					{item.latestVersion && item.latestVersion !== item.version
+						? ` (latest v${item.latestVersion})`
+						: ""}{" "}
+					· {new Date(item.updatedAt).toLocaleDateString()}
 					{showFolder && item.folder ? ` · in ${item.folder}` : ""}
 				</small>
 			</div>
@@ -121,6 +147,15 @@ function ArtifactRow({
 				>
 					{isPublic ? "Make private" : "Make public"}
 				</button>
+				<button
+					type="button"
+					className="btn"
+					aria-expanded={versions !== undefined}
+					title="Choose which version people see. Going back keeps the newer ones."
+					onClick={() => void toggleVersions()}
+				>
+					Versions
+				</button>
 				<label className="field inline">
 					<span className="sr-only">Move {item.title} to</span>
 					<select
@@ -136,6 +171,34 @@ function ArtifactRow({
 					</select>
 				</label>
 			</div>
+			{versions ? (
+				<ul
+					className="artifact-versions"
+					aria-label={`Versions of ${item.title}`}
+				>
+					{versions.map((entry) => (
+						<li key={entry.version}>
+							v{entry.version} · {sizeLabel(entry.sizeBytes)} ·{" "}
+							{new Date(entry.createdAt).toLocaleString()}{" "}
+							{entry.live ? (
+								<strong>Live</strong>
+							) : (
+								<button
+									type="button"
+									className="btn"
+									onClick={() =>
+										void onSetLive(item.id, entry.version).then(() =>
+											setVersions(undefined),
+										)
+									}
+								>
+									Make live
+								</button>
+							)}
+						</li>
+					))}
+				</ul>
+			) : null}
 		</div>
 	);
 }
@@ -224,6 +287,26 @@ function YourArtifacts({
 					visibility,
 				},
 			);
+			onVisibilityChanged();
+		});
+	const loadVersions = async (id: string): Promise<VersionInfo[]> => {
+		try {
+			const response = await fetch(
+				`/api/v1/artifacts/${encodeURIComponent(id)}/versions`,
+				{ credentials: "include" },
+			);
+			if (!response.ok) throw new Error(`HTTP ${response.status}`);
+			return ((await response.json()) as { versions: VersionInfo[] }).versions;
+		} catch (reason) {
+			setError(reason instanceof Error ? reason.message : "That didn't work");
+			return [];
+		}
+	};
+	const setLive = (id: string, version: number) =>
+		act(async () => {
+			await send(`/v1/artifacts/${encodeURIComponent(id)}/live`, "POST", {
+				version,
+			});
 			onVisibilityChanged();
 		});
 	const createFolder = () =>
@@ -321,6 +404,8 @@ function YourArtifacts({
 										folders={folders}
 										onMove={move}
 										onVisibility={setVisibility}
+										onLoadVersions={loadVersions}
+										onSetLive={setLive}
 										showFolder={false}
 									/>
 								</div>
@@ -396,6 +481,8 @@ function YourArtifacts({
 							folders={folders}
 							onMove={move}
 							onVisibility={setVisibility}
+							onLoadVersions={loadVersions}
+							onSetLive={setLive}
 							showFolder
 						/>
 					))
@@ -432,6 +519,8 @@ function YourArtifacts({
 								folders={folders}
 								onMove={move}
 								onVisibility={setVisibility}
+								onLoadVersions={loadVersions}
+								onSetLive={setLive}
 								showFolder={false}
 							/>
 						))}

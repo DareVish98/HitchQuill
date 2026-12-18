@@ -67,6 +67,35 @@ function fakeArtifactServer() {
 			versions.set(id, (versions.get(id) ?? 0) + 1);
 			return new Response(JSON.stringify(describe(id)));
 		}
+		const versionsMatch = url.match(/\/v1\/artifacts\/([^/?]+)\/versions$/);
+		if ((init?.method ?? "GET") === "GET" && versionsMatch?.[1]) {
+			const latest = versions.get(versionsMatch[1]) ?? 1;
+			return new Response(
+				JSON.stringify({
+					live: latest,
+					latest,
+					versions: Array.from({ length: latest }, (_, index) => ({
+						version: latest - index,
+						live: latest - index === latest,
+						entryPath: "index.html",
+						sizeBytes: 10,
+						fileCount: 1,
+						sha256: "0".repeat(64),
+						createdAt: "2026-01-01T00:00:00.000Z",
+						createdBy: "alice",
+					})),
+				}),
+			);
+		}
+		const liveMatch = url.match(/\/v1\/artifacts\/([^/?]+)\/live$/);
+		if (init?.method === "POST" && liveMatch?.[1])
+			return new Response(
+				JSON.stringify({
+					...describe(liveMatch[1]),
+					version: body?.version,
+					latestVersion: versions.get(liveMatch[1]),
+				}),
+			);
 		const visibilityMatch = url.match(/\/v1\/artifacts\/([^/?]+)\/visibility$/);
 		if (init?.method === "PATCH" && visibilityMatch?.[1])
 			return new Response(
@@ -457,6 +486,35 @@ describe("HitchQuill Artifacts publishing", () => {
 				await readFile(join(root, ".hitchquill", "artifacts.json"), "utf8"),
 			).artifacts["artifacts/report.html"].visibility,
 		).toBe("private");
+		// Going back to an older version, without publishing a new one.
+		const versionList = await call(53, "artifact/versions", {
+			id: "artifact0001",
+		});
+		expect(versionList.result).toMatchObject({
+			id: "artifact0001",
+			live: 2,
+			latest: 2,
+		});
+		expect(
+			(versionList.result as { versions: unknown[] }).versions,
+		).toHaveLength(2);
+		const back = await call(54, "artifact/setLiveVersion", {
+			id: "artifact0001",
+			version: 1,
+		});
+		expect(back.result).toEqual({
+			id: "artifact0001",
+			version: 1,
+			latestVersion: 2,
+		});
+		expect(
+			(
+				await call(55, "artifact/setLiveVersion", {
+					id: "artifact0001",
+					version: 0,
+				})
+			).error,
+		).toBeTruthy();
 		const bad = await call(52, "artifact/setVisibility", {
 			id: "artifact0001",
 			visibility: "everyone",

@@ -32,6 +32,50 @@ type SteeringServerMessage = {
 };
 
 describe("ACP-compatible server", () => {
+	it("does not make a message wait for the provider's endpoint list after the first one", async () => {
+		const root = await mkdtemp(join(tmpdir(), "hitchquill-endpoint-list-"));
+		let listings = 0;
+		const server = new AgentServer(
+			{
+				async *complete() {
+					yield { type: "done" as const };
+				},
+				async listModels() {
+					listings++;
+					return [{ id: "databricks-gpt-6-1-sol", source: "test" as const }];
+				},
+			} as never,
+			() => undefined,
+			undefined,
+			{ workspaceRoot: root },
+		);
+		const current = Reflect.get(server, "currentEndpointName") as (
+			model: string,
+		) => Promise<string>;
+		expect(await current.call(server, "team_gpt-6_1-sol")).toBe(
+			"databricks-gpt-6-1-sol",
+		);
+		expect(listings).toBe(1);
+		expect(await current.call(server, "team_gpt-6_1-sol")).toBe(
+			"databricks-gpt-6-1-sol",
+		);
+		expect(listings).toBe(1);
+		// A minute later the saved list still answers at once; one refresh runs
+		// in the background however many messages arrive meanwhile.
+		const realNow = Date.now();
+		const now = vi.spyOn(Date, "now").mockReturnValue(realNow + 60_000);
+		try {
+			await Promise.all([
+				current.call(server, "team_gpt-6_1-sol"),
+				current.call(server, "team_gpt-6_1-sol"),
+			]);
+			await waitFor(() => listings === 2);
+		} finally {
+			now.mockRestore();
+		}
+		expect(listings).toBe(2);
+	});
+
 	it("suggests only a listed chat folder without starting or blocking a chat run", async () => {
 		const root = await mkdtemp(join(tmpdir(), "hitchquill-folder-suggest-"));
 		const messages: Array<{ id?: number; result?: unknown; error?: unknown }> =

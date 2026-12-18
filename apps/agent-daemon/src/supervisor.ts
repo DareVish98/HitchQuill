@@ -220,6 +220,40 @@ export function writeWithinBacklog(
 	return true;
 }
 
+/**
+ * A reply that would take a window past its backlog limit fails that one
+ * request instead of the whole connection. Closing the window dropped every
+ * chat it had open ("daemon socket closed") when several large replies landed
+ * together, for example many chats finishing a turn at once. The caller can
+ * retry; a broadcast event is still handled by the close in writeWithinBacklog.
+ */
+export function shedOverflowingReply(
+	message: unknown,
+	encoded: string,
+	waiting: number,
+	limit = MAX_CLIENT_BACKLOG_BYTES,
+): string | undefined {
+	if (waiting + encoded.length <= limit) return undefined;
+	const id = (message as { id?: unknown } | undefined)?.id;
+	if (id === undefined || id === null) return undefined;
+	// Only an actual answer is replaced; an error reply is already small.
+	if (!message || typeof message !== "object" || "error" in message)
+		return undefined;
+	const megabytes = Math.round(waiting / 1048576);
+	process.stderr.write(
+		`[hitchquill-daemon] a reply to request ${String(id)} was not sent: the window has ${megabytes} MB waiting\n`,
+	);
+	return `${JSON.stringify({
+		jsonrpc: "2.0",
+		id,
+		error: {
+			code: -32002,
+			message:
+				"The window is still catching up on earlier replies. Try again in a moment.",
+		},
+	})}\n`;
+}
+
 export async function serveSocket(
 	config: AgentProvider | ConstructorParameters<typeof AgentServer>[0],
 	registryPath: string,
@@ -319,7 +353,17 @@ export async function serveSocket(
 			if (owner) {
 				const methods = requestMethods.get(owner);
 				const id = (message as { id?: unknown }).id;
-				sendTo(owner, encoded, describeMessage(message, methods?.get(id)));
+				const shed = shedOverflowingReply(
+					message,
+					encoded,
+					owner.writableLength,
+					backlogLimit,
+				);
+				sendTo(
+					owner,
+					shed ?? encoded,
+					describeMessage(message, methods?.get(id)),
+				);
 				methods?.delete(id);
 			}
 			return;
@@ -447,6 +491,8 @@ export async function serveSocket(
 		providerAvailable,
 		startedAt: new Date().toISOString(),
 	});
+	// The first message should not wait for the provider's endpoint list.
+	agent.warmUp();
 
 	const shutdown = async () => {
 		await agent.receive({

@@ -16,10 +16,12 @@ import {
 	deleteArtifact,
 	isHttpsUrl,
 	listArtifacts,
+	listArtifactVersions,
 	onArtifactsChanged,
 	type PublishedArtifact,
 	publishArtifact,
 	serverConfigured,
+	setArtifactLiveVersion,
 	setArtifactVisibility,
 	visibilityLabel,
 } from "./artifacts";
@@ -38,7 +40,12 @@ import {
 	recordDeliverables,
 	titleOfPath,
 } from "./deliverables";
-import { inOwnWindow, showForm, showModalWarning } from "./dialogs";
+import {
+	inOwnWindow,
+	showForm,
+	showModalWarning,
+	showQuickPick,
+} from "./dialogs";
 import type { EditionService } from "./editionService";
 import { InlineConfirm } from "./inlineConfirm";
 import {
@@ -1037,6 +1044,8 @@ export class LibraryPanel
 					id,
 					message.visibility === "org" ? "org" : "private",
 				);
+			case "chooseArtifactVersion":
+				return this.chooseVersion(id);
 			case "deleteArtifact":
 				return this.removeArtifact(id);
 			case "trashArtifactFile":
@@ -1771,6 +1780,43 @@ export class LibraryPanel
 		if (inside.startsWith("..") || isAbsolute(inside)) return;
 		if (!/\.(canvas\.)?(tsx|html?)$/i.test(file)) return;
 		await this.trashFile(file, basename(file), this.publishedFrom(file));
+	}
+
+	/**
+	 * Lets the owner pick which kept version people open, so a bad update can be
+	 * undone. Nothing is published; the newer versions stay to go forward again.
+	 */
+	private async chooseVersion(id: string | undefined): Promise<void> {
+		const artifact = this.artifacts?.find((item) => item.id === id);
+		if (!artifact) return;
+		const list = await listArtifactVersions(this.deps.daemon, artifact.id);
+		if (list.versions.length < 2) {
+			this.notify(`“${artifact.title}” has only one version.`);
+			return;
+		}
+		const size = (bytes: number) =>
+			bytes >= 1_048_576
+				? `${(bytes / 1_048_576).toFixed(1)} MB`
+				: `${Math.max(1, Math.round(bytes / 1024))} KB`;
+		const choice = await showQuickPick(
+			list.versions.map((entry) => ({
+				label: `v${entry.version}${entry.version === list.latest ? " (latest)" : ""}`,
+				description: entry.live ? "Live now" : undefined,
+				detail: `${size(entry.sizeBytes)} · ${new Date(entry.createdAt).toLocaleString()}`,
+				version: entry.version,
+				live: entry.live,
+			})),
+			{
+				title: `Choose the live version of “${artifact.title}”`,
+				placeHolder:
+					"People open this version. The others are kept so you can switch again.",
+			},
+		);
+		if (!choice || choice.live) return;
+		await setArtifactLiveVersion(this.deps.daemon, artifact.id, choice.version);
+		await this.loadArtifacts();
+		await this.send("canvases");
+		this.notify(`“${artifact.title}” now shows version ${choice.version}.`);
 	}
 
 	/** Makes a published artifact public to the organization, or private again, without a new version. */

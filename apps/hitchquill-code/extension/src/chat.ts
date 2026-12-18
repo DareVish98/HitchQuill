@@ -4247,6 +4247,10 @@ export class ChatView implements vscode.WebviewViewProvider {
 					} catch {
 						await vscode.commands.executeCommand("vscode.open", uri);
 					}
+				} else if (stat) {
+					// Word, Excel and other documents open in their own app; the
+					// editor would only say it cannot show a binary file.
+					await openFileForUser(absolute);
 				} else {
 					await vscode.commands.executeCommand("vscode.open", uri);
 				}
@@ -8365,7 +8369,11 @@ export class ChatView implements vscode.WebviewViewProvider {
 				touch(fields.path, "read");
 				break;
 			case "writeFile":
+			case "writeDocument":
 				touch(fields.path, "created");
+				break;
+			case "fileOps":
+				if (fields.action === "move") touch(fields.to, "created");
 				break;
 			case "applyPatch":
 			case "searchReplace":

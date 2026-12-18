@@ -127,7 +127,13 @@ export type ArtifactRouteDependencies = {
 	now: () => Date;
 };
 
-/** Bytes of artifact versions one person may keep (0 turns the limit off). */
+/** 20 GiB: the live version of every artifact one person owns. */
+export const ARTIFACT_QUOTA_DEFAULT_BYTES = 20 * 1024 * 1024 * 1024;
+
+/**
+ * Bytes of live artifact versions one person may keep (0 turns the limit off).
+ * Older versions are capped by how many are kept, not by this.
+ */
 export function artifactQuotaBytes(
 	env: NodeJS.ProcessEnv = process.env,
 ): number {
@@ -137,7 +143,7 @@ export function artifactQuotaBytes(
 		env.HITCHQUILL_ARTIFACT_QUOTA_BYTES !== undefined &&
 		env.HITCHQUILL_ARTIFACT_QUOTA_BYTES !== ""
 		? configured
-		: 1_073_741_824;
+		: ARTIFACT_QUOTA_DEFAULT_BYTES;
 }
 
 /** Paths under /artifact that authorise with a view grant instead of a session. */
@@ -238,16 +244,19 @@ export function registerArtifactRoutes(
 				),
 			);
 
-	/** One person cannot fill the database: every version they keep counts. */
+	/** One person cannot fill the storage: the live version of each artifact counts. */
 	const enforceStorageQuota = async (
 		context: AuthContext,
 		incomingBytes: number,
+		// A new version replaces the artifact's live one, so that one stops counting.
+		replacing?: string,
 	) => {
 		const quota = artifactQuotaBytes();
 		if (quota <= 0) return;
 		const used = await repository.storageUsedBy(
 			context.tenantId,
 			context.userId,
+			replacing,
 		);
 		if (used + incomingBytes > quota)
 			throw new StoreError(
@@ -288,6 +297,7 @@ export function registerArtifactRoutes(
 		...(artifact.description ? { description: artifact.description } : {}),
 		visibility: artifact.visibility,
 		version: artifact.currentVersion,
+		latestVersion: artifact.latestVersion,
 		...(includeFolder && artifact.folder ? { folder: artifact.folder } : {}),
 		owner: artifact.ownerName ?? artifact.ownerId,
 		ownerId: artifact.ownerId,
@@ -387,8 +397,12 @@ export function registerArtifactRoutes(
 				body.visibility ?? existing.visibility,
 			);
 			const bundle = prepareArtifactBundle(body);
-			await enforceStorageQuota(context, bundle.sizeBytes);
-			const { artifact, version } = await repository.publish({
+			// Identical to the live version: nothing is stored, so nothing to count.
+			const live = await repository.getVersion(id, existing.currentVersion);
+			const identical =
+				live?.sha256 === bundle.sha256 && live.entryPath === bundle.entryPath;
+			if (!identical) await enforceStorageQuota(context, bundle.sizeBytes, id);
+			const { artifact, version, unchanged } = await repository.publish({
 				tenantId: context.tenantId,
 				id,
 				actorId: context.userId,
@@ -398,10 +412,71 @@ export function registerArtifactRoutes(
 				expectedVersion: body.expectedVersion,
 				bundle,
 			});
-			await audit(request, context, "artifact.updated", artifact, version);
-			return reply.send(describe(request, artifact, version));
+			if (!unchanged)
+				await audit(request, context, "artifact.updated", artifact, version);
+			return reply.send({
+				...describe(request, artifact, version),
+				...(unchanged ? { unchanged: true } : {}),
+			});
 		},
 	);
+
+	// The versions the owner can go back to (older ones are pruned).
+	app.get("/v1/artifacts/:id/versions", async (request, reply) => {
+		const context = deps.authContext(request);
+		const { id } = IdParams.parse(request.params);
+		const artifact = await visibleArtifact(context, id);
+		if (artifact.ownerId !== context.userId)
+			return reply
+				.code(403)
+				.send({ error: "only the owner can see an artifact's versions" });
+		const versions = await repository.listVersions(id);
+		return {
+			live: artifact.currentVersion,
+			latest: artifact.latestVersion,
+			versions: versions.map((version) => ({
+				version: version.version,
+				live: version.version === artifact.currentVersion,
+				entryPath: version.entryPath,
+				sizeBytes: version.sizeBytes,
+				fileCount: version.fileCount,
+				sha256: version.sha256,
+				createdAt: version.createdAt,
+				createdBy: version.createdBy,
+			})),
+		};
+	});
+
+	// Makes a kept version the live one: what everyone opens. No new version is
+	// made, so going back to v4 from v7 keeps v5-v7 to go forward again.
+	app.post("/v1/artifacts/:id/live", async (request, reply) => {
+		const context = deps.authContext(request);
+		const { id } = IdParams.parse(request.params);
+		const body = z
+			.object({ version: z.number().int().positive() })
+			.strict()
+			.parse(request.body);
+		const existing = await visibleArtifact(context, id);
+		if (existing.ownerId !== context.userId)
+			return reply
+				.code(403)
+				.send({ error: "only the owner can choose the live version" });
+		const result = await repository.setLiveVersion(
+			context.tenantId,
+			id,
+			context.userId,
+			body.version,
+		);
+		if (!result) return reply.code(404).send({ error: "artifact not found" });
+		await audit(
+			request,
+			context,
+			"artifact.live_version_changed",
+			result.artifact,
+			result.version,
+		);
+		return describe(request, result.artifact, result.version, true);
+	});
 
 	app.get("/v1/artifacts", async (request) => {
 		const context = deps.authContext(request);
@@ -812,6 +887,9 @@ ${artifact.description ? `<meta name="description" content="${escapeHtml(artifac
 <iframe src="${escapeHtml(input.rawUrl)}"${input.pdf ? "" : ` sandbox="${ARTIFACT_IFRAME_SANDBOX}"`} referrerpolicy="no-referrer" allow="clipboard-write; fullscreen" title="${title}"></iframe>
 <script nonce="${input.nonce}">
 (function(){var t=document.querySelector("time");if(t){var d=new Date(t.getAttribute("datetime"));if(!isNaN(d))t.textContent=d.toLocaleString();}})();
+(function(){var f=document.querySelector("iframe");if(!f)return;var base=f.getAttribute("src");
+function go(){var u=new URL(base,location.href);u.hash=location.hash;if(f.getAttribute("src")!==u.pathname+u.search+u.hash)f.setAttribute("src",u.pathname+u.search+u.hash);}
+if(location.hash)go();addEventListener("hashchange",go);})();
 </script>
 </body></html>`;
 }

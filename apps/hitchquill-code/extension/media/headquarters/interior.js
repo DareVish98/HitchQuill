@@ -195,12 +195,17 @@ function interior(
 			let extra =
 				rect(26, -5, 532, 108, "#1b232b") +
 				path("M26 103L61 80H558V103Z", "#4b5259") +
-				rect(40, 7, 135, 24, "#11161b", 4) +
+				'<g class="upper" role="button" tabindex="0" data-upper="' +
+				(f - 3) +
+				'" aria-label="' +
+				title +
+				'">' +
+				rect(40, 7, 150, 24, "#11161b", 4) +
 				'<text x="52" y="23" font-size="14" font-weight="600" fill="' +
 				c +
 				'">' +
 				title +
-				" ↗</text>" +
+				" ↗</text></g>" +
 				plant(74, 91, 1.4);
 			if (f === 3)
 				for (let k = 0; k < 7; k++) {

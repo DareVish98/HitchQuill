@@ -21,9 +21,17 @@ const shellDir = join(
 	root,
 	"vendor/code-oss/src/vs/workbench/browser/parts/titlebar",
 );
-const { headquartersModel, placeSites } = await import(
-	join(extension, "src/headquartersLogic.ts")
-);
+const {
+	cleanLook,
+	cleanPersona,
+	groupPlots,
+	headquartersModel,
+	historyFor,
+	incidentsFor,
+	memoriesFor,
+	placeSites,
+	swapPlots,
+} = await import(join(extension, "src/headquartersLogic.ts"));
 const portArg = process.argv.indexOf("--port");
 const PORT = portArg > 0 ? Number(process.argv[portArg + 1]) : 4380;
 
@@ -411,12 +419,92 @@ const MEMBERSHIP = {
 	"c-links": "fd-mr",
 };
 
+/** Headquarters' companion experiences in the preview: incidents the
+ * person can switch on (GET /incidents/<kind>), a look, personas, plots and
+ * a followed run fed from a script. */
+const hq = {
+	look: cleanLook({}),
+	personas: {},
+	plots: {},
+	incidents: new Set(["signin", "budget"]),
+	pushes: [],
+	follow: undefined,
+};
+const FOLLOW_SCRIPT = [
+	"Leaving the desk",
+	"Reading checklist.md",
+	"Visiting gitlab",
+	"Reading the merge request",
+	"Editing onboarding.md",
+	"Writing the report",
+	"Delivered the result",
+];
 function hqModel() {
 	const stage = CITY[state.city] ?? CITY.busy;
-	const placed = placeSites(
+	const placement = placeSites(
 		SITES.slice(0, stage.sites).map(({ nav: _nav, ...item }) => item),
-		{},
-	).sites;
+		hq.plots,
+	);
+	hq.plots = placement.plots;
+	// Buildings past the first four went up over the last month.
+	const placed = placement.sites.map((item, i) =>
+		i < 4 ? item : { ...item, born: now - (30 - i * 3) * 86_400_000 },
+	);
+	const finished = runsFor(stage.runs).map((run, i) => ({
+		...run,
+		completedAt: new Date(now - i * 7 * 3_600_000).toISOString(),
+		updatedAt: new Date(now - i * 7 * 3_600_000).toISOString(),
+		runId: `run-${i}`,
+		artifacts:
+			i === stage.runs - 3
+				? [
+						{
+							kind: "merge-request",
+							url: "https://gitlab.example.com/demo/-/merge_requests/1",
+						},
+					]
+				: [],
+	}));
+	const titles = new Map(chats.map((chat) => [chat.id, chat.title]));
+	const incidents = incidentsFor({
+		mcps: hq.incidents.has("signin")
+			? [
+					{
+						id: "gitlab",
+						enabled: true,
+						health: { state: "auth_required", lastError: "401 Unauthorized" },
+					},
+				]
+			: [],
+		failed: hq.incidents.has("ratelimit")
+			? [
+					{
+						threadId: "c-digest",
+						error: "429 Too Many Requests",
+						updatedAt: new Date(now - 600_000).toISOString(),
+					},
+				]
+			: [],
+		sites: placed.map((item) =>
+			hq.incidents.has("failed") && item.id === "task:daily"
+				? { ...item, state: "Failed" }
+				: item,
+		),
+		titles,
+		...(hq.incidents.has("runner")
+			? { cloudOffline: { since: new Date(now - 900_000).toISOString() } }
+			: {}),
+		...(hq.incidents.has("budget")
+			? {
+					budget: {
+						usedPercent: 92,
+						level: 85,
+						resetsAt: new Date(now + 9 * 86_400_000).toISOString(),
+					},
+				}
+			: {}),
+		now: Date.now(),
+	});
 	return {
 		type: "model",
 		model: headquartersModel({
@@ -443,6 +531,42 @@ function hqModel() {
 		still: state.still,
 		view: state.view,
 		offline: false,
+		extras: {
+			incidents,
+			memories: memoriesFor({ runs: finished, sites: placed, titles }),
+			history: historyFor({
+				finished: finished.map((run) => run.completedAt),
+				sites: placed,
+				now: Date.now(),
+			}),
+			historyCapped: false,
+			spend: stage.runs
+				? {
+						available: true,
+						costUsd: 12.88,
+						requests: 214,
+						at: new Date().toISOString(),
+					}
+				: { available: false, at: new Date().toISOString() },
+			look: hq.look,
+			personas: hq.personas,
+			finishedOvernight: stage.runs ? 2 : 0,
+		},
+	};
+}
+
+function miniState() {
+	const stage = CITY[state.city] ?? CITY.busy;
+	const model = hqModel().model;
+	return {
+		type: "mini",
+		title: hq.look.title || "Demo workspace",
+		running: model.working.length,
+		waiting: Math.min(stage.approvals, approvals.length),
+		floors: model.floors,
+		still: state.still,
+		pinned: true,
+		canPin: true,
 	};
 }
 
@@ -927,7 +1051,11 @@ const POD_LOG = [
 	"container started",
 	"spawned child process for sub-agent",
 	"approval requested, run paused",
-].map((text, index) => ({ seq: index + 1, at: minutes(18 - index), text: `${text}\n` }));
+].map((text, index) => ({
+	seq: index + 1,
+	at: minutes(18 - index),
+	text: `${text}\n`,
+}));
 
 function hostReplies(screen, message) {
 	const type = message?.type;
@@ -963,8 +1091,72 @@ function hostReplies(screen, message) {
 		}
 		return { replies: [] };
 	}
+	if (screen === "mini") {
+		if (type === "ready" || type === "pin") return { replies: [miniState()] };
+		if (type === "expand" || type === "decisions")
+			return { replies: [], nav: { route: "headquarters" } };
+		return { replies: [] };
+	}
 	if (screen === "headquarters") {
 		if (type === "ready") return { replies: [hqModel()] };
+		if (type === "__poll") return { replies: hq.pushes.splice(0) };
+		if (type === "mini") return { replies: [], nav: { popup: "mini" } };
+		if (type === "recover") {
+			const kind = String(message.id).split(":")[0];
+			// The preview's "service" confirms the fix a moment later.
+			setTimeout(() => {
+				hq.incidents.delete(kind);
+				hq.pushes.push(hqModel());
+			}, 1500);
+			return { replies: [] };
+		}
+		if (type === "usage") return { nav: { route: "library", tab: "usage" } };
+		if (type === "look") {
+			hq.look = cleanLook(message.value, hq.look);
+			return { replies: [hqModel()] };
+		}
+		if (type === "persona") {
+			hq.personas[String(message.id)] = cleanPersona(message.value);
+			return { replies: [hqModel()] };
+		}
+		if (type === "swap") {
+			hq.plots = swapPlots(hq.plots, message.a, message.b);
+			return { replies: [hqModel()] };
+		}
+		if (type === "districts") {
+			hq.plots = groupPlots(SITES, hq.plots);
+			return { replies: [hqModel()] };
+		}
+		if (type === "autoLayout") {
+			hq.plots = {};
+			return { replies: [hqModel()] };
+		}
+		if (type === "follow") {
+			if (hq.follow) clearInterval(hq.follow);
+			const lines = [];
+			const sessionId = message.sessionId;
+			const title =
+				chats.find((chat) => chat.id === sessionId)?.title ?? "A chat";
+			const push = () =>
+				hq.pushes.push({
+					type: "follow",
+					sessionId,
+					title,
+					lines: [...lines],
+					done: lines.length === FOLLOW_SCRIPT.length,
+				});
+			hq.follow = setInterval(() => {
+				lines.push(FOLLOW_SCRIPT[lines.length]);
+				push();
+				if (lines.length === FOLLOW_SCRIPT.length) clearInterval(hq.follow);
+			}, 2600);
+			return { replies: [] };
+		}
+		if (type === "unfollow") {
+			if (hq.follow) clearInterval(hq.follow);
+			return { replies: [] };
+		}
+		if (type === "memoryUrl") return { replies: [] };
 		if (type === "decide") {
 			approvals = approvals.filter((a) => a.requestId !== message.requestId);
 			return { replies: [hqModel()], refresh: true };
@@ -1158,6 +1350,10 @@ window.acquireVsCodeApi = () => ({
 addEventListener("message", (event) => {
 	if (event.data?.previewReload) location.reload();
 });
+// Messages the extension would send on its own (a followed run, a fixed
+// incident) are collected here.
+if (screen === "headquarters")
+	setInterval(() => window.acquireVsCodeApi().postMessage({ type: "__poll" }), 1200);
 `;
 
 function page(screen, theme, head, body) {
@@ -1172,6 +1368,13 @@ const css = (name) => `<link rel="stylesheet" href="/media/${name}">`;
 const js = (name) => `<script type="module" src="/media/${name}"></script>`;
 
 function screenPage(screen, theme) {
+	if (screen === "mini")
+		return page(
+			screen,
+			theme,
+			css("tokens.css") + css("headquarters/mini.css"),
+			`<body><main id="mini" aria-label="Mini HQ"></main>${js("headquarters/mini.js")}</body>`,
+		);
 	if (screen === "headquarters")
 		return page(
 			screen,
@@ -1367,6 +1570,7 @@ addEventListener("message", async (event) => {
 	if (!event.data?.preview) return;
 	const { nav, refresh } = event.data;
 	if (refresh) { await poll(); document.getElementById("side").contentWindow.postMessage({ previewReload: true }, "*"); }
+	if (nav?.popup) { window.open(src(nav.popup), "mini-hq", "popup,width=330,height=275"); return; }
 	if (nav) go(nav.route, { chat: nav.chat, tab: nav.tab });
 });
 async function poll() { const s = await (await fetch("/state")).json(); if (s.attention !== attention) { attention = s.attention; drawBar(); } }
@@ -1491,6 +1695,13 @@ const server = createServer(async (req, res) => {
 			const name = url.pathname.slice("/city/".length);
 			if (name in CITY) state.city = name;
 			state.awayGone = false;
+			res.writeHead(302, { location: "/" });
+			return res.end();
+		}
+		// Headquarters' incidents: /incidents/signin,ratelimit,failed,runner,budget or /incidents/none.
+		if (url.pathname.startsWith("/incidents/")) {
+			const names = url.pathname.slice("/incidents/".length).split(",");
+			hq.incidents = new Set(names.filter((name) => name !== "none"));
 			res.writeHead(302, { location: "/" });
 			return res.end();
 		}

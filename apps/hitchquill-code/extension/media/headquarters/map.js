@@ -24,6 +24,21 @@ const CONSTRUCTION_MS = 10_000;
 
 export const active = (site) => site.state === "Working";
 
+/** Facility walls by architecture: top, left and right faces. */
+const THEME = {
+	Graphite: ["#586573", "#34414e", "#202937"],
+	Copper: ["#76604f", "#4d3b30", "#30241d"],
+	Glacier: ["#6d8291", "#47606f", "#2c3f4c"],
+};
+/** Short labels for incidents on the map. */
+const INCIDENT_LABEL = {
+	signin: "Sign-in",
+	ratelimit: "Queued",
+	failed: "Failed",
+	runner: "Offline",
+	budget: "Budget",
+};
+
 /**
  * @param {HTMLCanvasElement} canvas
  * @param {{ fresh: (site: object) => boolean, wave: (site: object) => boolean }} live
@@ -37,6 +52,10 @@ export function createMap(canvas, live) {
 	let ox = 0;
 	let oy = 0;
 	let hits = [];
+	/** Map labels drawn this frame, so a new one moves clear of the rest. */
+	let tags = [];
+	/** Where the followed agent is on screen, for the camera. */
+	let followAt;
 	const towerCache = new Map();
 
 	function poly(points, color, stroke, width = 1) {
@@ -80,6 +99,37 @@ export function createMap(canvas, live) {
 		c.textAlign = "center";
 		c.fillText(str, x, y + 4);
 		return w;
+	}
+	/** A label that moves up until it overlaps no other label. */
+	function tag(x, y, str, col, bg) {
+		c.font = '600 12px "Hanken Grotesk", sans-serif';
+		const w = c.measureText(str).width + 16;
+		let top = y;
+		for (let tries = 0; tries < 6; tries++) {
+			const clash = tags.find(
+				(t) => Math.abs(t.x - x) < (t.w + w) / 2 && Math.abs(t.y - top) < 22,
+			);
+			if (!clash) break;
+			top = clash.y - 23;
+		}
+		tags.push({ x, y: top, w });
+		label(x, top, str, col, bg);
+		return top;
+	}
+	function robot(x, y, hue, k = 1) {
+		c.save();
+		c.translate(x, y);
+		c.scale(k, k);
+		dot(0, 1, 10, "#0006", 0, 3);
+		for (const i of [-1, 1])
+			rect(i * 4 - 2, -4, 4, 5 + Math.sin(t * 9) * i, "#d1d6d5");
+		rect(-6, -13, 12, 10, hue);
+		rect(-9, -22, 18, 12, "#fff5de");
+		rect(-7, -20, 14, 8, "#18212c");
+		for (const i of [-1, 1]) rect(i * 3 - 1, -18, 2, 4, hue);
+		rect(-1, -27, 2, 5, "#b2bac4");
+		dot(0, -27, 2, hue, 5);
+		c.restore();
 	}
 	const P = (x, y, z = 0) => [
 		ox + (x - y) * scale,
@@ -144,12 +194,14 @@ export function createMap(canvas, live) {
 		if (scene.chosen === s || scene.hover === s)
 			slab(x, y, 5, 69, 69, 1, accent, accent, accent);
 		slab(x, y, 6, w + 9, w + 9, 3, "#677684");
+		const walls = THEME[scene.theme] ?? THEME.Graphite;
 		for (let i = 0; i < h; i++) {
-			slab(x, y, top, w, w, 10, "#586573", "#34414e", "#202937");
+			slab(x, y, top, w, w, 10, ...walls);
 			for (let j = 3; j < w - 2; j += 6) {
+				// At night a quiet building goes dark; work stays lit.
 				const on = lit
 					? Math.sin(i * 4 + j * 12 + t * 2) > 0.05
-					: s.state === "Complete" && j % 4 === 1;
+					: !scene.night && s.state === "Complete" && j % 4 === 1;
 				const light = on ? "#ffdfad" : "#121d2a";
 				slab(
 					x - w / 2 + j,
@@ -328,6 +380,26 @@ export function createMap(canvas, live) {
 			w: 2 * w * scale,
 			h: (top + 38) * scale,
 		});
+		// Its agent at the door, in the colour the person chose; five
+		// successful runs earn the office its decorations.
+		if (!scene.campus && scene.hue) {
+			const hue = scene.hue(s);
+			const followed = scene.follow?.site === s;
+			if (!followed) robot(...P(x + 12, y + 31, 7), hue, 0.7 * scale);
+			if (s.successes >= 5)
+				for (let j = 0; j < 3; j++)
+					slab(
+						x - 27 + j * 6,
+						y + 29,
+						6,
+						4,
+						5,
+						4 + j * 2,
+						hue,
+						hue,
+						"#00000055",
+					);
+		}
 		if (
 			scene.chosen === s ||
 			scene.hover === s ||
@@ -376,6 +448,41 @@ export function createMap(canvas, live) {
 			);
 		const bx = u - 24 * k;
 		const by = v - (139 + rise) * k;
+		// City memories: a rooftop light per milestone, a plaque by the door.
+		if (scene.monument > 0 && !scene.campus) {
+			const size = 6 + scene.monument * 3;
+			const top = by - 18 * k;
+			poly(
+				[
+					[bx + 18 * k, top - size * k],
+					[bx + 18 * k + (size / 2) * k, top - (size / 2) * k],
+					[bx + 18 * k, top],
+					[bx + 18 * k - (size / 2) * k, top - (size / 2) * k],
+				],
+				"#ffc766",
+				"#fff0ac",
+			);
+		}
+		if (scene.plaque && !scene.campus) {
+			const px = u + 34 * k;
+			const py = v + 6 * k;
+			rect(px - 8 * k, py - 6 * k, 16 * k, 12 * k, "#d19b48");
+			rect(px - 6 * k, py - 4 * k, 12 * k, 8 * k, "#443528");
+			dot(px, py, 2.5 * k, "#ffd272", 4);
+			hits.push({
+				s: {
+					id: "memory:plaque",
+					name: "First merge request",
+					state: "Memory",
+					job: "A plaque by the entrance",
+					memory: true,
+				},
+				x: px - 10 * k,
+				y: py - 10 * k,
+				w: 20 * k,
+				h: 20 * k,
+			});
+		}
 		// The antenna: the exact count of decisions waiting.
 		if (alert) ping(bx, by, alert);
 		else dot(bx, by, 3, "#ff7439", 14);
@@ -444,6 +551,8 @@ export function createMap(canvas, live) {
 		}
 		c.setTransform(ratio, 0, 0, ratio, 0, 0);
 		hits = [];
+		tags = [];
+		followAt = undefined;
 		t = scene.reduce ? 0 : scene.time;
 		const hour = new Date().getHours();
 		const light =
@@ -456,6 +565,7 @@ export function createMap(canvas, live) {
 							? "Noon"
 							: "Sunset"
 				: scene.light;
+		scene.night = light === "Night";
 		const grad = c.createRadialGradient(
 			W / 2,
 			H * 0.45,
@@ -489,6 +599,7 @@ export function createMap(canvas, live) {
 				);
 		}
 		if (scene.map !== false) outside(scene);
+		if (scene.history && scene.map !== false) rect(0, 0, W, H, "#c8a26b14");
 		if (scene.weather && scene.weather !== "Clear")
 			for (let j = 0; j < 95; j++) {
 				const snow = scene.weather === "Snow";
@@ -609,6 +720,109 @@ export function createMap(canvas, live) {
 				else drawHQ(s, x, y, scene);
 				c.globalAlpha = 1;
 			});
+		const at = (site) => placed.find((p) => p.s === site) ?? placed[0];
+		if (scene.night && !scene.campus) {
+			// Streetlights at the crossings, and a van with the overnight result.
+			for (let i = -r; i < r; i++)
+				for (let j = -r; j < r; j++) {
+					const [lx, ly] = P(57 + i * 114, 57 + j * 114, 0);
+					rect(lx, ly - 13 * scale, 1, 13 * scale, "#8492a1");
+					dot(lx, ly - 14 * scale, 2, "#ffd894", 12);
+					dot(lx, ly, 9 * scale, "#ffd17830", 0, 4 * scale);
+				}
+			if (scene.overnight > 0) {
+				const vx = ((t * 23) % (d * 2)) - d;
+				slab(vx, 57, 1, 17, 8, 7, "#eee", scene.mascot ?? "#fb693e");
+				dot(...P(vx + 9, 57, 3), 2, "#ffe994", 13);
+			}
+		}
+		const later = [];
+		for (const incident of scene.incidents ?? []) {
+			const spot = incident.siteId
+				? placed.find((p) => p.s.id === incident.siteId)
+				: undefined;
+			const home = spot ?? placed[0];
+			// Each kind by the tower has its own corner, so none hides another.
+			const [ox2, oy2] = spot
+				? [0, 0]
+				: ({ signin: [-70, 60], budget: [70, 40], runner: [60, -70] }[
+						incident.kind
+					] ?? [70, 40]);
+			const x = home.x + ox2;
+			const y = home.y + oy2;
+			const [u, v] = P(x + 29, y + 22, 5);
+			if (incident.kind === "signin") {
+				robot(u, v, "#ffb24c", 0.72 * scale);
+				robot(u + 16 * scale, v + 8 * scale, "#ffb24c", 0.58 * scale);
+			} else if (incident.kind === "ratelimit") {
+				for (let j = 0; j < 4; j++)
+					slab(
+						x + 57,
+						y - 32 + j * 17,
+						2,
+						8,
+						12,
+						5,
+						"#ddd",
+						"#c87039",
+						"#767371",
+					);
+			} else if (incident.kind === "failed") {
+				for (const side of [-1, 1])
+					dot(
+						u + side * 12 * scale,
+						v - 4 * scale,
+						4 + Math.sin(t * 5 + side) * 2,
+						Math.sin(t * 6 + side) > 0 ? "#ff9939" : "#7a4a20",
+						16,
+					);
+			} else if (incident.kind === "runner") {
+				slab(x + 28, y, 12, 21, 21, 1, "#15191e", "#15191e", "#15191e");
+			} else if (incident.kind === "budget") {
+				slab(x, y, 3, 30, 24, 16, "#989180");
+				for (const j of [-7, 7]) slab(x + j, y, 19, 7, 7, 17, "#ff8030");
+			}
+			// Labels go on after every incident's art, so none is covered.
+			later.push(() => {
+				const top = tag(
+					u,
+					v - 23 * scale,
+					INCIDENT_LABEL[incident.kind] ?? "Warning",
+					"#ffbf78",
+				);
+				hits.push({
+					s: {
+						id: `incident:${incident.id}`,
+						name: incident.title,
+						state: "Warning",
+						job: incident.detail,
+						incident,
+					},
+					x: u - 30,
+					y: top - 12,
+					w: 60,
+					h: 25 + (v - top),
+				});
+			});
+		}
+		for (const draw of later) draw();
+		if (scene.follow && !scene.campus) {
+			// The followed agent walks between its building and the tower.
+			const from = at(scene.follow.site);
+			const to = from.i ? placed[0] : (placed[1] ?? { x: 57, y: 57 });
+			const k = scene.follow.pos;
+			const fx = from.x + (to.x - from.x) * k;
+			const fy = from.y + (to.y - from.y) * k;
+			const [u, v] = P(fx + 12, fy + 31, 7);
+			const hue =
+				scene.hue && scene.follow.site.id !== "tower"
+					? scene.hue(scene.follow.site)
+					: (scene.mascot ?? "#ff7855");
+			robot(u, v, hue, 1.3 * scale);
+			if (scene.follow.carrying)
+				rect(u + 8 * scale, v - 14 * scale, 9 * scale, 11 * scale, "#fff1c3");
+			followAt = [u, v - 12 * scale];
+		}
 	}
 
 	/** The building under a point, topmost first. */
@@ -622,5 +836,11 @@ export function createMap(canvas, live) {
 	/** Where a building stands on screen, for focus and menus. */
 	const where = (site) => hits.find((h) => h.s === site);
 
-	return { draw, pick, where, size: () => [W, H] };
+	return {
+		draw,
+		pick,
+		where,
+		size: () => [W, H],
+		followPoint: () => followAt,
+	};
 }

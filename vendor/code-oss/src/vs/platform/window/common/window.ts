@@ -25,6 +25,12 @@ export const WindowMinimumSize = {
 	HEIGHT: 270
 };
 
+/** HitchQuill: the smallest a small companion window (Mini HQ) may be. */
+export const HITCHQUILL_SMALL_WINDOW_MINIMUM = {
+	WIDTH: 260,
+	HEIGHT: 200
+};
+
 export interface IPoint {
 	readonly x: number;
 	readonly y: number;

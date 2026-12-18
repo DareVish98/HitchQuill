@@ -34,7 +34,7 @@ import { Codicon } from '../../../../base/common/codicons.js';
 import { IsAuxiliaryWindowContext, IsAuxiliaryWindowFocusedContext, IsCompactTitleBarContext } from '../../../common/contextkeys.js';
 import { Categories } from '../../../../platform/action/common/actionCommonCategories.js';
 import { GroupIdentifier } from '../../../common/editor.js';
-import { clampHitchQuillWindowBounds, IHitchQuillWindowDescriptor, IHitchQuillWorkArea, parseHitchQuillWindowBounds, hitchquillWindows, hitchquillWindowStorageKey } from '../../../common/hitchquillWindows.js';
+import { clampHitchQuillWindowBounds, HITCHQUILL_SMALL_WINDOW_MIN_SIZE, HITCHQUILL_WINDOW_MIN_SIZE, IHitchQuillWindowDescriptor, IHitchQuillWorkArea, parseHitchQuillWindowBounds, hitchquillWindows, hitchquillWindowStorageKey } from '../../../common/hitchquillWindows.js';
 
 export interface IAuxiliaryEditorPartOpenOptions extends IAuxiliaryWindowOpenOptions {
 	readonly state?: IEditorPartUIState;
@@ -153,9 +153,9 @@ export class AuxiliaryEditorPart {
 			workAreas.push({ x: screen.availLeft ?? 0, y: screen.availTop ?? 0, width: screen.availWidth, height: screen.availHeight });
 		}
 		const bounds = requested && typeof requested.width === 'number' && typeof requested.height === 'number'
-			? clampHitchQuillWindowBounds({ x: requested.x, y: requested.y, width: requested.width, height: requested.height }, workAreas)
+			? clampHitchQuillWindowBounds({ x: requested.x, y: requested.y, width: requested.width, height: requested.height }, workAreas, descriptor.small ? HITCHQUILL_SMALL_WINDOW_MIN_SIZE : HITCHQUILL_WINDOW_MIN_SIZE)
 			: requested;
-		return { ...options, bounds, compact: true };
+		return { ...options, bounds, compact: true, small: descriptor.small };
 	}
 
 	private rememberHitchQuillBounds(descriptor: IHitchQuillWindowDescriptor, state: IAuxiliaryWindowOpenOptions): void {

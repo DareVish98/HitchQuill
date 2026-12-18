@@ -542,3 +542,388 @@ export function findApproval<T extends { requestId: string }>(
 		? approvals.find((approval) => approval.requestId === requestId)
 		: undefined;
 }
+
+/* ---------- the companion experiences: incidents, history, memories ---------- */
+
+/** Something wrong with the services the work depends on. Kept apart from
+ * the decisions waiting: an incident clears only when its source says so,
+ * never because someone looked at it. */
+export type Incident = {
+	/** Stable per source, e.g. "signin:gitlab", "budget". */
+	id: string;
+	kind: "signin" | "ratelimit" | "failed" | "runner" | "budget";
+	title: string;
+	/** The service or work it affects. */
+	service: string;
+	detail: string;
+	/** The recovery the extension runs, by its own name. */
+	action: string;
+	/** The building it shows at; none means the tower. */
+	siteId?: string;
+	since?: string;
+};
+
+export type McpHealthInput = {
+	id: string;
+	enabled?: boolean;
+	connected?: boolean;
+	health?: { state?: string; lastError?: string };
+};
+
+const SIGN_IN =
+	/\b(401|403)\b|unauthori[sz]ed|forbidden|expired|sign[\s-]?in|log[\s-]?in|re-?auth|oauth|invalid[_\s-]?token|token (has )?expired|needs[_\s-]?auth|auth[_\s-]?required/i;
+const RATE_LIMIT =
+	/rate[\s_-]?limit|\b429\b|too many requests|overloaded|quota exceeded|throttl/i;
+
+/** The incidents the person can act on, from live signals only. */
+export function incidentsFor(input: {
+	mcps?: McpHealthInput[];
+	/** Failed runs, newest first. */
+	failed?: Array<{
+		threadId: string;
+		error?: string;
+		completedAt?: string;
+		updatedAt: string;
+	}>;
+	sites?: Array<
+		Pick<SiteInput, "id" | "kind" | "name" | "state" | "job"> & {
+			sessionId?: string;
+		}
+	>;
+	titles?: ReadonlyMap<string, string>;
+	/** Cloud tasks could not reach their service since this time. */
+	cloudOffline?: { since: string };
+	budget?: { usedPercent: number; level: number | null; resetsAt?: string };
+	now: number;
+}): Incident[] {
+	const out: Incident[] = [];
+	const sites = input.sites ?? [];
+	for (const server of input.mcps ?? []) {
+		if (server.enabled === false) continue;
+		const state = server.health?.state ?? "";
+		const error = server.health?.lastError ?? "";
+		const healthy = state === "healthy" || state === "connected";
+		if (healthy || !(SIGN_IN.test(state) || SIGN_IN.test(error))) continue;
+		out.push({
+			id: `signin:${server.id}`,
+			kind: "signin",
+			title: "Expired sign-in",
+			service: server.id,
+			detail: "Calls to this connector stop until it is signed in again.",
+			action: "Reconnect",
+		});
+	}
+	// A run that hit a rate limit in the last hour, once per chat.
+	const hour = input.now - 3_600_000;
+	const limited = new Map<string, string>();
+	for (const run of input.failed ?? []) {
+		const at = run.completedAt ?? run.updatedAt;
+		if (Date.parse(at) < hour || !RATE_LIMIT.test(run.error ?? "")) continue;
+		if (!limited.has(run.threadId)) limited.set(run.threadId, at);
+	}
+	for (const [threadId, at] of limited) {
+		const site = sites.find((item) => item.sessionId === threadId);
+		out.push({
+			id: `ratelimit:${threadId}`,
+			kind: "ratelimit",
+			title: "Rate limit",
+			service: site?.name ?? input.titles?.get(threadId)?.trim() ?? "A chat",
+			detail: "The model service turned requests away. Open the chat to retry.",
+			action: "Open chat",
+			...(site ? { siteId: site.id } : {}),
+			since: at,
+		});
+	}
+	for (const site of sites) {
+		if (site.state !== "Failed") continue;
+		out.push({
+			id: `failed:${site.id}`,
+			kind: "failed",
+			title: site.kind === "cloud" ? "Cloud run failed" : "Run failed",
+			service: site.name,
+			detail: "The last run failed. Open it to see why and run it again.",
+			action: "Inspect",
+			siteId: site.id,
+		});
+	}
+	if (input.cloudOffline) {
+		const cloud = sites.find((site) => site.kind === "cloud");
+		out.push({
+			id: "runner",
+			kind: "runner",
+			title: "Cloud runner unreachable",
+			service: "Cloud tasks",
+			detail: "Cloud tasks cannot be reached. Their state may be out of date.",
+			action: "Check again",
+			...(cloud ? { siteId: cloud.id } : {}),
+			since: input.cloudOffline.since,
+		});
+	}
+	const budget = input.budget;
+	if (budget && (budget.level ?? 0) >= 85) {
+		out.push({
+			id: "budget",
+			kind: "budget",
+			title: budget.usedPercent >= 100 ? "Budget reached" : "Budget warning",
+			service: "Usage limit",
+			detail: `${Math.round(budget.usedPercent)}% of this period's limit is used${
+				budget.resetsAt
+					? `; it resets ${until(budget.resetsAt, input.now)}`
+					: ""
+			}.`,
+			action: "Review spend",
+		});
+	}
+	return out;
+}
+
+/** One day of the city's past, for the replay. */
+export type HistoryDay = {
+	/** "2026-12-01", local time. */
+	day: string;
+	floors: number;
+	/** Buildings standing by the end of that day. */
+	sites: string[];
+	/** Runs finished that day. */
+	finished: number;
+};
+
+const dayKey = (time: number) => {
+	const date = new Date(time);
+	return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+};
+
+/** The city as it stood at the end of each of the last `days` days, from
+ * finished runs the daemon keeps and when each building first appeared. A
+ * building seen before records began stands throughout. */
+export function historyFor(input: {
+	finished: string[];
+	sites: Array<{ id: string; born?: number }>;
+	now: number;
+	days?: number;
+}): HistoryDay[] {
+	const days = Math.max(1, Math.min(90, input.days ?? 30));
+	const times = input.finished
+		.map((iso) => Date.parse(iso))
+		.filter(Number.isFinite)
+		.sort((a, b) => a - b);
+	const out: HistoryDay[] = [];
+	const today = new Date(input.now);
+	today.setHours(23, 59, 59, 999);
+	let index = 0;
+	let before = 0;
+	const first = new Date(today);
+	first.setDate(first.getDate() - days);
+	while (index < times.length && (times[index] as number) <= first.getTime()) {
+		index++;
+		before++;
+	}
+	for (let back = days - 1; back >= 0; back--) {
+		const end = new Date(today);
+		end.setDate(end.getDate() - back);
+		const stop = end.getTime();
+		let finished = 0;
+		while (index < times.length && (times[index] as number) <= stop) {
+			index++;
+			finished++;
+		}
+		before += finished;
+		out.push({
+			day: dayKey(stop),
+			floors: towerFloors(before),
+			sites: input.sites
+				.filter((site) => !site.born || site.born <= stop)
+				.map((site) => site.id),
+			finished,
+		});
+	}
+	return out;
+}
+
+/** Something the city keeps: inspected, never announced. */
+export type Memory = {
+	/** The event's own identity, so each is kept once. */
+	id: string;
+	kind: "plaque" | "monument" | "veteran";
+	title: string;
+	detail: string;
+	date?: string;
+	sessionId?: string;
+	url?: string;
+	siteId?: string;
+};
+
+/** Finished-run milestones that add to the roof. */
+export const MILESTONES = [10, 100, 500, 1000] as const;
+
+export function memoriesFor(input: {
+	runs: Array<{
+		runId?: string;
+		threadId: string;
+		completedAt?: string;
+		updatedAt: string;
+		kind?: "primary" | "child";
+		artifacts?: Array<{ kind: string; url?: string; label?: string }>;
+	}>;
+	sites: Array<Pick<SiteInput, "id" | "name" | "successes">>;
+	titles?: ReadonlyMap<string, string>;
+}): Memory[] {
+	const at = (run: { completedAt?: string; updatedAt: string }) =>
+		run.completedAt ?? run.updatedAt;
+	const runs = input.runs
+		.filter((run) => run.kind !== "child")
+		.sort((a, b) => at(a).localeCompare(at(b)));
+	const title = (id: string) => input.titles?.get(id)?.trim() || "A chat";
+	const out: Memory[] = [];
+	const merge = runs.find((run) =>
+		run.artifacts?.some((item) => item.kind === "merge-request"),
+	);
+	if (merge) {
+		const artifact = merge.artifacts?.find(
+			(item) => item.kind === "merge-request",
+		);
+		out.push({
+			id: `plaque:${merge.runId ?? merge.threadId}`,
+			kind: "plaque",
+			title: "First merge request",
+			detail: `Opened from “${title(merge.threadId)}”. The plaque by the entrance marks it.`,
+			date: at(merge),
+			sessionId: merge.threadId,
+			...(artifact?.url ? { url: artifact.url } : {}),
+		});
+	}
+	for (const count of MILESTONES) {
+		const run = runs[count - 1];
+		if (!run) break;
+		out.push({
+			id: `monument:${count}`,
+			kind: "monument",
+			title: `${count} finished runs`,
+			detail: `Reached with “${title(run.threadId)}”. The rooftop light marks it.`,
+			date: at(run),
+			sessionId: run.threadId,
+		});
+	}
+	for (const site of input.sites)
+		if (site.successes >= 5)
+			out.push({
+				id: `veteran:${site.id}`,
+				kind: "veteran",
+				title: site.name,
+				detail: `${site.successes} successful runs. Its office keeps the decorations.`,
+				siteId: site.id,
+			});
+	return out;
+}
+
+/** How the person dressed the city. Cosmetic only. */
+export type Look = {
+	title?: string;
+	theme: "Graphite" | "Copper" | "Glacier";
+	mascot: "Coral" | "Mint" | "Iris" | "Gold";
+	/** Follow the camera past results on return. */
+	flyover: boolean;
+};
+export const THEMES = ["Graphite", "Copper", "Glacier"] as const;
+export const MASCOTS = ["Coral", "Mint", "Iris", "Gold"] as const;
+export const EQUIPMENT = [
+	"Code analysis",
+	"Indexing",
+	"Research",
+	"Testing",
+] as const;
+
+/** An agent's nameplate, colour and equipment. It grants nothing. */
+export type Persona = {
+	name?: string;
+	tool?: (typeof EQUIPMENT)[number];
+	colour?: (typeof MASCOTS)[number];
+};
+
+const cleanText = (value: unknown, max: number) =>
+	typeof value === "string"
+		? value
+				.replace(/\p{Cc}/gu, "")
+				.trim()
+				.slice(0, max)
+		: "";
+
+export function cleanLook(value: unknown, current?: Partial<Look>): Look {
+	const input = (value && typeof value === "object" ? value : {}) as Record<
+		string,
+		unknown
+	>;
+	const pick = <T extends string>(
+		list: readonly T[],
+		key: string,
+		fallback: T,
+	): T =>
+		list.includes(input[key] as T)
+			? (input[key] as T)
+			: list.includes(current?.[key as keyof Look] as T)
+				? (current?.[key as keyof Look] as T)
+				: fallback;
+	const title =
+		"title" in input ? cleanText(input.title, 36) : (current?.title ?? "");
+	return {
+		...(title ? { title } : {}),
+		theme: pick(THEMES, "theme", "Graphite"),
+		mascot: pick(MASCOTS, "mascot", "Coral"),
+		flyover:
+			typeof input.flyover === "boolean"
+				? input.flyover
+				: (current?.flyover ?? true),
+	};
+}
+
+export function cleanPersona(value: unknown): Persona {
+	const input = (value && typeof value === "object" ? value : {}) as Record<
+		string,
+		unknown
+	>;
+	const name = cleanText(input.name, 28);
+	return {
+		...(name ? { name } : {}),
+		...(EQUIPMENT.includes(input.tool as Persona["tool"] & string)
+			? { tool: input.tool as Persona["tool"] }
+			: {}),
+		...(MASCOTS.includes(input.colour as Persona["colour"] & string)
+			? { colour: input.colour as Persona["colour"] }
+			: {}),
+	};
+}
+
+/** Two buildings trade plots; nothing else moves. */
+export function swapPlots(
+	plots: Readonly<Record<string, number>>,
+	a: string,
+	b: string,
+): Record<string, number> {
+	const next = { ...plots };
+	const pa = plots[a];
+	const pb = plots[b];
+	if (a === b || !Number.isInteger(pa) || !Number.isInteger(pb)) return next;
+	next[a] = pb as number;
+	next[b] = pa as number;
+	return next;
+}
+
+/** Buildings of a kind side by side: schedules, then orchestrations, cloud
+ * tasks and agents, each kind in its current order. */
+export function groupPlots(
+	sites: ReadonlyArray<{ id: string; kind: SiteInput["kind"] }>,
+	plots: Readonly<Record<string, number>>,
+): Record<string, number> {
+	const order: SiteInput["kind"][] = ["schedule", "crew", "cloud", "agent"];
+	const sorted = [...sites].sort(
+		(a, b) =>
+			order.indexOf(a.kind) - order.indexOf(b.kind) ||
+			(plots[a.id] ?? 0) - (plots[b.id] ?? 0),
+	);
+	return Object.fromEntries(sorted.map((site, i) => [site.id, i]));
+}
+
+/** Today's spend for the command centre, or why it is not known. */
+export type Spend =
+	| { available: true; costUsd: number; requests?: number; at: string }
+	| { available: false; at: string };

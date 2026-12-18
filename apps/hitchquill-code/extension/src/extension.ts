@@ -15,7 +15,11 @@ import { answerAppDataRequests, appDataSources } from "./appDataHost";
 import { ApprovalInbox } from "./approvalInbox";
 import { artifactServerUrl, serverConfigured } from "./artifacts";
 import { openBrowserCommand } from "./browserOpen";
-import { BudgetService, setBudgetService } from "./budgetService";
+import {
+	BudgetService,
+	budgetService,
+	setBudgetService,
+} from "./budgetService";
 import { CanvasManager } from "./canvas";
 import { CanvasesTree } from "./canvases";
 import { type ChangesSource, ChangesTabs } from "./changesView";
@@ -68,6 +72,7 @@ import {
 } from "./edition";
 import { EditionService, registerEditionCommands } from "./editionService";
 import { HeadquartersScreen, type HeadquartersSite } from "./headquarters";
+import type { McpHealthInput } from "./headquartersLogic";
 import { siteState } from "./headquartersLogic";
 import { registerHitchQuillSessionsBridge } from "./hitchquillSessionsBridge";
 import { HitchQuillInlineCompletionProvider } from "./inline";
@@ -548,6 +553,27 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 		edition,
 		headquartersSites,
 		() => chat.chatFolderLayout(),
+		{
+			// The live signals behind Headquarters' incidents.
+			signals: async () => {
+				const budget = budgetService()?.status;
+				const offline = cloudTasks.view().offline;
+				return {
+					mcps: (await daemon.listMcp().catch(() => [])) as McpHealthInput[],
+					...(offline ? { cloudOffline: offline } : {}),
+					...(budget
+						? {
+								budget: {
+									usedPercent: budget.usedPercent,
+									level: budget.level,
+									resetsAt: budget.resetsAt,
+								},
+							}
+						: {}),
+				};
+			},
+			recheckCloud: () => void cloudTasks.refresh(),
+		},
 	);
 	extensionContext.subscriptions.push(
 		headquarters,

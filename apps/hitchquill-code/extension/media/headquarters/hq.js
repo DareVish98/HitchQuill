@@ -32,7 +32,19 @@ const ui = {
 		low: false,
 		...(saved.prefs ?? {}),
 	},
+	/** A rail list opened from the strip or the command centre:
+	 * agents, persona:<id>, incidents, memories, customise, running,
+	 * schedules, cloud. */
+	lens: "",
+	/** Customise: the buildings picked for a swap. */
+	swap: [],
 };
+/** The companion experiences' data from the extension (incidents, history…). */
+const extras = () => state?.extras ?? {};
+/** A followed run, or the return flyover: { kind, … }. */
+let journey;
+/** The replay of the last month: { index, playing }. */
+let replay;
 const keep = () => vscode.setState({ rotation: ui.rotation, prefs: ui.prefs });
 
 const esc = (value) =>
@@ -164,27 +176,40 @@ function render() {
 	app.removeAttribute("aria-busy");
 	app.className = `hq-city${still() ? " still" : ""}`;
 	if (!app.querySelector("#board")) {
-		app.innerHTML = `<div class="head row wrap"><div><small><b>///</b>&nbsp; <span id="eyebrow"></span></small><h1>Your headquarters</h1><div id="stats"></div></div><div id="actions" class="row"></div></div>
+		app.innerHTML = `<div class="head row wrap"><div><small><b>///</b>&nbsp; <span id="eyebrow"></span></small><h1 id="title">Your headquarters</h1><div id="stats"></div></div><div id="actions" class="row"></div></div>
 		<div id="away" class="row"></div>
-		<section id="board"><div id="map"><canvas tabindex="0" aria-label="Headquarters map. Use the Directory for keyboard access to every building"></canvas><div id="hero" hidden></div><div id="cut" hidden></div><div id="tabs" class="bar"></div><div id="controls" class="bar"></div><div id="legend"></div><div id="camera" class="bar"></div><div id="tip" hidden></div></div><aside></aside></section>
+		<nav id="experiences" class="row" aria-label="Headquarters experiences"></nav>
+		<section id="board"><div id="map"><canvas tabindex="0" aria-label="Headquarters map. Use the Directory for keyboard access to every building"></canvas><div id="hero" hidden></div><div id="cut" hidden></div><div id="command" hidden></div><div id="caption" aria-live="polite"></div><div id="timeline" class="bar" hidden></div><div id="tabs" class="bar"></div><div id="controls" class="bar"></div><div id="legend"></div><div id="camera" class="bar"></div><div id="tip" hidden></div></div><aside></aside></section>
 		<div id="pop" hidden></div>`;
 		bindCanvas();
 	}
 	app.querySelector("#eyebrow").textContent = (
 		state.workspace || "Your workspace"
 	).toUpperCase();
+	app.querySelector("#title").textContent =
+		extras().look?.title || "Your headquarters";
+	root.name = extras().look?.title || "Headquarters";
 	// Text only: the line is set as text, never markup.
+	const day = replayDay();
 	app.querySelector("#stats").textContent = offline
 		? "HitchQuill is starting. Your work appears here in a moment."
-		: model.line;
-	app.querySelector("#actions").innerHTML = B(
-		"create",
-		"Create",
-		"plus",
-		"primary",
-	);
-	app.querySelector("#away").innerHTML = awayBar(model);
-	app.querySelector("aside").innerHTML = panel(model);
+		: day
+			? `History · ${longDate(day.day)} · ${plural(day.finished, "run")} finished that day`
+			: model.line;
+	app.querySelector("#actions").innerHTML =
+		B("mini", "Mini HQ", "tower", "approve", "Open Mini HQ in its own window") +
+		B("create", "Create", "plus", "primary");
+	app.querySelector("#away").innerHTML = day ? "" : awayBar(model);
+	app.querySelector("#experiences").innerHTML = strip();
+	const aside = app.querySelector("aside");
+	const top = aside.scrollTop;
+	aside.innerHTML = panel(model);
+	if (ui.keepScroll) aside.scrollTop = top;
+	ui.keepScroll = false;
+	for (const swatch of aside.querySelectorAll("[data-hue]"))
+		swatch.style.background = swatch.dataset.hue;
+	app.querySelector("#command").hidden = ui.mode !== "Command";
+	if (ui.mode === "Command") commandCentre(model);
 	toolbar();
 }
 
@@ -206,12 +231,14 @@ function toolbar() {
 		"HQ detail",
 		"Inside",
 		...(campusRoot && ui.mode === "Campus" ? ["Campus"] : []),
+		...(ui.mode === "Command" ? ["Command"] : []),
 	];
 	const glyph = {
 		Outside: "grid",
 		"HQ detail": "tower",
 		Inside: "door",
 		Campus: "orchestration",
+		Command: "desktop",
 	};
 	app.querySelector("#tabs").innerHTML = tabs
 		.map((name) =>
@@ -231,6 +258,10 @@ function toolbar() {
 			? B("full", "", "maximize", "", "Fullscreen")
 			: "");
 	const onMap = ui.mode === "Outside" || ui.mode === "Campus";
+	const command = ui.mode === "Command";
+	app.querySelector("#camera").hidden = command;
+	app.querySelector("#legend").hidden = command;
+	timeline();
 	app.querySelector("#camera").innerHTML =
 		B("focus", "", "pulse", "", "Focus on activity") +
 		(onMap ? B("rotate", "", "refresh", "", "Rotate 90°") : "") +
@@ -243,7 +274,7 @@ function toolbar() {
 			: ui.mode === "Inside"
 				? state.model.floors > 6
 					? `${state.model.floors} floors · the busiest offices are shown · select one to see its chats`
-					: "Select an office to see its chats"
+					: "Select an office to see its chats · the top floors open the command centre and archive"
 				: "Drag to pan · Scroll to zoom · Right-click for actions";
 }
 
@@ -252,7 +283,7 @@ function toolbar() {
 function overview(model) {
 	const needs = model.needs
 		.map((need) => {
-			const busy = pending.has(need.requestId) ? " disabled" : "";
+			const busy = pending.has(need.requestId) || replay ? " disabled" : "";
 			return `<div class="card">${item(
 				`open:${need.sessionId}`,
 				"bell",
@@ -339,7 +370,8 @@ function siteFacts(site) {
 			"arrow",
 		),
 	].join("");
-	return `${B("back", "Back", "undo")}<div class="row wrap"><small>${esc(site.label.toUpperCase())}</small>${chip(site.state)}</div><h2>${esc(site.name)}</h2><p>${esc(site.job)}</p><div class="row wrap">${actions}</div>
+	const look = persona(site);
+	return `${B("back", "Back", "undo")}<div class="row wrap"><small>${esc(site.label.toUpperCase())}</small>${chip(site.state)}</div><h2>${esc(look.name)}</h2>${look.name !== site.name ? `<p class="sub">${esc(site.name)}</p>` : ""}<p>${esc(site.job)}</p><div class="row wrap">${replay ? "" : actions}${replay ? "" : B(`lens:persona:${site.id}`, "Personalise", "edit")}${!replay && site.sessionId && ["Working", "Waiting"].includes(site.state) ? B(`follow:${site.sessionId}`, "Follow", "pulse") : ""}</div>
 	${section("Live activity", `<p>${esc(liveLine(site))}</p>`)}
 	${section("History", `<p>${esc(site.successes ? plural(site.successes, "successful run") : "No finished runs yet")}</p>`)}
 	${
@@ -457,6 +489,13 @@ function directory(model) {
 }
 
 function panel(model) {
+	if (journey?.kind === "follow") return followPanel();
+	if (replay) return replayPanel(model);
+	if (ui.lens) {
+		const html = lensPanel(model);
+		if (html) return html;
+		ui.lens = "";
+	}
 	if (ui.view === "directory") return directory(model);
 	if (ui.mode === "Campus" && campusRoot) {
 		const step = find(ui.chosen);
@@ -469,6 +508,437 @@ function panel(model) {
 	const site = find(ui.chosen);
 	if (site && site !== root) return siteFacts(site);
 	return overview(model);
+}
+
+/* ---------- the companion experiences ---------- */
+
+const PALETTE = {
+	Coral: "#ff7855",
+	Mint: "#83e7c1",
+	Iris: "#b9a2ff",
+	Gold: "#ffcc71",
+};
+const DEFAULT_HUES = ["#89b9ff", "#c1a2ff", "#8cebc6", "#f7b36f"];
+const EQUIPMENT_FOR = {
+	schedule: "Indexing",
+	agent: "Code analysis",
+	crew: "Research",
+	cloud: "Testing",
+};
+
+/** A building's nameplate, colour and equipment: cosmetic, kept by id. */
+function persona(site) {
+	const saved = extras().personas?.[site.id] ?? {};
+	const index = Math.max(
+		0,
+		state.model.sites.findIndex((s) => s.id === site.id),
+	);
+	return {
+		name: saved.name || site.name,
+		colour: saved.colour ?? "",
+		hue: PALETTE[saved.colour] ?? DEFAULT_HUES[index % 4],
+		tool: saved.tool ?? EQUIPMENT_FOR[site.kind] ?? "Code analysis",
+	};
+}
+
+const longDate = (day) =>
+	new Date(`${day}T12:00:00`).toLocaleDateString(undefined, {
+		day: "numeric",
+		month: "short",
+	});
+const clock = (iso) =>
+	new Date(iso).toLocaleTimeString(undefined, {
+		hour: "2-digit",
+		minute: "2-digit",
+	});
+const replayDay = () => (replay ? extras().history?.[replay.index] : undefined);
+
+function strip() {
+	const count = (extras().incidents ?? []).length;
+	const night = ui.prefs.light === "Night";
+	return [
+		B("lens:command", "Command centre", "desktop"),
+		B("lens:agents", "Follow agent", "agent"),
+		B(
+			"lens:incidents",
+			count ? `Incidents · ${count}` : "Incidents",
+			"warning",
+			count ? "warn" : "",
+		),
+		B("lens:memories", "Memories", "archive"),
+		B("lens:customise", "Customise", "sliders"),
+		B(
+			"night",
+			night ? "Local light" : "Night shift",
+			"moon",
+			night ? "on" : "",
+		),
+		B("flyover", "Flyover", "play"),
+		B("month", "Last month", "clock", replay ? "on" : ""),
+	].join("");
+}
+
+function siteRow(site, sub = site.job) {
+	return item(
+		`site:${site.id}`,
+		KIND_ICON[site.kind] ?? "cloud",
+		persona(site).name,
+		sub,
+		chip(site.state),
+	);
+}
+
+function lensPanel(model) {
+	const back = B("lens:", "City", "undo");
+	const [lens, arg] = [
+		ui.lens.split(":")[0],
+		ui.lens.split(":").slice(1).join(":"),
+	];
+	switch (lens) {
+		case "incidents": {
+			const incidents = extras().incidents ?? [];
+			return `${back}<h2>Infrastructure</h2><p>Problems with the services your work depends on. Each clears when its service reports it fixed, not when it is opened.</p>${
+				incidents
+					.map(
+						(incident) =>
+							`<div class="card incident ${esc(incident.kind)}"><div class="row wrap"><strong>${esc(incident.title)}</strong><em class="state failed">Warning</em></div><p class="sub">${esc(incident.service)}${incident.since ? ` · since ${esc(clock(incident.since))}` : ""}</p><p>${esc(incident.detail)}</p><div class="row">${B(`recover:${incident.id}`, incident.action, "check", "approve")}${incident.siteId ? B(`site:${incident.siteId}`, "Show on map", "pulse") : ""}</div></div>`,
+					)
+					.join("") ||
+				"<p>No incidents. Connectors, the cloud runner and your budget look healthy.</p>"
+			}`;
+		}
+		case "agents": {
+			const sites = model.sites;
+			const chats = model.working.filter((run) => !run.step);
+			return `${back}<h2>Meet your agents</h2><p>Follow one to watch its run, step by step, from its own tool calls.</p>${
+				sites
+					.map((site) => {
+						const look = persona(site);
+						const live =
+							site.sessionId && ["Working", "Waiting"].includes(site.state);
+						return `<div class="card agent"><h3><i class="swatch" data-hue="${esc(look.hue)}"></i>${esc(look.name)}</h3><p class="sub">${esc(`${look.tool} · ${site.label} · ${plural(site.successes, "successful run")}`)}</p><div class="row">${live ? B(`follow:${site.sessionId}`, "Follow", "pulse", "approve") : `<span class="sub">${esc(liveLine(site))}</span>`}${B(`lens:persona:${site.id}`, "Personalise", "edit")}</div></div>`;
+					})
+					.join("") ||
+				"<p>No agents yet. Scheduled tasks, orchestrations, cloud tasks and background agents appear here.</p>"
+			}${section(
+				`Chats working now · ${chats.length}`,
+				chats
+					.map(
+						(run) =>
+							`<div class="row between">${item(`open:${run.sessionId}`, "chat", run.chat, run.age)}${B(`follow:${run.sessionId}`, "Follow", "pulse")}</div>`,
+					)
+					.join(""),
+				"No chat is working right now.",
+			)}`;
+		}
+		case "persona": {
+			const site = model.sites.find((s) => s.id === arg);
+			if (!site) return "";
+			const look = persona(site);
+			const options = (list, current) =>
+				list
+					.map(
+						(name) =>
+							`<option${name === current ? " selected" : ""}>${esc(name)}</option>`,
+					)
+					.join("");
+			return `${B("lens:agents", "Agents", "undo")}<form id="persona" data-id="${esc(site.id)}"><h2>Agent identity</h2><p class="sub">${esc(site.name)}. Looks only: it never changes what the agent may do.</p><label>Name<input name="name" maxlength="28" value="${esc(look.name)}"></label><label>Equipment<select name="tool">${options(["Code analysis", "Indexing", "Research", "Testing"], look.tool)}</select></label><label>Colour<select name="colour">${options(Object.keys(PALETTE), look.colour || "")}${look.colour ? "" : '<option value="" selected>Automatic</option>'}</select></label><button type="submit" class="primary">Save agent</button></form>`;
+		}
+		case "memories": {
+			const memories = extras().memories ?? [];
+			const kinds = [
+				["plaque", "Plaques"],
+				["monument", "Rooftop"],
+				["veteran", "Veteran offices"],
+			];
+			return `${back}<h2>City memories</h2><p>What the city keeps from your work. Select one to see where it came from.</p>${kinds
+				.map(([kind, title]) =>
+					section(
+						title,
+						memories
+							.filter((memory) => memory.kind === kind)
+							.map(
+								(memory) =>
+									`<div class="card memory">${item(
+										memory.sessionId
+											? `open:${memory.sessionId}`
+											: memory.siteId
+												? `site:${memory.siteId}`
+												: "lens:memories",
+										kind === "veteran"
+											? (KIND_ICON[
+													model.sites.find((s) => s.id === memory.siteId)?.kind
+												] ?? "agent")
+											: kind === "plaque"
+												? "branch"
+												: "tower",
+										memory.title,
+										`${memory.detail}${memory.date ? ` · ${longDate(memory.date.slice(0, 10))}` : ""}`,
+									)}${memory.url ? B(`memoryUrl:${memory.id}`, "Open merge request", "arrow") : ""}</div>`,
+							)
+							.join(""),
+						{
+							plaque:
+								"The first merge request opened from a chat earns a plaque.",
+							monument:
+								"10, 100, 500 and 1000 finished runs each add to the roof.",
+							veteran:
+								"A building with five successful runs keeps decorations.",
+						}[kind],
+					),
+				)
+				.join("")}`;
+		}
+		case "customise": {
+			const look = extras().look ?? {};
+			const options = (list, current) =>
+				list
+					.map(
+						(name) =>
+							`<option${name === current ? " selected" : ""}>${esc(name)}</option>`,
+					)
+					.join("");
+			const [first, second] = ui.swap;
+			const name = (id) =>
+				persona(model.sites.find((s) => s.id === id) ?? { id, name: id }).name;
+			return `${back}<h2>Customise city</h2><form id="look"><label>Headquarters name<input name="title" maxlength="36" value="${esc(look.title ?? "")}" placeholder="Your headquarters"></label><label>Architecture<select name="theme">${options(["Graphite", "Copper", "Glacier"], look.theme)}</select></label><label>Mascot colour<select name="mascot">${options(Object.keys(PALETTE), look.mascot)}</select></label><label class="check"><input type="checkbox" name="flyover"${look.flyover === false ? "" : " checked"}>Fly over the city on return</label><button type="submit" class="primary">Apply</button></form>
+			${section(
+				"Move buildings",
+				`<p>${esc(
+					second
+						? `Swap ${name(first)} and ${name(second)}?`
+						: first
+							? `Now choose where ${name(first)} goes.`
+							: "Choose two buildings to swap their plots.",
+				)}</p>${
+					second
+						? `<div class="row">${B("swapGo", "Swap plots", "check", "approve")}${B("swapNo", "Cancel", "close")}</div>`
+						: model.sites
+								.map((site) =>
+									B(
+										`swapPick:${site.id}`,
+										persona(site).name,
+										"grip",
+										first === site.id ? "approve" : "",
+									),
+								)
+								.join("")
+				}<div class="row wrap">${B("districts", "Group districts by type", "layers")}${B("autoLayout", "Restore automatic layout", "undo")}</div>`,
+				"",
+			)}`;
+		}
+		case "running":
+			return `${back}${section(
+				`Currently running · ${model.working.length}`,
+				model.working
+					.map((run) =>
+						item(
+							`open:${run.sessionId}`,
+							run.step ? "orchestration" : "chat",
+							run.chat,
+							`${run.detail} · ${run.age}`,
+							chip("Working"),
+						),
+					)
+					.join("") +
+					model.sites
+						.filter((site) => site.state === "Working" && !site.sessionId)
+						.map((site) => siteRow(site))
+						.join(""),
+			)}`;
+		case "schedules": {
+			const schedules = model.sites.filter((site) => site.kind === "schedule");
+			return `${back}${section(
+				`Schedules · ${schedules.length}`,
+				schedules
+					.map((site) => {
+						const next = model.upNext.find((up) => up.id === site.id);
+						return siteRow(site, next ? `Next run ${next.next}` : site.job);
+					})
+					.join(""),
+				"No scheduled tasks yet.",
+			)}`;
+		}
+		case "cloud": {
+			const cloud = model.sites.filter((site) => site.kind === "cloud");
+			return `${back}${section(
+				`Cloud jobs · ${cloud.length}`,
+				cloud.map((site) => siteRow(site)).join(""),
+				"No cloud tasks right now.",
+			)}`;
+		}
+	}
+	return "";
+}
+
+function followPanel() {
+	const lines = journey.lines ?? [];
+	const done = journey.done;
+	return `${B("unfollow", "Back to city", "undo")}<small>FOLLOWING</small><h2>${esc(journey.name)}</h2><p class="sub">${esc(done ? "The run has finished." : "Live from its tool calls. Details stay in the chat.")}</p>${section(
+		"Activity",
+		lines
+			.slice()
+			.reverse()
+			.map(
+				(line, i) =>
+					`<p class="step${i || done ? " done" : ""}">${i || done ? "✓" : "●"} ${esc(line)}</p>`,
+			)
+			.join(""),
+		"Waiting for its next step…",
+	)}<div class="row">${B(`open:${journey.sessionId}`, done ? "Open the result" : "Open chat", "chat", done ? "approve" : "")}</div>`;
+}
+
+function replayPanel(model) {
+	const day = replayDay();
+	if (!day) return overview(model);
+	const shown = model.sites.filter((site) => day.sites.includes(site.id));
+	return `${B("live", "Back to today", "undo")}<small>HISTORY PREVIEW</small><h2>${esc(longDate(day.day))}</h2><p>${esc(`${plural(day.floors, "floor")} · ${plural(shown.length, "building")} · ${plural(day.finished, "run")} finished that day.`)}</p><p class="sub">Live actions are off while you look back. Buildings seen before records began stand throughout${extras().historyCapped ? "; the tower counts your last 1,000 finished runs" : ""}.</p>${section(
+		"Standing then",
+		shown.map((site) => siteRow(site, site.label)).join(""),
+		"Only the headquarters stood then.",
+	)}`;
+}
+
+function timeline() {
+	const bar = app.querySelector("#timeline");
+	const history = extras().history ?? [];
+	bar.hidden = !replay || !history.length;
+	if (bar.hidden || ui.scrubbing) return;
+	const day = history[replay.index];
+	bar.innerHTML = `${B("play", "", replay.playing ? "pause" : "play", "", replay.playing ? "Pause the time-lapse" : "Play the month")}<input id="day" type="date" aria-label="City date" min="${esc(history[0].day)}" max="${esc(history.at(-1).day)}" value="${esc(day.day)}"><input id="scrub" type="range" aria-label="Day of the last month" min="0" max="${history.length - 1}" value="${replay.index}">${B("live", "Exit replay")}`;
+}
+
+function commandCentre(model) {
+	const ex = extras();
+	const history = ex.history ?? [];
+	const spend = ex.spend;
+	const incidents = ex.incidents ?? [];
+	const at = clock(new Date().toISOString());
+	const schedules = model.sites.filter((site) => site.kind === "schedule");
+	const series = history.slice(-18).map((day) => day.finished);
+	const peak = Math.max(1, ...series);
+	const bars = (values) =>
+		values.length
+			? `<div class="bars">${values.map((value) => `<i data-h="${Math.round(8 + (value / peak) * 90)}"></i>`).join("")}</div>`
+			: '<div class="bars empty"></div>';
+	const screen = (act, label, value, sub, tone, chart = "") =>
+		`<button type="button" class="screen ${tone}" data-a="${act}"><span>${esc(label)}</span><strong>${esc(value)}</strong>${chart}<small>${esc(sub)}</small></button>`;
+	const box = app.querySelector("#command");
+	box.innerHTML = `<div class="room"><small>OPERATIONS · LIVE FLOOR</small><h2>Command centre</h2><div class="screens">${screen(
+		"lens:running",
+		"Active agents",
+		String(
+			model.working.length +
+				model.sites.filter((s) => s.state === "Working" && !s.sessionId).length,
+		),
+		`Finished per day, last ${series.length} days · ${at}`,
+		"coral",
+		bars(series),
+	)}${screen(
+		"needs",
+		"Decisions",
+		String(model.needs.length),
+		model.needs[0]
+			? `Oldest ${model.needs[0].age} · ${at}`
+			: `None waiting · ${at}`,
+		"red",
+	)}${screen(
+		"lens:schedules",
+		"Schedules",
+		String(schedules.length),
+		model.upNext[0]
+			? `Next: ${model.upNext[0].name} ${model.upNext[0].next}`
+			: "Nothing scheduled",
+		"blue",
+	)}${screen(
+		"lens:incidents",
+		"Incidents",
+		String(incidents.length),
+		incidents.length
+			? incidents
+					.map((i) => i.title)
+					.slice(0, 2)
+					.join(" · ")
+			: `All services healthy · ${at}`,
+		"gold",
+	)}${screen(
+		"usage",
+		"Spend, last 24 h",
+		spend?.available ? `$${spend.costUsd.toFixed(2)}` : "—",
+		spend?.available
+			? `${spend.requests !== undefined ? `${spend.requests} requests · ` : ""}updated ${clock(spend.at)}`
+			: "Unavailable: sign in to see spend",
+		"mint",
+	)}</div><div class="console"><i></i><i></i><i></i></div><div class="row">${B("mode:Inside", "Office floors", "door")}${B("mode:Outside", "City", "tower")}</div></div>`;
+	for (const bar of box.querySelectorAll("[data-h]"))
+		bar.style.height = `${bar.dataset.h}%`;
+}
+
+/** Fly past the buildings with results, then settle on the tower. */
+function startFlyover() {
+	const order = { Waiting: 0, Failed: 1, Complete: 2, Working: 3 };
+	const stops = sites
+		.filter((site) => site.state in order)
+		.sort((a, b) => order[a.state] - order[b.state])
+		.slice(0, 5);
+	home();
+	journey = {
+		kind: "flyover",
+		stops: [...stops, root],
+		step: -1,
+		start: performance.now(),
+	};
+	render();
+}
+
+function flyoverFrame(now) {
+	const stops = journey.stops;
+	const step = Math.min(
+		stops.length - 1,
+		Math.floor((now - journey.start) / 2600),
+	);
+	if (step !== journey.step) {
+		journey.step = step;
+		const stop = stops[step];
+		const line =
+			stop === root
+				? "Welcome back to headquarters"
+				: `${persona(stop).name} · ${liveLine(stop)}`;
+		app.querySelector("#caption").innerHTML =
+			`<div><small>WHILE YOU WERE AWAY</small><strong>${esc(line)}</strong></div>${B("endJourney", "Skip", "close")}`;
+	}
+	const stop = stops[step];
+	const hit = map.where(stop);
+	if (hit) {
+		const [W, H] = map.size();
+		const zoom = stop === root ? 1 : 1.6;
+		const k = 0.06;
+		const dx = W / 2 - (hit.x + hit.w / 2);
+		const dy = H / 2 - (hit.y + hit.h / 2);
+		ui.pan = [ui.pan[0] + dx * k, ui.pan[1] + dy * k];
+		ui.zoom += (zoom - ui.zoom) * k;
+	}
+	if (now - journey.start > stops.length * 2600 + 600) endJourney();
+}
+
+function endJourney() {
+	const was = journey;
+	journey = undefined;
+	app.querySelector("#caption").innerHTML = "";
+	if (was?.kind === "follow") vscode.postMessage({ type: "unfollow" });
+	reset();
+	render();
+}
+
+function followFrame() {
+	const site = journey.siteId ? objects.get(journey.siteId) : undefined;
+	const at = map.followPoint();
+	if (!at) return;
+	const [W, H] = map.size();
+	const k = 0.08;
+	ui.pan = [ui.pan[0] + (W / 2 - at[0]) * k, ui.pan[1] + (H / 2 - at[1]) * k];
+	ui.zoom += (1.7 - ui.zoom) * k;
+	void site;
 }
 
 /* ---------- the views: map, close-up, cutaway ---------- */
@@ -515,7 +985,12 @@ function closeup(box) {
 	const stories = Math.max(1, model.floors);
 	const rise = 20 * (stories - 3);
 	const busy = Boolean(count || model.working.length);
-	const key = `${mood}${count}${stories}${ui.prefs.reduce}`;
+	const memories = extras().memories ?? [];
+	const plaque = memories.some((memory) => memory.kind === "plaque");
+	const monument = memories.filter(
+		(memory) => memory.kind === "monument",
+	).length;
+	const key = `${mood}${count}${stories}${ui.prefs.reduce}${plaque}${monument}`;
 	const hero = app.querySelector("#hero");
 	if (key !== heroKey) {
 		heroKey = key;
@@ -523,7 +998,7 @@ function closeup(box) {
 			.replace("39 -69 526 351", `-45 ${-51 - rise} 694 ${356 + rise}`)
 			.replace(
 				"</svg>",
-				`${count ? `<g transform="translate(297 ${6 - rise})"><circle r="10" fill="#ea3f47"/><text text-anchor="middle" font-size="12" y="4" font-weight="700" fill="white">${Number(count)}</text></g>` : ""}</svg>`,
+				`${monument ? `<g class="memory" data-memory="monument" transform="translate(318 ${-14 - rise})"><path d="M0 ${-8 - monument * 3}L${5 + monument}-4L0 0L${-5 - monument}-4Z" fill="#ffc766" stroke="#fff0ac"/></g>` : ""}${plaque ? '<g class="memory" data-memory="plaque" transform="translate(322 166)"><rect x="-9" y="-7" width="18" height="14" rx="1.5" fill="#d19b48"/><rect x="-6.5" y="-4.5" width="13" height="9" fill="#443528"/><circle r="2.4" fill="#ffd272"/></g>' : ""}${count ? `<g transform="translate(297 ${6 - rise})"><circle r="10" fill="#ea3f47"/><text text-anchor="middle" font-size="12" y="4" font-weight="700" fill="white">${Number(count)}</text></g>` : ""}</svg>`,
 			);
 		if (busy) art = art.replace("><defs>", `><style>${WINDOWS}</style><defs>`);
 		if (ui.prefs.reduce) art = art.replace(/<animate .*?[/]>/g, "");
@@ -586,7 +1061,22 @@ function frame(now) {
 	const dt = Math.min(0.2, (now - last) / 1000);
 	last = now;
 	if (!state.still && !ui.prefs.reduce && !reducedMotion.matches) time += dt;
+	if (journey?.kind === "flyover") flyoverFrame(now);
+	if (journey?.kind === "follow") {
+		const target = (journey.lines?.length ?? 0) % 2 ? 1 : 0;
+		journey.pos += (target - journey.pos) * Math.min(1, dt * 1.6);
+	}
+	if (replay?.playing) {
+		const history = extras().history ?? [];
+		if (now - (replay.last ?? 0) > 700) {
+			replay.last = now;
+			if (replay.index < history.length - 1) replay.index++;
+			else replay.playing = false;
+			render();
+		}
+	}
 	paint();
+	if (journey?.kind === "follow" && !journey.manual) followFrame();
 }
 
 /** Draws one frame now: also called when a model arrives, so the city shows even before the next animation frame. */
@@ -594,11 +1084,35 @@ function paint() {
 	if (!state || !map) return;
 	const reduce = Boolean(ui.prefs.reduce || reducedMotion.matches);
 	const campusView = ui.mode === "Campus" && campusRoot;
+	const day = replayDay();
+	const ex = extras();
+	const memories = ex.memories ?? [];
+	const followed =
+		journey?.kind === "follow"
+			? (sites.find((site) => site.sessionId === journey.sessionId) ?? root)
+			: undefined;
 	map.draw({
 		root: campusView ? campusRoot : root,
-		sites: campusView ? campusSites : sites,
-		floors: campusView ? 2 : state.model.floors,
-		waiting: state.model.needs.length,
+		sites: campusView
+			? campusSites
+			: day
+				? sites.filter((site) => day.sites.includes(site.id))
+				: sites,
+		floors: campusView ? 2 : day ? day.floors : state.model.floors,
+		waiting: day ? 0 : state.model.needs.length,
+		incidents: campusView || day ? [] : (ex.incidents ?? []),
+		hue: (site) => persona(site).hue,
+		theme: ex.look?.theme ?? "Graphite",
+		mascot: PALETTE[ex.look?.mascot] ?? PALETTE.Coral,
+		overnight: day ? 0 : (ex.finishedOvernight ?? 0),
+		plaque: !day && memories.some((memory) => memory.kind === "plaque"),
+		monument: day
+			? 0
+			: memories.filter((memory) => memory.kind === "monument").length,
+		follow: followed
+			? { site: followed, pos: journey.pos, carrying: journey.done }
+			: undefined,
+		history: Boolean(day),
 		chosen: find(ui.chosen),
 		hover: find(ui.hover),
 		zoom: ui.zoom,
@@ -633,6 +1147,7 @@ function home() {
 	ui.mode = "Outside";
 	ui.chosen = "";
 	ui.view = "";
+	ui.lens = "";
 	ui.campus = "";
 	campusRoot = undefined;
 	reset();
@@ -665,6 +1180,7 @@ function select(s) {
 		arrive();
 	} else ui.chosen = s === campusRoot ? "" : keyOf(s);
 	ui.view = "";
+	ui.lens = "";
 	render();
 }
 
@@ -713,9 +1229,99 @@ function act(a, x = 0, y = 0) {
 	const [verb, ...rest] = a.split(":");
 	const arg = rest.join(":");
 	const post = (message) => vscode.postMessage(message);
+	if (replay && ["approve", "deny", "building", "create"].includes(verb))
+		return;
+	if (journey?.kind === "flyover" && verb !== "endJourney") endJourney();
 	switch (verb) {
+		case "mini":
+			return post({ type: "mini" });
+		case "lens":
+			if (journey?.kind === "follow") endJourney();
+			if (arg === "command") {
+				home();
+				ui.mode = "Command";
+				arrive();
+				break;
+			}
+			ui.lens = arg;
+			ui.view = "";
+			ui.swap = [];
+			if (ui.mode !== "Command" && ui.mode !== "Outside") home();
+			break;
+		case "recover":
+			return post({ type: "recover", id: arg });
+		case "usage":
+			return post({ type: "usage" });
+		case "memoryUrl":
+			return post({ type: "memoryUrl", id: arg });
+		case "night":
+			ui.prefs.light = ui.prefs.light === "Night" ? "Local" : "Night";
+			keep();
+			heroKey = "";
+			break;
+		case "flyover":
+			replay = undefined;
+			return startFlyover();
+		case "endJourney":
+		case "unfollow":
+			return endJourney();
+		case "follow": {
+			replay = undefined;
+			const site = sites.find((s) => s.sessionId === arg);
+			const run = state.model.working.find((w) => w.sessionId === arg);
+			home();
+			journey = {
+				kind: "follow",
+				sessionId: arg,
+				name: site ? persona(site).name : (run?.chat ?? "A chat"),
+				lines: [],
+				done: false,
+				pos: 0,
+			};
+			post({ type: "follow", sessionId: arg });
+			app.querySelector("#caption").innerHTML =
+				`<div><small>FOLLOWING</small><strong>${esc(journey.name)}</strong></div>${B("endJourney", "Stop following", "close")}`;
+			break;
+		}
+		case "month": {
+			const history = extras().history ?? [];
+			if (replay || !history.length) replay = undefined;
+			else {
+				home();
+				replay = { index: 0, playing: !still(), last: 0 };
+			}
+			break;
+		}
+		case "play":
+			if (replay) {
+				const end = (extras().history?.length ?? 1) - 1;
+				if (replay.index >= end) replay.index = 0;
+				replay.playing = !replay.playing;
+			}
+			break;
+		case "live":
+			replay = undefined;
+			break;
+		case "swapPick":
+			if (!ui.swap.includes(arg)) ui.swap = [...ui.swap, arg].slice(-2);
+			ui.keepScroll = true;
+			break;
+		case "swapGo":
+			if (ui.swap.length === 2)
+				post({ type: "swap", a: ui.swap[0], b: ui.swap[1] });
+			ui.swap = [];
+			ui.keepScroll = true;
+			break;
+		case "swapNo":
+			ui.swap = [];
+			ui.keepScroll = true;
+			break;
+		case "districts":
+		case "autoLayout":
+			ui.swap = [];
+			return post({ type: verb });
 		case "mode":
-			if (arg === "Campus") return;
+			if (arg === "Campus" || arg === "Command") return;
 			home();
 			ui.mode = arg;
 			arrive();
@@ -857,6 +1463,8 @@ function bindCanvas() {
 	const pickAt = (event) =>
 		onMap() ? map.pick(event.offsetX, event.offsetY) : undefined;
 	cv.addEventListener("pointerdown", (event) => {
+		if (journey?.kind === "flyover") endJourney();
+		if (journey?.kind === "follow") journey.manual = true;
 		if (event.button !== 0) return;
 		drag = [event.clientX, event.clientY, ...ui.pan];
 		cv.setPointerCapture(event.pointerId);
@@ -901,6 +1509,8 @@ function bindCanvas() {
 			return render();
 		}
 		const s = pickAt(event);
+		if (s?.incident) return act("lens:incidents");
+		if (s?.memory) return act("lens:memories");
 		if (!s) {
 			if (ui.mode !== "Inside") {
 				ui.chosen = "";
@@ -918,6 +1528,8 @@ function bindCanvas() {
 	cv.addEventListener("contextmenu", (event) => {
 		event.preventDefault();
 		const s = pickAt(event);
+		if (s?.incident || s?.memory)
+			return act(s.incident ? "lens:incidents" : "lens:memories");
 		if (s && s !== root && s !== campusRoot) {
 			ui.chosen = keyOf(s);
 			ui.view = "";
@@ -935,6 +1547,8 @@ function bindCanvas() {
 		"wheel",
 		(event) => {
 			event.preventDefault();
+			if (journey?.kind === "flyover") endJourney();
+			if (journey?.kind === "follow") journey.manual = true;
 			const [W, H] = map.size();
 			const k =
 				Math.max(
@@ -974,6 +1588,18 @@ app.addEventListener("click", (event) => {
 	const pop = app.querySelector("#pop");
 	const target = event.target.closest("[data-a]");
 	if (pop && (!event.target.closest("#pop") || target)) pop.hidden = true;
+	if (event.target.closest("#hero .memory")) {
+		act("lens:memories");
+		return;
+	}
+	const upper = event.target.closest("#cut .upper");
+	if (upper) {
+		const floor = Number(upper.dataset.upper);
+		if (floor === 2) act("lens:command");
+		else if (floor === 1) vscode.postMessage({ type: "activity" });
+		else act("lens:cloud");
+		return;
+	}
 	const office = event.target.closest("#cut .office");
 	if (office) {
 		const index = Number(office.dataset.agent);
@@ -990,13 +1616,29 @@ app.addEventListener("keydown", (event) => {
 		const pop = app.querySelector("#pop");
 		if (pop) pop.hidden = true;
 	}
-	const office = event.target.closest?.("#cut .office");
+	const office = event.target.closest?.("#cut .office, #cut .upper");
 	if (office && ["Enter", " "].includes(event.key)) {
 		event.preventDefault();
 		office.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 	}
 });
 app.addEventListener("change", (event) => {
+	if (event.target.id === "day" && replay) {
+		const index = (extras().history ?? []).findIndex(
+			(day) => day.day === event.target.value,
+		);
+		if (index >= 0) {
+			replay.index = index;
+			replay.playing = false;
+			render();
+		}
+		return;
+	}
+	if (event.target.id === "scrub") {
+		ui.scrubbing = false;
+		render();
+		return;
+	}
 	const key = event.target.dataset?.pref;
 	if (!key) return;
 	ui.prefs[key] =
@@ -1009,6 +1651,19 @@ app.addEventListener("change", (event) => {
 	render();
 });
 app.addEventListener("input", (event) => {
+	if (event.target.id === "scrub" && replay) {
+		ui.scrubbing = true;
+		replay.index = Number(event.target.value);
+		replay.playing = false;
+		app.querySelector("aside").innerHTML = panel(state.model);
+		const day = replayDay();
+		if (day) {
+			app.querySelector("#stats").textContent =
+				`History · ${longDate(day.day)} · ${plural(day.finished, "run")} finished that day`;
+			app.querySelector("#day").value = day.day;
+		}
+		return;
+	}
 	if (event.target.id !== "find") return;
 	ui.query = event.target.value;
 	const caret = event.target.selectionStart;
@@ -1018,7 +1673,59 @@ app.addEventListener("input", (event) => {
 	input?.setSelectionRange(caret, caret);
 });
 
+app.addEventListener("submit", (event) => {
+	event.preventDefault();
+	const form = event.target;
+	const data = Object.fromEntries(new FormData(form));
+	if (form.id === "look") {
+		vscode.postMessage({
+			type: "look",
+			value: {
+				title: String(data.title ?? ""),
+				theme: data.theme,
+				mascot: data.mascot,
+				flyover: form.querySelector("[name=flyover]")?.checked === true,
+			},
+		});
+		ui.keepScroll = true;
+	} else if (form.id === "persona") {
+		vscode.postMessage({
+			type: "persona",
+			id: form.dataset.id,
+			value: {
+				name: String(data.name ?? ""),
+				tool: data.tool,
+				colour: data.colour,
+			},
+		});
+		ui.lens = "agents";
+		render();
+	}
+});
+
+/** The return flyover plays once per absence, when the person allows it. */
+let flown = false;
 window.addEventListener("message", ({ data }) => {
+	if (data?.type === "follow") {
+		if (journey?.kind !== "follow" || journey.sessionId !== data.sessionId)
+			return;
+		const grew = data.lines.length !== journey.lines.length;
+		journey.lines = data.lines;
+		journey.done = data.done;
+		if (data.title && !sites.some((s) => s.sessionId === data.sessionId))
+			journey.name = data.title;
+		if (grew || data.done) {
+			const latest = data.lines.at(-1);
+			app.querySelector("#caption").innerHTML =
+				`<div><small>${esc(journey.name)}</small><strong>${esc(data.done ? "Finished · the result is in the chat" : (latest ?? "Following"))}</strong></div>${B("endJourney", "Stop following", "close")}`;
+			app.querySelector("aside").innerHTML = followPanel();
+		}
+		return;
+	}
+	if (data?.type === "focus" && data.target === "needs") {
+		act("needs");
+		return;
+	}
 	if (data?.type !== "model") return;
 	state = data;
 	// The extension sends a fresh model after every decision, done or not.
@@ -1026,6 +1733,21 @@ window.addEventListener("message", ({ data }) => {
 	syncScene();
 	render();
 	paint();
+	const away = data.model.away;
+	if (!away) flown = false;
+	else if (
+		(away.finished || away.failed || away.waiting) &&
+		!flown &&
+		data.extras?.look?.flyover !== false &&
+		!still() &&
+		!journey &&
+		!replay &&
+		ui.mode === "Outside" &&
+		!ui.chosen
+	) {
+		flown = true;
+		startFlyover();
+	}
 });
 reducedMotion.addEventListener("change", render);
 requestAnimationFrame(frame);

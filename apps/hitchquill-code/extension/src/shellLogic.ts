@@ -27,7 +27,7 @@ export type ShellTarget = {
 	command: string;
 	arg?: string;
 	/** Commands run after it, in order, to finish laying out the screen. */
-	then?: string[];
+	after?: string[];
 };
 
 /**
@@ -44,7 +44,7 @@ export function routeTarget(route: ShellRoute): ShellTarget {
 			// (Made for you in the business view) on the right; focus ends on the chats.
 			return {
 				command: "workbench.view.extension.hitchquill",
-				then: [
+				after: [
 					"workbench.view.extension.hitchquillReview",
 					"workbench.view.extension.hitchquill",
 				],

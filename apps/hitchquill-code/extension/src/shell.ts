@@ -81,7 +81,7 @@ export function registerShell(
 					target.command,
 					...(target.arg === undefined ? [] : [target.arg]),
 				);
-				for (const command of target.then ?? [])
+				for (const command of target.after ?? [])
 					await vscode.commands.executeCommand(command);
 			},
 		),

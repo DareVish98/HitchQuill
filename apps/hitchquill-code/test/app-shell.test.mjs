@@ -145,13 +145,13 @@ test("every screen has a route and opens an existing surface", () => {
 		"workbench.view.extension.hitchquill",
 	);
 	// The Workspace is three panes: Review (Made for you) opens on the right.
-	assert.deepEqual(routeTarget("workspace").then, [
+	assert.deepEqual(routeTarget("workspace").after, [
 		"workbench.view.extension.hitchquillReview",
 		"workbench.view.extension.hitchquill",
 	]);
 	assert.match(
 		extension("src/shell.ts"),
-		/for \(const command of target\.then \?\? \[\]\)/,
+		/for \(const command of target\.after \?\? \[\]\)/,
 	);
 	assert.equal(
 		routeTarget("orchestrations").command,

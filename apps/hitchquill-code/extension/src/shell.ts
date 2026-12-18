@@ -1,10 +1,13 @@
 import * as vscode from "vscode";
+import { artifactServerUrl } from "./artifacts";
 import { showQuickPick } from "./dialogs";
 import type { EditionService } from "./editionService";
 import {
 	accountItems,
+	adminPage,
 	findAccountItem,
 	findSearchItem,
+	footerWorkspace,
 	initials,
 	parseRoute,
 	routeForViewType,
@@ -78,6 +81,8 @@ export function registerShell(
 					target.command,
 					...(target.arg === undefined ? [] : [target.arg]),
 				);
+				for (const command of target.then ?? [])
+					await vscode.commands.executeCommand(command);
 			},
 		),
 		// ⌘K in the shell: jump to a screen, a chat or a Library section, or on
@@ -100,6 +105,21 @@ export function registerShell(
 				item.command,
 				...(item.arg === undefined ? [] : [item.arg]),
 			);
+		}),
+		// Admin opens in the editor's own browser, a real browser tab whose
+		// sign-in sticks (a webview frame cannot carry the server's cookie). An
+		// editor without one opens the system browser instead.
+		vscode.commands.registerCommand("hitchquill.shell.admin", async () => {
+			if (!edition.isAdmin) return;
+			const page = adminPage(artifactServerUrl());
+			try {
+				await vscode.commands.executeCommand("workbench.action.browser.open", {
+					url: page.url,
+					reuseUrlFilter: page.reuse,
+				});
+			} catch {
+				await vscode.env.openExternal(vscode.Uri.parse(page.url, true));
+			}
 		}),
 		vscode.commands.registerCommand("hitchquill.shell.account", async () => {
 			const items = accountItems({
@@ -140,10 +160,23 @@ export function registerShell(
  * in the business view's status bar, where nothing else shows.
  */
 class ShellFooter implements vscode.Disposable {
+	private readonly workspace: vscode.StatusBarItem;
 	private readonly view: vscode.StatusBarItem;
 	private readonly usage: vscode.StatusBarItem;
+	private readonly folders: vscode.Disposable;
 
 	constructor(private readonly edition: EditionService) {
+		// Left: the folder this window works in; a click opens another.
+		this.workspace = vscode.window.createStatusBarItem(
+			"hitchquill.footer.workspace",
+			vscode.StatusBarAlignment.Left,
+			100,
+		);
+		this.workspace.name = "HitchQuill: footer workspace";
+		this.workspace.command = "workbench.action.openRecent";
+		this.folders = vscode.workspace.onDidChangeWorkspaceFolders(() =>
+			this.update(),
+		);
 		this.view = vscode.window.createStatusBarItem(
 			"hitchquill.footer.view",
 			vscode.StatusBarAlignment.Right,
@@ -167,10 +200,15 @@ class ShellFooter implements vscode.Disposable {
 
 	update(): void {
 		if (!shellOn()) {
+			this.workspace.hide();
 			this.view.hide();
 			this.usage.hide();
 			return;
 		}
+		const folder = footerWorkspace(vscode.workspace.name);
+		this.workspace.text = `$(folder) ${folder.label}`;
+		this.workspace.tooltip = folder.tooltip;
+		this.workspace.show();
 		this.view.text = "Business view";
 		if (this.edition.canSwitchView) {
 			this.view.tooltip = "Switch to the developer view: the full editor";
@@ -184,6 +222,8 @@ class ShellFooter implements vscode.Disposable {
 	}
 
 	dispose(): void {
+		this.folders.dispose();
+		this.workspace.dispose();
 		this.view.dispose();
 		this.usage.dispose();
 	}

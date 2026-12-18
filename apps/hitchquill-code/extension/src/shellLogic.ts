@@ -23,7 +23,12 @@ export function parseRoute(value: unknown): ShellRoute | undefined {
 }
 
 /** What a screen opens: one editor command, with its argument. */
-export type ShellTarget = { command: string; arg?: string };
+export type ShellTarget = {
+	command: string;
+	arg?: string;
+	/** Commands run after it, in order, to finish laying out the screen. */
+	then?: string[];
+};
 
 /**
  * Where each screen goes today. The screens are the surfaces HitchQuill already
@@ -35,7 +40,15 @@ export function routeTarget(route: ShellRoute): ShellTarget {
 		case "headquarters":
 			return { command: "hitchquill.headquarters.open" };
 		case "workspace":
-			return { command: "workbench.view.extension.hitchquill" };
+			// Three panes: chats on the left, the chat in the middle, and Review
+			// (Made for you in the business view) on the right; focus ends on the chats.
+			return {
+				command: "workbench.view.extension.hitchquill",
+				then: [
+					"workbench.view.extension.hitchquillReview",
+					"workbench.view.extension.hitchquill",
+				],
+			};
 		case "orchestrations":
 			// Its own page: every orchestration, how far along, and what it needs.
 			return { command: "hitchquill.openOrchestrations" };
@@ -44,8 +57,15 @@ export function routeTarget(route: ShellRoute): ShellTarget {
 		case "library":
 			return { command: "hitchquill.openLibrary" };
 		case "admin":
-			return { command: "hitchquill.openDashboard" };
+			// Inside the app, in the editor's own browser.
+			return { command: "hitchquill.shell.admin" };
 	}
+}
+
+/** The admin pages on the HitchQuill server, and the filter that finds an open one. */
+export function adminPage(server: string): { url: string; reuse: string } {
+	const base = server.replace(/\/+$/, "");
+	return { url: `${base}/admin`, reuse: `${base}/admin*` };
 }
 
 /** The screen a tab belongs to, from its webview type; undefined leaves the route as it is. */
@@ -269,4 +289,21 @@ function relativeTime(iso: string, now: number): string {
 	if (hours < 24) return `${hours} h ago`;
 	const days = Math.round(hours / 24);
 	return days === 1 ? "yesterday" : `${days} days ago`;
+}
+
+/** The footer's workspace entry: the window's folder (or workspace) name. */
+export function footerWorkspace(name: string | undefined): {
+	label: string;
+	tooltip: string;
+} {
+	const clean = name?.replace(/\s*\(Workspace\)$/, "").trim();
+	return clean
+		? {
+				label: clean,
+				tooltip: `This window works in ${clean}. Click to open another folder.`,
+			}
+		: {
+				label: "No folder",
+				tooltip: "No folder is open. Click to open one.",
+			};
 }

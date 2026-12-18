@@ -4,8 +4,10 @@ import test from "node:test";
 import { BUSINESS_WORKBENCH_SETTINGS } from "../extension/src/edition.ts";
 import {
 	accountItems,
+	adminPage,
 	findAccountItem,
 	findSearchItem,
+	footerWorkspace,
 	initials,
 	parseRoute,
 	routeForViewType,
@@ -100,6 +102,9 @@ test("the footer is taller in the shell and keeps HitchQuill's own entries", () 
 	const model = vendor("browser/parts/statusbar/statusbarModel.ts");
 	assert.match(model, /entry\.name\.startsWith\('HitchQuill: footer'\)/);
 	const shell = extension("src/shell.ts");
+	assert.match(shell, /name = "HitchQuill: footer workspace"/);
+	assert.deepEqual(footerWorkspace("Acme site (Workspace)").label, "Acme site");
+	assert.equal(footerWorkspace(undefined).label, "No folder");
 	assert.match(shell, /name = "HitchQuill: footer view"/);
 	assert.match(shell, /name = "HitchQuill: footer usage"/);
 });
@@ -139,11 +144,20 @@ test("every screen has a route and opens an existing surface", () => {
 		routeTarget("workspace").command,
 		"workbench.view.extension.hitchquill",
 	);
+	// The Workspace is three panes: Review (Made for you) opens on the right.
+	assert.deepEqual(routeTarget("workspace").then, [
+		"workbench.view.extension.hitchquillReview",
+		"workbench.view.extension.hitchquill",
+	]);
+	assert.match(
+		extension("src/shell.ts"),
+		/for \(const command of target\.then \?\? \[\]\)/,
+	);
 	assert.equal(
 		routeTarget("orchestrations").command,
 		"hitchquill.openOrchestrations",
 	);
-	assert.equal(routeTarget("admin").command, "hitchquill.openDashboard");
+	assert.equal(routeTarget("admin").command, "hitchquill.shell.admin");
 	assert.equal(parseRoute("library"), "library");
 	assert.equal(parseRoute("workbench.action.reloadWindow"), undefined);
 	assert.equal(parseRoute(7), undefined);
@@ -234,6 +248,25 @@ test("the business composer is the mock's rounded box", () => {
 		css,
 		/body\[data-edition="business"\] \.prompt-bubble \{[^}]*border-radius: 15px;/,
 	);
+});
+
+test("Admin opens inside the app, in the editor's own browser", () => {
+	assert.deepEqual(routeTarget("admin"), { command: "hitchquill.shell.admin" });
+	assert.deepEqual(adminPage("https://hq.example.org/"), {
+		url: "https://hq.example.org/admin",
+		reuse: "https://hq.example.org/admin*",
+	});
+	const shell = extension("src/shell.ts");
+	assert.match(
+		shell,
+		/"workbench\.action\.browser\.open", \{\s*url: page\.url,\s*reuseUrlFilter: page\.reuse,/,
+	);
+	// Only admins, and the system browser when the editor has no browser.
+	assert.match(
+		shell,
+		/if \(!edition\.isAdmin\) return;\s*const page = adminPage/,
+	);
+	assert.match(shell, /catch \{\s*await vscode\.env\.openExternal/);
 });
 
 test("Orchestrations and Scheduled are full pages of their own", () => {

@@ -167,7 +167,8 @@ try {
 		if (theme === "light") {
 			await evaluate(
 				cdp,
-				"document.querySelector('.hq-shell-icon-button')?.click()",
+				// The theme switch by its label: Back and Forward come first in the bar.
+				"document.querySelector('.hq-shell-icon-button[aria-label^=\"Switch to the\"]')?.click()",
 			);
 			await until(
 				cdp,

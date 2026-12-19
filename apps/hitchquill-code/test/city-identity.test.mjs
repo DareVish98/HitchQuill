@@ -44,7 +44,10 @@ test("clones, worktrees and branches of one repository share a city", () => {
 	// Same display name on another host is another city.
 	assert.notEqual(
 		main,
-		cityKey({ root: "/w/billing-api2", remote: "git@github.com:platform/billing-api.git" }),
+		cityKey({
+			root: "/w/billing-api2",
+			remote: "git@github.com:platform/billing-api.git",
+		}),
 	);
 	// No remote: the shared git folder joins worktrees; no repository at all: the path.
 	const localA = cityKey({ root: "/w/notes", commonDir: "/w/notes/.git" });

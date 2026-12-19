@@ -8,8 +8,8 @@
 /** One island's size, and the (larger) spacing of the grid they sit on. */
 const TILE_W = 300;
 const TILE_H = 172;
-const GRID_W = 470;
-const GRID_H = 270;
+const GRID_W = 580;
+const GRID_H = 334;
 
 const esc = (value) =>
 	String(value ?? "").replace(
@@ -219,19 +219,28 @@ function island(city, selected, arranging) {
 	return `<g class="island${arranging ? " arranging" : ""}" data-city="${esc(city.key)}" role="button" tabindex="0" aria-label="${esc(`${city.name}: ${city.style}, ${city.running} running, ${city.waiting} waiting. Open its headquarters`)}"${sleep}>${glow}${ground}${trees(cx, cy, treeCount, random, green)}${extra}${parts.join("")}${busy}${label}</g>`;
 }
 
+/** What each kind of lane says, for its label and the bridge's details. */
+export const LANE_WORDS = {
+	investigate: "an agent is looking into",
+	work: "an agent is working in",
+	deliver: "a result is on its way back to",
+	orchestrate: "an orchestration step is working in",
+};
+
 /**
- * Draws the world into `svg` (an <svg> element). `selected` outlines one
- * island; `arranging` shows the grid islands snap to.
+ * Bridges between cities, one per pair: from a package one publishes and
+ * the other depends on, or from agents that worked across. A quiet bridge
+ * is dotted and fades with age; it widens the more the two work together.
+ * Work moving now runs in its own lane each way, in the colour of the city
+ * it comes from: a drone investigating, dashes working, a van bringing a
+ * result home, and a lit arc for an orchestration's delegation.
  */
-/**
- * Roads between cities: one depends on a package the other publishes, as
- * their manifests say. A bridge over the water from one island's shore to
- * the other's, named by the packages it carries.
- */
-function roads(world, cities) {
-	if (world?.hideRoutes || !world?.routes?.length) return "";
+function bridges(world, cities, options) {
+	const list = world?.bridges ?? [];
+	if (world?.hideRoutes || !list.length) return "";
 	const at = new Map(cities.map((city) => [city.key, project(city.plot)]));
 	const names = new Map(cities.map((city) => [city.key, city.name]));
+	const colour = new Map(cities.map((city) => [city.key, city.palette.accent]));
 	// Where a line from the island's centre leaves its diamond.
 	const shore = (from, to) => {
 		const dx = to[0] - from[0];
@@ -240,21 +249,94 @@ function roads(world, cities) {
 			1 / (Math.abs(dx) / (TILE_W / 2) + Math.abs(dy) / (TILE_H / 2));
 		return [from[0] + dx * reach * 0.96, from[1] + dy * reach * 0.96];
 	};
-	return `<g class="roads">${world.routes
-		.map((route) => {
-			const a = at.get(route.from);
-			const b = at.get(route.to);
+	const f = (n) => n.toFixed(1);
+	let n = 0;
+	return `<g class="bridges">${list
+		.map((bridge) => {
+			if (options.activeOnly && !bridge.lanes.length) return "";
+			const a = at.get(bridge.a);
+			const b = at.get(bridge.b);
 			if (!a || !b || (a[0] === b[0] && a[1] === b[1])) return "";
 			const [x1, y1] = shore(a, b);
 			const [x2, y2] = shore(b, a);
-			const d = `M${x1.toFixed(1)} ${y1.toFixed(1)}L${x2.toFixed(1)} ${y2.toFixed(1)}`;
-			const via = route.via.slice(0, 3).join(", ");
-			const more =
-				route.via.length > 3 ? ` and ${route.via.length - 3} more` : "";
-			return `<g class="road" data-from="${esc(route.from)}" data-to="${esc(route.to)}"><title>${esc(names.get(route.from) ?? route.from)} uses ${esc(via)}${more} from ${esc(names.get(route.to) ?? route.to)}</title><path class="bed" d="${d}"/><path class="lane" d="${d}"/><circle class="end" cx="${x1.toFixed(1)}" cy="${y1.toFixed(1)}" r="5"/><circle class="end" cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="5"/></g>`;
+			const len = Math.hypot(x2 - x1, y2 - y1) || 1;
+			// Right-hand traffic: each direction keeps to its own side.
+			const nx = -(y2 - y1) / len;
+			const ny = (x2 - x1) / len;
+			const id = `${bridge.a}|${bridge.b}`;
+			const near =
+				options.focus &&
+				(bridge.a === options.focus || bridge.b === options.focus);
+			const cls = [
+				"bridge",
+				bridge.lanes.length ? "busy" : "quiet",
+				options.selected === id ? "on" : "",
+				options.focus && !near ? "far" : "",
+				bridge.temporary ? "temporary" : "",
+			]
+				.filter(Boolean)
+				.join(" ");
+			const label = `${names.get(bridge.a) ?? bridge.a} and ${names.get(bridge.b) ?? bridge.b}${
+				bridge.lanes.length
+					? `: ${bridge.lanes.length} moving now`
+					: bridge.packages.length
+						? ": a shared package"
+						: ": they have worked together"
+			}. Show why`;
+			const bed = `M${f(x1)} ${f(y1)}L${f(x2)} ${f(y2)}`;
+			const lanes = bridge.lanes
+				.map((lane) => {
+					const forward = lane.from === bridge.a;
+					const side = forward ? 1 : -1;
+					const ox = nx * 7 * side;
+					const oy = ny * 7 * side;
+					const [sx, sy, ex, ey] = forward
+						? [x1 + ox, y1 + oy, x2 + ox, y2 + oy]
+						: [x2 + ox, y2 + oy, x1 + ox, y1 + oy];
+					const hue = colour.get(lane.from) ?? "#c9b98f";
+					const pathId = `lane${n++}`;
+					const words = `${names.get(lane.from) ?? lane.from} to ${names.get(lane.to) ?? lane.to}: ${LANE_WORDS[lane.kind] ?? "working in"} ${names.get(lane.to) ?? lane.to}`;
+					// An orchestration's delegation arcs above the bridge, lit.
+					const d =
+						lane.kind === "orchestrate"
+							? `M${f(sx)} ${f(sy)}Q${f((sx + ex) / 2 + nx * 60 * side)} ${f((sy + ey) / 2 - 90)} ${f(ex)} ${f(ey)}`
+							: `M${f(sx)} ${f(sy)}L${f(ex)} ${f(ey)}`;
+					// A chevron two thirds along, pointing the way the work goes.
+					const angle = (Math.atan2(ey - sy, ex - sx) * 180) / Math.PI;
+					const cx = sx + (ex - sx) * 0.66;
+					const cy = sy + (ey - sy) * 0.66;
+					const arrow =
+						lane.kind === "orchestrate"
+							? ""
+							: `<path class="arrow" d="M-6 -5L3 0L-6 5" stroke="${hue}" transform="translate(${f(cx)} ${f(cy)}) rotate(${f(angle)})"/>`;
+					const glyph =
+						lane.kind === "investigate"
+							? `<g class="drone" fill="${hue}"><rect x="-6" y="-4" width="12" height="8" rx="2.5"/><path d="M-12 -7h8M4 -7h8" stroke="${hue}" stroke-width="2"/><circle r="1.8" fill="#16171a"/></g>`
+							: lane.kind === "deliver"
+								? `<g class="van"><rect x="-10" y="-6" width="20" height="11" rx="2.5" fill="${hue}"/><rect x="3" y="-4.5" width="5" height="4" fill="#16171a" opacity="0.7"/><circle cx="-5" cy="5" r="2" fill="#16171a"/><circle cx="5" cy="5" r="2" fill="#16171a"/></g>`
+								: "";
+					const moving =
+						glyph && !options.reduce
+							? `<g>${glyph}<animateMotion dur="${lane.kind === "deliver" ? 4 : 5.5}s" repeatCount="indefinite" rotate="auto"><mpath href="#${pathId}"/></animateMotion></g>`
+							: glyph
+								? `<g transform="translate(${f((sx + ex) / 2)} ${f((sy + ey) / 2)}) rotate(${f(angle)})">${glyph}</g>`
+								: "";
+					return `<g class="lane ${esc(lane.kind)}"><title>${esc(words)}</title><path id="${pathId}" class="track" d="${d}" stroke="${hue}"/>${arrow}${moving}</g>`;
+				})
+				.join("");
+			const width = 16 + (bridge.width ?? 1) * 4;
+			return `<g class="${cls}" data-bridge="${esc(id)}" role="button" tabindex="0" aria-label="${esc(label)}" opacity="${bridge.freshness ?? 1}"><path class="bed" d="${bed}" stroke-width="${f(width)}"/>${bridge.lanes.length ? "" : `<path class="dots" d="${bed}"/>`}<circle class="end" cx="${f(x1)}" cy="${f(y1)}" r="7"/><circle class="end" cx="${f(x2)}" cy="${f(y2)}" r="7"/>${lanes}</g>`;
 		})
 		.join("")}</g>`;
 }
+
+/**
+ * Draws the world into `svg` (an <svg> element). `selected` outlines one
+ * island; `arranging` shows the grid islands snap to; `bridge` is the bridge
+ * picked, `focus` the island pointed at (its bridges stay bright).
+ */
+/** What each map last drew. */
+const drawn = new WeakMap();
 
 export function drawWorld(svg, world, options = {}) {
 	const cities = world?.cities ?? [];
@@ -295,9 +377,21 @@ export function drawWorld(svg, world, options = {}) {
 	const ordered = [...cities].sort(
 		(a, b) => a.plot.x + a.plot.y - (b.plot.x + b.plot.y),
 	);
-	svg.innerHTML = `${grid}${ordered
+	// Bridges run over the water under the islands, so a city's name and
+	// buildings always show above them.
+	const html = `${grid}${bridges(world, cities, {
+		selected: options.bridge,
+		focus: options.focus,
+		activeOnly: options.activeOnly,
+		reduce: options.reduce,
+	})}${ordered
 		.map((city) =>
 			island(city, city.key === options.selected, options.arranging),
 		)
-		.join("")}${roads(world, cities)}`;
+		.join("")}`;
+	// Drawing the same again would restart every moving vehicle.
+	if (html !== drawn.get(svg)) {
+		svg.innerHTML = html;
+		drawn.set(svg, html);
+	}
 }

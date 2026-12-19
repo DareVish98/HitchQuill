@@ -301,6 +301,25 @@ export class HeadquartersScreen implements vscode.Disposable {
 						message.sessionId,
 					);
 				return;
+			case "openCityChat": {
+				// A chat named on a bridge, opened in its own city's repository.
+				if (
+					!this.world ||
+					typeof message.key !== "string" ||
+					typeof message.sessionId !== "string" ||
+					!message.sessionId
+				)
+					return;
+				const city = this.world.find(message.key);
+				if (!city) return;
+				if ((await this.world.cityOf())?.key === city.key)
+					await vscode.commands.executeCommand(
+						"hitchquill.openSession",
+						message.sessionId,
+					);
+				else await this.world.source.openChat(city.primary, message.sessionId);
+				return;
+			}
 			case "building": {
 				// Only a building this screen listed, with the command it was given.
 				const site = this.sites.find((item) => item.id === message.id);

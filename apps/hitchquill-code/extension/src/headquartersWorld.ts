@@ -1,6 +1,16 @@
 import { resolve } from "node:path";
 import type * as vscode from "vscode";
 import {
+	type Bridge,
+	bridgesFor,
+	type CollaborationLog,
+	DELIVER_MS,
+	lanesNow,
+	type RunTrack,
+	remember,
+	touchesFrom,
+} from "./cityActivity";
+import {
 	type CityLook,
 	type CityRoute,
 	cleanCityLook,
@@ -27,6 +37,13 @@ const CITY_LOOKS_KEY = "hitchquill.headquarters.cityLooks";
 const CITY_STATS_KEY = "hitchquill.headquarters.cityStats";
 const HIDE_ROUTES_KEY = "hitchquill.headquarters.hideRoutes";
 const LEARNED_KEY = "hitchquill.headquarters.personalLearned";
+const LOG_KEY = "hitchquill.headquarters.collaborations";
+const COUNTED_KEY = "hitchquill.headquarters.collaborationRuns";
+/** Activity is read at most this often, however often the map is drawn. */
+const SCAN_GAP = 5_000;
+/** Runs watched per city at once, and events read per run each time. */
+const MAX_RUNS = 12;
+const EVENTS_PAGE = 300;
 /** How long the list of cities is kept before folders are read again. */
 const CITIES_TTL = 60_000;
 
@@ -95,6 +112,8 @@ export type WorldView = {
 	cities: WorldCity[];
 	/** Roads: one city depends on a package another publishes. */
 	routes: CityRoute[];
+	/** One bridge per pair of cities, with its evidence and what moves now. */
+	bridges: Bridge[];
 	viewing: string;
 	here: string;
 	hideRoutes: boolean;
@@ -106,6 +125,18 @@ export class HeadquartersWorld {
 	private cached: RepoCity[] | undefined;
 	private cachedAt = 0;
 	private loading: Promise<RepoCity[]> | undefined;
+	/** Runs being watched for work in other cities, by city and run. */
+	private readonly tracks = new Map<string, RunTrack>();
+	private scannedAt = 0;
+	private scanning: Promise<void> | undefined;
+	/** Chat titles and orchestration steps per city, read once a minute. */
+	private readonly chatInfo = new Map<
+		string,
+		{
+			at: number;
+			chats: Map<string, { title: string; step: boolean }>;
+		}
+	>();
 
 	constructor(
 		private readonly context: vscode.ExtensionContext,
@@ -194,6 +225,162 @@ export class HeadquartersWorld {
 	}
 
 	/**
+	 * Reads what agents in each live city did in other cities since the last
+	 * look: only new events of running runs, a few runs per city. A run that
+	 * reached another city counts once toward that pair's collaborations
+	 * (an orchestration's delegation never does: it is drawn while it lasts).
+	 */
+	private async scan(cities: RepoCity[], viewing: string): Promise<void> {
+		if (Date.now() - this.scannedAt < SCAN_GAP) return this.scanning;
+		this.scannedAt = Date.now();
+		this.scanning = (async () => {
+			const owner = (place: string) => ownerOf(place, cities);
+			let log = this.context.globalState.get<CollaborationLog>(LOG_KEY) ?? {};
+			const counted = new Set(
+				this.context.globalState.get<string[]>(COUNTED_KEY) ?? [],
+			);
+			let changed = false;
+			const now = Date.now();
+			for (const city of cities) {
+				if (city.key === PERSONAL_CITY) continue;
+				const roots =
+					city.key === viewing && !city.live.includes(city.primary)
+						? [city.primary, ...city.live]
+						: city.live;
+				for (const root of roots) {
+					let daemon: CityDaemon;
+					try {
+						daemon = await this.source.daemonFor(root);
+					} catch {
+						continue;
+					}
+					const events = daemon.getRunEvents?.bind(daemon);
+					if (!events) continue;
+					const chats = await this.chatsOf(city.key, daemon);
+					const [running, waiting] = await Promise.all([
+						daemon.listRuns({ status: "running", limit: 50 }).catch(() => []),
+						daemon.listRuns({ status: "waiting", limit: 50 }).catch(() => []),
+					]);
+					const live = new Set<string>();
+					for (const run of [...running, ...waiting].slice(0, MAX_RUNS)) {
+						const id = `${city.key}:${run.identity.runId}`;
+						live.add(id);
+						const chat = chats.get(run.identity.threadId);
+						const track: RunTrack = this.tracks.get(id) ?? {
+							home: city.key,
+							threadId: run.identity.threadId,
+							...(chat?.title ? { title: chat.title } : {}),
+							orchestration: chat?.step === true,
+							cursor: 0,
+							reached: {},
+						};
+						this.tracks.set(id, track);
+						try {
+							const page = await events({
+								runId: run.identity.runId,
+								cursor: track.cursor,
+								limit: EVENTS_PAGE,
+							});
+							track.cursor = page.nextCursor;
+							for (const touch of touchesFrom(page.events, city.key, owner)) {
+								const mark = `${city.key}>${touch.to}:${run.identity.runId}`;
+								if (!track.orchestration && !counted.has(mark)) {
+									counted.add(mark);
+									log = remember(
+										log,
+										city.key,
+										touch.to,
+										{
+											threadId: track.threadId,
+											...(track.title ? { title: track.title } : {}),
+										},
+										touch.at,
+									);
+									changed = true;
+								}
+								const before = track.reached[touch.to];
+								if (!before || before.at <= touch.at)
+									track.reached[touch.to] = {
+										kind: touch.kind,
+										at: touch.at,
+									};
+							}
+						} catch {
+							// The next look reads from the same place.
+						}
+					}
+					// A watched run that stopped: a completed one takes its result home.
+					for (const [id, track] of this.tracks) {
+						if (
+							track.home !== city.key ||
+							live.has(id) ||
+							track.ended ||
+							track.deliveredAt !== undefined
+						)
+							continue;
+						const runId = id.slice(city.key.length + 1);
+						try {
+							const page = await events({
+								runId,
+								cursor: track.cursor,
+								limit: EVENTS_PAGE,
+							});
+							const completed = page.events.some(
+								(event) => event.kind === "run.completed",
+							);
+							if (completed && Object.keys(track.reached).length)
+								track.deliveredAt = now;
+							else track.ended = true;
+						} catch {
+							track.ended = true;
+						}
+					}
+				}
+			}
+			for (const [id, track] of this.tracks)
+				if (
+					track.ended ||
+					(track.deliveredAt !== undefined &&
+						now - track.deliveredAt > DELIVER_MS)
+				)
+					this.tracks.delete(id);
+			if (changed) {
+				await this.context.globalState.update(LOG_KEY, log);
+				await this.context.globalState.update(
+					COUNTED_KEY,
+					[...counted].slice(-500),
+				);
+			}
+		})().finally(() => {
+			this.scanning = undefined;
+		});
+		return this.scanning;
+	}
+
+	/** A city's chat titles and which chats are orchestration steps. */
+	private async chatsOf(
+		key: string,
+		daemon: CityDaemon,
+	): Promise<Map<string, { title: string; step: boolean }>> {
+		const cached = this.chatInfo.get(key);
+		if (cached && Date.now() - cached.at < CITIES_TTL) return cached.chats;
+		const list = await daemon
+			.listSessionSummaries({ limit: 200 })
+			.catch(() => []);
+		const chats = new Map(
+			list.map((chat) => [
+				chat.id,
+				{
+					title: chat.title,
+					step: Boolean(chat.parentSessionId) && chat.sideChat !== true,
+				},
+			]),
+		);
+		this.chatInfo.set(key, { at: Date.now(), chats });
+		return chats;
+	}
+
+	/**
 	 * The map: every city with its counts. The city on screen gives its own
 	 * (from the model just built); others ask their daemon only if it runs.
 	 */
@@ -204,6 +391,7 @@ export class HeadquartersWorld {
 	}): Promise<WorldView> {
 		const cities = await this.cities();
 		const here = (await this.cityOf())?.key ?? PERSONAL_CITY;
+		await this.scan(cities, viewing.key).catch(() => undefined);
 		const stats =
 			this.context.globalState.get<Record<string, CityStats>>(CITY_STATS_KEY) ??
 			{};
@@ -273,9 +461,17 @@ export class HeadquartersWorld {
 				here: city.key === here,
 			};
 		});
+		const routes = routesBetween(cities);
 		return {
 			cities: list,
-			routes: routesBetween(cities),
+			routes,
+			bridges: bridgesFor({
+				routes,
+				log: this.context.globalState.get<CollaborationLog>(LOG_KEY) ?? {},
+				lanes: lanesNow(this.tracks.values(), Date.now()),
+				cities: cities.map((city) => city.key),
+				now: Date.now(),
+			}),
 			viewing: viewing.key,
 			here,
 			hideRoutes:

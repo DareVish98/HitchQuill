@@ -4,7 +4,7 @@
 import { campus, icon } from "./art.js";
 import { interior } from "./interior.js";
 import { active, createMap, TYPE, WINDOWS } from "./map.js";
-import { drawWorld, project, unproject } from "./world.js";
+import { drawWorld, LANE_WORDS, project, unproject } from "./world.js";
 
 const vscode = acquireVsCodeApi();
 const app = document.getElementById("app");
@@ -44,6 +44,11 @@ const ui = {
 	island: "",
 	worldZoom: 1,
 	worldPan: [0, 0],
+	/** The bridge picked ("a|b"), the island pointed at, and whether only
+	 * bridges with work moving are drawn. */
+	bridge: "",
+	focus: "",
+	activeOnly: false,
 };
 /** Every repository as a city, from the extension (headquartersWorld.ts). */
 let world;
@@ -360,6 +365,11 @@ function bindWorld() {
 		if (drag?.moved) return;
 		const hit = pressed ?? event.target;
 		pressed = undefined;
+		const bridge = hit.closest("[data-bridge]");
+		if (bridge) {
+			pickBridge(bridge.dataset.bridge);
+			return;
+		}
 		const badge = hit.closest("[data-badge]");
 		if (badge) {
 			enterCity(badge.dataset.badge);
@@ -375,10 +385,28 @@ function bindWorld() {
 	});
 	svg.addEventListener("keydown", (event) => {
 		if (event.key !== "Enter" && event.key !== " ") return;
+		const bridge = event.target.closest("[data-bridge]");
+		if (bridge) {
+			event.preventDefault();
+			pickBridge(bridge.dataset.bridge);
+			return;
+		}
 		const target = event.target.closest("[data-badge],[data-city]");
 		if (!target) return;
 		event.preventDefault();
 		enterCity(target.dataset.badge ?? target.dataset.city);
+	});
+	// Pointing at an island keeps its own bridges bright.
+	svg.addEventListener("pointerover", (event) => {
+		const key = event.target.closest?.("[data-city]")?.dataset.city ?? "";
+		if (key === ui.focus || drag) return;
+		ui.focus = key;
+		showWorld();
+	});
+	svg.addEventListener("pointerleave", () => {
+		if (!ui.focus) return;
+		ui.focus = "";
+		showWorld();
 	});
 	svg.addEventListener("pointerdown", (event) => {
 		pressed = event.target;
@@ -490,6 +518,10 @@ function showWorld() {
 		arranging: ui.arrange,
 		zoom: ui.worldZoom,
 		pan: ui.worldPan,
+		bridge: ui.bridge,
+		focus: ui.focus,
+		activeOnly: ui.activeOnly,
+		reduce: still(),
 	});
 }
 
@@ -506,6 +538,10 @@ const PURPOSES = [
 ];
 
 function worldPanel() {
+	const bridge = ui.bridge
+		? (world.bridges ?? []).find((item) => `${item.a}|${item.b}` === ui.bridge)
+		: undefined;
+	if (bridge) return bridgePanel(bridge);
 	const picked = world.cities.find((item) => item.key === ui.island);
 	if (picked && ui.view === "cityLook") {
 		const options = PURPOSES.map(
@@ -521,21 +557,101 @@ function worldPanel() {
 			const counts = item.live
 				? `${item.running} running · ${item.waiting} waiting`
 				: "Idle · nothing running";
-			const uses = (world.routes ?? [])
-				.filter((route) => route.from === item.key)
-				.map(
-					(route) =>
-						world.cities.find((other) => other.key === route.to)?.name ??
-						route.to,
-				);
-			return `<div class="cityrow${item.key === ui.island ? " on" : ""}"><button type="button" class="city" data-a="city:${esc(item.key)}"><span class="dot" data-hue="${esc(item.palette.accent)}"></span><span class="text"><span class="top"><strong>${esc(item.name)}</strong>${item.current ? '<span class="here">On screen</span>' : ""}${item.waiting ? `<span class="badge">${item.waiting}</span>` : ""}</span><span class="sub">${esc(item.label)} · ${esc(item.style)}${item.worktrees ? ` · ${plural(item.worktrees, "worktree")}` : ""}</span><span class="sub">${esc(counts)}</span>${item.summary ? `<span class="sub summary">${esc(item.summary)}</span>` : ""}${uses.length ? `<span class="sub">Uses ${esc(uses.join(", "))}</span>` : ""}</span></button><button type="button" class="ghost" data-a="cityLookOpen:${esc(item.key)}" title="Change ${esc(item.name)}'s look" aria-label="Change ${esc(item.name)}'s look">${icon("sliders")}</button></div>`;
+			const named = (key) =>
+				world.cities.find((other) => other.key === key)?.name ?? key;
+			const uses = (world.bridges ?? []).flatMap((bridge) =>
+				bridge.packages
+					.filter((link) => link.from === item.key)
+					.map((link) => named(link.to)),
+			);
+			const now = [
+				...new Set(
+					(world.bridges ?? []).flatMap((bridge) =>
+						bridge.lanes
+							.filter((lane) => lane.from === item.key)
+							.map((lane) => named(lane.to)),
+					),
+				),
+			];
+			return `<div class="cityrow${item.key === ui.island ? " on" : ""}"><button type="button" class="city" data-a="city:${esc(item.key)}"><span class="dot" data-hue="${esc(item.palette.accent)}"></span><span class="text"><span class="top"><strong>${esc(item.name)}</strong>${item.current ? '<span class="here">On screen</span>' : ""}${item.waiting ? `<span class="badge">${item.waiting}</span>` : ""}</span><span class="sub">${esc(item.label)} · ${esc(item.style)}${item.worktrees ? ` · ${plural(item.worktrees, "worktree")}` : ""}</span><span class="sub">${esc(counts)}</span>${item.summary ? `<span class="sub summary">${esc(item.summary)}</span>` : ""}${uses.length ? `<span class="sub">Uses ${esc(uses.join(", "))}</span>` : ""}${now.length ? `<span class="sub live">Working in ${esc(now.join(", "))} now</span>` : ""}</span></button><button type="button" class="ghost" data-a="cityLookOpen:${esc(item.key)}" title="Change ${esc(item.name)}'s look" aria-label="Change ${esc(item.name)}'s look">${icon("sliders")}</button></div>`;
 		})
 		.join("");
 	return `<div class="row wrap"><h2>Your cities</h2>${B("create", "New chat", "plus", "outline", "Start a chat in this window's city")}</div>
 	<p>Select an island to open its headquarters. Scroll over it to zoom in. Every repository you have worked in is a city; work outside one lives in Personal.</p>
 	${rows}
-	<article><h3>Map layout</h3><div class="col">${B("arrange", ui.arrange ? "Finish arranging" : "Arrange cities", "move", ui.arrange ? "on" : "")}${B("islandsAuto", "Automatic placement", "refresh")}${world.routes?.length ? B("roads", world.hideRoutes ? "Show roads" : "Hide roads", "branch") : ""}${B("worldRefresh", "Look for repositories again", "pulse")}</div>
+	<article><h3>Map layout</h3><div class="col">${B("arrange", ui.arrange ? "Finish arranging" : "Arrange cities", "move", ui.arrange ? "on" : "")}${B("islandsAuto", "Automatic placement", "refresh")}${world.bridges?.length ? `${B("roads", world.hideRoutes ? "Show bridges" : "Hide bridges", "branch")}${world.hideRoutes ? "" : B("activeOnly", ui.activeOnly ? "Show every bridge" : "Only bridges in use", "pulse", ui.activeOnly ? "on" : "")}` : ""}${B("worldRefresh", "Look for repositories again", "pulse")}</div>
 	<p class="sub">Each city's counts come from its own HitchQuill. A city whose HitchQuill is not running shows as idle until you open it.</p></article>`;
+}
+
+function pickBridge(id) {
+	ui.bridge = ui.bridge === id ? "" : id;
+	ui.island = "";
+	ui.view = "";
+	render();
+}
+
+function ago(at) {
+	const minutes = Math.round((Date.now() - at) / 60_000);
+	if (minutes < 1) return "just now";
+	if (minutes < 60) return `${minutes} min ago`;
+	const hours = Math.round(minutes / 60);
+	if (hours < 24) return `${plural(hours, "hour")} ago`;
+	return `${plural(Math.round(hours / 24), "day")} ago`;
+}
+
+/** Why a bridge is there, what moves on it now, and the chats behind it. */
+function bridgePanel(bridge) {
+	const name = (key) =>
+		world.cities.find((city) => city.key === key)?.name ?? key;
+	const hue = (key) =>
+		world.cities.find((city) => city.key === key)?.palette.accent ?? "#999";
+	const way = (from, to) =>
+		`<span class="dot" data-hue="${esc(hue(from))}"></span>${esc(name(from))} → ${esc(name(to))}`;
+	const directions = [
+		[bridge.a, bridge.b],
+		[bridge.b, bridge.a],
+	]
+		.map(([from, to]) => {
+			const moving = bridge.lanes.filter((lane) => lane.from === from);
+			const worked = bridge.worked.find((item) => item.from === from);
+			const state = moving.length
+				? moving
+						.map((lane) => `${LANE_WORDS[lane.kind]} ${name(lane.to)}`)
+						.join(" · ")
+				: worked
+					? `Quiet · last ${ago(worked.lastAt)}`
+					: "Quiet";
+			return `<div class="way${moving.length ? " live" : ""}"><span class="top">${way(from, to)}</span><span class="sub">${esc(state.charAt(0).toUpperCase() + state.slice(1))}</span></div>`;
+		})
+		.join("");
+	const evidence = [
+		...bridge.packages.map(
+			(item) =>
+				`<li>${esc(name(item.from))} depends on ${esc(item.via.join(", "))}, which ${esc(name(item.to))} publishes</li>`,
+		),
+		...bridge.worked.map(
+			(item) =>
+				`<li>Agents in ${esc(name(item.from))} worked in ${esc(name(item.to))} ${esc(plural(item.count, "time"))} · last ${esc(ago(item.lastAt))}</li>`,
+		),
+		...(bridge.temporary
+			? [
+					"<li>An orchestration is delegating work here. The bridge goes when it ends.</li>",
+				]
+			: []),
+	].join("");
+	const chats = bridge.chats.length
+		? `<h3>Chats behind it</h3><div class="list">${bridge.chats
+				.map((chat) =>
+					item(
+						`bridgeChat:${chat.city}|${chat.threadId}`,
+						"chat",
+						chat.title || "A chat",
+						`In ${name(chat.city)} · ${ago(chat.at)}`,
+					),
+				)
+				.join("")}</div>`
+		: "";
+	return `<div class="row">${B("bridgeBack", "Back", "arrow")}</div><small>BRIDGE</small><h2>${esc(name(bridge.a))} ↔ ${esc(name(bridge.b))}</h2><div class="ways">${directions}</div><h3>Why it is here</h3><ul class="evidence">${evidence || "<li>No evidence left: it will go on the next look.</li>"}</ul>${chats}<p class="sub">Drawn from repository files and HitchQuill's own runs only. A chain of bridges never makes a shortcut.</p>`;
 }
 
 function enterCity(key) {
@@ -1717,6 +1833,22 @@ function act(a, x = 0, y = 0) {
 			return post({ type: "islandsAuto" });
 		case "worldRefresh":
 			return post({ type: "worldRefresh" });
+		case "activeOnly":
+			ui.activeOnly = !ui.activeOnly;
+			render();
+			return;
+		case "bridgeBack":
+			ui.bridge = "";
+			render();
+			return;
+		case "bridgeChat": {
+			const split = arg.indexOf("|");
+			return post({
+				type: "openCityChat",
+				key: arg.slice(0, split),
+				sessionId: arg.slice(split + 1),
+			});
+		}
 		case "roads":
 			world.hideRoutes = !world.hideRoutes;
 			render();

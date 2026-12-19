@@ -41,6 +41,7 @@ const {
 	PERSONAL_CITY,
 	routesBetween,
 } = await import(join(extension, "src/cityIdentity.ts"));
+const { bridgesFor } = await import(join(extension, "src/cityActivity.ts"));
 const portArg = process.argv.indexOf("--port");
 const PORT = portArg > 0 ? Number(process.argv[portArg + 1]) : 4380;
 
@@ -543,6 +544,79 @@ const world = {
 	hideRoutes: false,
 };
 
+function sampleRoutes() {
+	return routesBetween(
+		REPOS.map((repo) => ({
+			key: repo.key,
+			provides: repo.provides ?? [],
+			uses: repo.facts?.dependencies ?? [],
+		})),
+	);
+}
+
+// Work between cities, as the app reads it from runs (all invented).
+const W = "git:example.com/demo/workspace";
+const S = "git:example.com/demo/studio";
+const L = "git:example.com/demo/lab";
+const H = "git:example.com/demo/harbour";
+const C = "git:example.com/demo/control";
+const SAMPLE_LANES = [
+	{ from: W, to: S, kind: "work", threads: ["chat-ui"] },
+	{ from: S, to: W, kind: "deliver", threads: ["chat-tokens"] },
+	{ from: L, to: H, kind: "investigate", threads: ["chat-eval"] },
+	{ from: W, to: C, kind: "orchestrate", threads: ["chat-release"] },
+];
+const SAMPLE_LOG = () => {
+	const at = (minutes) => Date.now() - minutes * 60_000;
+	return {
+		[`${W}>${S}`]: {
+			count: 37,
+			lastAt: at(4),
+			chats: [
+				{
+					threadId: "chat-ui",
+					title: "Move the review page to the new buttons",
+					at: at(4),
+				},
+				{ threadId: "chat-forms", title: "Fix the form spacing", at: at(300) },
+			],
+		},
+		[`${S}>${W}`]: {
+			count: 6,
+			lastAt: at(1),
+			chats: [
+				{
+					threadId: "chat-tokens",
+					title: "Check which pages use the old colours",
+					at: at(1),
+				},
+			],
+		},
+		[`${L}>${H}`]: {
+			count: 9,
+			lastAt: at(120),
+			chats: [
+				{
+					threadId: "chat-eval",
+					title: "Find the events the evaluation needs",
+					at: at(2),
+				},
+			],
+		},
+		[`${C}>${H}`]: {
+			count: 2,
+			lastAt: at(60 * 24 * 40),
+			chats: [
+				{
+					threadId: "chat-old",
+					title: "Size the warehouse cluster",
+					at: at(60 * 24 * 40),
+				},
+			],
+		},
+	};
+};
+
 function worldMessage() {
 	const here = REPOS.find((repo) => repo.here);
 	const plots = placeIslands(
@@ -596,13 +670,14 @@ function worldMessage() {
 			viewing: world.viewing,
 			here: here.key,
 			hideRoutes: world.hideRoutes,
-			routes: routesBetween(
-				REPOS.map((repo) => ({
-					key: repo.key,
-					provides: repo.provides ?? [],
-					uses: repo.facts?.dependencies ?? [],
-				})),
-			),
+			routes: sampleRoutes(),
+			bridges: bridgesFor({
+				routes: sampleRoutes(),
+				log: SAMPLE_LOG(),
+				lanes: SAMPLE_LANES,
+				cities: REPOS.map((repo) => repo.key),
+				now: Date.now(),
+			}),
 			waiting: cities.reduce((sum, city) => sum + city.waiting, 0),
 			running: cities.reduce((sum, city) => sum + city.running, 0),
 		},
@@ -1297,6 +1372,9 @@ function hostReplies(screen, message) {
 			}
 			return { replies: [worldMessage()] };
 		}
+		// A chat named on a bridge: the sample chats are not real ones, so the
+		// Workspace opens on its list.
+		if (type === "openCityChat") return { nav: { route: "workspace" } };
 		if (type === "routes") {
 			world.hideRoutes = message.hidden === true;
 			return { replies: [worldMessage()] };

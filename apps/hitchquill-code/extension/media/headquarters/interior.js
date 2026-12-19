@@ -264,8 +264,11 @@ function interior(
 					0,
 					'class="rim" stroke="transparent" stroke-width="2"',
 				);
+			// The whole floor opens what its sign says, not only the sign.
 			shell +=
-				'<g role="button" tabindex="0" class="office" aria-label="' +
+				'<g role="button" tabindex="0" class="office upper" data-upper="' +
+				(f - 3) +
+				'" aria-label="' +
 				title +
 				'" data-agent="' +
 				(f + 3) +

@@ -94,6 +94,7 @@ export class AgentsTree
 			name: string;
 			kind?: string;
 			readOnly?: boolean;
+			description?: string;
 			instructions?: string;
 		}>;
 		custom: Array<{ id: string; name: string; scope: string; path: string }>;
@@ -118,6 +119,9 @@ export class AgentsTree
 				name: definition.name,
 				kind: definition.kind,
 				readOnly: definition.readOnly,
+				...(definition.description
+					? { description: definition.description }
+					: {}),
 				instructions: definition.instructions,
 			})),
 			custom: custom.agents.map((agent) => ({

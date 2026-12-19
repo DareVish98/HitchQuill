@@ -1703,12 +1703,15 @@ function renderAgents(data) {
 								key: `def:${definition.id}`,
 								lead: icon("agent", { size: "sm" }),
 								title: definition.name,
-								sub: definition.instructions
-									? h("div", {
-											class: "lib-row-sub lib-clamp",
-											text: definition.instructions,
-										})
-									: undefined,
+								// What it is for, in plain words; its instructions to the
+								// model only when there is nothing else.
+								sub:
+									definition.description || definition.instructions
+										? h("div", {
+												class: "lib-row-sub lib-clamp",
+												text: definition.description || definition.instructions,
+											})
+										: undefined,
 								meta: h("span", {
 									class: "lib-meta-text",
 									text: definition.readOnly

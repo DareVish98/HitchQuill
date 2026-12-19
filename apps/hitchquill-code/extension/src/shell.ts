@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { artifactServerUrl } from "./artifacts";
-import { showQuickPick } from "./dialogs";
+import { showMenuPick } from "./dialogs";
 import { isBusiness } from "./edition";
 import type { EditionService } from "./editionService";
 import {
@@ -124,10 +124,17 @@ export function registerShell(
 			const chats = await recentChats().catch(() => []);
 			const items = searchItems({
 				admin: edition.isAdmin,
+				developer: !isBusiness(),
 				chats,
+				openEditors: openEditors().map(({ id, label, description }) => ({
+					id,
+					label,
+					...(description ? { description } : {}),
+				})),
 				now: Date.now(),
 			});
-			const picked = await showQuickPick(withSeparators(items), {
+			// The editor's own floating picker: a quick jump keeps the chat in view.
+			const picked = await showMenuPick(withSeparators(items), {
 				title: "Search",
 				placeHolder: "Search chats, screens, Library and commands",
 				matchOnDescription: true,
@@ -154,12 +161,21 @@ export function registerShell(
 				await vscode.env.openExternal(vscode.Uri.parse(page.url, true));
 			}
 		}),
+		// A file, diff or settings page open behind the screens, brought to the front.
+		vscode.commands.registerCommand(
+			"hitchquill.shell.showEditor",
+			async (id: unknown) => {
+				const editor = openEditors().find((item) => item.id === id);
+				if (editor) await editor.show();
+			},
+		),
 		vscode.commands.registerCommand("hitchquill.shell.account", async () => {
 			const items = accountItems({
+				developer: !isBusiness(),
 				canSwitchView: edition.canSwitchView,
 				...(edition.displayName ? { name: edition.displayName } : {}),
 			});
-			const picked = await showQuickPick(
+			const picked = await showMenuPick(
 				items.map((item) => ({
 					label: item.label,
 					...(item.description ? { description: item.description } : {}),
@@ -185,6 +201,87 @@ export function registerShell(
 	show(route);
 	identity();
 	follow();
+	// With no tab strip, an app with nothing open would show the editor's own
+	// empty screen: start on the Workspace instead, and go back to it whenever
+	// the last screen closes.
+	const nothingOpen = () =>
+		vscode.window.tabGroups.all.every((group) => group.tabs.length === 0);
+	const toWorkspace = () => {
+		if (!shellOn() || !nothingOpen()) return;
+		void vscode.commands.executeCommand(
+			"hitchquill.shell.navigate",
+			"workspace",
+		);
+	};
+	const startup = setTimeout(toWorkspace, 800);
+	let closing: ReturnType<typeof setTimeout> | undefined;
+	context.subscriptions.push(
+		{ dispose: () => clearTimeout(startup) },
+		{ dispose: () => clearTimeout(closing) },
+		vscode.window.tabGroups.onDidChangeTabs((event) => {
+			if (!event.closed.length) return;
+			clearTimeout(closing);
+			closing = setTimeout(toWorkspace, 300);
+		}),
+	);
+}
+
+/**
+ * Files, diffs and other editors that are not one of the app's screens. With
+ * no tab strip there is no other way back to them, so ⌘K lists them.
+ */
+function openEditors(): Array<{
+	id: string;
+	label: string;
+	description?: string;
+	show(): Thenable<unknown>;
+}> {
+	const list: ReturnType<typeof openEditors> = [];
+	for (const group of vscode.window.tabGroups.all)
+		group.tabs.forEach((tab, index) => {
+			const id = `${group.viewColumn}:${index}`;
+			const input = tab.input;
+			const where = (uri: vscode.Uri) =>
+				vscode.workspace.asRelativePath(uri, false);
+			if (input instanceof vscode.TabInputText)
+				list.push({
+					id,
+					label: tab.label,
+					description: where(input.uri),
+					show: () =>
+						vscode.window.showTextDocument(input.uri, {
+							viewColumn: group.viewColumn,
+						}),
+				});
+			else if (input instanceof vscode.TabInputTextDiff)
+				list.push({
+					id,
+					label: tab.label,
+					description: `Changes · ${where(input.modified)}`,
+					show: () =>
+						vscode.commands.executeCommand(
+							"vscode.diff",
+							input.original,
+							input.modified,
+							tab.label,
+							{ viewColumn: group.viewColumn },
+						),
+				});
+			else if (
+				input instanceof vscode.TabInputCustom ||
+				input instanceof vscode.TabInputNotebook
+			)
+				list.push({
+					id,
+					label: tab.label,
+					description: where(input.uri),
+					show: () =>
+						vscode.commands.executeCommand("vscode.open", input.uri, {
+							viewColumn: group.viewColumn,
+						}),
+				});
+		});
+	return list;
 }
 
 /**
@@ -196,6 +293,7 @@ class ShellFooter implements vscode.Disposable {
 	private readonly workspace: vscode.StatusBarItem;
 	private readonly view: vscode.StatusBarItem;
 	private readonly usage: vscode.StatusBarItem;
+	private readonly terminal: vscode.StatusBarItem;
 	private readonly folders: vscode.Disposable;
 
 	constructor(private readonly edition: EditionService) {
@@ -207,6 +305,16 @@ class ShellFooter implements vscode.Disposable {
 		);
 		this.workspace.name = "HitchQuill: footer workspace";
 		this.workspace.command = "workbench.action.openRecent";
+		// The developer view's terminal, one click away (there is no panel bar).
+		this.terminal = vscode.window.createStatusBarItem(
+			"hitchquill.footer.terminal",
+			vscode.StatusBarAlignment.Left,
+			99,
+		);
+		this.terminal.name = "HitchQuill: footer terminal";
+		this.terminal.text = "$(terminal) Terminal";
+		this.terminal.tooltip = "Open the terminal";
+		this.terminal.command = "workbench.action.terminal.toggleTerminal";
 		this.folders = vscode.workspace.onDidChangeWorkspaceFolders(() =>
 			this.update(),
 		);
@@ -236,6 +344,7 @@ class ShellFooter implements vscode.Disposable {
 			this.workspace.hide();
 			this.view.hide();
 			this.usage.hide();
+			this.terminal.hide();
 			return;
 		}
 		const folder = footerWorkspace(vscode.workspace.name);
@@ -259,6 +368,8 @@ class ShellFooter implements vscode.Disposable {
 		}
 		this.view.show();
 		this.usage.show();
+		if (isBusiness()) this.terminal.hide();
+		else this.terminal.show();
 	}
 
 	dispose(): void {
@@ -266,6 +377,7 @@ class ShellFooter implements vscode.Disposable {
 		this.workspace.dispose();
 		this.view.dispose();
 		this.usage.dispose();
+		this.terminal.dispose();
 	}
 }
 

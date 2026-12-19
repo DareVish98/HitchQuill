@@ -152,6 +152,8 @@ export type AccountItem = {
 export function accountItems(options: {
 	canSwitchView: boolean;
 	name?: string;
+	/** The developer view (business is the default when unsaid). */
+	developer?: boolean;
 }): AccountItem[] {
 	const items: AccountItem[] = [
 		{
@@ -159,6 +161,24 @@ export function accountItems(options: {
 			label: "Preferences",
 			description: "Models, approvals and notifications",
 			command: "hitchquill.openSettings",
+		},
+		{
+			id: "provider",
+			label: "Provider setup",
+			description: "Databricks or another model provider",
+			command: "hitchquill.setupProvider",
+		},
+		{
+			id: "signins",
+			label: "Sign-ins",
+			description: "Connected accounts",
+			command: "hitchquill.openLibrary",
+			arg: "signins",
+		},
+		{
+			id: "keys",
+			label: "Keyboard shortcuts",
+			command: "workbench.action.openGlobalKeybindings",
 		},
 		{
 			id: "theme",
@@ -173,11 +193,39 @@ export function accountItems(options: {
 			arg: "usage",
 		},
 		{
+			id: "dashboard",
+			label: "Usage dashboard",
+			description: "Spend for you and your team",
+			command: "hitchquill.openDashboard",
+		},
+		{
+			id: "welcome",
+			label: "Getting started",
+			command: "hitchquill.showWelcome",
+		},
+		{
+			id: "support",
+			label: "Copy details for support",
+			command: "hitchquill.copySupportDetails",
+		},
+		{
+			id: "updates",
+			label: "Check for updates",
+			command: "hitchquill.checkForUpdates",
+		},
+		{
 			id: "feedback",
 			label: "Send feedback",
 			command: "hitchquill.sendFeedback",
 		},
 	];
+	if (options.developer)
+		items.push({
+			id: "classic",
+			label: "Use the classic editor layout",
+			description: "Tabs, the activity bar and the status bar",
+			command: "hitchquill.useClassicLayout",
+		});
 	if (options.canSwitchView)
 		items.push({
 			id: "developer",
@@ -207,7 +255,15 @@ export type SearchItem = {
 	id: string;
 	label: string;
 	description?: string;
-	group: "Go to" | "Chats" | "Library" | "More";
+	group:
+		| "Go to"
+		| "Open"
+		| "Chats"
+		| "Library"
+		| "Tools"
+		| "Git"
+		| "Settings"
+		| "More";
 	command: string;
 	arg?: string;
 };
@@ -229,9 +285,90 @@ const SEARCH_LIBRARY: ReadonlyArray<readonly [string, string]> = [
 	["activity", "Activity"],
 	["memory", "Memory"],
 	["usage", "Usage"],
+	["agents", "Agents"],
+	["signins", "Sign-ins"],
 	["notifications", "Notifications"],
 	["feedback", "My feedback"],
 ];
+
+type Command = readonly [string, string, string, string?];
+
+/** Tools a person may need without the editor's bars: [id, label, command, about]. */
+const SEARCH_TOOLS: readonly Command[] = [
+	[
+		"cloud",
+		"Cloud tasks",
+		"hitchquill.cloudTask.show",
+		"What runs in the cloud",
+	],
+	[
+		"unattended",
+		"Unattended runs",
+		"hitchquill.unattendedStatus",
+		"Keep-awake and long runs",
+	],
+	["reopen", "Reopen closed chat", "hitchquill.reopenClosedChat"],
+	["attach", "Attach files or folders…", "hitchquill.attachResources"],
+	["canvas", "Open a canvas", "hitchquill.openCanvas"],
+];
+
+/** The developer view's tools: the terminal, files and git. */
+const SEARCH_DEVELOPER: readonly Command[] = [
+	["terminal", "Open terminal", "hitchquill.openTerminal"],
+	["explorer", "Files", "workbench.view.explorer", "The folder's files"],
+	["agents-manage", "Manage custom agents", "hitchquill.manageCustomAgents"],
+	["mcp", "Manage MCP servers", "hitchquill.manageMcp"],
+];
+
+const SEARCH_GIT: readonly Command[] = [
+	["scm", "Source control", "workbench.view.scm", "Changes, commit and stage"],
+	["git-status", "Git status", "hitchquill.gitWorkspaceStatus"],
+	["branch-new", "Create branch…", "hitchquill.createGitBranch"],
+	["branch-switch", "Switch branch…", "hitchquill.switchGitBranch"],
+	["worktree", "Open isolated worktree…", "hitchquill.openIsolatedWorktree"],
+	["push", "Push reviewed branch", "hitchquill.pushReviewedBranch"],
+	["rebase", "Rebase and push", "hitchquill.rebaseAndPushBranch"],
+];
+
+const SEARCH_SETTINGS: readonly Command[] = [
+	[
+		"settings",
+		"Preferences",
+		"hitchquill.openSettings",
+		"Models, approvals and notifications",
+	],
+	[
+		"provider",
+		"Provider setup",
+		"hitchquill.setupProvider",
+		"Databricks or another provider",
+	],
+	["keys", "Keyboard shortcuts", "workbench.action.openGlobalKeybindings"],
+	["advanced", "Advanced settings", "workbench.action.openSettings"],
+	["dashboard", "Usage dashboard", "hitchquill.openDashboard"],
+	[
+		"reconcile",
+		"Check my usage against the dashboard",
+		"hitchquill.reconcileUsage",
+	],
+	["support", "Copy details for support", "hitchquill.copySupportDetails"],
+	["welcome", "Getting started", "hitchquill.showWelcome"],
+	["folder", "Open folder…", "workbench.action.files.openFolder"],
+	["recent", "Open recent…", "workbench.action.openRecent"],
+	["updates", "Check for updates", "hitchquill.checkForUpdates"],
+];
+
+const rows = (
+	list: readonly Command[],
+	group: SearchItem["group"],
+): SearchItem[] =>
+	list.map(([id, label, command, description]) => ({
+		id: `${group.toLowerCase()}:${id}`,
+		label,
+		...(description ? { description } : {}),
+		group,
+		command,
+	}));
 
 /**
  * What ⌘K lists in the shell: the screens, a new chat, the newest chats,
@@ -240,6 +377,14 @@ const SEARCH_LIBRARY: ReadonlyArray<readonly [string, string]> = [
  */
 export function searchItems(options: {
 	admin: boolean;
+	/** The developer view: the terminal, files and git too. */
+	developer?: boolean;
+	/** Files, diffs and settings open behind the screens (there are no tabs). */
+	openEditors?: ReadonlyArray<{
+		id: string;
+		label: string;
+		description?: string;
+	}>;
 	chats: ReadonlyArray<{
 		id: string;
 		title: string;
@@ -288,6 +433,39 @@ export function searchItems(options: {
 		command: "hitchquill.openLibrary",
 		arg: tab,
 	}));
+	const open: SearchItem[] = (options.openEditors ?? []).map((editor) => ({
+		id: `open:${editor.id}`,
+		label: editor.label,
+		...(editor.description ? { description: editor.description } : {}),
+		group: "Open",
+		command: "hitchquill.shell.showEditor",
+		arg: editor.id,
+	}));
+	if (open.length)
+		open.push({
+			id: "open:close",
+			label: "Close the open editor",
+			group: "Open",
+			command: "workbench.action.closeActiveEditor",
+		});
+	const tools = [
+		...rows(SEARCH_TOOLS, "Tools"),
+		...(options.developer ? rows(SEARCH_DEVELOPER, "Tools") : []),
+	];
+	const git = options.developer ? rows(SEARCH_GIT, "Git") : [];
+	const settings = rows(
+		options.developer
+			? [
+					...SEARCH_SETTINGS,
+					[
+						"classic",
+						"Use the classic editor layout",
+						"hitchquill.useClassicLayout",
+					],
+				]
+			: SEARCH_SETTINGS,
+		"Settings",
+	);
 	const more: SearchItem[] = [
 		{
 			id: "files",
@@ -302,7 +480,16 @@ export function searchItems(options: {
 			command: "workbench.action.showCommands",
 		},
 	];
-	return [...screens, ...chats, ...library, ...more];
+	return [
+		...screens,
+		...open,
+		...chats,
+		...library,
+		...tools,
+		...git,
+		...settings,
+		...more,
+	];
 }
 
 export function findSearchItem(

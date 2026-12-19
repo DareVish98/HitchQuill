@@ -92,6 +92,7 @@ import {
 	inOwnWindow,
 	showForm,
 	showInputBox,
+	showMenuPick,
 	showModalWarning,
 	showQuickPick,
 } from "./dialogs";
@@ -4931,7 +4932,9 @@ export class ChatView implements vscode.WebviewViewProvider {
 		} else if (message.type === "chatActions") {
 			// The app layout has no editor title bar: its actions live here.
 			const items = chatActions(isBusiness());
-			const picked = await showQuickPick(
+			// The editor's floating picker: the chat stays in view and in front,
+			// so the action applies to it.
+			const picked = await showMenuPick(
 				items.map((item) => ({ label: item.label, command: item.command })),
 				{ title: "Chat actions", placeHolder: "Choose an action" },
 			);

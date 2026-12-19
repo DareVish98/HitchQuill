@@ -2312,7 +2312,7 @@
 				"command": "hitchquill.shell.search",
 				"key": "ctrl+k",
 				"mac": "cmd+k",
-				"when": "config.workbench.hitchquill.shell"
+				"when": "config.workbench.hitchquill.shell && !terminalFocus && !editorTextFocus"
 			},
 			{
 				"command": "hitchquill.toggleAgentPane",
@@ -2365,13 +2365,24 @@
 			{
 				"command": "hitchquill.businessMenu",
 				"key": "ctrl+shift+p",
-				"when": "hitchquill.edition == 'business'",
+				"when": "hitchquill.edition == 'business' && !config.workbench.hitchquill.shell",
 				"mac": "cmd+shift+p"
 			},
 			{
 				"command": "hitchquill.businessMenu",
 				"key": "f1",
-				"when": "hitchquill.edition == 'business'"
+				"when": "hitchquill.edition == 'business' && !config.workbench.hitchquill.shell"
+			},
+			{
+				"command": "hitchquill.shell.search",
+				"key": "ctrl+shift+p",
+				"when": "hitchquill.edition == 'business' && config.workbench.hitchquill.shell",
+				"mac": "cmd+shift+p"
+			},
+			{
+				"command": "hitchquill.shell.search",
+				"key": "f1",
+				"when": "hitchquill.edition == 'business' && config.workbench.hitchquill.shell"
 			},
 			{
 				"command": "hitchquill.noop",

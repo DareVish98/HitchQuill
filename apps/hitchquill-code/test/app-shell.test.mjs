@@ -111,13 +111,16 @@ test("the footer is taller in the shell and keeps HitchQuill's own entries", () 
 	assert.match(shell, /name = "HitchQuill: footer usage"/);
 });
 
-test("⌘K searches only while the shell is on, so developer chords still work", () => {
+test("⌘K searches only while the shell is on and no editor or terminal has focus, so their chords still work", () => {
 	const manifest = JSON.parse(extension("package.json"));
 	const binding = manifest.contributes.keybindings.find(
 		(entry) => entry.command === "hitchquill.shell.search",
 	);
 	assert.equal(binding?.mac, "cmd+k");
-	assert.equal(binding?.when, "config.workbench.hitchquill.shell");
+	assert.equal(
+		binding?.when,
+		"config.workbench.hitchquill.shell && !terminalFocus && !editorTextFocus",
+	);
 });
 
 test("every screen has a route and opens an existing surface", () => {
@@ -413,7 +416,42 @@ test("⌘K jumps to screens, chats and Library sections, then files and commands
 		],
 	});
 	const groups = [...new Set(items.map((item) => item.group))];
-	assert.deepEqual(groups, ["Go to", "Chats", "Library", "More"]);
+	assert.deepEqual(groups, [
+		"Go to",
+		"Chats",
+		"Library",
+		"Tools",
+		"Settings",
+		"More",
+	]);
+	// The developer view adds the terminal and git; open editors come back from ⌘K.
+	const developer = searchItems({
+		admin: false,
+		developer: true,
+		chats: [],
+		openEditors: [{ id: "1:0", label: "app.ts", description: "src/app.ts" }],
+	});
+	assert.deepEqual(
+		[...new Set(developer.map((item) => item.group))],
+		["Go to", "Open", "Library", "Tools", "Git", "Settings", "More"],
+	);
+	assert.equal(
+		findSearchItem(developer, "open:1:0")?.command,
+		"hitchquill.shell.showEditor",
+	);
+	assert.equal(
+		findSearchItem(developer, "git:scm")?.command,
+		"workbench.view.scm",
+	);
+	assert.equal(
+		findSearchItem(developer, "tools:terminal")?.command,
+		"hitchquill.openTerminal",
+	);
+	assert.equal(findSearchItem(items, "git:scm"), undefined);
+	assert.equal(
+		findSearchItem(items, "settings:keys")?.command,
+		"workbench.action.openGlobalKeybindings",
+	);
 	// No Admin screen for someone who is not an admin.
 	assert.equal(findSearchItem(items, "screen:admin"), undefined);
 	assert.ok(

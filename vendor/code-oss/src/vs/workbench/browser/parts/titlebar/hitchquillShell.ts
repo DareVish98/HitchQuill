@@ -216,7 +216,13 @@ export class HitchQuillShellBar extends Disposable {
 		this.renderTheme();
 		this.renderBell();
 		const initials = this.contextKeyService.getContextKeyValue<string>(HitchQuillShellContext.Initials);
-		this.accountButton.textContent = typeof initials === 'string' && initials.trim() ? initials.trim().slice(0, 2).toUpperCase() : '\u2022';
+		const letters = typeof initials === 'string' ? initials.trim().slice(0, 2).toUpperCase() : '';
+		// No name to show yet: a person, not a stray dot.
+		if (letters) {
+			this.accountButton.textContent = letters;
+		} else {
+			reset(this.accountButton, $('span.codicon.codicon-account'));
+		}
 		this.accountButton.setAttribute('aria-label', this.accountButton.title);
 	}
 

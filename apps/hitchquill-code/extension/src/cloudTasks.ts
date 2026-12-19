@@ -62,6 +62,7 @@ import { taskOutcome } from "./cloudOutcome";
 import { isBusiness, onEditionChanged } from "./edition";
 import { notifyAttention } from "./notifications";
 import type { AgentEvent } from "./rpc";
+import { statusName } from "./statusName";
 import {
 	CLOUD_FILES_NOTE,
 	type FilesUi,
@@ -659,7 +660,7 @@ export class CloudTasks implements vscode.Disposable {
 			vscode.StatusBarAlignment.Left,
 			0,
 		);
-		this.item.name = "HitchQuill cloud tasks";
+		this.item.name = statusName("cloud tasks");
 		this.item.command = "hitchquill.cloudTask.show";
 		this.announced = new Set(context.globalState.get<string[]>(ANNOUNCED_KEY));
 	}

@@ -155,6 +155,7 @@ import { registerShell } from "./shell";
 import { installShim, pathAdvice, removeOldNpmCli } from "./shellCommand";
 import { waitForSignedIn } from "./signInWait";
 import { SkillNode, SkillsTree } from "./skills";
+import { statusName } from "./statusName";
 import {
 	configureSubagentModelWeights,
 	selectSubagentModel,
@@ -1002,6 +1003,7 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 		90,
 	);
 	unattendedStatus.command = "hitchquill.unattendedStatus";
+	unattendedStatus.name = statusName("keep awake");
 	const refreshUnattendedStatus = async () => {
 		try {
 			const status = (await daemon.getUnattendedPowerStatus()) as {
@@ -3134,7 +3136,9 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 				"rejected",
 			),
 		),
-		command("hitchquill.rejectDiff", () => diffs.reject()),
+		command("hitchquill.rejectDiff", (id?: unknown) =>
+			diffs.reject(typeof id === "string" ? id : undefined),
+		),
 		command("hitchquill.undoLastAgentEdit", async () => {
 			const latest = (await daemon.listCheckpoints()).at(0);
 			if (!latest) {

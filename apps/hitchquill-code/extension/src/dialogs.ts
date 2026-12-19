@@ -619,3 +619,16 @@ export async function showForm(options: {
 		},
 	);
 }
+
+/**
+ * A menu of places and actions (⌘K, the account menu, a chat's ⋯): the
+ * editor's floating picker, not a dialog tab. Nothing typed can be lost, and
+ * the screen behind it (the chat an action applies to) stays in view and in
+ * front.
+ */
+export function showMenuPick<T extends vscode.QuickPickItem>(
+	items: readonly T[],
+	options: vscode.QuickPickOptions,
+): Thenable<T | undefined> {
+	return vscode.window.showQuickPick(items, options);
+}

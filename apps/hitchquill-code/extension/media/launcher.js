@@ -146,7 +146,7 @@ function buildChrome() {
 				? `<button type="button" id="${entry[0]}" role="menuitem"${entry[2] ? ` title="${entry[2]}"` : ""}>${entry[1]}</button>`
 				: '<div class="menu-sep" role="separator"></div>',
 		).join("");
-		head.innerHTML = `<div class="nav-tabs" role="tablist" aria-label="Navigator"><button type="button" role="tab" id="tabChats" class="nav-tab" aria-selected="true">Chats<span class="nav-count" id="countChats" hidden></span></button><button type="button" role="tab" id="tabOrchestrations" class="nav-tab" aria-selected="false">Orchestrations<span class="nav-count" id="countOrchestrations" hidden></span></button></div><span class="sp"></span><button type="button" id="new" class="t-btn t-primary head-btn" title="New chat">New</button><button type="button" id="businessLibrary" class="t-btn t-ghost head-btn" title="Connectors, skills and your files" hidden>Library</button><button type="button" id="businessMenu" class="t-btn t-ghost head-btn" title="Chats, connectors, skills, settings and more" hidden>Menu</button><details class="new-more"><summary class="t-btn t-ghost head-btn head-more" aria-label="More chat actions" title="More chat actions" aria-haspopup="menu">${iconSvg("chevron-down", { size: "sm" })}</summary><div class="t-menu menu" role="menu" aria-label="Chat actions">${menu.replace('id="new" role', 'id="newMenu" role')}</div></details>`;
+		head.innerHTML = `<div class="nav-tabs" role="tablist" aria-label="Navigator"><button type="button" role="tab" id="tabChats" class="nav-tab" aria-selected="true">Chats<span class="nav-count" id="countChats" hidden></span></button><button type="button" role="tab" id="tabOrchestrations" class="nav-tab" aria-selected="false">Orchestrations<span class="nav-count" id="countOrchestrations" hidden></span></button></div><span class="sp"></span><span class="head-group"></span><button type="button" id="new" class="t-btn t-primary head-btn" title="New chat">New</button><button type="button" id="businessLibrary" class="t-btn t-ghost head-btn" title="Connectors, skills and your files" hidden>Library</button><button type="button" id="businessMenu" class="t-btn t-ghost head-btn" title="Chats, connectors, skills, settings and more" hidden>Menu</button><details class="new-more"><summary class="t-btn t-ghost head-btn head-more" aria-label="More chat actions" title="More chat actions" aria-haspopup="menu">${iconSvg("chevron-down", { size: "sm" })}</summary><div class="t-menu menu" role="menu" aria-label="Chat actions">${menu.replace('id="new" role', 'id="newMenu" role')}</div></details>`;
 		document.body.prepend(head);
 	}
 	let connectionNode = document.getElementById("connection");
@@ -2039,9 +2039,20 @@ function syncGroupToggle() {
 			toggle.remove();
 		return;
 	}
-	const trail = sessionTree.querySelector(".group-row .group-trail");
+	// The central app's city headers already carry their tags and "+": the
+	// switch goes in the Chats header instead.
+	const head = byCity() ? document.querySelector(".chats-head") : null;
+	const trail = head
+		? head.querySelector(".head-group")
+		: sessionTree.querySelector(".group-row .group-trail");
+	if (head) {
+		for (const toggle of sessionTree.querySelectorAll(".group-toggle"))
+			toggle.remove();
+	} else document.querySelector(".chats-head .head-group")?.replaceChildren();
 	if (!trail) return;
-	const toggles = [...sessionTree.querySelectorAll(".group-toggle")];
+	const toggles = [
+		...(head ? trail : sessionTree).querySelectorAll(".group-toggle"),
+	];
 	if (toggles.length === 1 && trail.firstElementChild === toggles[0]) {
 		const label = `Group: ${GROUP_LABELS[activeGroup()]} `;
 		if (toggles[0].firstChild?.textContent === label) return;

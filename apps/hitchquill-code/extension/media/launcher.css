@@ -1344,3 +1344,15 @@ body[data-shell="on"] .city-row .group-name {
 	letter-spacing: 0;
 	text-transform: none;
 }
+
+/* The central app's "Group: city ▾", beside New in the Chats header. */
+.chats-head .head-group:empty {
+	display: none;
+}
+
+.chats-head .head-group {
+	display: inline-flex;
+	align-items: center;
+	margin-right: 8px;
+	font-size: var(--t-text-xs, 11px);
+}

@@ -134,6 +134,7 @@ import {
 } from "./runReconcile";
 import { appSecrets } from "./secretFile";
 import type { SessionTree } from "./sessions";
+import { statusName } from "./statusName";
 import { findStepClashes, StepChangedFiles } from "./stepClashes";
 import { summaryDocuments } from "./summaryDocument";
 import type { TaskTree } from "./tasks";
@@ -752,7 +753,7 @@ export class MultiChatManager
 				vscode.StatusBarAlignment.Right,
 				91,
 			);
-			this.providerStatus.name = "HitchQuill: provider";
+			this.providerStatus.name = statusName("provider");
 			this.providerStatus.command = "hitchquill.providerMenu";
 			this.refreshProviderStatus();
 			this.configurationListener = vscode.workspace.onDidChangeConfiguration(
@@ -767,7 +768,7 @@ export class MultiChatManager
 			vscode.StatusBarAlignment.Left,
 			91,
 		);
-		this.branchItem.name = "HitchQuill chat branch";
+		this.branchItem.name = statusName("chat branch");
 		this.branchItem.command = "hitchquill.chat.worktreeMenu";
 		this.workLocationSubscription = daemon.onWorkLocationChanged(
 			(sessionId, location) => this.onWorkLocationChanged(sessionId, location),

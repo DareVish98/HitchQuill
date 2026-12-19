@@ -32,7 +32,19 @@ export type WindowSpec = {
 	bounds?: { width: number; height: number };
 	/** Picks one panel when several share the view type (chats): its title. */
 	match?: string;
+	/** A screen of the app shell: while the shell is on it is a tab of the main
+	 * window (the top bar switches to it), not a window of its own. */
+	screen?: boolean;
 };
+
+/** Whether the business view's app shell (the top bar with screens) is on. */
+export function shellOn(): boolean {
+	return (
+		vscode.workspace
+			?.getConfiguration("workbench.hitchquill")
+			.get<boolean>("shell") === true
+	);
+}
 
 export const GRID_WINDOW_SIZE = { width: 1180, height: 820 } as const;
 export const LIBRARY_WINDOW_SIZE = { width: 900, height: 640 } as const;
@@ -63,6 +75,7 @@ export function libraryWindow(viewType: string): WindowSpec {
 		viewType,
 		persist: "global",
 		bounds: { ...LIBRARY_WINDOW_SIZE },
+		screen: true,
 	};
 }
 
@@ -131,6 +144,15 @@ export async function showInWindow(
 	create: (column: vscode.ViewColumn) => vscode.WebviewPanel,
 	options: { preserveFocus?: boolean; log?: (line: string) => void } = {},
 ): Promise<ShowInWindowResult> {
+	if (spec.screen && shellOn()) {
+		if (existing) {
+			existing.reveal(existing.viewColumn, options.preserveFocus);
+			return { panel: existing, windowed: false, created: false };
+		}
+		const panel = create(vscode.ViewColumn.Active);
+		panel.reveal(panel.viewColumn, options.preserveFocus);
+		return { panel, windowed: false, created: true };
+	}
 	if (await dedicatedWindowsSupported()) {
 		try {
 			if (existing) {

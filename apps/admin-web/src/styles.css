@@ -1,46 +1,74 @@
-/* HitchQuill administration. One cool-slate family, one accent taken from the
- * mark's cyan, status shown by words as well as colour. */
+/* HitchQuill administration. The app's own palette: graphite surfaces, one
+ * ember accent, status shown by words as well as colour. Light follows the
+ * system, like the app. */
 :root {
 	color-scheme: dark;
-	--bg: #0c1117;
-	--surface: #121923;
-	--surface-2: #18212d;
-	--line: #243040;
-	--line-soft: #1b2532;
-	--text: #e7ecf3;
-	--text-2: #a3afbf;
-	--text-3: #7c8899;
-	--accent: #56b8de;
-	--accent-ink: #06141c;
-	--ok: #6fd3a2;
-	--warn: #e0b45a;
+	--bg: #151618;
+	--surface: #1b1c1f;
+	--surface-2: #222428;
+	--line: #303237;
+	--line-soft: #26272b;
+	--text: #f5f3f0;
+	--text-2: #adb1bb;
+	--text-3: #8c919b;
+	--accent: #ff643e;
+	--accent-ink: #18110e;
+	--ok: #80d8ad;
+	--warn: #edb87f;
 	--bad: #f08a8a;
-	--accent-hover: color-mix(in srgb, var(--accent) 82%, white);
-	--hover: color-mix(in srgb, var(--surface-2) 82%, white 6%);
-	--hover-line: color-mix(in srgb, var(--line) 70%, white 14%);
+	--mix: white;
+	--accent-hover: #ff7957;
+	--link: #ff9a7e;
+	--hover: color-mix(in srgb, var(--surface-2) 82%, var(--mix) 6%);
+	--hover-line: color-mix(in srgb, var(--line) 70%, var(--mix) 14%);
 	--ok-line: color-mix(in srgb, var(--ok) 38%, var(--bg));
 	--bad-line: color-mix(in srgb, var(--bad) 38%, var(--bg));
 	--bad-wash: color-mix(in srgb, var(--bad) 10%, var(--bg));
-	--glow: #14283a;
+	--glow: #1d1510;
 	/* Glass: only for chrome that floats over the page (top bar, sign-in).
 	   Data panels, tables and charts stay opaque. */
 	--glass-bg: color-mix(in srgb, var(--surface) 40%, transparent);
-	--glass-edge: color-mix(in srgb, white 9%, transparent);
-	--glass-shine: color-mix(in srgb, white 7%, transparent);
+	--glass-edge: color-mix(in srgb, var(--mix) 9%, transparent);
+	--glass-shine: color-mix(in srgb, var(--mix) 7%, transparent);
 	--glass-blur: blur(22px) saturate(180%);
 	--elev-1: 0 1px 2px rgb(0 0 0 / 0.35);
 	--elev-2: 0 10px 28px -12px rgb(0 0 0 / 0.55);
 	--ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 	--radius: 10px;
 	--font:
-		"SF Pro Text", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system,
-		sans-serif;
+		"Hanken Grotesk", "SF Pro Text", "Segoe UI Variable", "Segoe UI", system-ui,
+		-apple-system, sans-serif;
 	--mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
 	font-family: var(--font);
 	color: var(--text);
 	background: var(--bg);
 	font-synthesis: none;
 	-webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-color-scheme: light) {
+	:root {
+		color-scheme: light;
+		--bg: #fffefa;
+		--surface: #f3f1ec;
+		--surface-2: #ebe8e1;
+		--line: #dbd8d1;
+		--line-soft: #ecebe5;
+		--text: #292825;
+		--text-2: #575951;
+		--text-3: #676963;
+		--accent: #ff643e;
+		--accent-ink: #18110e;
+		--accent-hover: #ff7957;
+		--link: #982e14;
+		--ok: #126443;
+		--warn: #805119;
+		--bad: #b4232a;
+		--mix: black;
+		--glow: #fbe6dd;
+		--elev-1: 0 1px 2px rgb(29 28 25 / 0.08);
+		--elev-2: 0 10px 28px -14px rgb(29 28 25 / 0.22);
+	}
 }
 
 * {
@@ -56,13 +84,8 @@ body {
 	/* Fixed colour behind the page, so the glass bar has something to blur. */
 	background:
 		radial-gradient(
-			700px 480px at 8% 4%,
-			color-mix(in srgb, var(--accent) 26%, transparent),
-			transparent 70%
-		),
-		radial-gradient(
-			640px 520px at 92% 28%,
-			color-mix(in srgb, #8b6cff 20%, transparent),
+			760px 480px at 10% 0%,
+			color-mix(in srgb, var(--accent) 12%, transparent),
 			transparent 70%
 		),
 		radial-gradient(800px 500px at 50% 105%, var(--glow), transparent 70%),
@@ -98,7 +121,7 @@ p {
 }
 
 a {
-	color: var(--accent);
+	color: var(--link);
 }
 
 small {
@@ -1055,7 +1078,7 @@ button.link {
 	background: none;
 	border: 0;
 	padding: 0;
-	color: var(--accent);
+	color: var(--link);
 	cursor: pointer;
 	font: inherit;
 }
@@ -1260,6 +1283,8 @@ button.link {
 
 .seg {
 	display: inline-flex;
+	margin: 0;
+	min-width: 0;
 	border: 1px solid var(--line);
 	border-radius: 10px;
 	overflow: hidden;
@@ -1479,7 +1504,7 @@ fieldset.field legend {
 }
 
 .ed-tag[data-status="personal"] {
-	color: var(--accent);
+	color: var(--link);
 	border-color: color-mix(in srgb, var(--accent) 45%, var(--bg));
 }
 
@@ -1649,4 +1674,168 @@ ul.chips {
 	padding: 4px 11px;
 	font-size: 0.8125rem;
 	background: transparent;
+}
+
+/* ---------- inside the app (the shell's Admin screen) ----------
+ * The app's own top bar is the way between screens, so this page leaves out
+ * its own and takes the app's layout: a section list on the left, an eyebrow
+ * over a large title, and the period as a segmented control. */
+html[data-in-app="on"] .top,
+html[data-in-app="on"] .skip {
+	display: none;
+}
+
+html[data-in-app="on"] main {
+	width: 100%;
+	max-width: none;
+	margin: 0;
+	padding: 0;
+	gap: 0;
+}
+
+html[data-in-app="on"] body {
+	background: var(--bg);
+	background-image: none;
+	font-size: 14px;
+	line-height: 1.45;
+}
+
+.app-layout {
+	display: grid;
+	grid-template-columns: 205px minmax(0, 1fr);
+	width: 100%;
+	min-height: 100vh;
+	max-width: 1500px;
+	margin: 0 auto;
+}
+
+.app-nav {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	padding: 18px 12px;
+	background: var(--surface);
+	border-right: 1px solid var(--line);
+}
+
+.app-nav h2 {
+	margin: 0;
+	padding: 0 9px 11px;
+	font-size: 19px;
+	font-weight: 670;
+	letter-spacing: -0.025em;
+	line-height: 1.15;
+}
+
+.app-nav a {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	min-height: 33px;
+	padding: 6px 11px;
+	border: 1px solid transparent;
+	border-radius: 7px;
+	color: var(--text-2);
+	font-size: 13px;
+	font-weight: 625;
+	text-decoration: none;
+}
+
+.app-nav a:hover {
+	background: var(--surface-2);
+	color: var(--text);
+}
+
+.app-nav a[aria-current="page"] {
+	background: #2c2e33;
+	border-color: var(--line);
+	color: var(--text);
+}
+
+.app-page {
+	display: grid;
+	align-content: start;
+	gap: 16px;
+	min-width: 0;
+	padding: 25px clamp(16px, 3vw, 44px) 40px;
+}
+
+.app-page > * {
+	min-width: 0;
+}
+
+.app-head {
+	display: flex;
+	justify-content: space-between;
+	align-items: flex-end;
+	gap: 15px;
+	margin: 0 0 8px;
+}
+
+.app-head .eyebrow {
+	margin-bottom: 9px;
+	color: var(--text-3);
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0.12em;
+}
+
+.app-head h1 {
+	margin: 0;
+	font-size: 40px;
+	font-weight: 670;
+	letter-spacing: -0.025em;
+	line-height: 1.15;
+}
+
+.seg {
+	display: inline-flex;
+	margin: 0;
+	min-width: 0;
+	align-items: center;
+	gap: 2px;
+	padding: 3px;
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-radius: 9px;
+}
+
+.seg button {
+	min-height: 29px;
+	padding: 6px 11px;
+	border: 1px solid transparent;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--text-2);
+	font: inherit;
+	font-size: 13px;
+	font-weight: 625;
+	cursor: pointer;
+}
+
+.seg button:hover {
+	color: var(--text);
+}
+
+.seg button[aria-pressed="true"] {
+	background: var(--surface-2);
+	border-color: var(--line);
+	color: var(--text);
+}
+
+html[data-in-app="on"] .panel {
+	border: 1px solid var(--line);
+	border-radius: 9px;
+}
+
+@media (prefers-color-scheme: light) {
+	.app-nav a[aria-current="page"] {
+		background: #e4e1db;
+	}
+}
+
+/* The page keeps its width when a section is longer or shorter. */
+html[data-in-app="on"] {
+	scrollbar-gutter: stable;
 }

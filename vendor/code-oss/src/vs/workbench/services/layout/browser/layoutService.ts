@@ -50,7 +50,9 @@ export const enum LayoutSettings {
 	COMMAND_CENTER = 'window.commandCenter',
 	LAYOUT_ACTIONS = 'workbench.layoutControl.enabled',
 	SHADOWS = 'workbench.shadows',
-	MODERN_UI = 'workbench.experimental.modernUI'
+	MODERN_UI = 'workbench.experimental.modernUI',
+	/** HitchQuill: the business view's app shell (top bar with screens, search and notifications). */
+	HITCHQUILL_SHELL = 'workbench.hitchquill.shell'
 }
 
 /**
@@ -600,8 +602,8 @@ export function shouldShowCustomTitleBar(configurationService: IConfigurationSer
 
 function isTitleBarEmpty(configurationService: IConfigurationService): boolean {
 
-	// with the command center enabled, we should always show
-	if (configurationService.getValue<boolean>(LayoutSettings.COMMAND_CENTER)) {
+	// with the command center or HitchQuill's app shell enabled, we should always show
+	if (configurationService.getValue<boolean>(LayoutSettings.COMMAND_CENTER) || configurationService.getValue<boolean>(LayoutSettings.HITCHQUILL_SHELL)) {
 		return false;
 	}
 

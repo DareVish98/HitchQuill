@@ -7,7 +7,9 @@
  *  bounds, session restore) is in `workbench/common/hitchquillWindows.ts` and
  *  `auxiliaryEditorPart.ts`; this file only exposes it as commands.
  *
- *  `_hitchquill.openEditorInWindow` { key, title, persist?, bounds?, viewType?, match?, preserveFocus? }
+ *  `_hitchquill.openEditorInWindow` { key, title, persist?, small?, pinned?, bounds?, viewType?, match?, preserveFocus? }
+ *    `small` allows a companion window below the usual minimum size (Mini
+ *    HQ); `pinned` opens a new window always on top.
  *    Opens (or focuses) the window for `key`. When `viewType` is given, the
  *    webview editor of that extension view type is moved into the window if
  *    it is anywhere else; with several candidates (chats) the one whose
@@ -44,6 +46,8 @@ interface IOpenEditorInWindowArgs {
 	readonly viewType?: unknown;
 	readonly match?: unknown;
 	readonly preserveFocus?: unknown;
+	readonly small?: unknown;
+	readonly pinned?: unknown;
 }
 
 export interface IOpenEditorInWindowResult {
@@ -101,6 +105,8 @@ CommandsRegistry.registerCommand('_hitchquill.openEditorInWindow', async (access
 		part = await editorGroupsService.createAuxiliaryEditorPart({
 			hitchquill: descriptor,
 			compact: true,
+			small: descriptor.small,
+			alwaysOnTop: args.pinned === true,
 			bounds: width && height ? { width, height } : undefined,
 		});
 		created = true;

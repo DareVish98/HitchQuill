@@ -868,6 +868,37 @@ details.new-more {
 	align-items: center;
 	gap: 14px;
 	min-width: 0;
+	/* A narrow navigator clips the tabs instead of drawing them under New. */
+	overflow: hidden;
+}
+
+/* The app shell (business view): the mock's header row, a line under it. */
+body[data-shell="on"] .chats-head {
+	min-height: 58px;
+	box-sizing: border-box;
+	padding: 10px 16px;
+	gap: 8px;
+	border-bottom: 1px solid var(--t-line);
+	margin-bottom: 10px;
+}
+body[data-shell="on"] .nav-tabs {
+	align-self: stretch;
+	gap: 18px;
+}
+body[data-shell="on"] .nav-tab {
+	align-self: stretch;
+	padding: 0 2px;
+	margin-bottom: -11px;
+	font-size: 14px;
+	font-weight: 550;
+}
+body[data-shell="on"] .nav-tab.active {
+	font-weight: 630;
+}
+body[data-shell="on"] .head-btn.t-btn {
+	padding: 6px 12px;
+	font-size: 13px;
+	font-weight: 650;
 }
 .nav-tab {
 	display: inline-flex;
@@ -1146,4 +1177,182 @@ details.new-more {
 
 .select-act.danger:not(:disabled) {
 	color: var(--t-danger, #e5534b);
+}
+
+/* ---------- the design mocks' chat list (app shell) ----------
+ * One line a chat with its state dot, the open chat on a raised row, and
+ * small uppercase group labels, as the mocks draw the Workspace's chats. */
+body[data-shell="on"] .chats-head {
+	min-height: 50px;
+	padding: 6px 12px 6px 14px;
+	margin-bottom: 0;
+}
+body[data-shell="on"] .nav-tab {
+	color: var(--t-muted);
+	font-size: 15px;
+	font-weight: 600;
+}
+body[data-shell="on"] .nav-tab.active {
+	color: var(--t-fg);
+	font-weight: 670;
+}
+body[data-shell="on"] .find {
+	min-height: 35px;
+	box-sizing: border-box;
+	margin: 10px 10px 6px;
+	padding: 5px 8px;
+	border: 1px solid var(--t-line);
+	border-radius: 7px;
+	color: var(--t-muted);
+}
+body[data-shell="on"] .find:focus-within {
+	border-color: var(--t-accent);
+}
+body[data-shell="on"] .chat-row {
+	contain-intrinsic-size: auto 34px;
+	margin: 0 8px;
+	border: 1px solid transparent;
+	border-radius: 7px;
+}
+body[data-shell="on"] .chat-row.open,
+body[data-shell="on"] .chat-row.selected {
+	--row-bg: var(--t-hover);
+}
+body[data-shell="on"] .chat-row > .row-main {
+	align-items: center;
+	min-height: 32px;
+}
+body[data-shell="on"] .chat-row .row-sub {
+	display: none;
+}
+body[data-shell="on"] .chat-row .row-title {
+	font-size: 13px;
+	font-weight: 560;
+}
+body[data-shell="on"] .chat-row.open .row-title {
+	font-weight: 650;
+}
+body[data-shell="on"] .group-name {
+	color: var(--t-faint);
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+body[data-shell="on"] #tabOrchestrations {
+	display: none;
+}
+
+/* The central app: one group per city, in that city's colour. */
+
+.city-section + .city-section,
+.section + .city-section {
+	margin-top: 6px;
+	border-top: 1px solid var(--t-line);
+}
+
+.group-row.city-row {
+	color: var(--t-fg);
+	font-size: 12.5px;
+}
+
+.group-row.city-row > .row-main {
+	padding-top: 11px;
+	padding-bottom: 5px;
+}
+
+.city-dot {
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--city);
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--city) 22%, transparent);
+}
+
+.city-row .group-trail {
+	gap: 6px;
+	padding-top: 11px;
+	padding-bottom: 5px;
+}
+
+.city-tag {
+	color: var(--t-faint);
+	font-size: 10.5px;
+	font-weight: var(--t-weight-medium);
+	letter-spacing: 0.02em;
+	white-space: nowrap;
+}
+
+.city-here .city-tag {
+	color: var(--city);
+}
+
+.city-new {
+	width: 20px;
+	height: 20px;
+	opacity: 0;
+}
+
+.city-row:hover .city-new,
+.city-row:focus-within .city-new {
+	opacity: 1;
+}
+
+.city-empty {
+	margin: 0;
+	padding: 2px 12px 8px 30px;
+	color: var(--t-faint);
+	font-size: 12px;
+}
+
+.row-text.with-city {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	column-gap: 6px;
+}
+
+.row-text.with-city > .row-title {
+	flex: 1;
+	min-width: 0;
+}
+
+.row-text.with-city > .row-sub {
+	flex-basis: 100%;
+}
+
+.city-mark {
+	flex: none;
+	max-width: 40%;
+	overflow: hidden;
+	padding: 0 6px;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--city) 16%, transparent);
+	color: var(--city);
+	font-size: 10.5px;
+	font-weight: 650;
+	line-height: 17px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+body[data-shell="on"] .city-row .group-name {
+	color: var(--t-fg);
+	font-size: 12.5px;
+	font-weight: 650;
+	letter-spacing: 0;
+	text-transform: none;
+}
+
+/* The central app's "Group: city ▾", beside New in the Chats header. */
+.chats-head .head-group:empty {
+	display: none;
+}
+
+.chats-head .head-group {
+	display: inline-flex;
+	align-items: center;
+	margin-right: 8px;
+	font-size: var(--t-text-xs, 11px);
 }

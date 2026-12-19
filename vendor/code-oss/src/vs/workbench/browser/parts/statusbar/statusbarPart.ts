@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import './media/statusbarpart.css';
+import './media/hitchquillShellFooter.css';
 import { localize } from '../../../../nls.js';
 import { Disposable, DisposableStore, disposeIfDisposable, IDisposable, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { MultiWindowParts, Part } from '../../part.js';
@@ -136,8 +137,15 @@ class StatusbarPart extends Part implements IStatusbarEntryContainer {
 
 	readonly minimumWidth: number = 0;
 	readonly maximumWidth: number = Number.POSITIVE_INFINITY;
-	get minimumHeight(): number { return StatusbarPart.HEIGHT + this.floatingBottomPadding; }
-	get maximumHeight(): number { return StatusbarPart.HEIGHT + this.floatingBottomPadding; }
+	/** HitchQuill: the app shell's footer is a little taller than the editor's status bar. */
+	static readonly SHELL_HEIGHT = 30;
+
+	private get barHeight(): number {
+		return this.getId() === Parts.STATUSBAR_PART && this.configurationService.getValue<boolean>(LayoutSettings.HITCHQUILL_SHELL) === true ? StatusbarPart.SHELL_HEIGHT : StatusbarPart.HEIGHT;
+	}
+
+	get minimumHeight(): number { return this.barHeight + this.floatingBottomPadding; }
+	get maximumHeight(): number { return this.barHeight + this.floatingBottomPadding; }
 
 	//#endregion
 
@@ -225,6 +233,10 @@ class StatusbarPart extends Part implements IStatusbarEntryContainer {
 		this._register(this.configurationService.onDidChangeConfiguration(e => {
 			if (e.affectsConfiguration('workbench.activityBar.location')) {
 				this.viewModel.refreshVisibility();
+			}
+			if (this.getId() === Parts.STATUSBAR_PART && e.affectsConfiguration(LayoutSettings.HITCHQUILL_SHELL)) {
+				this.element?.classList.toggle('hq-shell-on', this.configurationService.getValue<boolean>(LayoutSettings.HITCHQUILL_SHELL) === true);
+				this._onDidChange.fire(undefined);
 			}
 			if (this.getId() === Parts.STATUSBAR_PART && e.affectsConfiguration(LayoutSettings.MODERN_UI)) {
 				this._onDidChange.fire(undefined);
@@ -430,6 +442,7 @@ class StatusbarPart extends Part implements IStatusbarEntryContainer {
 
 	protected override createContentArea(parent: HTMLElement): HTMLElement {
 		this.element = parent;
+		this.element.classList.toggle('hq-shell-on', this.getId() === Parts.STATUSBAR_PART && this.configurationService.getValue<boolean>(LayoutSettings.HITCHQUILL_SHELL) === true);
 
 		// Track focus within container
 		const scopedContextKeyService = this._register(this.contextKeyService.createScoped(this.element));

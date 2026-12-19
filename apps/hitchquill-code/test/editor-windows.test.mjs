@@ -289,6 +289,7 @@ test("window specs: Library is smaller, chats are keyed per draft and never reme
 		viewType: "hitchquill.library",
 		persist: "global",
 		bounds: { width: 900, height: 640 },
+		screen: true,
 	});
 	assert.equal(helpers.gridWindowTitle(""), "HitchQuill Grid");
 	assert.equal(helpers.chatWindowKey("ab12-CD_3.x"), "chat:ab12-CD_3.x");
@@ -487,7 +488,7 @@ test("session restore reopens Grid and Library in their windows, never as main-w
 	);
 	assert.match(
 		libraryRestore,
-		/showInWindow\(\s*libraryWindow\(LibraryPanel\.viewType\),\s*panel,\s*\(\) => panel,\s*\{\s*preserveFocus: true,/,
+		/showInWindow\(\s*this\.windowSpec\(\),\s*panel,\s*\(\) => panel,\s*\{\s*preserveFocus: true,/,
 	);
 	// Enter / double-click on a tile opens the chat in the main window and focuses it.
 	assert.match(

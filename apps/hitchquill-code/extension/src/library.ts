@@ -78,7 +78,7 @@ import type { AgentTerminalTree } from "./terminals";
 import { moveToTrash, offerUndo } from "./trash";
 import { trackPanel } from "./uiViews";
 import type { UsageTree } from "./usage";
-import { libraryWindow, showInWindow } from "./windows";
+import { libraryWindow, shellOn, showInWindow } from "./windows";
 
 /** Library tabs, in display order. The ids are the `hitchquill.openLibrary` deep-link argument. */
 export const LIBRARY_TABS = [
@@ -86,6 +86,7 @@ export const LIBRARY_TABS = [
 	"skills",
 	"connectors",
 	"canvases",
+	"orchestrations",
 	"memory",
 	"usage",
 	"activity",
@@ -125,6 +126,8 @@ const TAB_ALIASES: Record<string, LibraryTab> = {
 	schedules: "scheduled",
 	recurring: "scheduled",
 	"scheduled-tasks": "scheduled",
+	orchestration: "orchestrations",
+	flows: "orchestrations",
 	"sign-ins": "signins",
 	signin: "signins",
 	"cloud-sign-ins": "signins",
@@ -160,6 +163,43 @@ export type LibraryDependencies = {
 	signins?: CloudAccessService;
 	edition?: EditionService;
 	repoWorkspaces?: () => RepoWorkspaceRegistry | undefined;
+	/** The orchestrations in this window, for the Orchestrations section. */
+	orchestrations?: {
+		list(): OrchestrationListItem[];
+		open(id: string): Promise<void>;
+		stop?(id: string): Promise<void>;
+		retry?(id: string, childId: string): Promise<void>;
+	};
+};
+
+/** One orchestration on the Orchestrations page. */
+export type OrchestrationListItem = {
+	id: string;
+	title: string;
+	objective: string;
+	status: string;
+	steps: number;
+	done: number;
+	stopped: boolean;
+	startedAt?: string;
+	/** The coordination chat. */
+	parentSessionId?: string;
+	/** Each step: its state and the steps it starts after. */
+	children?: Array<{
+		id: string;
+		title: string;
+		status: string;
+		held: boolean;
+		after: string[];
+	}>;
+};
+
+/** The Library as a page of its own: one section, its own tab (the shell's
+ * Orchestrations and Scheduled screens). */
+export type LibraryPage = {
+	viewType: string;
+	title: string;
+	tab: LibraryTab;
 };
 
 const FEEDBACK_MAX_FILES = 5;
@@ -184,6 +224,7 @@ type LibraryMessage = {
 	runId?: string;
 	requestId?: string;
 	sessionId?: string;
+	childId?: string;
 	title?: string;
 	query?: string;
 	kind?: string;
@@ -242,6 +283,21 @@ export class LibraryPanel
 	implements vscode.WebviewPanelSerializer, vscode.Disposable
 {
 	static readonly viewType = "hitchquill.library";
+	/** This panel's own type: the Library's, or its page's. */
+	private get viewType(): string {
+		return this.page?.viewType ?? LibraryPanel.viewType;
+	}
+	/** Its window outside the shell: a page gets its own, never the Library's. */
+	private windowSpec() {
+		const spec = libraryWindow(this.viewType);
+		return this.page
+			? {
+					...spec,
+					key: `library-${this.page.tab}`,
+					title: `HitchQuill ${this.page.title}`,
+				}
+			: spec;
+	}
 	private panel: vscode.WebviewPanel | undefined;
 	private tab: LibraryTab = "agents";
 	private ready = false;
@@ -263,7 +319,9 @@ export class LibraryPanel
 	constructor(
 		private readonly context: vscode.ExtensionContext,
 		private readonly deps: LibraryDependencies,
+		private readonly page?: LibraryPage,
 	) {
+		if (page) this.tab = page.tab;
 		const watch = (
 			event: vscode.Event<unknown> | undefined,
 			tab: LibraryTab,
@@ -280,6 +338,7 @@ export class LibraryPanel
 		watch(deps.terminals.onDidChangeTreeData, "activity");
 		watch(deps.approvals.onDidChangeTreeData, "activity");
 		watch(deps.sessions.onDidChangeTreeData, "history");
+		watch(deps.sessions.onDidChangeTreeData, "orchestrations");
 		watch(deps.scheduled?.onDidChange, "scheduled");
 		watch(deps.signins?.onDidChange, "signins");
 		if (deps.edition)
@@ -289,6 +348,8 @@ export class LibraryPanel
 						type: "edition",
 						edition: deps.edition?.effective(),
 						server: serverConfigured(),
+						shell: shellOn(),
+						page: this.page?.tab,
 					});
 					this.markDirty("connectors");
 				}),
@@ -296,12 +357,17 @@ export class LibraryPanel
 		// Adding or removing a server shows or hides what needs one.
 		this.disposables.push(
 			vscode.workspace.onDidChangeConfiguration((event) => {
-				if (!event.affectsConfiguration("hitchquill.artifacts.serverUrl"))
+				if (
+					!event.affectsConfiguration("hitchquill.artifacts.serverUrl") &&
+					!event.affectsConfiguration("workbench.hitchquill.shell")
+				)
 					return;
 				void this.post({
 					type: "edition",
 					edition: deps.edition?.effective() ?? "developer",
 					server: serverConfigured(),
+					shell: shellOn(),
+					page: this.page?.tab,
 				});
 				this.markDirty("connectors");
 				this.markDirty("canvases");
@@ -351,11 +417,7 @@ export class LibraryPanel
 	private async focusWindow(): Promise<void> {
 		const panel = this.panel;
 		if (!panel) return;
-		await showInWindow(
-			libraryWindow(LibraryPanel.viewType),
-			panel,
-			() => panel,
-		);
+		await showInWindow(this.windowSpec(), panel, () => panel);
 	}
 
 	/** A scheduled task whose form opens once the screen has its data. */
@@ -377,16 +439,16 @@ export class LibraryPanel
 	}
 
 	async open(tab?: unknown): Promise<void> {
-		const target = normalizeLibraryTab(tab);
+		const target = this.page?.tab ?? normalizeLibraryTab(tab);
 		if (target) this.tab = target;
-		const spec = libraryWindow(LibraryPanel.viewType);
+		const spec = this.windowSpec();
 		if (this.panel) {
 			await this.focusWindow();
 		} else {
 			const { panel } = await showInWindow(spec, undefined, (column) =>
 				vscode.window.createWebviewPanel(
-					LibraryPanel.viewType,
-					"Library",
+					this.viewType,
+					this.page?.title ?? "Library",
 					column,
 					{
 						enableScripts: true,
@@ -404,9 +466,9 @@ export class LibraryPanel
 		panel: vscode.WebviewPanel,
 		state: unknown,
 	): Promise<void> {
-		const restored = normalizeLibraryTab(
-			(state as { tab?: unknown } | undefined)?.tab,
-		);
+		const restored =
+			this.page?.tab ??
+			normalizeLibraryTab((state as { tab?: unknown } | undefined)?.tab);
 		if (restored) this.tab = restored;
 		if (this.panel) {
 			// A second restored copy (e.g. a duplicated editor group) folds into the singleton.
@@ -417,14 +479,9 @@ export class LibraryPanel
 		this.attach(panel);
 		// The Library lives in its own window; a copy restored as a main-window
 		// tab (an older session) moves there without taking focus.
-		void showInWindow(
-			libraryWindow(LibraryPanel.viewType),
-			panel,
-			() => panel,
-			{
-				preserveFocus: true,
-			},
-		);
+		void showInWindow(this.windowSpec(), panel, () => panel, {
+			preserveFocus: true,
+		});
 	}
 
 	private attach(panel: vscode.WebviewPanel): void {
@@ -510,6 +567,7 @@ export class LibraryPanel
 					deps.approvals.refresh().catch(() => undefined),
 				]),
 			scheduled: () => Promise.resolve(),
+			orchestrations: () => Promise.resolve(),
 			signins: () => Promise.resolve(),
 			history: () => deps.sessions.refresh(),
 			memory: () => refreshPendingMemory(deps.daemon.workspaceRoot),
@@ -686,6 +744,8 @@ export class LibraryPanel
 					maxFileBytes: FEEDBACK_MAX_FILE_BYTES,
 					maxTotalBytes: FEEDBACK_MAX_TOTAL_BYTES,
 				};
+			case "orchestrations":
+				return { items: deps.orchestrations?.list() ?? [] };
 			case "history":
 				return {
 					roots: deps.sessions.forest(),
@@ -796,6 +856,8 @@ export class LibraryPanel
 				type: "edition",
 				edition: this.deps.edition?.effective() ?? "developer",
 				server: serverConfigured(),
+				shell: shellOn(),
+				page: this.page?.tab,
 			});
 			await this.post({ type: "tab", tab: this.tab });
 			await this.postSignedIn();
@@ -902,6 +964,34 @@ export class LibraryPanel
 			vscode.commands.executeCommand(command, ...args);
 		const id = typeof message.id === "string" ? message.id : undefined;
 		switch (message.action) {
+			// Orchestrations
+			case "openOrchestration":
+				if (id) await deps.orchestrations?.open(id);
+				return;
+			case "orchestrationStop": {
+				if (!id) return;
+				const choice = await this.confirm.ask({
+					title: "Stop this orchestration?",
+					detail:
+						"Every step stops. The work each step has done so far is saved as a commit on its own branch.",
+					buttons: ["Stop", "Cancel"],
+					tone: "warning",
+				});
+				if (choice === 0) await deps.orchestrations?.stop?.(id);
+				return;
+			}
+			case "orchestrationRetry":
+				if (id && typeof message.childId === "string")
+					await deps.orchestrations?.retry?.(id, message.childId);
+				return;
+			case "newOrchestration":
+				return void (await run("hitchquill.newOrchestration"));
+			case "newOrchestrationFromTemplate":
+				return void (await run("hitchquill.newOrchestrationFromTemplate"));
+			case "subagentRuns":
+				return void (await run("hitchquill.openLibrary", "agents"));
+			case "openSignins":
+				return void (await run("hitchquill.openLibrary", "signins"));
 			// Agents
 			case "startAgent":
 				return void (await deps.agents.start(id));
@@ -1861,7 +1951,7 @@ export class LibraryPanel
 <link rel="stylesheet" href="${media("tokens.css")}">
 <link rel="stylesheet" href="${media("library.css")}">
 <link rel="stylesheet" href="${media("budget.css")}">
-<title>Library</title></head>
+<title>${this.page?.title ?? "Library"}</title></head>
 <body><main id="app" class="library" aria-busy="true"><p class="lib-loading">Loading Library…</p></main>
 <script type="module" nonce="${nonce}" src="${media("library.js")}"></script>
 </body></html>`;

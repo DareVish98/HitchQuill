@@ -28,6 +28,7 @@ import {
 	safeAddress,
 	serverSignature,
 } from "./connector-ui.mjs";
+import { campus } from "./headquarters/art.js";
 import { groupHistory } from "./history-groups.mjs";
 import { icon } from "./icons.mjs";
 import { mountInlineConfirm } from "./inline-confirm.mjs";
@@ -94,31 +95,102 @@ let budgetDialogHandle;
 const budgetAnswers = new Map();
 
 const TABS = [
-	{ id: "agents", label: "Agents", search: "Filter agents…" },
-	{ id: "skills", label: "Skills", search: "Filter skills…" },
-	{ id: "connectors", label: "Connectors", search: "Filter connectors…" },
+	{
+		id: "agents",
+		label: "Agents",
+		icon: "agent",
+		about: "Your agents and the rooms they work in.",
+		search: "Filter agents…",
+	},
+	{
+		id: "skills",
+		label: "Skills",
+		icon: "skill",
+		about: "Choose which skills your agents can use.",
+		search: "Filter skills…",
+	},
+	{
+		id: "connectors",
+		label: "Connectors",
+		icon: "plug",
+		about: "Manage the tools available to your agents.",
+		search: "Filter connectors…",
+	},
 	{
 		id: "canvases",
 		label: "Canvases & artifacts",
+		icon: "canvas",
+		about: "Browse your canvases, files and the team directory.",
 		search: "Filter canvases and artifacts…",
 	},
-	{ id: "memory", label: "Memory", search: "", noSearch: true },
-	{ id: "usage", label: "Usage", search: "Filter workspaces and models…" },
 	{
-		id: "activity",
-		label: "Activity",
-		search: "Filter approvals, tasks, processes…",
+		id: "orchestrations",
+		label: "Orchestrations",
+		icon: "orchestration",
+		about: "Follow agent handoffs and see which steps need your input.",
+		search: "Filter orchestrations…",
 	},
-	{ id: "history", label: "History", search: "Search conversations…" },
-	{ id: "scheduled", label: "Scheduled", search: "", noSearch: true },
-	{ id: "signins", label: "Sign-ins", search: "", noSearch: true },
 	{
-		id: "notifications",
-		label: "Notifications",
+		id: "memory",
+		label: "Memory",
+		icon: "memory",
+		about: "What HitchQuill remembers for you, and what it suggests.",
 		search: "",
 		noSearch: true,
 	},
-	{ id: "feedback", label: "My feedback", search: "", noSearch: true },
+	{
+		id: "usage",
+		label: "Usage",
+		icon: "chart",
+		about: "What you have used this month, and your limits.",
+		search: "Filter workspaces and models…",
+	},
+	{
+		id: "activity",
+		label: "Activity",
+		icon: "process",
+		about: "Decisions waiting on you, running processes and recent work.",
+		search: "Filter approvals, tasks, processes…",
+	},
+	{
+		id: "history",
+		label: "History",
+		icon: "chat",
+		about: "Every chat, newest first.",
+		search: "Search conversations…",
+	},
+	{
+		id: "scheduled",
+		label: "Scheduled",
+		icon: "clock",
+		about: "Recurring work that runs on its own. Missed runs catch up once.",
+		search: "",
+		noSearch: true,
+	},
+	{
+		id: "signins",
+		label: "Sign-ins",
+		icon: "lock",
+		about: "Services HitchQuill is signed in to for you.",
+		search: "",
+		noSearch: true,
+	},
+	{
+		id: "notifications",
+		label: "Notifications",
+		icon: "info",
+		about: "Choose what HitchQuill tells you about.",
+		search: "",
+		noSearch: true,
+	},
+	{
+		id: "feedback",
+		label: "My feedback",
+		icon: "chat",
+		about: "Send a note to your workspace administrators.",
+		search: "",
+		noSearch: true,
+	},
 ];
 
 // Business edition: a short left rail and plain names. The edition arrives
@@ -128,6 +200,9 @@ const BUSINESS_TABS = [
 	"connectors",
 	"skills",
 	"canvases",
+	"orchestrations",
+	"activity",
+	"scheduled",
 	"memory",
 	"usage",
 	"notifications",
@@ -136,6 +211,12 @@ const BUSINESS_TABS = [
 // Suggestions waiting for the person, shown on the Memory section.
 let memoryCount = 0;
 let EDITION = "developer";
+// Whether the app shell (the business view's top bar) is on: the Library then
+// takes the shell's catalog look, with a title and a line about each section.
+let SHELL = false;
+// A page of its own (the shell's Orchestrations or Scheduled screen): one
+// section, no section list.
+let PAGE;
 // Whether this install has a HitchQuill server. Without one, Sign-ins and Feedback
 // are left out and nothing asks the person to sign in.
 let SERVER = true;
@@ -158,6 +239,10 @@ function applyEdition(edition) {
 				business && tab.id === "history" ? { ...tab, label: "Chats" } : tab,
 			),
 	);
+	if (PAGE) {
+		const only = ALL_TABS.find((tab) => tab.id === PAGE);
+		if (only) TABS.splice(0, TABS.length, only);
+	}
 	void DEVELOPER_TABS;
 }
 
@@ -363,6 +448,22 @@ function toggle(checked, label, onChange, key) {
 		h("span", { class: "lib-switch-thumb", "aria-hidden": "true" }),
 	);
 }
+
+/** A status chip, as the app's screens show state: green when done, blue
+ * while running, amber when it needs the person. */
+function chip(label, tone = "") {
+	return h("span", {
+		class: `lib-chip${tone ? ` is-${tone}` : ""}`,
+		text: label,
+	});
+}
+
+const CHIP_TONE = {
+	done: "ok",
+	running: "blue",
+	waiting: "warm",
+	failed: "fail",
+};
 
 function dot(stateName, label) {
 	return h("span", {
@@ -615,6 +716,21 @@ function tabActions() {
 		{ key: "refresh" },
 	);
 	const actions = {
+		orchestrations: [
+			button("Start from template", () => act("newOrchestrationFromTemplate"), {
+				iconName: "board",
+				key: "template",
+			}),
+			button("New orchestration", () => act("newOrchestration"), {
+				kind: "t-primary",
+				iconName: "plus",
+				key: "new",
+			}),
+			button("Subagent runs", () => act("subagentRuns"), {
+				iconName: "agent",
+				key: "subagents",
+			}),
+		],
 		agents: [
 			button("Start agent", () => act("startAgent"), {
 				kind: "t-primary",
@@ -707,6 +823,8 @@ function tabActions() {
 			: [],
 	}[state.tab];
 	// Notification settings have nothing to reload.
+	// A page of its own (Orchestrations, Scheduled) refreshes as things change.
+	if (PAGE) return actions ?? [];
 	return state.tab === "notifications" ? [] : [...(actions ?? []), refresh];
 }
 
@@ -764,7 +882,8 @@ function renderShell() {
 						}
 					},
 				},
-				tab.label,
+				tab.icon ? icon(tab.icon, { size: "sm" }) : null,
+				h("span", { class: "lib-tab-label" }, tab.label),
 				tab.id === "memory" && memoryCount
 					? h("span", { class: "lib-tab-count", text: String(memoryCount) })
 					: null,
@@ -792,7 +911,7 @@ function renderShell() {
 		h(
 			"nav",
 			{ class: "lib-nav", "aria-label": "Library" },
-			h("h1", { class: "lib-title" }, "Library"),
+			h(SHELL ? "h2" : "h1", { class: "lib-title" }, "Library"),
 			tabs,
 			// Not a section: it asks first, then signs out of HitchQuill.
 			signedIn
@@ -811,10 +930,29 @@ function renderShell() {
 			h(
 				"header",
 				{ class: "lib-head" },
+				SHELL
+					? h(
+							"div",
+							{ class: "lib-page-head" },
+							h(
+								"div",
+								{ class: "lib-page-heading" },
+								h("div", {
+									class: "lib-eyebrow",
+									text: PAGE ? "WORKSPACE" : "LIBRARY",
+								}),
+								h("h1", { class: "lib-page-title" }, active.label),
+								active.about
+									? h("p", { class: "lib-page-about" }, active.about)
+									: null,
+							),
+							h("div", { class: "lib-toolbar-actions" }, tabActions()),
+						)
+					: null,
 				h(
 					"div",
 					{ class: "lib-toolbar" },
-					active.noSearch
+					active.noSearch || PAGE
 						? null
 						: h(
 								"label",
@@ -822,7 +960,9 @@ function renderShell() {
 								icon("search", { size: "sm" }),
 								search,
 							),
-					h("div", { class: "lib-toolbar-actions" }, tabActions()),
+					SHELL
+						? null
+						: h("div", { class: "lib-toolbar-actions" }, tabActions()),
 				),
 			),
 			h("div", {
@@ -858,6 +998,7 @@ function renderPanel() {
 			: undefined;
 	const data = state.data[state.tab];
 	const error = state.errors[state.tab];
+	pageDetail = false;
 	let content;
 	if (error && !data)
 		content = [
@@ -871,6 +1012,7 @@ function renderPanel() {
 			skills: renderSkills,
 			connectors: renderConnectors,
 			canvases: renderCanvases,
+			orchestrations: renderOrchestrations,
 			usage: (usage) => [budgetCard(), ...[renderUsage(usage)].flat()],
 			activity: renderActivity,
 			history: renderHistory,
@@ -883,6 +1025,8 @@ function renderPanel() {
 		content = [error ? errorBox(error) : null, ...[render(data)].flat()];
 	}
 	panel.replaceChildren(...content.filter(Boolean));
+	// One orchestration or task open: it has its own heading, as in the mocks.
+	document.body.classList.toggle("lib-detail", pageDetail);
 	panel.setAttribute(
 		"aria-busy",
 		state.loading === state.tab ? "true" : "false",
@@ -1084,6 +1228,410 @@ function runRow(run) {
 	});
 }
 
+/** The shell's Orchestrations page: each orchestration, how far it has got,
+ * and whether it needs you. A click opens it on the Grid. */
+const ORCHESTRATION_STATE = {
+	running: ["running", "Running"],
+	starting: ["running", "Running"],
+	queued: ["", "Queued"],
+	waiting_approval: ["waiting", "Needs you"],
+	needs_input: ["waiting", "Needs you"],
+	completed: ["done", "Complete"],
+	done: ["done", "Complete"],
+	failed: ["failed", "Failed"],
+	cancelled: ["", "Stopped"],
+	interrupted: ["", "Stopped"],
+};
+
+/** True while a page shows one orchestration or task, with its own head. */
+let pageDetail = false;
+
+/** The orchestration open on the app's page, its picked step and map page. */
+const orch = { detail: undefined, step: undefined, page: 0 };
+
+/** A step's state on the map: [word, map class, chip tone]. */
+function stationState(child, stopped) {
+	const status = child.status;
+	if (status === "completed" || status === "done")
+		return ["Complete", "complete", "ok"];
+	if (status === "failed") return ["Failed", "failed", "fail"];
+	if (stopped) return ["Stopped", "paused", ""];
+	if (status === "running" || status === "starting")
+		return ["Running", "running", "blue"];
+	if (status === "waiting_approval" || status === "needs_input")
+		return ["Needs you", "paused", "warm"];
+	if (status === "cancelled" || status === "interrupted")
+		return ["Stopped", "paused", ""];
+	return ["Waiting", "waiting", "warm"];
+}
+
+/** Isometric art drawn as markup: style attributes move onto the CSS object
+ * model, which the webview's CSP allows. */
+function art(markup) {
+	const holder = h("span", { class: "station-art" });
+	const parsed = new DOMParser().parseFromString(
+		`<!doctype html><body>${markup}`,
+		"text/html",
+	);
+	const styled = [...parsed.body.querySelectorAll("[style]")].map((element) => {
+		const css = element.getAttribute("style");
+		element.removeAttribute("style");
+		return [element, css];
+	});
+	holder.replaceChildren(
+		...[...parsed.body.childNodes].map((node) => document.adoptNode(node)),
+	);
+	for (const [element, css] of styled) element.style.cssText = css;
+	return holder;
+}
+
+/** Where up to five stations stand round the hub, in percent, as in the mocks. */
+const STATION_SPOTS = [
+	[[76, 53]],
+	[
+		[21, 46],
+		[79, 46],
+	],
+	[
+		[20, 43],
+		[79, 41],
+		[63, 77],
+	],
+	[
+		[20, 28],
+		[79, 28],
+		[79, 73],
+		[20, 73],
+	],
+	[
+		[18, 26],
+		[51, 16],
+		[82, 28],
+		[80, 74],
+		[19, 74],
+	],
+];
+
+/** One orchestration on the app's page: the map of its steps round the
+ * coordination hub, the picked step and the whole plan. */
+function orchestrationDetail(item) {
+	pageDetail = true;
+	const steps = item.children ?? [];
+	const back = button(
+		"All orchestrations",
+		() => {
+			orch.detail = undefined;
+			renderPanel();
+		},
+		{ kind: "t-ghost lib-back", iconName: "chevron-left", key: "orch-back" },
+	);
+	const running =
+		!item.stopped &&
+		steps.some((child) => stationState(child, false)[1] === "running");
+	const coordination = () =>
+		item.parentSessionId &&
+		act("openSession", { sessionId: item.parentSessionId });
+	const head = h(
+		"div",
+		{ class: "lib-page-head lib-detail-head" },
+		h(
+			"div",
+			{ class: "lib-page-heading" },
+			h("div", { class: "lib-eyebrow", text: "ORCHESTRATION" }),
+			h("h1", { class: "lib-page-title" }, item.title || "Orchestration"),
+			item.objective
+				? h("p", { class: "lib-page-about" }, item.objective)
+				: null,
+		),
+		h(
+			"div",
+			{ class: "lib-toolbar-actions" },
+			running
+				? button("Stop", () => act("orchestrationStop", { id: item.id }), {
+						iconName: "stop",
+						key: "orch-stop",
+						title: "Stop every step; each step's work is saved as a commit",
+					})
+				: null,
+			button("Coordination chat", coordination, {
+				kind: "t-primary",
+				iconName: "chat",
+				key: "orch-chat",
+				disabled: !item.parentSessionId,
+			}),
+			button("Open on Board", () => act("openOrchestration", { id: item.id }), {
+				iconName: "orchestration",
+				key: "orch-board",
+			}),
+		),
+	);
+	if (!steps.length)
+		return [
+			back,
+			head,
+			h(
+				"div",
+				{ class: "lib-panel-box lib-empty" },
+				h("p", {
+					text: "No steps yet. The coordination chat is planning them.",
+				}),
+			),
+		];
+	const pages = Math.max(1, Math.ceil(steps.length / 5));
+	const page = Math.min(orch.page, pages - 1);
+	const start = page * 5;
+	const shown = steps.slice(start, start + 5);
+	const firstRunning = steps.findIndex(
+		(child) => stationState(child, item.stopped)[1] === "running",
+	);
+	const pickedIndex = steps.findIndex((child) => child.id === orch.step);
+	const index = pickedIndex >= 0 ? pickedIndex : Math.max(0, firstRunning);
+	const step = steps[index];
+	const spots = STATION_SPOTS[shown.length - 1];
+	const complete = steps.filter(
+		(child) => stationState(child, false)[1] === "complete",
+	).length;
+	const pick = (child) => {
+		orch.step = child.id;
+		renderPanel();
+	};
+	const svgNs = "http://www.w3.org/2000/svg";
+	const paths = document.createElementNS(svgNs, "svg");
+	paths.setAttribute("class", "handoff-paths");
+	paths.setAttribute("viewBox", "0 0 100 100");
+	paths.setAttribute("preserveAspectRatio", "none");
+	paths.setAttribute("aria-hidden", "true");
+	shown.forEach((child, i) => {
+		const [x, y] = spots[i];
+		const path = document.createElementNS(svgNs, "path");
+		path.setAttribute("class", stationState(child, item.stopped)[1]);
+		path.setAttribute(
+			"d",
+			`M50 50 L${(50 + x) / 2} ${50 + (y - 50) * 0.22} L${x} ${y}`,
+		);
+		paths.append(path);
+	});
+	const hub = h(
+		"button",
+		{
+			type: "button",
+			class: "station hub-station",
+			style: { "--x": "50%", "--y": "50%" },
+			"aria-label": "Open the coordination chat",
+			"data-key": "orch-hub",
+			onclick: coordination,
+		},
+		art(campus(2, "alert", false, "hub")),
+		h(
+			"span",
+			{ class: "station-label" },
+			icon("orchestration", { size: "sm" }),
+			"Coordination hub",
+		),
+	);
+	const stations = shown.map((child, i) => {
+		const [x, y] = spots[i];
+		const [word, kind] = stationState(child, item.stopped);
+		const selected = start + i === index;
+		return h(
+			"button",
+			{
+				type: "button",
+				class: `station ${kind}${selected ? " station-selected" : ""}`,
+				style: { "--x": `${x}%`, "--y": `${y}%` },
+				"aria-pressed": selected ? "true" : "false",
+				"aria-label": `${child.title} · ${word}`,
+				"data-key": `orch-station:${child.id}`,
+				onclick: () => pick(child),
+			},
+			art(
+				campus(
+					1,
+					kind === "running" ? "working" : "ready",
+					false,
+					`station-${i}`,
+				),
+			),
+			h("span", { class: "station-label" }, h("i"), h("span", {}, child.title)),
+		);
+	});
+	const pager =
+		pages > 1
+			? h(
+					"div",
+					{ class: "map-pagination" },
+					iconButton("chevron-left", "Previous stations", () => {
+						orch.page = Math.max(0, page - 1);
+						renderPanel();
+					}),
+					h("span", {
+						text: `${start + 1}–${start + shown.length} / ${steps.length}`,
+					}),
+					iconButton("chevron-right", "Next stations", () => {
+						orch.page = Math.min(pages - 1, page + 1);
+						renderPanel();
+					}),
+				)
+			: null;
+	const legend = h(
+		"div",
+		{ class: "map-legend" },
+		[
+			["complete", "Complete"],
+			["running", "Running"],
+			["waiting", "Waiting"],
+			["paused", "Paused"],
+		].map(([kind, word]) => h("span", {}, h("i", { class: kind }), word)),
+	);
+	const map = h(
+		"section",
+		{ class: "crew-campus", "aria-label": "Orchestration map" },
+		h(
+			"header",
+			{},
+			h("h2", { text: "Orchestration map" }),
+			h("span", { text: `${complete} of ${steps.length} complete` }),
+		),
+		h("div", { class: "campus-ground" }, paths, hub, stations),
+		pager,
+		legend,
+	);
+	const [stepWord, , stepTone] = stationState(step, item.stopped);
+	const inspector = h(
+		"aside",
+		{ class: "station-inspector" },
+		h(
+			"div",
+			{ class: "lib-section-title" },
+			h("h2", { text: step.title }),
+			chip(stepWord, stepTone),
+		),
+		h("p", {
+			class: "lib-faint",
+			text: step.after?.length
+				? `Starts after ${step.after.join(", ")}.`
+				: "Starts as soon as the orchestration runs.",
+		}),
+		h(
+			"div",
+			{ class: "lib-detail-actions" },
+			button(
+				"Open child chat",
+				() => act("openSession", { sessionId: step.id }),
+				{ kind: "t-primary", iconName: "chat", key: "orch-step-chat" },
+			),
+			button(
+				"Retry step",
+				() => act("orchestrationRetry", { id: item.id, childId: step.id }),
+				{
+					iconName: "refresh",
+					key: "orch-step-retry",
+					disabled: stepWord === "Waiting" || stepWord === "Running",
+					title: "A fresh attempt in the same worktree, with the same brief",
+				},
+			),
+		),
+		h(
+			"section",
+			{},
+			h("h3", { text: "Execution plan" }),
+			h(
+				"ol",
+				{ class: "crew-steps" },
+				steps.map((child, i) => {
+					const [word, kind, tone] = stationState(child, item.stopped);
+					return h(
+						"li",
+						{},
+						h(
+							"button",
+							{
+								type: "button",
+								class: i === index ? "selected" : "",
+								"data-key": `orch-plan:${child.id}`,
+								onclick: () => {
+									orch.page = Math.floor(i / 5);
+									pick(child);
+								},
+							},
+							h("span", {}, h("i", { class: kind }), child.title),
+							chip(word, tone),
+						),
+					);
+				}),
+			),
+		),
+	);
+	return [back, head, h("div", { class: "crew-layout" }, map, inspector)];
+}
+
+function renderOrchestrations(data) {
+	const open = SHELL
+		? (data.items ?? []).find((item) => item.id === orch.detail)
+		: undefined;
+	if (open) return orchestrationDetail(open);
+	const items = (data.items ?? []).filter((item) =>
+		matches(item.title, item.objective),
+	);
+	if (!(data.items ?? []).length)
+		return [
+			empty(
+				"No orchestrations yet. Start one when the work needs several agents, each on its own step.",
+				button("New orchestration", () => act("newOrchestration"), {
+					kind: "t-primary",
+					iconName: "plus",
+				}),
+			),
+		];
+	if (!items.length) return [noMatches()];
+	const list = h(
+		"div",
+		{ class: "lib-list" },
+		items.map((item) => {
+			const [tone, label] = item.stopped
+				? ["", "Stopped"]
+				: (ORCHESTRATION_STATE[item.status] ?? ["", "Idle"]);
+			if (SHELL)
+				return row({
+					key: `orchestration:${item.id}`,
+					lead: icon("orchestration", { size: "sm" }),
+					title: item.title || "Orchestration",
+					titleAction: () => {
+						orch.detail = item.id;
+						orch.step = undefined;
+						orch.page = 0;
+						renderPanel();
+					},
+					sub: item.objective || undefined,
+					meta: [chip(label, CHIP_TONE[tone])],
+				});
+			return row({
+				key: `orchestration:${item.id}`,
+				lead: icon("orchestration", { size: "sm" }),
+				title: item.title || "Orchestration",
+				titleAction: () => act("openOrchestration", { id: item.id }),
+				sub: item.objective || undefined,
+				meta: [
+					item.steps
+						? h("span", {
+								class: "lib-faint",
+								text: `${item.done} of ${plural(item.steps, "step")}`,
+							})
+						: null,
+					h("span", { class: "lib-state" }, dot(tone), label),
+				],
+				actions: [
+					iconButton("chevron-right", "Open", () =>
+						act("openOrchestration", { id: item.id }),
+					),
+				],
+			});
+		}),
+	);
+	// The app's page is the list alone, as in the mocks.
+	return PAGE ? [list] : [section("Orchestrations", items.length, [], list)];
+}
+
 function renderAgents(data) {
 	const runs = data.runs.filter((run) =>
 		matches(run.objective, run.definitionId, run.model),
@@ -1155,12 +1703,15 @@ function renderAgents(data) {
 								key: `def:${definition.id}`,
 								lead: icon("agent", { size: "sm" }),
 								title: definition.name,
-								sub: definition.instructions
-									? h("div", {
-											class: "lib-row-sub lib-clamp",
-											text: definition.instructions,
-										})
-									: undefined,
+								// What it is for, in plain words; its instructions to the
+								// model only when there is nothing else.
+								sub:
+									definition.description || definition.instructions
+										? h("div", {
+												class: "lib-row-sub lib-clamp",
+												text: definition.description || definition.instructions,
+											})
+										: undefined,
 								meta: h("span", {
 									class: "lib-meta-text",
 									text: definition.readOnly
@@ -6344,6 +6895,8 @@ function renderFeedback(data) {
 // The editor's state lives here, not in the DOM, so the screen can redraw
 // (a run finishing, a refresh) without losing what someone has typed.
 const sched = {
+	/** The task the app's Scheduled screen has open, by id. */
+	detail: undefined,
 	/** A task whose form the agent asked to open, until its data is here. */
 	editWanted: undefined,
 	/** The form being edited; null when the editor is closed. */
@@ -8765,6 +9318,10 @@ function renderScheduled(data) {
 				),
 			),
 		);
+	if (tasks.length && SHELL) {
+		content.push(...scheduledGroups(tasks, now));
+		return content;
+	}
 	if (tasks.length)
 		content.push(
 			section(
@@ -8788,6 +9345,236 @@ function renderScheduled(data) {
 	return content;
 }
 
+/** The app's Scheduled screen, as in the mocks: tasks by folder, one row each
+ * with when it runs and its state. A row opens the task: its result, runs and
+ * every action. */
+function scheduledGroups(tasks, now) {
+	const open = tasks.find((task) => task.id === sched.detail);
+	if (open) return scheduledDetail(open, now);
+	const groups = new Map();
+	for (const task of tasks) {
+		const name = task.folderName || task.folder || "No folder";
+		if (!groups.has(name)) groups.set(name, []);
+		groups.get(name).push(task);
+	}
+	return [...groups].map(([name, list]) =>
+		h(
+			"section",
+			{ class: "lib-sched-group" },
+			h("h2", { class: "lib-sched-group-title" }, icon("folder"), name),
+			h(
+				"div",
+				{ class: "lib-list" },
+				list.map((task) => {
+					const last = task.last ?? task.runs?.[0];
+					const [label, tone] =
+						last?.status === "running"
+							? ["Running", "blue"]
+							: last?.status === "failed"
+								? ["Failed", "fail"]
+								: task.enabled
+									? ["Active", "ok"]
+									: ["Paused", ""];
+					const openTask = () => {
+						sched.detail = task.id;
+						renderPanel();
+					};
+					return row({
+						key: `sched-row:${task.id}`,
+						lead: icon("clock", { size: "sm" }),
+						title: task.name,
+						titleAction: openTask,
+						sub: `${task.when} · ${nextText(task, now)}`,
+						meta: [chip(label, tone)],
+					});
+				}),
+			),
+		),
+	);
+}
+
+/** A run's state as a chip, from runTone's word. */
+const RUN_CHIP = {
+	done: ["Complete", "ok"],
+	running: ["Running", "blue"],
+	failed: ["Failed", "fail"],
+	waiting: ["Waiting", "warm"],
+};
+
+/** One scheduled task on the app's page, as in the mocks: what it does, its
+ * settings as facts, and every run. */
+function scheduledDetail(task, now) {
+	pageDetail = true;
+	const last = task.last ?? task.runs?.[0];
+	const running = last?.status === "running";
+	const pending = schedPending.get(task.id);
+	const busy = (word) =>
+		pending?.word === word ? SCHED_ACTION_WORDS[word]?.busy : undefined;
+	const toggleWord = task.enabled ? "pause" : "resume";
+	const permission =
+		PERMISSION_WORDS[task.permissions] ?? PERMISSION_WORDS["read-only"];
+	const where = chatLine(task);
+	const [stateWord, stateTone] = running
+		? ["Running", "blue"]
+		: last?.status === "failed"
+			? ["Failed", "fail"]
+			: task.enabled
+				? ["Active", "ok"]
+				: ["Paused", ""];
+	const fact = (term, ...value) => [
+		h("dt", { text: term }),
+		h("dd", {}, value),
+	];
+	const runs = task.runs ?? [];
+	return [
+		button(
+			"All scheduled tasks",
+			() => {
+				sched.detail = undefined;
+				renderPanel();
+			},
+			{ kind: "t-ghost lib-back", iconName: "chevron-left", key: "sched-back" },
+		),
+		h(
+			"div",
+			{ class: "lib-page-head lib-detail-head" },
+			h(
+				"div",
+				{ class: "lib-page-heading" },
+				h("div", { class: "lib-eyebrow", text: "SCHEDULED TASK" }),
+				h("h1", { class: "lib-page-title" }, task.name),
+				task.prompt ? h("p", { class: "lib-page-about" }, task.prompt) : null,
+			),
+			h(
+				"div",
+				{ class: "lib-toolbar-actions" },
+				running
+					? button(
+							busy("scheduledStop") ?? "Stop",
+							() => schedAct(task, "scheduledStop"),
+							{
+								kind: "t-primary",
+								iconName: "stop",
+								key: `sched-stop:${task.id}`,
+								disabled: Boolean(pending),
+							},
+						)
+					: button(
+							busy("scheduledRunNow") ?? "Run now",
+							() => schedAct(task, "scheduledRunNow"),
+							{
+								kind: "t-primary",
+								iconName: "play",
+								key: `sched-run:${task.id}`,
+								disabled: Boolean(pending),
+							},
+						),
+				button(
+					busy(toggleWord) ?? (task.enabled ? "Pause" : "Resume"),
+					() =>
+						schedAct(
+							task,
+							"scheduledSetEnabled",
+							{ enabled: !task.enabled },
+							toggleWord,
+						),
+					{ key: `sched-toggle:${task.id}`, disabled: Boolean(pending) },
+				),
+				button("Edit", () => openScheduledEditor(task), {
+					key: `sched-edit:${task.id}`,
+					disabled: Boolean(pending),
+				}),
+				button(
+					busy("scheduledCopyTemplate") ?? "Duplicate",
+					() => schedAct(task, "scheduledCopyTemplate"),
+					{
+						key: `sched-template:${task.id}`,
+						disabled: Boolean(pending),
+						title: "Copy it as a template, to paste as a new task",
+					},
+				),
+				button(
+					busy("scheduledDelete") ?? "Remove",
+					() => schedAct(task, "scheduledDelete"),
+					{ key: `sched-delete:${task.id}`, disabled: Boolean(pending) },
+				),
+			),
+		),
+		h(
+			"div",
+			{ class: "lib-panel-box lib-pad" },
+			h(
+				"dl",
+				{ class: "lib-facts" },
+				fact("Schedule", task.when),
+				fact("Status", chip(stateWord, stateTone)),
+				fact(
+					"Next run",
+					task.enabled ? nextText(task, now).replace(/^Next: /, "") : "—",
+				),
+				fact("Project", task.folderName || task.folder || "No project"),
+				fact(
+					"Runs in",
+					`${PLACE_WORDS[task.place] ?? PLACE_WORDS.computer} · ${where.text.replace(/^(Runs in|Results go to): /, "")}`,
+				),
+				fact(
+					"Model",
+					task.model ? modelDisplayName(task.model) : "HitchQuill's choice",
+				),
+				fact("What it may do", permission.title),
+				fact(
+					"Sign-ins",
+					task.place === "cloud"
+						? "The sign-ins this task was given."
+						: "This computer's provider connections. ",
+					button("Manage sign-ins", () => act("openSignins"), {
+						kind: "t-ghost",
+						key: `sched-signins:${task.id}`,
+					}),
+				),
+			),
+		),
+		h("h2", { class: "lib-detail-subhead", text: "Run history" }),
+		h(
+			"div",
+			{ class: "lib-panel-box" },
+			runs.length
+				? h(
+						"div",
+						{ class: "lib-list" },
+						runs.map((run, i) => {
+							const line = runLine(run, now);
+							const [word, tone] = RUN_CHIP[line.tone] ?? [line.status, ""];
+							const openRun = line.sessionId
+								? () => act("scheduledOpenChat", { sessionId: line.sessionId })
+								: run.cloudTaskId
+									? () =>
+											act("scheduledOpenRun", {
+												runId: run.cloudTaskId,
+												name: task.name,
+											})
+									: undefined;
+							return row({
+								key: `sched-history:${task.id}:${i}`,
+								lead: icon("clock", { size: "sm" }),
+								title: line.when || "A run",
+								titleAction: openRun,
+								sub: [line.status, line.kind].filter(Boolean).join(" · "),
+								meta: [chip(word, tone)],
+							});
+						}),
+					)
+				: h(
+						"div",
+						{ class: "lib-empty" },
+						h("p", {
+							text: "No runs yet. Run now starts its first one.",
+						}),
+					),
+		),
+	];
+}
+
 /* ---------- messages ---------- */
 
 window.addEventListener("message", (event) => {
@@ -8796,7 +9583,22 @@ window.addEventListener("message", (event) => {
 	if (message.type === "edition") {
 		const next = message.edition === "business" ? "business" : "developer";
 		const server = message.server !== false;
+		const shell = message.shell === true;
+		document.body.dataset.shell = shell ? "on" : "off";
+		const page = typeof message.page === "string" ? message.page : undefined;
+		if (page !== PAGE) {
+			PAGE = page;
+			document.body.dataset.page = page ? "on" : "off";
+			applyEdition(next);
+			if (page) state.tab = page;
+			renderShell();
+		}
+		if (shell !== SHELL && next === EDITION && server === SERVER) {
+			SHELL = shell;
+			renderShell();
+		}
 		if (next !== EDITION || server !== SERVER) {
+			SHELL = shell;
 			SERVER = server;
 			applyEdition(next);
 			if (!TABS.some((tab) => tab.id === state.tab)) state.tab = TABS[0].id;

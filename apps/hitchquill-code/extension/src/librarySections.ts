@@ -42,6 +42,12 @@ export const LIBRARY_SECTIONS: readonly LibrarySection[] = [
 		icon: "preview",
 	},
 	{
+		tab: "orchestrations",
+		label: "Orchestrations",
+		description: "Work handed across several agents",
+		icon: "type-hierarchy",
+	},
+	{
 		tab: "memory",
 		label: "Memory",
 		description: "What HitchQuill remembers about you",

@@ -174,9 +174,13 @@ export function showQuickPick(
 				...args: unknown[]
 			) => Thenable<unknown>
 		)(items, options, token);
-	if (!extensionUri || options.canPickMany) return native();
 	return Promise.resolve(items).then(async (resolved) => {
 		const list = [...resolved];
+		// A menu over the window first; the dialog tab only where it cannot open.
+		const menu = await inWindowMenu(list, options, token);
+		if (menu.shown) return menu.value;
+		if (!extensionUri) return native();
+		if (options.canPickMany) return native();
 		const title = options.title ?? options.placeHolder ?? "Choose an option";
 		const view: DialogItem[] = list.map((item) =>
 			typeof item === "string"
@@ -618,4 +622,91 @@ export async function showForm(options: {
 			return false;
 		},
 	);
+}
+
+/**
+ * A menu of places and actions (⌘K, the account menu, a chat's ⋯): the
+ * editor's floating picker, not a dialog tab. Nothing typed can be lost, and
+ * the screen behind it (the chat an action applies to) stays in view and in
+ * front.
+ */
+export function showMenuPick<T extends vscode.QuickPickItem>(
+	items: readonly T[],
+	options: vscode.QuickPickOptions & { search?: boolean },
+): Thenable<T | undefined> {
+	return inWindowMenu(items, options).then((menu) =>
+		menu.shown
+			? (menu.value as T | undefined)
+			: vscode.window.showQuickPick(items, options),
+	);
+}
+
+/** The editor's own menu over the window (vendor titlebar/hitchquillMenuView.ts). */
+const MENU_SHOW = "_hitchquill.menu.show";
+const MENU_CLOSE = "_hitchquill.menu.close";
+
+/**
+ * Asks the window to draw the choice as a menu: rows to click, a search box
+ * for long lists, ticks and Done for several. `shown` is false when this
+ * window cannot (an editor without HitchQuill's workbench).
+ */
+async function inWindowMenu(
+	list: readonly unknown[],
+	options: vscode.QuickPickOptions & {
+		canPickMany?: boolean;
+		search?: boolean;
+	},
+	token?: vscode.CancellationToken,
+): Promise<{ shown: boolean; value?: unknown }> {
+	const items = list.map((item) => {
+		if (typeof item === "string") return { label: withoutIcons(item) };
+		const pick = item as vscode.QuickPickItem;
+		const label = String(pick.label ?? "");
+		const glyph = /^\$\(([\w~-]+)\)/.exec(label)?.[1];
+		const view = extras(item);
+		return {
+			label: withoutIcons(label),
+			...(pick.description
+				? { description: withoutIcons(pick.description) }
+				: {}),
+			...(pick.detail ? { detail: withoutIcons(pick.detail) } : {}),
+			...(pick.kind === vscode.QuickPickItemKind.Separator
+				? { separator: true }
+				: {}),
+			...(pick.picked ? { picked: true } : {}),
+			...(glyph ? { icon: glyph.replace(/~.*$/, "") } : {}),
+			...view,
+		};
+	});
+	const request = {
+		...(options.title ? { title: options.title } : {}),
+		...(options.placeHolder ? { placeholder: options.placeHolder } : {}),
+		items,
+		...(options.canPickMany ? { multi: true } : {}),
+		...(options.search ? { search: true } : {}),
+	};
+	const cancel = token?.onCancellationRequested(() => {
+		void vscode.commands.executeCommand(MENU_CLOSE).then(undefined, () => {});
+	});
+	try {
+		const result = await vscode.commands.executeCommand<
+			number | number[] | undefined | null
+		>(MENU_SHOW, request);
+		if (Array.isArray(result))
+			return {
+				shown: true,
+				value: result
+					.filter((index) => Number.isInteger(index))
+					.map((index) => list[index])
+					.filter((value) => value !== undefined),
+			};
+		return {
+			shown: true,
+			value: typeof result === "number" ? list[result] : undefined,
+		};
+	} catch {
+		return { shown: false };
+	} finally {
+		cancel?.dispose();
+	}
 }

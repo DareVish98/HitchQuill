@@ -45,6 +45,7 @@ import { exportCanvasHtml } from "./canvasExport";
 import { chatFolderRoot } from "./chatDirectory";
 import { readChatFolders } from "./chatFolders";
 import { mergeRequestNumber, titleWithMergeRequestNumber } from "./chatTitle";
+import { cityLink } from "./cityLink";
 import {
 	baseChoices,
 	type CloudBase,
@@ -182,10 +183,12 @@ import { FinishedRuns } from "./runReconcile";
 import { proposalForm } from "./scheduledChat";
 import { isAgentScratchPath } from "./scratchPaths";
 import { readScreenshot } from "./screenshots";
+import { chatActions } from "./shellLogic";
 import type { TaskTree } from "./tasks";
 import { moveToTrash, offerUndo, type Trashed } from "./trash";
 import { trackPanel, trackView } from "./uiViews";
 import { saveApprovedMemory } from "./userMemory";
+import { shellOn } from "./windows";
 import {
 	buildWorktreeOptions,
 	chipState,
@@ -4560,6 +4563,8 @@ export class ChatView implements vscode.WebviewViewProvider {
 					`Open ${basename(this.draft.activeWorktreeRoot)} as a workspace to switch its branch.`,
 				);
 			else await vscode.commands.executeCommand("git.checkout");
+		} else if (message.type === "moveToCity") {
+			await this.moveToCity((message as { key?: unknown }).key, message.text);
 		} else if (message.type === "workLocationPicker") {
 			await this.postWorkLocationPicker();
 		} else if (message.type === "workLocationChoose") {
@@ -4923,6 +4928,20 @@ export class ChatView implements vscode.WebviewViewProvider {
 			});
 		} else if (message.type === "review") {
 			await this.review(message.runId);
+		} else if (message.type === "chatActions") {
+			// The app layout has no editor title bar: its actions open as a
+			// dropdown under the chat's ⋯, drawn by the page.
+			this.post({
+				type: "chatActionsMenu",
+				items: chatActions(isBusiness()),
+			});
+		} else if (message.type === "runChatAction") {
+			// Only rows from our own list run.
+			const command = (message as { command?: unknown }).command;
+			const item = chatActions(isBusiness()).find(
+				(entry) => entry.command === command,
+			);
+			if (item) await vscode.commands.executeCommand(item.command);
 		} else if (message.type === "ready") {
 			const openingDispatch = pendingPromptDispatch(
 				this.daemon,
@@ -5430,6 +5449,7 @@ export class ChatView implements vscode.WebviewViewProvider {
 				await this.persistDraft();
 			}
 			this.postWorkLocationChip();
+			void this.postCityChip();
 			if (firstPromptTitle && prompt)
 				void this.refineTitleFromPrompt(prompt, firstPromptTitle, runId);
 			if (firstPromptTitle && prompt) {
@@ -7353,6 +7373,51 @@ export class ChatView implements vscode.WebviewViewProvider {
 		else void this.postBaseBranchInfo();
 		void this.watchGitBranch();
 		this.postWorkLocationChip();
+		void this.postCityChip();
+	}
+
+	/**
+	 * The composer's city chip: which project (city) this chat works in. A
+	 * chat that has not started yet can go to another city, or to Personal
+	 * for no project at all; it then starts over there with what was typed.
+	 */
+	private async postCityChip(): Promise<void> {
+		const link = cityLink();
+		if (!link || isBusiness() || !shellOn())
+			return this.post({ type: "cityChip", hidden: true });
+		try {
+			const [current, choices] = await Promise.all([
+				link.cityOf(this.daemon.workspaceRoot),
+				link.choices(),
+			]);
+			if (!current) return this.post({ type: "cityChip", hidden: true });
+			this.post({
+				type: "cityChip",
+				current,
+				choices,
+				canMove: !this.isBound && this.draft.history.length === 0,
+			});
+		} catch {
+			this.post({ type: "cityChip", hidden: true });
+		}
+	}
+
+	/** Starts this not-yet-started chat in another city instead. */
+	private async moveToCity(key: unknown, text: unknown): Promise<void> {
+		const link = cityLink();
+		if (!link || typeof key !== "string" || this.isBound) return;
+		if (this.draft.history.length) return;
+		const typed = typeof text === "string" ? text.slice(0, 100_000) : "";
+		const moved = await link.newChatIn(key, typed).catch(() => false);
+		if (!moved) {
+			this.post({ type: "banner", text: "Couldn't start the chat there." });
+			return;
+		}
+		// Nothing was typed here any more: closing purges the empty draft.
+		this.draft.composer = "";
+		await this.persistDraft();
+		this.post({ type: "restoreDraft", draftId: this.draft.id, text: "" });
+		this.panel?.dispose();
 	}
 
 	private async postBaseBranchInfo(): Promise<void> {
@@ -9302,6 +9367,7 @@ export class ChatView implements vscode.WebviewViewProvider {
 <header id="threadbar">
 <nav class="thread-crumb" aria-label="Chat location"><span id="thread-folder" class="thread-folder" hidden></span><span id="thread-folder-sep" class="thread-crumb-sep" aria-hidden="true" hidden>/</span><h1 id="thread-title">${title}</h1><span id="thread-meta" class="thread-meta"></span></nav>
 <span id="thread-state" class="t-pill" data-state="idle"><span class="t-dot" data-state="idle" aria-hidden="true"></span><span id="thread-state-label">Idle</span></span>
+<button type="button" class="t-icon-btn thread-actions" id="thread-actions" aria-label="Chat actions" title="Chat actions"${shellOn() ? "" : " hidden"}><span data-icon="more" data-icon-size="sm"></span></button>
 </header>
 <div id="thread-search-box" hidden><label class="sr-only" for="thread-query">Search conversation</label><span data-icon="search" data-icon-size="sm"></span><input id="thread-query" type="search" placeholder="Find in conversation…"><span id="thread-results" aria-live="polite"></span><button type="button" class="t-icon-btn" id="thread-search-close" aria-label="Close search" title="Close search (Escape)"><span data-icon="close" data-icon-size="sm"></span></button></div>
 <main id="messages" aria-label="Conversation">
@@ -9327,6 +9393,9 @@ export class ChatView implements vscode.WebviewViewProvider {
 <div class="composer-controls">
 <button type="button" id="attach-plus" class="t-icon-btn" title="Add files, folder, selection, terminal, codebase context or an image (or just type @ or / in the message)" aria-label="Add context" aria-haspopup="listbox"><span data-icon="plus"></span></button>
 ${isBusiness() ? '<span id="model-auto" class="t-chip business-auto" title="Model selection: locked by your admin. HitchQuill picks the best model for each request." aria-label="Model: Auto, locked by your admin">Auto</span><div class="business-hidden" hidden>' : ""}<details class="composer-options model-menu"><summary id="model" class="t-chip" title="Model, reasoning effort, and agent harness" aria-label="Model settings"><span id="model-label">Model</span><span data-icon="caret-down" data-icon-size="sm"></span></summary><div class="composer-options-menu t-menu" role="group" aria-label="Model settings"><div class="model-menu-row model-menu-picker"><label for="model-filter">Model <span id="model-current" class="model-menu-current">Model</span><button type="button" id="model-make-default" class="model-make-default" hidden title="Start every new chat, in every project, on this model and this thinking effort">Make default</button></label><input type="search" id="model-filter" class="model-filter" placeholder="Search models" autocomplete="off" spellcheck="false" aria-label="Search models" aria-controls="model-list"><div id="model-list" class="model-menu-list" role="listbox" aria-label="Models"></div><button type="button" id="model-configure-auto" class="model-configure-auto-button" title="Choose which models Auto uses for which kinds of work">Configure Auto…</button></div><div class="model-menu-row" id="effort-row"><label for="effort">Reasoning effort</label><select id="effort" title="Reasoning effort"><option value="none">None</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh">Extra high</option><option value="max">Max</option></select></div><div class="model-menu-row"><label for="harness">Agent harness</label><select id="harness" title="Loading selected harness"><option value="">Loading harness…</option></select></div><div id="chat-settings-rows" class="model-menu-group"></div><div class="model-menu-row model-menu-toggle"><label for="unattended" title="Keeps this computer awake while a run works, so long runs finish while you are away. Only on AC power, for up to the limit in settings; it never turns off the lock screen."><input type="checkbox" id="unattended"><span>Keep awake while a run works</span></label></div></div></details>${isBusiness() ? "" : '<button type="button" id="chat-flags" class="t-chip chat-flags" hidden title="This chat is not on the defaults. Open its settings."></button>'}${isBusiness() ? "</div>" : ""}
+<button type="button" id="city-chip" class="t-chip workspace-chip city-chip" hidden aria-haspopup="menu" aria-expanded="false" aria-controls="city-menu"></button>
+<div id="city-menu" class="city-menu t-menu" role="menu" aria-label="Which project this chat works in" hidden></div>
+<button type="button" id="where-chip" class="t-chip where-chip" hidden></button>
 <button type="button" id="git-branch" class="t-chip workspace-chip" hidden title="Choose where this chat works" aria-haspopup="dialog" aria-expanded="false" aria-controls="work-location-popover"></button>
 <div id="work-location-popover" class="work-location-popover t-menu" role="dialog" aria-label="Where this chat works" hidden></div>
 <span class="composer-spacer"></span>

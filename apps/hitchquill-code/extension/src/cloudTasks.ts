@@ -62,6 +62,7 @@ import { taskOutcome } from "./cloudOutcome";
 import { isBusiness, onEditionChanged } from "./edition";
 import { notifyAttention } from "./notifications";
 import type { AgentEvent } from "./rpc";
+import { statusName } from "./statusName";
 import {
 	CLOUD_FILES_NOTE,
 	type FilesUi,
@@ -253,6 +254,9 @@ export type CloudTaskRow = {
 	live: boolean;
 	/** Empty for a task that brought files: it has no branch. */
 	branch: string;
+	/** The repository it was cloned from (empty for a task that brought
+	 * files), so Headquarters can put it in that repository's city. */
+	repository?: string;
 	/** What a task that brought files has saved so far (its report and `outputs/`). */
 	results?: { files: number; bytes: number };
 	branchUrl?: string;
@@ -656,7 +660,7 @@ export class CloudTasks implements vscode.Disposable {
 			vscode.StatusBarAlignment.Left,
 			0,
 		);
-		this.item.name = "HitchQuill cloud tasks";
+		this.item.name = statusName("cloud tasks");
 		this.item.command = "hitchquill.cloudTask.show";
 		this.announced = new Set(context.globalState.get<string[]>(ANNOUNCED_KEY));
 	}
@@ -1075,8 +1079,10 @@ export class CloudTasks implements vscode.Disposable {
 				// The chat the server recorded, else the one remembered here.
 				const chat = field(task, "chatId") ?? remembered[task.id]?.chatId;
 				const error = field(task, "error");
+				const repository = field(task, "repository");
 				return {
 					id: task.id,
+					...(repository ? { repository } : {}),
 					title: this.title(task),
 					status: task.status,
 					label: statusLabel(task.status),

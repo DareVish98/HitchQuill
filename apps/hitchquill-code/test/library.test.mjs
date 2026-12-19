@@ -95,6 +95,7 @@ test("the Library sidebar lists every Library tab and opens the editor at it", a
 		"skills",
 		"connectors",
 		"canvases",
+		"orchestrations",
 		"memory",
 		"usage",
 		"activity",
@@ -197,7 +198,10 @@ test("Library is a restorable singleton with deep-linkable tabs", () => {
 	assert.match(library, /deserializeWebviewPanel/);
 	// Library opens in a window of its own; reopening focuses it.
 	assert.match(library, /if \(this\.panel\) \{\s*await this\.focusWindow\(\);/);
-	assert.match(library, /libraryWindow\(LibraryPanel\.viewType\)/);
+	assert.match(
+		library,
+		/libraryWindow\(this\.viewType\)[\s\S]*this\.windowSpec\(\)/,
+	);
 	for (const tab of [
 		"agents",
 		"skills",

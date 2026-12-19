@@ -9,7 +9,7 @@
 @font-face {
 	font-family: "Hanken Grotesk";
 	font-style: normal;
-	font-weight: 400 500;
+	font-weight: 100 900;
 	font-display: swap;
 	src: url("fonts/HankenGrotesk.woff2") format("woff2");
 }
@@ -48,7 +48,7 @@
 	--t-leading: 1.45;
 	--t-leading-read: 1.55;
 	--t-weight-medium: 500;
-	--t-weight-strong: 500; /* Hanken Grotesk stops at 500, as the canvas does */
+	--t-weight-strong: 650; /* the variable font covers 100-900, as the mock uses */
 	--t-measure: 720px;
 
 	/* Radius: tight inside, softer on containers. */
@@ -58,40 +58,40 @@
 	--t-radius-pill: 999px;
 
 	/* Surfaces: separated by tone steps, not lines. */
-	--t-surface-0: var(--vscode-editor-background, #1e1e1d);
-	--t-surface-1: var(--vscode-sideBar-background, #242423);
-	--t-surface-2: var(--vscode-input-background, #302f2d);
-	--t-surface-sunk: var(--vscode-activityBar-background, #1e1d1c);
-	--t-hover: var(--vscode-list-hoverBackground, #373634);
-	--t-selected: var(--vscode-list-activeSelectionBackground, #43413e);
+	--t-surface-0: var(--vscode-editor-background, #151618);
+	--t-surface-1: var(--vscode-sideBar-background, #1b1c1f);
+	--t-surface-2: var(--vscode-input-background, #222428);
+	--t-surface-sunk: var(--vscode-activityBar-background, #141517);
+	--t-hover: var(--vscode-list-hoverBackground, #2c2e33);
+	--t-selected: var(--vscode-list-activeSelectionBackground, #2c2e33);
 	--t-selected-fg: var(--vscode-list-activeSelectionForeground, var(--t-fg));
-	--t-line: var(--vscode-panel-border, #373635);
+	--t-line: var(--vscode-panel-border, #303237);
 
 	/* Ink */
-	--t-fg: var(--vscode-foreground, #e8e6e4);
-	--t-muted: var(--vscode-descriptionForeground, #a2a09d);
-	--t-faint: var(--vscode-disabledForeground, #777572);
-	--t-link: var(--vscode-textLink-foreground, #7b8cff);
+	--t-fg: var(--vscode-foreground, #f5f3f0);
+	--t-muted: var(--vscode-descriptionForeground, #adb1bb);
+	--t-faint: var(--vscode-disabledForeground, #8c919b);
+	--t-link: var(--vscode-textLink-foreground, #ff9a7e);
 
 	/* One accent: primary actions, focus, the live state. */
-	--t-accent: var(--vscode-button-background, #7b8cff);
-	--t-accent-fg: var(--vscode-button-foreground, #0c1030);
-	--t-accent-hover: var(--vscode-button-hoverBackground, #93a1ff);
-	--t-badge: var(--vscode-activityBarBadge-background, #d9b36c);
-	--t-badge-fg: var(--vscode-activityBarBadge-foreground, #1b1408);
+	--t-accent: var(--vscode-button-background, #ff643e);
+	--t-accent-fg: var(--vscode-button-foreground, #18110e);
+	--t-accent-hover: var(--vscode-button-hoverBackground, #ff7957);
+	--t-badge: var(--vscode-activityBarBadge-background, #edb87f);
+	--t-badge-fg: var(--vscode-activityBarBadge-foreground, #18110e);
 	--t-accent-soft: color-mix(in srgb, var(--t-accent) 16%, transparent);
-	--t-focus: var(--vscode-focusBorder, #7b8cff);
+	--t-focus: var(--vscode-focusBorder, #ff643e);
 	/* The halo a running dot wears (mock: 0 0 0 3px rgba(109,172,195,.18)). */
 	--t-live-halo: color-mix(in srgb, var(--t-accent) 18%, transparent);
 
 	/* Semantic state. Amber is reserved for "needs you". */
 	--t-live: var(--t-accent);
-	--t-attn: var(--vscode-editorWarning-foreground, #d9b36c);
+	--t-attn: var(--vscode-editorWarning-foreground, #edb87f);
 	--t-attn-soft: color-mix(in srgb, var(--t-attn) 14%, transparent);
-	--t-ok: var(--vscode-charts-green, #9aa7ff);
+	--t-ok: var(--vscode-charts-green, #80d8ad);
 	--t-fail: var(--vscode-errorForeground, #d98c8c);
 	--t-fail-soft: color-mix(in srgb, var(--t-fail) 14%, transparent);
-	--t-added: var(--vscode-gitDecoration-addedResourceForeground, #9aa7ff);
+	--t-added: var(--vscode-gitDecoration-addedResourceForeground, #80d8ad);
 	--t-removed: var(--vscode-gitDecoration-deletedResourceForeground, #d98c8c);
 
 	/* Elevation: only for things that float (menus, popovers, dialogs). */
@@ -421,4 +421,14 @@ body.vscode-high-contrast-light {
 .t-context-menu-item:hover,
 .t-context-menu-item:focus-visible {
 	background: var(--vscode-menu-selectionBackground, var(--t-selected));
+}
+
+.t-context-menu-sep {
+	height: 1px;
+	margin: 4px 2px;
+	background: var(--vscode-menu-separatorBackground, var(--t-line));
+}
+
+.t-context-menu-item.danger {
+	color: var(--vscode-errorForeground);
 }

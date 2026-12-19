@@ -1,10 +1,10 @@
 // A minimal smart-HTTP git server (git http-backend as CGI) that insists on
 // Basic auth with the expected token, so the test proves the user's token
 // reached the pod. It never logs the token.
-const https = require("https");
-const { spawn, execFileSync } = require("child_process");
-const fs = require("fs");
-const path = require("path");
+const https = require("node:https");
+const { spawn, execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
 const ROOT = "/repos";
 const EXPECTED = process.env.EXPECTED_TOKEN;
 fs.mkdirSync(ROOT, { recursive: true });

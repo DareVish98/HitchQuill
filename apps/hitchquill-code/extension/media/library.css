@@ -2961,3 +2961,846 @@ body.vscode-light .library {
 	height: 100%;
 	background: var(--t-accent);
 }
+
+/* Each section carries its icon in the list. */
+.lib-tab:has(.t-icon) {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2);
+}
+
+.lib-tab .t-icon {
+	flex-shrink: 0;
+	opacity: 0.8;
+}
+
+.lib-tab-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* ---------- the app shell's catalog look ----------
+ * With the business view's top bar on, the Library is one of the app's
+ * screens: a quiet section list beside a page with a title and a line about
+ * the section, like the rest of the shell. */
+body[data-shell="on"] .library {
+	grid-template-columns: 232px minmax(0, 1fr);
+}
+
+body[data-shell="on"] .lib-nav {
+	gap: 3px;
+	padding: 26px 14px;
+	background: var(--t-surface-0);
+	border-right: 1px solid var(--t-line);
+}
+
+body[data-shell="on"] .lib-title {
+	padding: 0 10px 14px;
+	font-size: 17px;
+}
+
+body[data-shell="on"] .lib-tab {
+	padding: 8px 10px;
+	border-radius: 9px;
+	font-size: 13px;
+}
+
+body[data-shell="on"] .lib-tab[aria-selected="true"] {
+	background: var(--t-surface-2);
+	font-weight: var(--t-weight-strong);
+}
+
+body[data-shell="on"] .lib-tab[aria-selected="true"] .t-icon {
+	color: var(--t-link);
+	opacity: 1;
+}
+
+body[data-shell="on"] .lib-main {
+	max-width: 1080px;
+	padding: 0 clamp(22px, 4vw, 64px) 64px;
+}
+
+body[data-shell="on"] .lib-head {
+	margin: 0 calc(clamp(22px, 4vw, 64px) * -1);
+	padding: 30px clamp(22px, 4vw, 64px) 14px;
+	gap: 16px;
+}
+
+.lib-page-head {
+	display: grid;
+	gap: 6px;
+}
+
+.lib-page-title {
+	margin: 0;
+	font-size: clamp(22px, 2vw, 28px);
+	font-weight: 650;
+	letter-spacing: -0.01em;
+}
+
+.lib-page-about {
+	margin: 0;
+	color: var(--t-muted);
+	font-size: 14px;
+}
+
+body[data-shell="on"] .lib-row {
+	background: transparent;
+	border-radius: 0;
+	border-bottom: 1px solid var(--t-line);
+}
+
+body[data-shell="on"] .lib-row:hover {
+	background: color-mix(in srgb, var(--t-hover) 44%, transparent);
+}
+
+/* A page of its own (the shell's Orchestrations or Scheduled screen): the
+ * section fills the page; the top bar is the way to the other screens. */
+body[data-page="on"] .library {
+	grid-template-columns: minmax(0, 1fr);
+}
+
+body[data-page="on"] .lib-nav {
+	display: none;
+}
+
+body[data-page="on"] .lib-main {
+	max-width: 1120px;
+	width: 100%;
+	margin: 0 auto;
+	box-sizing: border-box;
+}
+
+.lib-state {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--t-muted);
+	font-size: var(--t-text-sm);
+	white-space: nowrap;
+}
+
+/* ---------- the design mocks' look ----------
+ * With the app shell on, the Library and its pages (Orchestrations,
+ * Scheduled) take the mocks' page: an eyebrow over a large title with the
+ * actions beside it, lists in bordered panels of rows, and state as chips. */
+body[data-shell="on"] {
+	font-size: 14px;
+	line-height: 1.45;
+}
+
+body[data-shell="on"] .library {
+	grid-template-columns: 205px minmax(0, 1fr);
+	width: 100%;
+	max-width: 1500px;
+	margin: 0 auto;
+	box-sizing: border-box;
+}
+
+body[data-shell="on"] .lib-nav {
+	gap: 3px;
+	padding: 18px 12px;
+	background: var(--t-surface-1);
+	border-right: 1px solid var(--t-line);
+}
+
+body[data-shell="on"] .lib-title {
+	padding: 0 9px 11px;
+	font-size: 19px;
+	font-weight: 670;
+	letter-spacing: -0.025em;
+	line-height: 1.15;
+}
+
+body[data-shell="on"] .lib-tab {
+	min-height: 33px;
+	padding: 6px 11px;
+	border: 1px solid transparent;
+	border-radius: 7px;
+	color: var(--t-muted);
+	font-size: 13px;
+	font-weight: 625;
+}
+
+body[data-shell="on"] .lib-tab:hover {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+
+body[data-shell="on"] .lib-tab[aria-selected="true"] {
+	background: var(--t-hover);
+	border-color: var(--t-line);
+	color: var(--t-fg);
+	font-weight: 625;
+}
+
+body[data-shell="on"] .lib-main {
+	max-width: none;
+	padding: 25px clamp(16px, 3vw, 44px) 40px;
+}
+
+body[data-page="on"] .library {
+	grid-template-columns: minmax(0, 1fr);
+}
+
+body[data-page="on"] .lib-main {
+	width: 100%;
+	max-width: 1160px;
+	margin: 0 auto;
+	padding: 36px clamp(20px, 4vw, 62px) 52px;
+}
+
+body[data-shell="on"] .lib-head {
+	position: static;
+	margin: 0;
+	padding: 0;
+	gap: 0;
+	background: none;
+	border: 0;
+}
+
+body[data-shell="on"] .lib-page-head {
+	display: flex;
+	justify-content: space-between;
+	align-items: flex-end;
+	gap: 15px;
+	margin: 0 0 24px;
+}
+
+body[data-shell="on"] .lib-page-heading {
+	flex: 1;
+	min-width: 0;
+}
+
+body[data-shell="on"] .lib-page-head .lib-toolbar-actions {
+	flex: none;
+	justify-content: flex-end;
+}
+
+.lib-eyebrow {
+	margin-bottom: 9px;
+	color: var(--t-faint);
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0.12em;
+}
+
+body[data-shell="on"] .lib-page-title {
+	font-size: 40px;
+	font-weight: 670;
+	letter-spacing: -0.025em;
+	line-height: 1.15;
+}
+
+body[data-shell="on"] .lib-page-about {
+	margin: 8px 0 0;
+	color: var(--t-muted);
+	font-size: 15px;
+}
+
+body[data-shell="on"] .lib-toolbar-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+body[data-shell="on"] .lib-toolbar {
+	margin: 0 0 16px;
+	padding: 0;
+}
+
+body[data-shell="on"] .lib-search {
+	min-height: 35px;
+	padding: 5px 8px;
+	background: var(--t-surface-2);
+	border: 1px solid var(--t-line);
+	border-radius: 7px;
+}
+
+body[data-shell="on"] .lib-search:focus-within {
+	border-color: var(--t-accent);
+}
+
+/* Buttons, as the mocks draw them. */
+body[data-shell="on"] .t-btn {
+	min-height: 33px;
+	gap: 7px;
+	padding: 6px 11px;
+	border: 1px solid var(--t-line);
+	border-radius: 7px;
+	background: var(--t-surface-1);
+	color: var(--t-fg);
+	font-size: 13px;
+	font-weight: 625;
+	line-height: 1.15;
+}
+
+body[data-shell="on"] .t-btn:hover:not(:disabled) {
+	background: var(--t-hover);
+	border-color: color-mix(in srgb, var(--t-fg) 22%, var(--t-line));
+}
+
+body[data-shell="on"] .t-btn.t-primary {
+	background: var(--t-accent);
+	border-color: var(--t-accent);
+	color: var(--t-accent-fg);
+	font-weight: 750;
+}
+
+body[data-shell="on"] .t-btn.t-primary:hover:not(:disabled) {
+	background: var(--t-accent-hover);
+	border-color: var(--t-accent-hover);
+}
+
+body[data-shell="on"] .t-btn.t-ghost {
+	background: transparent;
+	border-color: transparent;
+	color: var(--t-muted);
+}
+
+body[data-shell="on"] .t-btn.t-ghost:hover:not(:disabled) {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+
+/* Sections and their lists: a panel of rows. */
+body[data-shell="on"] .lib-section-title,
+.lib-sched-group-title {
+	font-size: 19px;
+	font-weight: 670;
+	letter-spacing: -0.025em;
+	line-height: 1.15;
+}
+
+body[data-shell="on"] .lib-section-head {
+	margin-bottom: 8px;
+}
+
+body[data-shell="on"] .lib-list {
+	overflow: hidden;
+	background: var(--t-surface-1);
+	border: 1px solid var(--t-line);
+	border-radius: 9px;
+}
+
+body[data-shell="on"] .lib-row {
+	min-height: 54px;
+	padding: 2px 9px;
+	gap: 9px;
+	background: transparent;
+	border-radius: 0;
+	border-bottom: 1px solid var(--t-line);
+}
+
+body[data-shell="on"] .lib-row:last-child {
+	border-bottom: 0;
+}
+
+body[data-shell="on"] .lib-row:hover {
+	background: transparent;
+}
+
+body[data-shell="on"] .lib-row-lead {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 29px;
+	height: 29px;
+	border: 1px solid var(--t-line);
+	border-radius: 6px;
+	background: var(--t-surface-2);
+	color: var(--t-muted);
+}
+
+body[data-shell="on"] .lib-row-title {
+	color: var(--t-fg);
+	font-size: 14px;
+	font-weight: 650;
+}
+
+body[data-shell="on"] .lib-row-title.lib-link:hover {
+	color: var(--t-link);
+	text-decoration: none;
+}
+
+body[data-shell="on"] .lib-row-sub {
+	color: var(--t-muted);
+	font-size: 12px;
+}
+
+.lib-chip {
+	display: inline-flex;
+	align-items: center;
+	min-height: 20px;
+	padding: 1px 7px;
+	border: 1px solid var(--t-line);
+	border-radius: 5px;
+	background: var(--t-surface-2);
+	color: var(--t-muted);
+	font-size: 11px;
+	font-weight: 660;
+	white-space: nowrap;
+}
+
+.lib-chip.is-ok {
+	color: var(--t-ok);
+	background: color-mix(in srgb, var(--t-ok) 9%, var(--t-surface-1));
+}
+
+.lib-chip.is-warm {
+	color: var(--t-attn);
+	background: color-mix(in srgb, var(--t-attn) 9%, var(--t-surface-1));
+}
+
+.lib-chip.is-blue {
+	color: var(--vscode-charts-blue, #a8bfff);
+	background: color-mix(
+		in srgb,
+		var(--vscode-charts-blue, #a8bfff) 9%,
+		var(--t-surface-1)
+	);
+}
+
+.lib-chip.is-fail {
+	color: var(--t-fail);
+	background: color-mix(in srgb, var(--t-fail) 9%, var(--t-surface-1));
+}
+
+/* Scheduled: tasks by folder; a task opens on its own. */
+.lib-sched-group {
+	margin: 0 0 16px;
+}
+
+.lib-sched-group-title {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	margin: 0 0 8px;
+}
+
+.lib-sched-detail {
+	margin-top: 12px;
+}
+
+body[data-shell="on"] .lib-sched-detail .lib-sched-card {
+	background: var(--t-surface-1);
+	border: 1px solid var(--t-line);
+	border-radius: 9px;
+}
+
+body[data-shell="on"] .lib-empty {
+	display: grid;
+	justify-items: start;
+	align-content: center;
+	min-height: 116px;
+	padding: 23px;
+	background: var(--t-surface-1);
+	border: 1px solid var(--t-line);
+	border-radius: 9px;
+	color: var(--t-muted);
+}
+
+body[data-page="on"] .lib-toolbar {
+	display: none;
+}
+
+body[data-shell="on"] .lib-tab .t-icon {
+	display: none;
+}
+
+body[data-shell="on"] .lib-search {
+	max-width: 260px;
+}
+
+/* ---------- one orchestration or task, on its own page (the mocks) ---------- */
+body.lib-detail .lib-head {
+	display: none;
+}
+
+.lib-back {
+	align-self: flex-start;
+	margin: 0 0 10px -6px;
+}
+
+.lib-detail-head {
+	margin-bottom: 14px;
+}
+
+.lib-panel-box {
+	overflow: hidden;
+	background: var(--t-surface-1);
+	border: 1px solid var(--t-line);
+	border-radius: 9px;
+}
+
+.lib-panel-box.lib-pad {
+	padding: 4px 14px;
+}
+
+body[data-shell="on"] .lib-panel-box > .lib-list {
+	border: 0;
+	border-radius: 0;
+}
+
+.lib-detail-subhead {
+	margin: 18px 0 8px;
+	font-size: 19px;
+	font-weight: 670;
+	letter-spacing: -0.025em;
+}
+
+.lib-facts {
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr);
+	gap: 7px 12px;
+	margin: 10px 0 15px;
+}
+
+.lib-facts dt {
+	color: var(--t-muted);
+}
+
+.lib-facts dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.lib-facts dd .t-btn {
+	margin-left: 4px;
+}
+
+/* The orchestration map: steps round the coordination hub. */
+.crew-layout {
+	--ground: #17191b;
+	--strong: #43464e;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(240px, 295px);
+	border: 1px solid var(--t-line);
+	border-radius: 12px;
+	overflow: hidden;
+}
+
+body.vscode-light .crew-layout {
+	--ground: #eeece7;
+	--strong: #c1bdb4;
+}
+
+.crew-campus {
+	position: relative;
+	min-width: 0;
+	background-color: var(--ground);
+	background-image:
+		repeating-linear-gradient(
+			24deg,
+			transparent 0 30px,
+			color-mix(in srgb, var(--t-faint) 20%, transparent) 31px,
+			transparent 32px
+		),
+		repeating-linear-gradient(
+			-24deg,
+			transparent 0 30px,
+			color-mix(in srgb, var(--t-faint) 20%, transparent) 31px,
+			transparent 32px
+		);
+}
+
+.crew-campus header {
+	padding: 14px 14px 0;
+	display: flex;
+	justify-content: space-between;
+	gap: 10px;
+}
+
+.crew-campus h2,
+.station-inspector h2 {
+	margin: 0;
+	font-size: 17px;
+	font-weight: 670;
+	letter-spacing: -0.02em;
+}
+
+.crew-campus header span,
+.map-pagination span {
+	color: var(--t-muted);
+	font-size: 12px;
+}
+
+.campus-ground {
+	height: clamp(345px, 41vw, 485px);
+	position: relative;
+	margin: 0 12px;
+	isolation: isolate;
+}
+
+.handoff-paths {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+}
+
+.handoff-paths path {
+	fill: none;
+	stroke: var(--strong);
+	stroke-width: 2;
+	vector-effect: non-scaling-stroke;
+	stroke-dasharray: 4 5;
+}
+
+.handoff-paths .complete {
+	stroke: var(--t-ok);
+	opacity: 0.7;
+	stroke-dasharray: none;
+}
+
+.handoff-paths .running {
+	stroke: var(--t-accent);
+	stroke-width: 3;
+	stroke-dasharray: 7 7;
+	animation: lib-handoff 1.2s linear infinite;
+}
+
+@keyframes lib-handoff {
+	to {
+		stroke-dashoffset: -28;
+	}
+}
+
+.station {
+	position: absolute;
+	left: var(--x);
+	top: var(--y);
+	transform: translate(-50%, -58%);
+	width: clamp(90px, 20%, 154px);
+	padding: 0;
+	display: grid;
+	justify-items: center;
+	gap: 0;
+	border: 0;
+	background: transparent;
+	color: var(--t-fg);
+	cursor: pointer;
+	isolation: isolate;
+	--station-light: var(--t-faint);
+}
+
+.hub-station {
+	width: clamp(118px, 26%, 200px);
+	z-index: 1;
+}
+
+.station-selected {
+	z-index: 2;
+}
+
+.station-art {
+	width: 100%;
+	display: block;
+	filter: drop-shadow(0 6px 4px #0005);
+	transition: transform 0.18s;
+}
+
+.station-art svg {
+	width: 100%;
+	height: auto;
+	display: block;
+	pointer-events: none;
+	transform: scale(1.18);
+	transform-origin: center 68%;
+}
+
+.station:hover .station-art,
+.station-selected .station-art {
+	transform: translateY(-5px);
+}
+
+.station.waiting .station-art {
+	filter: saturate(0.38) brightness(0.82) drop-shadow(0 6px 4px #0005);
+}
+
+.station.running {
+	--station-light: var(--t-accent);
+}
+
+.station.complete {
+	--station-light: var(--t-ok);
+}
+
+.station.paused {
+	--station-light: var(--t-attn);
+}
+
+.station.failed {
+	--station-light: var(--t-fail);
+}
+
+.station.running .station-art {
+	animation: lib-station-lights 2s ease-in-out infinite;
+}
+
+@keyframes lib-station-lights {
+	50% {
+		filter: drop-shadow(0 0 13px #ff643e73);
+	}
+}
+
+.station-label {
+	max-width: 100%;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	padding: 4px 7px;
+	background: var(--t-surface-1);
+	border: 1px solid var(--t-line);
+	border-radius: 6px;
+	font-weight: 660;
+	font-size: 11px;
+	line-height: 1.25;
+	text-wrap: balance;
+}
+
+.station-selected .station-label {
+	border-color: var(--t-accent);
+}
+
+.station-label .t-icon,
+.station-label svg {
+	width: 12px;
+	height: 12px;
+	color: var(--t-accent);
+}
+
+.station-label i,
+.crew-steps i,
+.map-legend i {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--station-light);
+	flex: none;
+	--station-light: var(--t-faint);
+}
+
+.station .station-label i {
+	--station-light: inherit;
+}
+
+.map-legend .complete,
+.crew-steps .complete {
+	--station-light: var(--t-ok);
+}
+
+.map-legend .running,
+.crew-steps .running {
+	--station-light: var(--t-accent);
+}
+
+.map-legend .paused,
+.crew-steps .paused {
+	--station-light: var(--t-attn);
+}
+
+.crew-steps .failed {
+	--station-light: var(--t-fail);
+}
+
+.map-legend,
+.map-pagination {
+	display: flex;
+	justify-content: center;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 11px;
+	padding: 8px 10px;
+	background: color-mix(in srgb, var(--ground) 89%, transparent);
+}
+
+.map-legend span,
+.crew-steps button > span:first-child {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--t-muted);
+	font-size: 12px;
+}
+
+.station-inspector {
+	padding: 14px;
+	min-width: 0;
+	background: var(--t-surface-1);
+	border-left: 1px solid var(--t-line);
+}
+
+.station-inspector .lib-section-title {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.station-inspector section {
+	border-top: 1px solid var(--t-line);
+	margin-top: 16px;
+	padding-top: 13px;
+}
+
+.station-inspector h3 {
+	margin: 0;
+	font-size: 13px;
+	font-weight: 650;
+}
+
+.lib-detail-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.crew-steps {
+	list-style: none;
+	margin: 7px 0 0;
+	padding: 0;
+}
+
+.crew-steps button {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	padding: 7px 4px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--t-fg);
+	text-align: left;
+	cursor: pointer;
+}
+
+.crew-steps button:hover,
+.crew-steps .selected {
+	background: var(--t-hover);
+}
+
+@media (max-width: 840px) {
+	.crew-layout {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.station-inspector {
+		border-left: 0;
+		border-top: 1px solid var(--t-line);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.handoff-paths .running,
+	.station.running .station-art {
+		animation: none;
+	}
+}

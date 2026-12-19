@@ -779,6 +779,12 @@ const registry = Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Con
 					localize({ key: 'navigationControlEnabled', comment: ['{0}, {1} is a placeholder for a setting identifier.'] }, "Controls whether the navigation control is shown in the custom title bar. This setting only has an effect when {0} is not set to {1}.", '`#window.customTitleBarVisibility#`', '`never`'),
 				agentsWindow: { default: false, readOnly: true },
 			},
+			[LayoutSettings.HITCHQUILL_SHELL]: {
+				'type': 'boolean',
+				'default': false,
+				'markdownDescription': localize('hitchquillShell', "Controls whether the title bar shows HitchQuill's app shell: the screens (Headquarters, Workspace, Library, Admin), search and notifications. The business view turns this on."),
+				agentsWindow: { default: false, readOnly: true },
+			},
 			[LayoutSettings.LAYOUT_ACTIONS]: {
 				'type': 'boolean',
 				'default': true,

@@ -20,6 +20,7 @@ import {
 import * as vscode from "vscode";
 import { showForm, showModalWarning } from "./dialogs";
 import { learnedMemoryAllowed } from "./edition";
+import { statusName } from "./statusName";
 
 /** HitchQuill reads this many characters of the person's own memory on each turn. */
 const OWN_MEMORY_LIMIT = 4_000;
@@ -106,6 +107,7 @@ export function startLearnedMemoryStatus(
 		vscode.StatusBarAlignment.Right,
 		89,
 	);
+	item.name = statusName("memory suggestions");
 	item.command = {
 		command: "hitchquill.openLibrary",
 		title: "Open Memory",

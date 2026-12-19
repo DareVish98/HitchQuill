@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { IN_APP } from "../inApp";
 import { EmptyState, SkeletonFigures, SkeletonRows } from "../ui";
 import { AdminList } from "./AdminList";
 import {
@@ -80,6 +81,30 @@ function DayPicker({
 				<option value={90}>Last 90 days</option>
 			</select>
 		</label>
+	);
+}
+
+/** The period as the app's segmented control (inside the app). */
+function DaySegments({
+	days,
+	onChange,
+}: {
+	days: number;
+	onChange: (days: number) => void;
+}) {
+	return (
+		<fieldset className="seg" aria-label="Period">
+			{[7, 30, 90].map((value) => (
+				<button
+					key={value}
+					type="button"
+					aria-pressed={value === days}
+					onClick={() => onChange(value)}
+				>
+					{value} days
+				</button>
+			))}
+		</fieldset>
 	);
 }
 
@@ -1939,11 +1964,94 @@ function useWaitingCount(): number {
 
 export function AdminApp({ identity }: { identity: Identity }) {
 	const waiting = useWaitingCount();
-	const page = adminPage(window.location.pathname);
+	const [page, setPage] = useState(() => adminPage(window.location.pathname));
+	// Back and forward move between sections without loading the page again.
+	useEffect(() => {
+		const onPop = () => setPage(adminPage(window.location.pathname));
+		window.addEventListener("popstate", onPop);
+		return () => window.removeEventListener("popstate", onPop);
+	}, []);
+	/** A section link switches in place: a full load blanks the page and its
+	 * layout jumps while it comes back. A modified click still opens a tab. */
+	const go = useCallback(
+		(event: React.MouseEvent<HTMLAnchorElement>, id: Page) => {
+			if (
+				event.button !== 0 ||
+				event.metaKey ||
+				event.ctrlKey ||
+				event.shiftKey ||
+				event.altKey
+			)
+				return;
+			event.preventDefault();
+			if (id !== adminPage(window.location.pathname))
+				window.history.pushState(null, "", `/admin/${id}`);
+			setPage(id);
+			window.scrollTo(0, 0);
+		},
+		[],
+	);
 	const [days, setDays] = useState(30);
 	const usagePage =
 		page !== "connectors" && page !== "budgets" && page !== "feedback";
 	const onDays = useCallback((value: number) => setDays(value), []);
+	const content = (
+		<>
+			{page === "overview" ? <OverviewPage days={days} /> : null}
+			{page === "users" ? <UsersPage days={days} identity={identity} /> : null}
+			{page === "activity" ? <ActivityPage days={days} /> : null}
+			{page === "models" ? (
+				<ModelsPage days={days} identity={identity} />
+			) : null}
+			{page === "connectors" ? <ConnectorsPage identity={identity} /> : null}
+			{page === "cloud" ? <CloudTasks identity={identity} /> : null}
+			{page === "memory" ? <MemoryPolicy identity={identity} /> : null}
+			{page === "health" ? <HealthPage days={days} /> : null}
+			{page === "budgets" ? <BudgetsPage identity={identity} /> : null}
+			{page === "feedback" ? <FeedbackPage identity={identity} /> : null}
+		</>
+	);
+	const tabCount =
+		waiting > 0 ? (
+			<span
+				className="tab-count"
+				role="status"
+				aria-label={`${waiting} waiting for an answer`}
+			>
+				{waiting}
+			</span>
+		) : null;
+	if (IN_APP) {
+		const label = PAGES.find(([id]) => id === page)?.[1] ?? "Overview";
+		return (
+			<div className="app-layout">
+				<nav className="app-nav" aria-label="Admin sections">
+					<h2>Admin</h2>
+					{PAGES.map(([id, name]) => (
+						<a
+							key={id}
+							href={`/admin/${id}`}
+							onClick={(event) => go(event, id)}
+							aria-current={id === page ? "page" : undefined}
+						>
+							{name}
+							{id === "budgets" ? tabCount : null}
+						</a>
+					))}
+				</nav>
+				<div className="app-page">
+					<header className="app-head">
+						<div>
+							<div className="eyebrow">ADMIN</div>
+							<h1>{label}</h1>
+						</div>
+						{usagePage ? <DaySegments days={days} onChange={onDays} /> : null}
+					</header>
+					{content}
+				</div>
+			</div>
+		);
+	}
 	return (
 		<>
 			<div className="page-head">
@@ -1958,34 +2066,16 @@ export function AdminApp({ identity }: { identity: Identity }) {
 					<a
 						key={id}
 						href={`/admin/${id}`}
+						onClick={(event) => go(event, id)}
 						aria-current={id === page ? "page" : undefined}
 					>
 						{label}
-						{id === "budgets" && waiting > 0 ? (
-							<span
-								className="tab-count"
-								role="status"
-								aria-label={`${waiting} waiting for an answer`}
-							>
-								{waiting}
-							</span>
-						) : null}
+						{id === "budgets" ? tabCount : null}
 					</a>
 				))}
 				{usagePage ? <DayPicker days={days} onChange={onDays} /> : null}
 			</nav>
-			{page === "overview" ? <OverviewPage days={days} /> : null}
-			{page === "users" ? <UsersPage days={days} identity={identity} /> : null}
-			{page === "activity" ? <ActivityPage days={days} /> : null}
-			{page === "models" ? (
-				<ModelsPage days={days} identity={identity} />
-			) : null}
-			{page === "connectors" ? <ConnectorsPage identity={identity} /> : null}
-			{page === "cloud" ? <CloudTasks identity={identity} /> : null}
-			{page === "memory" ? <MemoryPolicy identity={identity} /> : null}
-			{page === "health" ? <HealthPage days={days} /> : null}
-			{page === "budgets" ? <BudgetsPage identity={identity} /> : null}
-			{page === "feedback" ? <FeedbackPage identity={identity} /> : null}
+			{content}
 		</>
 	);
 }

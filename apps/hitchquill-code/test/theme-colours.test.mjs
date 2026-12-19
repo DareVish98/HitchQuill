@@ -41,7 +41,7 @@ test("the shipped themes are the default accent on the grey that was already the
 		assert.equal(colors.foreground, grey.fg, mode);
 	}
 	// Semantic colours are not the accent: git added stays green whatever is chosen.
-	assert.match(dark["gitDecoration.addedResourceForeground"], /^#6fcf9a/i);
+	assert.match(dark["gitDecoration.addedResourceForeground"], /^#80d8ad/i);
 });
 
 test("choosing the defaults changes nothing", () => {

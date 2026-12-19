@@ -136,6 +136,9 @@ export class AuxiliaryWindowsMainService extends Disposable implements IAuxiliar
 				case 'window-always-on-top':
 					overrides.alwaysOnTop = true;
 					break;
+				case 'window-small': // HitchQuill: Mini HQ
+					overrides.small = true;
+					break;
 				case 'window-frameless':
 					overrides.frameless = true;
 					break;

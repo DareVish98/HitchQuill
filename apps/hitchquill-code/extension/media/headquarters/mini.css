@@ -1,0 +1,133 @@
+/* Mini HQ: the tower, two counts and Expand, legible at 330 × 275. */
+:root {
+	--lamp: #ff6842;
+	--faint: #afada2;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+	height: 100vh;
+	overflow: hidden;
+	color: var(--t-fg, #f6f4ef);
+	background: radial-gradient(#343941, #13161a);
+	font: 13px / 1.4 var(--t-font);
+}
+
+#mini {
+	position: relative;
+	display: grid;
+	grid-template-rows: auto minmax(0, 1fr) auto;
+	height: 100vh;
+	overflow: hidden;
+}
+
+button {
+	font: inherit;
+	color: inherit;
+	background: none;
+	border: 0;
+	cursor: pointer;
+}
+
+header,
+footer {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 12px;
+}
+
+header strong {
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+#running {
+	color: #c9ced6;
+	white-space: nowrap;
+}
+
+#pin {
+	margin-left: auto;
+	padding: 3px;
+	border-radius: 6px;
+	opacity: 0.6;
+}
+
+#pin.on {
+	opacity: 1;
+	color: #ffa07a;
+}
+
+#pin .ico,
+#expand .ico {
+	width: 14px;
+	height: 14px;
+	vertical-align: -2px;
+}
+
+#house {
+	position: relative;
+	min-height: 0;
+	overflow: hidden;
+	padding: 0;
+}
+
+#house svg {
+	position: absolute;
+	inset: 0 8px;
+	width: calc(100% - 16px);
+	height: 100%;
+}
+
+#count {
+	position: absolute;
+	top: 44px;
+	left: 50%;
+	min-width: 26px;
+	height: 26px;
+	padding: 0 7px;
+	border-radius: 13px;
+	background: #ea3f47;
+	color: white;
+	font-weight: 700;
+	box-shadow: 0 0 12px #ea3f4788;
+}
+
+#count[hidden] {
+	display: none;
+}
+
+footer {
+	justify-content: space-between;
+}
+
+#decisions:disabled {
+	color: #9aa1ab;
+	cursor: default;
+}
+
+#expand {
+	color: #ffa07a;
+}
+
+button:focus-visible {
+	outline: 2px solid #ffa07a;
+	outline-offset: 2px;
+	border-radius: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	* {
+		animation: none !important;
+	}
+}
+
+.still * {
+	animation-play-state: paused !important;
+}

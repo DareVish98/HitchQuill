@@ -155,6 +155,7 @@ export function registerThemeColours(
 			(key) =>
 				(
 					({
+						graphite: "Soft near-black; warm paper in light",
 						charcoal: "A neutral grey",
 						slate: "Cool, blue-tinted",
 						stone: "Warm",

@@ -40,6 +40,8 @@ const KEY = {
 	server: "hitchquill.edition.server",
 	view: "hitchquill.edition.view",
 	admin: "hitchquill.edition.admin",
+	name: "hitchquill.edition.name",
+	email: "hitchquill.edition.email",
 	enabled: "hitchquill.edition.enabledConnectors",
 	seen: "hitchquill.edition.seenConnectors",
 	catalog: "hitchquill.edition.catalog",
@@ -47,7 +49,11 @@ const KEY = {
 	learned: "hitchquill.edition.learnedMemory",
 	restore: "hitchquill.edition.restoreSettings",
 	welcomed: "hitchquill.edition.welcomed",
+	layout: "hitchquill.edition.layout",
 } as const;
+
+/** Settings only the business view changes; the developer view keeps its own. */
+const BUSINESS_ONLY_SETTINGS = new Set(["hitchquill.harness.default"]);
 
 export type ConnectorRow = CatalogEntry & { enabled: boolean };
 export type ConnectorsSnapshot = {
@@ -73,7 +79,8 @@ export class EditionService implements vscode.Disposable {
 	private catalog: CatalogEntry[] = [];
 	private token: string | undefined;
 	private error: string | undefined;
-	private applied: Edition | undefined;
+	/** The edition and layout last applied, as "edition|app" or "edition|classic". */
+	private applied: string | undefined;
 	private disposables: vscode.Disposable[] = [];
 	private readonly crashLimiter = new CrashReportLimiter();
 
@@ -115,6 +122,23 @@ export class EditionService implements vscode.Disposable {
 	/** The edition from the control plane, as last seen. */
 	get serverEdition(): Edition {
 		return parseEdition(this.context.globalState.get(KEY.server));
+	}
+
+	/** Whether the control plane says this person is an admin, as last seen. */
+	get isAdmin(): boolean {
+		return this.context.globalState.get(KEY.admin) === true;
+	}
+
+	/** The person's name (or email) from the control plane, as last seen. */
+	get displayName(): string | undefined {
+		const name = this.context.globalState.get(KEY.name);
+		return typeof name === "string" ? name : undefined;
+	}
+
+	/** The person's email from the control plane, for the profile menu only. */
+	get email(): string | undefined {
+		const email = this.context.globalState.get(KEY.email);
+		return typeof email === "string" ? email : undefined;
 	}
 
 	/** Admins can look at either view; other business users cannot leave theirs. */
@@ -316,15 +340,32 @@ export class EditionService implements vscode.Disposable {
 		this.token = token;
 		if (!token) return;
 		try {
-			const me = await this.get<{ edition?: string; roles?: string[] }>(
-				"/auth/me",
-				token,
-			);
+			const me = await this.get<{
+				edition?: string;
+				roles?: string[];
+				name?: string;
+				email?: string;
+			}>("/auth/me", token);
 			const edition = parseEdition(me.edition);
 			await this.context.globalState.update(KEY.server, edition);
 			await this.context.globalState.update(
 				KEY.admin,
 				Array.isArray(me.roles) && me.roles.includes("admin"),
+			);
+			// Only for the initials on the account button; never sent anywhere.
+			await this.context.globalState.update(
+				KEY.name,
+				typeof me.name === "string" && me.name.trim()
+					? me.name.trim()
+					: typeof me.email === "string"
+						? me.email
+						: undefined,
+			);
+			await this.context.globalState.update(
+				KEY.email,
+				typeof me.email === "string" && me.email.trim()
+					? me.email.trim()
+					: undefined,
 			);
 			this.error = undefined;
 			try {
@@ -399,6 +440,23 @@ export class EditionService implements vscode.Disposable {
 	}
 
 	/** Developers and admins may open either view; other business users cannot leave theirs. */
+	/** Whether the window uses the app layout (the top bar's screens, no editor
+	 * tabs). The business view always does; a developer can go back to the
+	 * classic editor layout. */
+	get appLayout(): boolean {
+		return (
+			this.effective() === "business" ||
+			this.context.globalState.get<string>(KEY.layout) !== "classic"
+		);
+	}
+
+	/** A developer's choice of layout: the app, or the classic editor window. */
+	async setLayout(layout: "app" | "classic"): Promise<void> {
+		await this.context.globalState.update(KEY.layout, layout);
+		await this.applyShell();
+		this.changed.fire();
+	}
+
 	async setView(view: Edition): Promise<boolean> {
 		if (view === "developer" && !this.canSwitchView) return false;
 		await this.context.globalState.update(KEY.view, view);
@@ -531,10 +589,17 @@ export class EditionService implements vscode.Disposable {
 			"hitchquill.canSwitchView",
 			this.canSwitchView,
 		);
+		const app = this.appLayout;
+		await vscode.commands.executeCommand(
+			"setContext",
+			"hitchquill.appLayout",
+			app,
+		);
 		await this.updateHomeKeys();
-		if (this.applied === edition) return;
+		const state = `${edition}|${app ? "app" : "classic"}`;
+		if (this.applied === state) return;
 		const first = this.applied === undefined;
-		this.applied = edition;
+		this.applied = state;
 		const configuration = vscode.workspace.getConfiguration();
 		let restore = this.context.globalState.get<Record<string, unknown>>(
 			KEY.restore,
@@ -553,18 +618,29 @@ export class EditionService implements vscode.Disposable {
 				await this.context.globalState.update(KEY.restore, restore);
 			}
 		}
-		if (edition === "business") {
+		if (app) {
+			const fresh = !restore;
 			if (!restore) {
 				const snapshot: Record<string, unknown> = {};
 				for (const key of Object.keys(BUSINESS_WORKBENCH_SETTINGS))
 					snapshot[key] = configuration.inspect(key)?.globalValue ?? null;
 				await this.context.globalState.update(KEY.restore, snapshot);
+				restore = snapshot;
 			}
-			for (const [key, value] of Object.entries(BUSINESS_WORKBENCH_SETTINGS))
+			for (const [key, value] of Object.entries(BUSINESS_WORKBENCH_SETTINGS)) {
+				// The developer view keeps its own choice of these (as it was before
+				// the app layout changed anything).
+				const own = edition !== "business" && BUSINESS_ONLY_SETTINGS.has(key);
+				const saved = (restore ?? {})[key];
 				await configuration
-					.update(key, value, vscode.ConfigurationTarget.Global)
+					.update(
+						key,
+						own ? (saved === null ? undefined : saved) : value,
+						vscode.ConfigurationTarget.Global,
+					)
 					.then(undefined, () => undefined);
-			if (!first || !restore) {
+			}
+			if (!first || fresh) {
 				await vscode.commands.executeCommand("workbench.action.closePanel");
 				await vscode.commands.executeCommand(
 					"workbench.action.closeAuxiliaryBar",
@@ -583,8 +659,8 @@ export class EditionService implements vscode.Disposable {
 			this.sidebarTimer = setTimeout(
 				() => {
 					this.sidebarTimer = undefined;
-					// Switched back to the developer view meanwhile: leave the sidebar be.
-					if (this.effective() !== "business") return;
+					// Switched to the classic layout meanwhile: leave the sidebar be.
+					if (!this.appLayout) return;
 					void vscode.commands.executeCommand(
 						"workbench.view.extension.hitchquill",
 					);
@@ -765,6 +841,12 @@ export function registerEditionCommands(
 			await service.dismissIntro();
 			await service.sampleChat();
 		}),
+		vscode.commands.registerCommand("hitchquill.useClassicLayout", () =>
+			service.setLayout("classic"),
+		),
+		vscode.commands.registerCommand("hitchquill.useAppLayout", () =>
+			service.setLayout("app"),
+		),
 		vscode.commands.registerCommand("hitchquill.switchToBusinessView", () =>
 			service.setView("business"),
 		),

@@ -43,6 +43,14 @@ test("the dialog keeps the native signatures and falls back when it cannot open"
 	const dialogs = readFileSync(path.join(src, "dialogs.ts"), "utf8");
 	assert.match(dialogs, /export function showInputBox\(/);
 	assert.match(dialogs, /export function showQuickPick</);
+	// A choice opens as a menu over the window first (never a form with
+	// Filter and Select); only where that cannot open, the dialog tab.
+	assert.match(
+		dialogs,
+		/const menu = await inWindowMenu\(list, options, token\);\s*if \(menu\.shown\) return menu\.value;/,
+	);
+	assert.match(dialogs, /"_hitchquill\.menu\.show"/);
+	assert.match(dialogs, /onCancellationRequested\([\s\S]*?MENU_CLOSE/);
 	// Not installed, multi-select or a webview failure: the native prompt.
 	assert.match(dialogs, /if \(!extensionUri\) return native\(\)/);
 	assert.match(dialogs, /options\.canPickMany\) return native\(\)/);

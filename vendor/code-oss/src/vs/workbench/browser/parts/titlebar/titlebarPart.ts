@@ -30,6 +30,7 @@ import { IContextKey, IContextKeyService } from '../../../../platform/contextkey
 import { IHostService } from '../../../services/host/browser/host.js';
 import { WindowTitle } from './windowTitle.js';
 import { CommandCenterControl } from './commandCenterControl.js';
+import { HitchQuillShellBar, HITCHQUILL_SHELL_HEIGHT } from './hitchquillShell.js';
 import { Categories } from '../../../../platform/action/common/actionCommonCategories.js';
 import { HiddenItemStrategy, MenuWorkbenchToolBar, WorkbenchToolBar } from '../../../../platform/actions/browser/toolbar.js';
 import { IActionViewItemService } from '../../../../platform/actions/browser/actionViewItemService.js';
@@ -233,7 +234,7 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
 
 	get minimumHeight(): number {
 		const wcoEnabled = isWeb && isWCOEnabled();
-		let value = this.isCommandCenterVisible || wcoEnabled ? DEFAULT_CUSTOM_TITLEBAR_HEIGHT : 30;
+		let value = this.shellBar?.value ? HITCHQUILL_SHELL_HEIGHT : this.isCommandCenterVisible || wcoEnabled ? DEFAULT_CUSTOM_TITLEBAR_HEIGHT : 30;
 		if (wcoEnabled) {
 			value = Math.max(value, getWCOTitlebarAreaRect(getWindow(this.element))?.height ?? 0);
 		}
@@ -290,6 +291,14 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
 
 	private readonly titleDisposables = this._register(new DisposableStore());
 	private titleBarStyle: TitlebarStyle;
+
+	/** HitchQuill: the business view's app shell, when it is on (main window only). */
+	private readonly shellBar = this._register(new MutableDisposable<HitchQuillShellBar>());
+
+	/** HitchQuill: whether the app shell is showing (its bar sets the title bar's height). */
+	protected get isShellVisible(): boolean {
+		return !!this.shellBar?.value;
+	}
 
 	private isInactive: boolean = false;
 
@@ -404,6 +413,30 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
 		if (event.affectsConfiguration(LayoutSettings.COMMAND_CENTER)) {
 			this.recreateTitle();
 		}
+
+		// HitchQuill app shell
+		if (event.affectsConfiguration(LayoutSettings.HITCHQUILL_SHELL)) {
+			this.updateShell();
+			this._onDidChange.fire(undefined);
+		}
+	}
+
+	private updateShell(): void {
+		const on = !this.isAuxiliary &&
+			hasCustomTitlebar(this.configurationService, this.titleBarStyle) &&
+			this.configurationService.getValue<boolean>(LayoutSettings.HITCHQUILL_SHELL) === true;
+		if (on === !!this.shellBar.value) {
+			return;
+		}
+		if (on) {
+			const bar = this.instantiationService.createInstance(HitchQuillShellBar);
+			this.rootContainer.insertBefore(bar.element, this.rightContent);
+			this.shellBar.value = bar;
+		} else {
+			this.shellBar.value?.element.remove();
+			this.shellBar.clear();
+		}
+		this.element.classList.toggle('hq-shell-on', on);
 	}
 
 	private recreateTitle(): void {
@@ -586,6 +619,8 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
 				}, true /* capture phase to prevent command center from opening */));
 			}
 		}
+
+		this.updateShell();
 
 		this.updateStyles();
 

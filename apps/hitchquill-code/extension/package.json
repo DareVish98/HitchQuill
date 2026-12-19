@@ -121,6 +121,26 @@
 		],
 		"commands": [
 			{
+				"command": "hitchquill.openOrchestrations",
+				"title": "Open Orchestrations",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.openScheduled",
+				"title": "Open Scheduled",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.headquarters.open",
+				"title": "Open Headquarters",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.shell.search",
+				"title": "Search Chats, Files and Commands",
+				"category": "HitchQuill"
+			},
+			{
 				"command": "hitchquill.chat.worktreeMenu",
 				"title": "Chat Branch and Worktree Menu",
 				"category": "HitchQuill"
@@ -1101,6 +1121,16 @@
 			{
 				"command": "hitchquill.switchToBusinessView",
 				"title": "HitchQuill: Switch to the Business View",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.useClassicLayout",
+				"title": "HitchQuill: Use the Classic Editor Layout",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.useAppLayout",
+				"title": "HitchQuill: Use the App Layout",
 				"category": "HitchQuill"
 			},
 			{
@@ -2249,6 +2279,14 @@
 					"when": "hitchquill.edition == 'business' && hitchquill.canSwitchToDeveloper"
 				},
 				{
+					"command": "hitchquill.useClassicLayout",
+					"when": "hitchquill.edition != 'business' && hitchquill.appLayout"
+				},
+				{
+					"command": "hitchquill.useAppLayout",
+					"when": "hitchquill.edition != 'business' && !hitchquill.appLayout"
+				},
+				{
 					"command": "hitchquill.noop",
 					"when": "false"
 				}
@@ -2270,6 +2308,12 @@
 			]
 		},
 		"keybindings": [
+			{
+				"command": "hitchquill.shell.search",
+				"key": "ctrl+k",
+				"mac": "cmd+k",
+				"when": "config.workbench.hitchquill.shell && !terminalFocus && !editorTextFocus"
+			},
 			{
 				"command": "hitchquill.toggleAgentPane",
 				"key": "ctrl+alt+b",
@@ -2321,13 +2365,24 @@
 			{
 				"command": "hitchquill.businessMenu",
 				"key": "ctrl+shift+p",
-				"when": "hitchquill.edition == 'business'",
+				"when": "hitchquill.edition == 'business' && !config.workbench.hitchquill.shell",
 				"mac": "cmd+shift+p"
 			},
 			{
 				"command": "hitchquill.businessMenu",
 				"key": "f1",
-				"when": "hitchquill.edition == 'business'"
+				"when": "hitchquill.edition == 'business' && !config.workbench.hitchquill.shell"
+			},
+			{
+				"command": "hitchquill.shell.search",
+				"key": "ctrl+shift+p",
+				"when": "hitchquill.edition == 'business' && config.workbench.hitchquill.shell",
+				"mac": "cmd+shift+p"
+			},
+			{
+				"command": "hitchquill.shell.search",
+				"key": "f1",
+				"when": "hitchquill.edition == 'business' && config.workbench.hitchquill.shell"
 			},
 			{
 				"command": "hitchquill.noop",
@@ -3729,9 +3784,16 @@
 					"scope": "machine",
 					"description": "Optional operational-only update telemetry endpoint. HitchQuill never sends transcripts, prompts, source, or paths."
 				},
+				"hitchquill.headquarters.plain": {
+					"type": "boolean",
+					"default": false,
+					"scope": "application",
+					"markdownDescription": "Show Headquarters as plain lists, without the building and its animation."
+				},
 				"hitchquill.theme.accent": {
 					"type": "string",
 					"enum": [
+						"ember",
 						"indigo",
 						"sky",
 						"violet",
@@ -3742,7 +3804,8 @@
 						"green"
 					],
 					"enumDescriptions": [
-						"Indigo (default)",
+						"Ember (default): a warm orange",
+						"Indigo",
 						"Sky blue",
 						"Violet",
 						"Rose",
@@ -3751,25 +3814,27 @@
 						"Teal",
 						"Green"
 					],
-					"default": "indigo",
+					"default": "ember",
 					"scope": "application",
 					"markdownDescription": "The accent colour of HitchQuill Soft Dark and HitchQuill Light: buttons, links, focus and the selected row. Also set from **HitchQuill: Theme Colours**."
 				},
 				"hitchquill.theme.grey": {
 					"type": "string",
 					"enum": [
+						"graphite",
 						"charcoal",
 						"slate",
 						"stone",
 						"ink"
 					],
 					"enumDescriptions": [
-						"Charcoal (default): a neutral grey",
+						"Graphite (default): a soft near-black, warm paper in light",
+						"Charcoal: a neutral grey",
 						"Slate: a cool, blue-tinted grey",
 						"Stone: a warm grey",
 						"Ink: near black"
 					],
-					"default": "charcoal",
+					"default": "graphite",
 					"scope": "application",
 					"markdownDescription": "The grey of HitchQuill Soft Dark and HitchQuill Light: every surface, line and text colour. Also set from **HitchQuill: Theme Colours**."
 				}

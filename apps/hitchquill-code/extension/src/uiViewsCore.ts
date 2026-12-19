@@ -15,6 +15,7 @@ export const UI_VIEW_KINDS = [
 	"review",
 	"library",
 	"home",
+	"headquarters",
 	"changes",
 	"cloud-task",
 	"jira",

@@ -1722,9 +1722,7 @@ function renderAgents(data) {
 										: undefined,
 								meta: h("span", {
 									class: "lib-meta-text",
-									text: definition.readOnly
-										? "Read-only"
-										: (definition.kind ?? ""),
+									text: agentKindText(definition),
 								}),
 								actions: [
 									button(
@@ -5624,6 +5622,23 @@ function uptimeText(ms) {
 		: `${Math.floor(hours / 24)} d ${hours % 24} h`;
 }
 
+/** What an agent may do, in words, for the right-hand column of the agent
+ * list; never its internal kind ("generalPurpose"). */
+const AGENT_KIND_TEXT = {
+	explore: "Read-only",
+	browser: "Read-only",
+	shell: "Runs commands",
+	verifier: "Checks work",
+	"test-runner": "Runs tests",
+	generalPurpose: "Can change files",
+	custom: "Custom",
+};
+
+function agentKindText(definition) {
+	if (definition.readOnly) return "Read-only";
+	return AGENT_KIND_TEXT[definition.kind] ?? "";
+}
+
 /**
  * "Is the app okay, and if a chat is stuck, what can I do?" One place for the
  * daemon's connection and memory, the chats it is running or holding for
@@ -5688,7 +5703,9 @@ function renderHealth(health) {
 	return section(
 		"Chat health",
 		chats.length + stuck.length,
-		business ? [] : [restart],
+		// Connected: no restart here. A developer has "Restart daemons" at the
+		// top of the page; a business user never needs one while it works.
+		[],
 		h(
 			"div",
 			{ class: "lib-list" },

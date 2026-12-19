@@ -402,7 +402,11 @@ test("business Activity: plain status words, no daemon restart, memory figures, 
 	assert.match(health, /const business = EDITION === "business";/);
 	assert.match(health, /"Start again"/);
 	assert.match(health, /"HitchQuill isn't connected"/);
-	assert.match(health, /business \? \[\] : \[restart\]/);
+	assert.doesNotMatch(health, /business \? \[\] : \[restart\]/);
+	assert.match(
+		health,
+		/chats\.length \+ stuck\.length,\s*\/\/[^\n]*\n[^\n]*\n\s*\[\],/,
+	);
 	assert.match(health, /"Connected and working"/);
 	assert.match(
 		health,
@@ -415,5 +419,23 @@ test("business Activity: plain status words, no daemon restart, memory figures, 
 	assert.match(
 		script,
 		/EDITION === "business"\s*\? \[\]\s*: \[\s*button\("Open terminal"/,
+	);
+});
+
+test("screenshot gaps: one restart button, plain business empty list and meter, agent kinds in words", () => {
+	const library = read("media/library.js");
+	assert.match(library, /const AGENT_KIND_TEXT = \{/);
+	assert.match(library, /generalPurpose: "Can change files"/);
+	assert.match(library, /text: agentKindText\(definition\)/);
+	assert.doesNotMatch(library, /: \(definition\.kind \?\? ""\)/);
+	const launcher = read("media/launcher.js");
+	assert.match(
+		launcher,
+		/inBusinessView\(\)\s*\? "Start a chat to ask a question, draft something or look through your files\."/,
+	);
+	assert.match(launcher, /if \(inBusinessView\(\)\) actions\.append\(start\);/);
+	assert.match(
+		read("media/chat.js"),
+		/BUSINESS && !contextDetail\s*\? `\$\{Math\.round\(percent\)\}% full`/,
 	);
 });

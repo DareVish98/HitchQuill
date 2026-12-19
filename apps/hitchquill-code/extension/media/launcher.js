@@ -2268,7 +2268,9 @@ function renderEmpty() {
 		element(
 			"p",
 			"",
-			"Start a chat to plan, build or review a change. Use an orchestration when the work needs several chats working in parallel.",
+			inBusinessView()
+				? "Start a chat to ask a question, draft something or look through your files."
+				: "Start a chat to plan, build or review a change. Use an orchestration when the work needs several chats working in parallel.",
 		),
 	);
 	const actions = element("div", "empty-actions");
@@ -2280,7 +2282,9 @@ function renderEmpty() {
 	orchestrate.addEventListener("click", () =>
 		vscode.postMessage({ type: "newOrchestration" }),
 	);
-	actions.append(start, orchestrate);
+	// Orchestrations have their own tab; a business user starts with a chat.
+	if (inBusinessView()) actions.append(start);
+	else actions.append(start, orchestrate);
 	empty.append(actions);
 	sessionTree.append(empty);
 }

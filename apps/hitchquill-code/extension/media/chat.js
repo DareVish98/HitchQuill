@@ -4519,8 +4519,11 @@ function renderContextRing(usage) {
 	ring.hidden = false;
 	ring.dataset.level = percent >= 90 ? "high" : percent >= 70 ? "warn" : "ok";
 	ring.style.setProperty("--ring-percent", String(percent));
+	// A business user reads "8% full", never a bare figure with a decimal.
 	document.getElementById("context-ring-label").textContent =
-		`${percent < 10 ? percent.toFixed(1) : Math.round(percent)}%`;
+		BUSINESS && !contextDetail
+			? `${Math.round(percent)}% full`
+			: `${percent < 10 ? percent.toFixed(1) : Math.round(percent)}%`;
 	const text =
 		BUSINESS && !contextDetail
 			? plainContextRingText(percent)

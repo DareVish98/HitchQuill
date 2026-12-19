@@ -194,7 +194,7 @@ export function createMap(canvas, live) {
 		if (scene.chosen === s || scene.hover === s)
 			slab(x, y, 5, 69, 69, 1, accent, accent, accent);
 		slab(x, y, 6, w + 9, w + 9, 3, "#677684");
-		const walls = THEME[scene.theme] ?? THEME.Graphite;
+		const walls = scene.walls ?? THEME[scene.theme] ?? THEME.Graphite;
 		for (let i = 0; i < h; i++) {
 			slab(x, y, top, w, w, 10, ...walls);
 			for (let j = 3; j < w - 2; j += 6) {
@@ -202,7 +202,7 @@ export function createMap(canvas, live) {
 				const on = lit
 					? Math.sin(i * 4 + j * 12 + t * 2) > 0.05
 					: !scene.night && s.state === "Complete" && j % 4 === 1;
-				const light = on ? "#ffdfad" : "#121d2a";
+				const light = on ? (scene.glow ?? "#ffdfad") : "#121d2a";
 				slab(
 					x - w / 2 + j,
 					y + w / 2,
@@ -417,7 +417,7 @@ export function createMap(canvas, live) {
 		const rise = 20 * (f - 3);
 		const k = scale * 0.63;
 		const alert = scene.campus ? 0 : scene.waiting;
-		const key = `${f}${s.state}${Boolean(alert)}${Boolean(scene.reduce)}`;
+		const key = `${f}${s.state}${Boolean(alert)}${Boolean(scene.reduce)}${scene.glow ?? ""}`;
 		if (!towerCache.has(key)) {
 			const img = new Image();
 			const mood = alert ? "alert" : active(s) ? "working" : "ready";
@@ -427,7 +427,18 @@ export function createMap(canvas, live) {
 					`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="${(300 + rise) * 3}" `,
 				)
 				.replace("107 -26 390 275", `102 ${-45 - rise} 400 ${300 + rise}`)
-				.replace("><defs>", `><style>${WINDOWS}</style><defs>`)
+				.replace(
+					"><defs>",
+					`><style>${
+						// A repository's city lights its windows in its own colour.
+						scene.glow
+							? WINDOWS.replaceAll("#ff8051", scene.glow).replaceAll(
+									"#ffe2b1",
+									"#f4f1ea",
+								)
+							: WINDOWS
+					}</style><defs>`,
+				)
 				.replaceAll("var(--lamp)", "#ff6842")
 				.replaceAll("var(--faint)", "#afada2");
 			if (!active(s) && !alert) svg = svg.replace(/<style>.*?<[/]style>/, "");

@@ -4,6 +4,7 @@
 import { campus, icon } from "./art.js";
 import { interior } from "./interior.js";
 import { active, createMap, TYPE, WINDOWS } from "./map.js";
+import { drawWorld, project, unproject } from "./world.js";
 
 const vscode = acquireVsCodeApi();
 const app = document.getElementById("app");
@@ -38,7 +39,17 @@ const ui = {
 	lens: "",
 	/** Customise: the buildings picked for a swap. */
 	swap: [],
+	/** The world map: arranging islands, the island picked, its camera. */
+	arrange: false,
+	island: "",
+	worldZoom: 1,
+	worldPan: [0, 0],
 };
+/** Every repository as a city, from the extension (headquartersWorld.ts). */
+let world;
+/** The city on screen, and whether it is this window's own. */
+const city = () => world?.cities.find((item) => item.current);
+const away = () => Boolean(city() && !city().here);
 /** The companion experiences' data from the extension (incidents, history…). */
 const extras = () => state?.extras ?? {};
 /** A followed run, or the return flyover: { kind, … }. */
@@ -86,7 +97,7 @@ const STATE_CLASS = {
 };
 const chip = (text) =>
 	`<em class="state ${STATE_CLASS[text] ?? "idle"}">${esc(text)}</em>`;
-const plural = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+const plural = (n, noun, many = `${noun}s`) => `${n} ${n === 1 ? noun : many}`;
 const KIND_ICON = {
 	schedule: "clock",
 	agent: "agent",
@@ -179,31 +190,80 @@ function render() {
 		app.innerHTML = `<div class="head row wrap"><div><small><b>///</b>&nbsp; <span id="eyebrow"></span></small><h1 id="title">Your headquarters</h1><div id="stats"></div></div><div id="actions" class="row"></div></div>
 		<div id="away" class="row"></div>
 		<nav id="experiences" class="row" aria-label="Headquarters experiences"></nav>
-		<section id="board"><div id="map"><canvas tabindex="0" aria-label="Headquarters map. Use the Directory for keyboard access to every building"></canvas><div id="hero" hidden></div><div id="cut" hidden></div><div id="command" hidden></div><div id="caption" aria-live="polite"></div><div id="timeline" class="bar" hidden></div><div id="tabs" class="bar"></div><div id="controls" class="bar"></div><div id="legend"></div><div id="camera" class="bar"></div><div id="tip" hidden></div></div><aside></aside></section>
+		<section id="board"><div id="map"><canvas tabindex="0" aria-label="Headquarters map. Use the Directory for keyboard access to every building"></canvas><svg id="world" hidden role="group" aria-label="World map: every repository as a city. Use the list beside it for keyboard access"></svg><div id="hero" hidden></div><div id="cut" hidden></div><div id="command" hidden></div><div id="caption" aria-live="polite"></div><div id="timeline" class="bar" hidden></div><div id="tabs" class="bar"></div><div id="controls" class="bar"></div><div id="legend"></div><div id="camera" class="bar"></div><div id="tip" hidden></div></div><aside></aside></section>
 		<div id="pop" hidden></div>`;
 		bindCanvas();
+		bindWorld();
 	}
+	const here = city();
+	const inWorld = ui.mode === "World" && world;
 	app.querySelector("#eyebrow").textContent = (
-		state.workspace || "Your workspace"
+		inWorld
+			? "Workspace atlas"
+			: away()
+				? here.label
+				: state.workspace || "Your workspace"
 	).toUpperCase();
-	app.querySelector("#title").textContent =
-		extras().look?.title || "Your headquarters";
+	app.querySelector("#title").textContent = inWorld
+		? "Your world"
+		: away()
+			? `${here.name} HQ`
+			: extras().look?.title || "Your headquarters";
 	root.name = extras().look?.title || "Headquarters";
 	// Text only: the line is set as text, never markup.
 	const day = replayDay();
-	app.querySelector("#stats").textContent = offline
-		? "HitchQuill is starting. Your work appears here in a moment."
-		: day
-			? `History · ${longDate(day.day)} · ${plural(day.finished, "run")} finished that day`
-			: model.line;
+	const repos =
+		world?.cities.filter((item) => item.key !== "personal").length ?? 0;
+	app.querySelector("#stats").textContent = inWorld
+		? `${plural(world.cities.length, "city", "cities")} · ${plural(repos, "repository", "repositories")} · ${plural(world.running, "run")} in progress · ${world.waiting} waiting`
+		: offline
+			? "HitchQuill is starting. Your work appears here in a moment."
+			: day
+				? `History · ${longDate(day.day)} · ${plural(day.finished, "run")} finished that day`
+				: model.line;
 	app.querySelector("#actions").innerHTML =
-		B("mini", "Mini HQ", "tower", "approve", "Open Mini HQ in its own window") +
+		(world && ui.mode !== "World"
+			? B(
+					"mode:World",
+					"World",
+					"globe",
+					"outline",
+					"Every repository as a city",
+				)
+			: "") +
+		(inWorld
+			? B(
+					"mode:Outside",
+					here ? `Back to ${here.name}` : "Back",
+					"tower",
+					"outline",
+				)
+			: "") +
+		(away() && !inWorld
+			? B(
+					"city:",
+					`Back to ${world.cities.find((item) => item.here)?.name ?? "this window"}`,
+					"home",
+					"outline",
+					"Back to this window's city",
+				)
+			: "") +
+		(away()
+			? ""
+			: B(
+					"mini",
+					"Mini HQ",
+					"tower",
+					"approve",
+					"Open Mini HQ in its own window",
+				)) +
 		B("create", "Create", "plus", "primary");
-	app.querySelector("#away").innerHTML = day ? "" : awayBar(model);
-	app.querySelector("#experiences").innerHTML = strip();
+	app.querySelector("#away").innerHTML =
+		day || inWorld || away() ? "" : awayBar(model);
+	app.querySelector("#experiences").innerHTML = inWorld ? "" : strip();
 	const aside = app.querySelector("aside");
 	const top = aside.scrollTop;
-	aside.innerHTML = panel(model);
+	aside.innerHTML = inWorld ? worldPanel() : panel(model);
 	if (ui.keepScroll) aside.scrollTop = top;
 	ui.keepScroll = false;
 	for (const swatch of aside.querySelectorAll("[data-hue]"))
@@ -211,6 +271,238 @@ function render() {
 	app.querySelector("#command").hidden = ui.mode !== "Command";
 	if (ui.mode === "Command") commandCentre(model);
 	toolbar();
+	showWorld();
+}
+
+/* ---------- the world ---------- */
+
+/** The city's facility walls and window light from its repository's palette. */
+function cityWalls() {
+	const here = city();
+	const chosen =
+		!away() && extras().look?.theme && extras().look.theme !== "Graphite";
+	if (!here?.palette || chosen) return undefined;
+	const mix = (hex, amount) => {
+		const n = Number.parseInt(hex.slice(1), 16);
+		const f = (c) =>
+			Math.max(
+				0,
+				Math.min(
+					255,
+					Math.round(amount < 0 ? c * (1 + amount) : c + (255 - c) * amount),
+				),
+			);
+		return `#${((f((n >> 16) & 255) << 16) | (f((n >> 8) & 255) << 8) | f(n & 255)).toString(16).padStart(6, "0")}`;
+	};
+	const wall = here.palette.wall;
+	return {
+		walls: [mix(wall, 0.32), mix(wall, 0.04), mix(wall, -0.3)],
+		glow: here.palette.glow,
+	};
+}
+
+/** Scrolling held at the city's widest view; enough of it opens the world. */
+let zoomOut = 0;
+/** Scrolling in over one island; enough of it enters that city. */
+let zoomIn = { key: "", amount: 0 };
+
+/** The map point under a pointer event, in the world SVG's own units. */
+function worldPoint(svg, event) {
+	const point = svg.createSVGPoint();
+	point.x = event.clientX;
+	point.y = event.clientY;
+	const matrix = svg.getScreenCTM();
+	return matrix ? point.matrixTransform(matrix.inverse()) : point;
+}
+
+function bindWorld() {
+	const svg = app.querySelector("#world");
+	let drag;
+	// Pointer capture sends the click to the map itself: what was pressed is
+	// the element that counts.
+	let pressed;
+	svg.addEventListener("click", (event) => {
+		if (drag?.moved) return;
+		const hit = pressed ?? event.target;
+		pressed = undefined;
+		const badge = hit.closest("[data-badge]");
+		if (badge) {
+			enterCity(badge.dataset.badge);
+			setTimeout(() => act("needs"), 600);
+			return;
+		}
+		const island = hit.closest("[data-city]");
+		if (island && !ui.arrange) enterCity(island.dataset.city);
+		else if (island) {
+			ui.island = island.dataset.city;
+			render();
+		}
+	});
+	svg.addEventListener("keydown", (event) => {
+		if (event.key !== "Enter" && event.key !== " ") return;
+		const target = event.target.closest("[data-badge],[data-city]");
+		if (!target) return;
+		event.preventDefault();
+		enterCity(target.dataset.badge ?? target.dataset.city);
+	});
+	svg.addEventListener("pointerdown", (event) => {
+		pressed = event.target;
+		const island = event.target.closest("[data-city]");
+		const start = worldPoint(svg, event);
+		drag =
+			island && ui.arrange
+				? {
+						kind: "island",
+						key: island.dataset.city,
+						node: island,
+						start,
+						moved: false,
+					}
+				: {
+						kind: "pan",
+						start: [event.clientX, event.clientY],
+						pan: [...ui.worldPan],
+						moved: false,
+					};
+		svg.setPointerCapture(event.pointerId);
+	});
+	svg.addEventListener("pointermove", (event) => {
+		if (!drag) return;
+		if (drag.kind === "island") {
+			const point = worldPoint(svg, event);
+			const dx = point.x - drag.start.x;
+			const dy = point.y - drag.start.y;
+			if (Math.hypot(dx, dy) > 4) drag.moved = true;
+			drag.node.setAttribute("transform", `translate(${dx} ${dy})`);
+			drag.at = [dx, dy];
+			return;
+		}
+		const dx = event.clientX - drag.start[0];
+		const dy = event.clientY - drag.start[1];
+		if (Math.hypot(dx, dy) > 4) drag.moved = true;
+		const scale = svg.viewBox.baseVal.width / Math.max(1, svg.clientWidth);
+		ui.worldPan = [
+			drag.pan[0] + dx * scale * ui.worldZoom,
+			drag.pan[1] + dy * scale * ui.worldZoom,
+		];
+		showWorld();
+	});
+	svg.addEventListener("pointerup", () => {
+		const done = drag;
+		setTimeout(() => {
+			drag = undefined;
+		});
+		if (done?.kind !== "island" || !done.moved || !done.at) return;
+		const city = world.cities.find((item) => item.key === done.key);
+		if (!city) return;
+		const [cx, cy] = project(city.plot);
+		const plot = unproject(cx + done.at[0], cy + done.at[1]);
+		vscode.postMessage({ type: "islandMove", key: done.key, plot });
+	});
+	svg.addEventListener(
+		"wheel",
+		(event) => {
+			event.preventDefault();
+			const island = event.target.closest("[data-city]");
+			// Scrolling in over an island, past the map's closest view, enters it.
+			if (event.deltaY < 0 && island && !ui.arrange) {
+				if (zoomIn.key !== island.dataset.city)
+					zoomIn = { key: island.dataset.city, amount: 0 };
+				zoomIn.amount -= event.deltaY;
+				if (ui.worldZoom >= 2.4 && zoomIn.amount > 260) {
+					zoomIn = { key: "", amount: 0 };
+					enterCity(island.dataset.city);
+					return;
+				}
+			}
+			const before = worldPoint(svg, event);
+			ui.worldZoom = Math.max(
+				0.5,
+				Math.min(3, ui.worldZoom * Math.exp(-event.deltaY * 0.0015)),
+			);
+			showWorld();
+			// Keep the point under the pointer where it was.
+			const after = worldPoint(svg, event);
+			ui.worldPan = [
+				ui.worldPan[0] + (after.x - before.x) * ui.worldZoom,
+				ui.worldPan[1] + (after.y - before.y) * ui.worldZoom,
+			];
+			showWorld();
+			const reset = app.querySelector('#camera [data-a="reset"]');
+			if (reset)
+				reset.lastChild.textContent = `${Math.round(ui.worldZoom * 100)}%`;
+		},
+		{ passive: false },
+	);
+}
+
+function showWorld() {
+	const svg = app.querySelector("#world");
+	if (!svg) return;
+	const on = ui.mode === "World" && Boolean(world);
+	// An <svg> has no `hidden` property: the attribute is what hides it.
+	svg.toggleAttribute("hidden", !on);
+	app.querySelector("#map canvas").hidden = on;
+	if (!on) return;
+	// paint() stops before it reaches the close-up and cutaway layers in the
+	// World, so the last mode's would otherwise stay over the map.
+	for (const id of ["#hero", "#cut"]) {
+		const layer = app.querySelector(id);
+		if (layer) layer.hidden = true;
+	}
+	drawWorld(svg, world, {
+		selected: ui.island,
+		arranging: ui.arrange,
+		zoom: ui.worldZoom,
+		pan: ui.worldPan,
+	});
+}
+
+const PURPOSES = [
+	["backend", "Industrial works"],
+	["frontend", "Glass studios"],
+	["ai", "Research labs"],
+	["data", "Data harbour"],
+	["infra", "Control towers"],
+	["mobile", "Compact campus"],
+	["docs", "Library quarter"],
+	["general", "Office district"],
+	["personal", "Garden office"],
+];
+
+function worldPanel() {
+	const picked = world.cities.find((item) => item.key === ui.island);
+	if (picked && ui.view === "cityLook") {
+		const options = PURPOSES.map(
+			([value, name]) =>
+				`<option value="${value}"${value === picked.purpose ? " selected" : ""}>${esc(name)}</option>`,
+		).join("");
+		return `<div class="row">${B("back", "Back", "arrow")}</div><h2>${esc(picked.name)}</h2><p>${esc(picked.style)} · worked out from what the repository does${picked.summary ? `: “${esc(picked.summary)}”` : "."}</p>
+		<form id="cityLook" data-key="${esc(picked.key)}" class="form"><label>Architecture<select name="purpose">${options}</select></label><label>Colour<input type="color" name="accent" value="${esc(picked.palette.accent)}"></label><div class="row"><button type="submit" class="primary">Save</button>${B(`cityAuto:${picked.key}`, "Use the worked-out look", "refresh", "outline")}</div></form>
+		<p class="sub">A look never changes what agents can do.</p>`;
+	}
+	const rows = world.cities
+		.map((item) => {
+			const counts = item.live
+				? `${item.running} running · ${item.waiting} waiting`
+				: "Idle · nothing running";
+			return `<div class="cityrow${item.key === ui.island ? " on" : ""}"><button type="button" class="city" data-a="city:${esc(item.key)}"><span class="dot" data-hue="${esc(item.palette.accent)}"></span><span class="text"><span class="top"><strong>${esc(item.name)}</strong>${item.current ? '<span class="here">On screen</span>' : ""}${item.waiting ? `<span class="badge">${item.waiting}</span>` : ""}</span><span class="sub">${esc(item.label)} · ${esc(item.style)}${item.worktrees ? ` · ${plural(item.worktrees, "worktree")}` : ""}</span><span class="sub">${esc(counts)}</span>${item.summary ? `<span class="sub summary">${esc(item.summary)}</span>` : ""}</span></button><button type="button" class="ghost" data-a="cityLookOpen:${esc(item.key)}" title="Change ${esc(item.name)}'s look" aria-label="Change ${esc(item.name)}'s look">${icon("sliders")}</button></div>`;
+		})
+		.join("");
+	return `<div class="row wrap"><h2>Your cities</h2>${B("create", "New chat", "plus", "outline", "Start a chat in this window's city")}</div>
+	<p>Select an island to open its headquarters. Scroll over it to zoom in. Every repository you have worked in is a city; work outside one lives in Personal.</p>
+	${rows}
+	<article><h3>Map layout</h3><div class="col">${B("arrange", ui.arrange ? "Finish arranging" : "Arrange cities", "move", ui.arrange ? "on" : "")}${B("islandsAuto", "Automatic placement", "refresh")}${B("worldRefresh", "Look for repositories again", "pulse")}</div>
+	<p class="sub">Each city's counts come from its own HitchQuill. A city whose HitchQuill is not running shows as idle until you open it.</p></article>`;
+}
+
+function enterCity(key) {
+	ui.island = "";
+	ui.arrange = false;
+	home();
+	reset();
+	vscode.postMessage({ type: "enterCity", key });
+	arrive();
 }
 
 function awayBar(model) {
@@ -226,7 +518,36 @@ function awayBar(model) {
 }
 
 function toolbar() {
+	if (ui.mode === "World") {
+		app.querySelector("#tabs").innerHTML = B(
+			"mode:World",
+			"World",
+			"globe",
+			"on",
+		);
+		app.querySelector("#controls").innerHTML = document.fullscreenEnabled
+			? B("full", "", "maximize", "", "Fullscreen")
+			: "";
+		app.querySelector("#camera").hidden = false;
+		app.querySelector("#legend").hidden = false;
+		app.querySelector("#timeline").hidden = true;
+		app.querySelector("#camera").innerHTML =
+			B("minus", "−", "", "", "Zoom out") +
+			B(
+				"reset",
+				`${Math.round(ui.worldZoom * 100)}%`,
+				"",
+				"",
+				"Reset the map",
+			) +
+			B("plus", "+", "", "", "Zoom in");
+		app.querySelector("#legend").textContent = ui.arrange
+			? "Drag an island to a new spot · drop it on another to swap them"
+			: "Select an island to open it · Scroll in over one to enter it";
+		return;
+	}
 	const tabs = [
+		...(world ? ["World"] : []),
 		"Outside",
 		"HQ detail",
 		"Inside",
@@ -234,6 +555,7 @@ function toolbar() {
 		...(ui.mode === "Command" ? ["Command"] : []),
 	];
 	const glyph = {
+		World: "globe",
 		Outside: "grid",
 		"HQ detail": "tower",
 		Inside: "door",
@@ -1082,6 +1404,7 @@ function frame(now) {
 /** Draws one frame now: also called when a model arrives, so the city shows even before the next animation frame. */
 function paint() {
 	if (!state || !map) return;
+	if (ui.mode === "World") return;
 	const reduce = Boolean(ui.prefs.reduce || reducedMotion.matches);
 	const campusView = ui.mode === "Campus" && campusRoot;
 	const day = replayDay();
@@ -1103,6 +1426,8 @@ function paint() {
 		incidents: campusView || day ? [] : (ex.incidents ?? []),
 		hue: (site) => persona(site).hue,
 		theme: ex.look?.theme ?? "Graphite",
+		// The repository's own colours, unless this city chose a theme.
+		...(cityWalls() ?? {}),
 		mascot: PALETTE[ex.look?.mascot] ?? PALETTE.Coral,
 		overnight: day ? 0 : (ex.finishedOvernight ?? 0),
 		plaque: !day && memories.some((memory) => memory.kind === "plaque"),
@@ -1324,8 +1649,30 @@ function act(a, x = 0, y = 0) {
 			if (arg === "Campus" || arg === "Command") return;
 			home();
 			ui.mode = arg;
+			if (arg === "World") {
+				ui.worldZoom = 1;
+				ui.worldPan = [0, 0];
+			}
 			arrive();
 			break;
+		case "city":
+			// Another repository's city, or (no key) this window's own.
+			enterCity(arg || world?.cities.find((item) => item.here)?.key || "");
+			return;
+		case "cityLookOpen":
+			ui.island = arg;
+			ui.view = "cityLook";
+			break;
+		case "cityAuto":
+			ui.view = "";
+			return post({ type: "cityLook", key: arg, value: null });
+		case "arrange":
+			ui.arrange = !ui.arrange;
+			break;
+		case "islandsAuto":
+			return post({ type: "islandsAuto" });
+		case "worldRefresh":
+			return post({ type: "worldRefresh" });
 		case "back":
 			if (ui.view) ui.view = "";
 			else if (ui.mode === "Campus" && ui.chosen) ui.chosen = "";
@@ -1404,12 +1751,24 @@ function act(a, x = 0, y = 0) {
 			break;
 		case "plus":
 		case "minus":
+			if (ui.mode === "World") {
+				ui.worldZoom = Math.max(
+					0.5,
+					Math.min(3, ui.worldZoom * (verb === "plus" ? 1.2 : 1 / 1.2)),
+				);
+				break;
+			}
 			ui.zoom = Math.max(
 				0.45,
 				Math.min(4, ui.zoom * (verb === "plus" ? 1.2 : 1 / 1.2)),
 			);
 			break;
 		case "reset":
+			if (ui.mode === "World") {
+				ui.worldZoom = 1;
+				ui.worldPan = [0, 0];
+				break;
+			}
 			reset();
 			break;
 		case "focus":
@@ -1549,6 +1908,24 @@ function bindCanvas() {
 			event.preventDefault();
 			if (journey?.kind === "flyover") endJourney();
 			if (journey?.kind === "follow") journey.manual = true;
+			// Zooming out past the whole city shows the world it is part of.
+			if (
+				event.deltaY > 0 &&
+				ui.zoom <= 0.46 &&
+				ui.mode === "Outside" &&
+				!journey &&
+				!replay &&
+				(world?.cities.length ?? 0) > 1
+			) {
+				zoomOut += event.deltaY;
+				if (zoomOut > 240) {
+					zoomOut = 0;
+					act("mode:World");
+					render();
+				}
+				return;
+			}
+			zoomOut = 0;
 			const [W, H] = map.size();
 			const k =
 				Math.max(
@@ -1677,6 +2054,25 @@ app.addEventListener("submit", (event) => {
 	event.preventDefault();
 	const form = event.target;
 	const data = Object.fromEntries(new FormData(form));
+	if (form.id === "cityLook") {
+		const key = form.dataset.key;
+		const current = world?.cities.find((item) => item.key === key);
+		vscode.postMessage({
+			type: "cityLook",
+			key,
+			// A colour is sent only when it was changed: a new architecture
+			// otherwise brings its own colours.
+			value: {
+				purpose: data.purpose,
+				...(data.accent !== current?.palette.accent
+					? { palette: { accent: data.accent } }
+					: {}),
+			},
+		});
+		ui.view = "";
+		ui.keepScroll = true;
+		return;
+	}
 	if (form.id === "look") {
 		vscode.postMessage({
 			type: "look",
@@ -1720,6 +2116,11 @@ window.addEventListener("message", ({ data }) => {
 				`<div><small>${esc(journey.name)}</small><strong>${esc(data.done ? "Finished · the result is in the chat" : (latest ?? "Following"))}</strong></div>${B("endJourney", "Stop following", "close")}`;
 			app.querySelector("aside").innerHTML = followPanel();
 		}
+		return;
+	}
+	if (data?.type === "world") {
+		world = data.world;
+		if (state) render();
 		return;
 	}
 	if (data?.type === "focus" && data.target === "needs") {

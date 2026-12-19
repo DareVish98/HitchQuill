@@ -212,7 +212,8 @@ test("the page keeps to its policy: no inline styles, escaped text, motion can s
 	assert.match(page, /DOMParser/);
 	assert.match(page, /style\.cssText/);
 	// Text from the extension goes in as text.
-	assert.match(page, /#stats"\)\.textContent = offline/);
+	assert.match(page, /#stats"\)\.textContent = inWorld/);
+	assert.doesNotMatch(page, /#stats"\)\.innerHTML/);
 	// Growth is the skyline, never a score.
 	assert.doesNotMatch(page, /\bXP\b|levelFor|progress bar/i);
 	assert.match(page, /document\.hidden/);

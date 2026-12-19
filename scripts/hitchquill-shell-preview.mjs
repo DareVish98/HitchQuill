@@ -32,6 +32,8 @@ const {
 	placeSites,
 	swapPlots,
 } = await import(join(extension, "src/headquartersLogic.ts"));
+const { cityLook, cleanCityLook, detectPurpose, placeIslands, PERSONAL_CITY } =
+	await import(join(extension, "src/cityIdentity.ts"));
 const portArg = process.argv.indexOf("--port");
 const PORT = portArg > 0 ? Number(process.argv[portArg + 1]) : 4380;
 
@@ -439,8 +441,147 @@ const FOLLOW_SCRIPT = [
 	"Writing the report",
 	"Delivered the result",
 ];
+/** Sample repositories for the world map. Their look is worked out from
+ * these (invented) files and READMEs, exactly as the app does for real ones. */
+const REPOS = [
+	{
+		key: "git:example.com/demo/workspace",
+		name: "Workspace",
+		here: true,
+		facts: {
+			files: [
+				"src/review.ts",
+				"src/server.ts",
+				"api/routes.ts",
+				"package.json",
+			],
+			dependencies: ["fastify", "pg"],
+			readme:
+				"# Workspace\nThe review service and API behind the demo team's merge requests.",
+		},
+	},
+	{
+		key: "git:example.com/demo/harbour",
+		name: "Harbour",
+		stage: "busy",
+		waiting: 1,
+		running: 2,
+		facts: {
+			files: ["dags/daily.py", "models/orders.sql", "dbt_project.yml"],
+			dependencies: ["apache-airflow", "pandas"],
+			readme:
+				"# Harbour\nA data pipeline that ingests events into the warehouse every night.",
+		},
+	},
+	{
+		key: "git:example.com/demo/studio",
+		name: "Studio",
+		stage: "growing",
+		running: 1,
+		facts: {
+			files: ["src/App.tsx", "src/Button.tsx", "src/theme.css", "index.html"],
+			dependencies: ["react", "vite", "tailwindcss"],
+			readme:
+				"# Studio\nThe design system and component library for our web app.",
+		},
+	},
+	{
+		key: "git:example.com/demo/lab",
+		name: "Lab",
+		stage: "tower",
+		waiting: 2,
+		running: 3,
+		facts: {
+			files: ["train.py", "eval/run.py", "notebooks/explore.ipynb"],
+			dependencies: ["torch", "transformers"],
+			readme: "# Lab\nFine-tuning and evaluation for our language model.",
+		},
+	},
+	{
+		key: "git:example.com/demo/control",
+		name: "Control",
+		stage: "three",
+		facts: {
+			files: [
+				"main.tf",
+				"modules/vpc/main.tf",
+				"charts/app/Chart.yaml",
+				"k8s/deploy.yaml",
+			],
+			dependencies: [],
+			readme: "# Control\nTerraform and Helm for the clusters.",
+		},
+	},
+	{
+		key: PERSONAL_CITY,
+		name: "Personal",
+		stage: "two",
+		running: 0,
+		facts: undefined,
+	},
+];
+const world = { viewing: REPOS[0].key, plots: {}, looks: {} };
+
+function worldMessage() {
+	const here = REPOS.find((repo) => repo.here);
+	const plots = placeIslands(
+		REPOS.map((repo) => repo.key),
+		world.plots,
+		here.key,
+	);
+	world.plots = plots;
+	const model = hqModel().model;
+	const cities = REPOS.map((repo) => {
+		const purpose = repo.facts ? detectPurpose(repo.facts) : undefined;
+		const fallback = cityLook(repo.key, purpose);
+		const look = world.looks[repo.key]
+			? cleanCityLook(world.looks[repo.key], fallback)
+			: fallback;
+		const stage = CITY[repo.stage ?? state.city] ?? CITY.busy;
+		const current = repo.key === world.viewing;
+		return {
+			key: repo.key,
+			name: repo.name,
+			...(purpose?.summary ? { summary: purpose.summary } : {}),
+			style: look.style,
+			purpose: look.purpose,
+			palette: look.palette,
+			traits: purpose?.traits ?? [],
+			label:
+				repo.key === PERSONAL_CITY
+					? "No repository"
+					: repo.key.split("/").slice(1).join("/"),
+			worktrees: repo.here ? 2 : 0,
+			running: current ? model.working.length : (repo.running ?? 0),
+			waiting: current ? model.needs.length : (repo.waiting ?? 0),
+			live: repo.key !== "git:example.com/demo/control",
+			floors: current
+				? model.floors
+				: Math.max(1, Math.round(Math.log2(stage.runs + 1) * 1.5)),
+			sites: stage.sites,
+			plot: plots[repo.key],
+			current,
+			here: Boolean(repo.here),
+		};
+	});
+	return {
+		type: "world",
+		world: {
+			cities,
+			viewing: world.viewing,
+			here: here.key,
+			hideRoutes: false,
+			waiting: cities.reduce((sum, city) => sum + city.waiting, 0),
+			running: cities.reduce((sum, city) => sum + city.running, 0),
+		},
+	};
+}
+
 function hqModel() {
-	const stage = CITY[state.city] ?? CITY.busy;
+	const viewing = REPOS.find((repo) => repo.key === world.viewing);
+	const stage = viewing?.here
+		? (CITY[state.city] ?? CITY.busy)
+		: (CITY[viewing?.stage] ?? CITY.busy);
 	const placement = placeSites(
 		SITES.slice(0, stage.sites).map(({ nav: _nav, ...item }) => item),
 		hq.plots,
@@ -508,7 +649,10 @@ function hqModel() {
 	return {
 		type: "model",
 		model: headquartersModel({
-			approvals: approvals.slice(0, stage.approvals),
+			approvals: approvals.slice(
+				0,
+				viewing?.here ? stage.approvals : (viewing?.waiting ?? 0),
+			),
 			chats: (stage.sites || stage.runs ? chats : []).map((chat) => ({
 				id: chat.id,
 				title: chat.title,
@@ -1098,8 +1242,39 @@ function hostReplies(screen, message) {
 		return { replies: [] };
 	}
 	if (screen === "headquarters") {
-		if (type === "ready") return { replies: [hqModel()] };
+		if (type === "ready") return { replies: [hqModel(), worldMessage()] };
 		if (type === "__poll") return { replies: hq.pushes.splice(0) };
+		if (type === "enterCity") {
+			const repo = REPOS.find((item) => item.key === message.key);
+			world.viewing = repo ? repo.key : REPOS[0].key;
+			return { replies: [hqModel(), worldMessage()] };
+		}
+		if (type === "leaveCity") {
+			world.viewing = REPOS[0].key;
+			return { replies: [hqModel(), worldMessage()] };
+		}
+		if (type === "islandMove") {
+			const x = Number(message.plot?.x);
+			const y = Number(message.plot?.y);
+			if (Number.isInteger(x) && Number.isInteger(y)) {
+				const taken = Object.entries(world.plots).find(
+					([key, plot]) => key !== message.key && plot.x === x && plot.y === y,
+				);
+				if (taken) world.plots[taken[0]] = world.plots[message.key];
+				world.plots[message.key] = { x, y };
+			}
+			return { replies: [worldMessage()] };
+		}
+		if (type === "islandsAuto") {
+			world.plots = {};
+			return { replies: [worldMessage()] };
+		}
+		if (type === "worldRefresh") return { replies: [worldMessage()] };
+		if (type === "cityLook") {
+			if (message.value) world.looks[message.key] = message.value;
+			else delete world.looks[message.key];
+			return { replies: [worldMessage()] };
+		}
 		if (type === "mini") return { replies: [], nav: { popup: "mini" } };
 		if (type === "recover") {
 			const kind = String(message.id).split(":")[0];

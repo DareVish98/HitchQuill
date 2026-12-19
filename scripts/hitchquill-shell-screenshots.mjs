@@ -166,7 +166,7 @@ try {
 			await shot(cdp, `${theme}-${screen.toLowerCase()}`);
 		}
 		// Headquarters' other views, switched inside its own page.
-		for (const mode of ["HQ detail", "Inside"]) {
+		for (const mode of ["HQ detail", "Inside", "World"]) {
 			if (await inHeadquarters(`mode:${mode}`)) {
 				await delay(1_500);
 				await shot(

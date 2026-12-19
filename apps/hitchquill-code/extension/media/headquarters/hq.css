@@ -927,3 +927,170 @@ aside form select {
 #hero .memory {
 	cursor: pointer;
 }
+
+/* ---------- the world map ---------- */
+
+#world {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	touch-action: none;
+	background: radial-gradient(
+		ellipse at 50% 45%,
+		#1d2b38 0%,
+		#121a22 55%,
+		#0d1318 100%
+	);
+	font-family: inherit;
+}
+
+#world[hidden] {
+	display: none;
+}
+
+#world .island {
+	cursor: pointer;
+	outline: none;
+	transition: opacity 0.2s;
+}
+
+#world .island:hover > path:first-of-type,
+#world .island:focus-visible > path:first-of-type {
+	filter: brightness(1.25);
+}
+
+#world .island.arranging {
+	cursor: grab;
+}
+
+#world .name text {
+	font-size: 13px;
+	font-weight: 700;
+}
+
+#world .badge {
+	cursor: pointer;
+	outline: none;
+}
+
+#world .badge .count {
+	fill: #fff;
+	font-size: 11px;
+	font-weight: 800;
+}
+
+#world .running .small {
+	font-size: 10px;
+	font-weight: 700;
+}
+
+#world .grid .plot {
+	fill: none;
+	stroke: #ffffff10;
+	stroke-dasharray: 4 6;
+}
+
+aside .cityrow {
+	display: flex;
+	align-items: flex-start;
+	gap: 2px;
+	border-radius: 10px;
+	margin: 0 -8px;
+	padding: 2px;
+}
+
+aside .cityrow.on,
+aside .cityrow:hover {
+	background: #ffffff08;
+}
+
+aside .cityrow .city {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	text-align: left;
+	background: none;
+	border: none;
+	color: inherit;
+	padding: 10px 8px;
+	border-radius: 8px;
+	font: inherit;
+	cursor: pointer;
+	white-space: normal;
+}
+
+aside .cityrow .text {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	flex: 1;
+}
+
+aside .cityrow .top {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+aside .cityrow .sub {
+	color: var(--muted, #a29d91);
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+
+aside .cityrow .here {
+	font-size: 10px;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--muted, #a29d91);
+	border: 1px solid #3a3d43;
+	border-radius: 5px;
+	padding: 0 5px;
+}
+
+aside .cityrow .dot {
+	width: 10px;
+	height: 10px;
+	border-radius: 50%;
+	flex: none;
+	margin-top: 6px;
+}
+
+aside .cityrow .summary {
+	font-style: italic;
+}
+
+aside .cityrow .badge {
+	background: #d9363e;
+	color: #fff;
+	border-radius: 6px;
+	padding: 0 7px;
+	font-size: 12px;
+	font-weight: 800;
+	margin-left: auto;
+}
+
+aside .cityrow .ghost {
+	background: none;
+	border: none;
+	color: var(--muted, #a29d91);
+	padding: 12px 6px;
+	cursor: pointer;
+}
+
+aside .col {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 6px;
+}
+
+aside form input[type="color"] {
+	padding: 2px;
+	width: 56px;
+	height: 32px;
+}

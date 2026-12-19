@@ -731,6 +731,9 @@ const extra = {
 	flag: "M3 14V2q2-2 5 0t5 0v7q-2 2-5 0T3 9",
 	sliders: "M1 5h3M7 5h8M1 11h8M12 11h3M4 3h3v4H4ZM9 9h3v4H9Z",
 	tower: "M2 14h12M4 14V3l8-2v13M7 5h2M7 8h2M7 11h2",
+	globe:
+		"M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1M1 8h14M8 1c2 2 3 4.5 3 7s-1 5-3 7M8 1C6 3 5 5.5 5 8s1 5 3 7",
+	move: "M8 1v14M1 8h14M8 1 6 3m2-2 2 2M8 15l-2-2m2 2 2-2M1 8l2-2M1 8l2 2m12-2-2-2m2 2-2 2",
 };
 function icon(n) {
 	return (

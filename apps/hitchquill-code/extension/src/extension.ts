@@ -573,6 +573,36 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 				};
 			},
 			recheckCloud: () => void cloudTasks.refresh(),
+			// Every repository HitchQuill has worked in, as a city. Another
+			// repository is reached through its own daemon and chat manager,
+			// without adding its folder to this window.
+			world: {
+				roots: () => discoverCandidateRepoRoots(),
+				current: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+				daemonFor: async (root) => {
+					if (root === vscode.workspace.workspaceFolders?.[0]?.uri.fsPath)
+						return daemon;
+					if (!repoWorkspaces)
+						throw new Error("Repositories are not ready yet");
+					const client = repoWorkspaces.pool.get(root);
+					await client.start();
+					return client;
+				},
+				openChat: async (root, sessionId) => {
+					if (!repoWorkspaces) return;
+					const bundle = await repoWorkspaces.getOrCreate(root, {
+						mount: false,
+					});
+					await bundle.chat.openSession(sessionId);
+				},
+				newChat: async (root) => {
+					if (!repoWorkspaces) return;
+					const bundle = await repoWorkspaces.getOrCreate(root, {
+						mount: false,
+					});
+					await bundle.chat.newChat();
+				},
+			},
 		},
 	);
 	extensionContext.subscriptions.push(

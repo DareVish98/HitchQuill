@@ -190,6 +190,11 @@ export class MiniHeadquarters implements vscode.Disposable {
 </body></html>`;
 	}
 
+	/** Closes the little window (after signing out: nothing of the city stays up). */
+	close(): void {
+		this.panel?.dispose();
+	}
+
 	dispose(): void {
 		this.panel?.dispose();
 	}

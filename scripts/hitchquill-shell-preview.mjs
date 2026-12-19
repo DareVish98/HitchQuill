@@ -32,8 +32,15 @@ const {
 	placeSites,
 	swapPlots,
 } = await import(join(extension, "src/headquartersLogic.ts"));
-const { cityLook, cleanCityLook, detectPurpose, placeIslands, PERSONAL_CITY } =
-	await import(join(extension, "src/cityIdentity.ts"));
+const {
+	cityLook,
+	cleanCityLook,
+	detectPurpose,
+	learnFromChats,
+	placeIslands,
+	PERSONAL_CITY,
+	routesBetween,
+} = await import(join(extension, "src/cityIdentity.ts"));
 const portArg = process.argv.indexOf("--port");
 const PORT = portArg > 0 ? Number(process.argv[portArg + 1]) : 4380;
 
@@ -455,7 +462,7 @@ const REPOS = [
 				"api/routes.ts",
 				"package.json",
 			],
-			dependencies: ["fastify", "pg"],
+			dependencies: ["fastify", "pg", "@demo/ui-kit"],
 			readme:
 				"# Workspace\nThe review service and API behind the demo team's merge requests.",
 		},
@@ -468,7 +475,7 @@ const REPOS = [
 		running: 2,
 		facts: {
 			files: ["dags/daily.py", "models/orders.sql", "dbt_project.yml"],
-			dependencies: ["apache-airflow", "pandas"],
+			dependencies: ["apache-airflow", "pandas", "demo-models"],
 			readme:
 				"# Harbour\nA data pipeline that ingests events into the warehouse every night.",
 		},
@@ -478,6 +485,7 @@ const REPOS = [
 		name: "Studio",
 		stage: "growing",
 		running: 1,
+		provides: ["@demo/ui-kit"],
 		facts: {
 			files: ["src/App.tsx", "src/Button.tsx", "src/theme.css", "index.html"],
 			dependencies: ["react", "vite", "tailwindcss"],
@@ -491,6 +499,7 @@ const REPOS = [
 		stage: "tower",
 		waiting: 2,
 		running: 3,
+		provides: ["demo-models"],
 		facts: {
 			files: ["train.py", "eval/run.py", "notebooks/explore.ipynb"],
 			dependencies: ["torch", "transformers"],
@@ -518,9 +527,21 @@ const REPOS = [
 		stage: "two",
 		running: 0,
 		facts: undefined,
+		// Personal learns from its chats' titles, as the app does.
+		chats: [
+			"Draft the quarterly letter to the team",
+			"Proofread the onboarding guide",
+			"Write documentation for the expense policy",
+			"Edit the handbook chapter on travel",
+		],
 	},
 ];
-const world = { viewing: REPOS[0].key, plots: {}, looks: {} };
+const world = {
+	viewing: REPOS[0].key,
+	plots: {},
+	looks: {},
+	hideRoutes: false,
+};
 
 function worldMessage() {
 	const here = REPOS.find((repo) => repo.here);
@@ -532,7 +553,11 @@ function worldMessage() {
 	world.plots = plots;
 	const model = hqModel().model;
 	const cities = REPOS.map((repo) => {
-		const purpose = repo.facts ? detectPurpose(repo.facts) : undefined;
+		const purpose = repo.facts
+			? detectPurpose(repo.facts)
+			: repo.chats
+				? { ...learnFromChats(repo.chats), purpose: "personal" }
+				: undefined;
 		const fallback = cityLook(repo.key, purpose);
 		const look = world.looks[repo.key]
 			? cleanCityLook(world.looks[repo.key], fallback)
@@ -570,7 +595,14 @@ function worldMessage() {
 			cities,
 			viewing: world.viewing,
 			here: here.key,
-			hideRoutes: false,
+			hideRoutes: world.hideRoutes,
+			routes: routesBetween(
+				REPOS.map((repo) => ({
+					key: repo.key,
+					provides: repo.provides ?? [],
+					uses: repo.facts?.dependencies ?? [],
+				})),
+			),
 			waiting: cities.reduce((sum, city) => sum + city.waiting, 0),
 			running: cities.reduce((sum, city) => sum + city.running, 0),
 		},
@@ -1263,6 +1295,10 @@ function hostReplies(screen, message) {
 				if (taken) world.plots[taken[0]] = world.plots[message.key];
 				world.plots[message.key] = { x, y };
 			}
+			return { replies: [worldMessage()] };
+		}
+		if (type === "routes") {
+			world.hideRoutes = message.hidden === true;
 			return { replies: [worldMessage()] };
 		}
 		if (type === "islandsAuto") {

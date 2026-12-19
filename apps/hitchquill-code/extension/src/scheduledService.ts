@@ -938,7 +938,11 @@ export class ScheduledTasksService implements vscode.Disposable {
 	}
 
 	/** Everything the Scheduled tab shows. */
-	async snapshot(): Promise<ScheduledTabData> {
+	/** `everyWindow`: every project's tasks, even where a developer's window
+	 * shows its own only (Headquarters' other cities). */
+	async snapshot(
+		options: { everyWindow?: boolean } = {},
+	): Promise<ScheduledTabData> {
 		const now = (this.options.now ?? (() => new Date()))();
 		const { tasks, runs } = await this.options.store.list();
 		let cloudRows: Awaited<ReturnType<CloudSchedules["list"]>> = [];
@@ -973,7 +977,12 @@ export class ScheduledTasksService implements vscode.Disposable {
 				.filter((task) => task.place === "computer")
 				.map((task) => ({ task, runs: runsOf(runs, task.id) })),
 			...(await this.withCloudChats(cloudRows)),
-		].filter(({ task }) => !this.options.windowOnly || this.inThisWindow(task));
+		].filter(
+			({ task }) =>
+				!this.options.windowOnly ||
+				options.everyWindow === true ||
+				this.inThisWindow(task),
+		);
 		const listed = (await this.options.models?.().catch(() => [])) ?? [];
 		const models = listed.map((item) =>
 			typeof item === "string" ? item : item.id,

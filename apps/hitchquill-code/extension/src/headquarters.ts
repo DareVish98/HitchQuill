@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
+import { PERSONAL_CITY } from "./cityIdentity";
 import type { EditionService } from "./editionService";
 import { describeFollowStep } from "./headquartersFollow";
 import {
@@ -25,7 +26,11 @@ import {
 	type Spend,
 	swapPlots,
 } from "./headquartersLogic";
-import { HeadquartersWorld, type WorldSource } from "./headquartersWorld";
+import {
+	type CityScope,
+	HeadquartersWorld,
+	type WorldSource,
+} from "./headquartersWorld";
 import { MiniHeadquarters } from "./miniHeadquarters";
 import type { DaemonClient } from "./rpc";
 import { trackPanel } from "./uiViews";
@@ -70,7 +75,8 @@ export type HeadquartersSignals = {
 
 /** What the screen asks the rest of the app for, each optional. */
 export type HeadquartersSources = {
-	signals?: () => Promise<HeadquartersSignals>;
+	/** The live signals of one city (this window's when no scope is given). */
+	signals?: (scope?: CityScope) => Promise<HeadquartersSignals>;
 	/** Asks cloud tasks to try their service again. */
 	recheckCloud?: () => void;
 	/** Every repository as a city, and how to reach each one's chats. */
@@ -121,20 +127,30 @@ export class HeadquartersScreen implements vscode.Disposable {
 	private readonly world: HeadquartersWorld | undefined;
 	/** Set while another repository's city is on screen. */
 	private viewing: Viewing | undefined;
+	/** Whether the page has said it is ready for messages. */
+	private ready = false;
+	/** A view to show once the page is ready (the World, for a home window). */
+	private pendingFocus: "world" | undefined;
 
 	constructor(
 		private readonly context: vscode.ExtensionContext,
 		private readonly daemon: Daemon,
 		private readonly edition: EditionService,
-		/** Scheduled tasks, orchestrations, cloud tasks and running agents. */
-		private readonly listSites: () => Promise<
-			HeadquartersSite[]
-		> = async () => [],
-		/** The person's chat folders, for the tower's offices. */
-		private readonly listFolders: () => {
-			folders: FolderInput[];
-			membership: Record<string, string>;
-		} = () => ({ folders: [], membership: {} }),
+		/** Scheduled tasks, orchestrations, cloud tasks and running agents of
+		 * one city (this window's own when no scope is given). */
+		private readonly listSites: (
+			scope?: CityScope,
+		) => Promise<HeadquartersSite[]> = async () => [],
+		/** The person's chat folders of one city, for the tower's offices. */
+		private readonly listFolders: (scope?: CityScope) =>
+			| {
+					folders: FolderInput[];
+					membership: Record<string, string>;
+			  }
+			| Promise<{
+					folders: FolderInput[];
+					membership: Record<string, string>;
+			  }> = () => ({ folders: [], membership: {} }),
 		private readonly sources: HeadquartersSources = {},
 	) {
 		this.mini = new MiniHeadquarters(context, {
@@ -237,6 +253,7 @@ export class HeadquartersScreen implements vscode.Disposable {
 		panel.onDidDispose(
 			() => {
 				this.panel = undefined;
+				this.ready = false;
 				this.shown = false;
 				this.stopFollow();
 				for (const listener of listeners) listener.dispose();
@@ -249,6 +266,7 @@ export class HeadquartersScreen implements vscode.Disposable {
 	private async receive(message: Record<string, unknown>): Promise<void> {
 		switch (message.type) {
 			case "ready":
+				this.ready = true;
 				await this.refresh();
 				return;
 			case "decide": {
@@ -469,7 +487,7 @@ export class HeadquartersScreen implements vscode.Disposable {
 				)
 					return;
 				await this.context.globalState.update(
-					PLOTS_KEY,
+					this.plotsKey(),
 					swapPlots(this.plots(), message.a, message.b),
 				);
 				await this.refresh();
@@ -477,14 +495,14 @@ export class HeadquartersScreen implements vscode.Disposable {
 			}
 			case "districts":
 				await this.context.globalState.update(
-					PLOTS_KEY,
+					this.plotsKey(),
 					groupPlots(this.sites, this.plots()),
 				);
 				await this.refresh();
 				return;
 			case "autoLayout":
 				// Names, history and running work stay; only plots are given again.
-				await this.context.globalState.update(PLOTS_KEY, {});
+				await this.context.globalState.update(this.plotsKey(), {});
 				await this.refresh();
 				return;
 			case "follow":
@@ -512,9 +530,15 @@ export class HeadquartersScreen implements vscode.Disposable {
 		}, 600);
 	}
 
+	/** Each city keeps its own building plots; this window's keep the old key. */
+	private plotsKey(): string {
+		return this.viewing ? `${PLOTS_KEY}:${this.viewing.key}` : PLOTS_KEY;
+	}
+
 	private plots(): Record<string, number> {
 		return (
-			this.context.globalState.get<Record<string, number>>(PLOTS_KEY) ?? {}
+			this.context.globalState.get<Record<string, number>>(this.plotsKey()) ??
+			{}
 		);
 	}
 
@@ -562,16 +586,15 @@ export class HeadquartersScreen implements vscode.Disposable {
 				this.approvals.length,
 			);
 		if (!this.panel && !this.mini.open) return;
-		// Scheduled tasks, orchestrations and cloud tasks are this window's
-		// buildings; another city shows its own chats and runs.
-		this.sites = away
-			? []
-			: await Promise.resolve()
-					.then(() => this.listSites())
-					.catch(() => []);
+		// Each city's own scheduled tasks, orchestrations, cloud tasks, agents
+		// and folders: matched by its folders or its repository's remote.
+		const scope = await this.scope();
+		this.sites = await Promise.resolve()
+			.then(() => this.listSites(scope))
+			.catch(() => []);
 		const now = Date.now();
 		const placed = placeSites(this.sites, this.plots());
-		void this.context.globalState.update(PLOTS_KEY, placed.plots);
+		void this.context.globalState.update(this.plotsKey(), placed.plots);
 		// A building the city has not seen before gets its crane.
 		const seen = bornTimes(
 			this.sites.map((site) => site.id),
@@ -588,17 +611,21 @@ export class HeadquartersScreen implements vscode.Disposable {
 		}
 		this.shown = visible;
 		if (visible) void this.context.globalState.update(VISIT_KEY, now);
-		let layout: ReturnType<typeof this.listFolders> = {
+		let layout: Awaited<ReturnType<typeof this.listFolders>> = {
 			folders: [],
 			membership: {},
 		};
 		try {
-			if (!away) layout = this.listFolders();
+			layout = await this.listFolders(scope);
 		} catch {
 			// No folders file yet: every chat is unfiled.
 		}
 		const chatList = chats.status === "fulfilled" ? chats.value : [];
 		this.titles = new Map(chatList.map((chat) => [chat.id, chat.title]));
+		if (scope?.key === PERSONAL_CITY)
+			void this.world
+				?.learn(chatList.map((chat) => chat.title))
+				.catch(() => undefined);
 		const finishedRuns = runs.status === "fulfilled" ? runs.value : [];
 		const failedRuns = failed.status === "fulfilled" ? failed.value : [];
 		const sites = placed.sites.map(({ open: _open, ...site }) => ({
@@ -637,7 +664,7 @@ export class HeadquartersScreen implements vscode.Disposable {
 		if (!this.panel) return;
 		const [signals, spend] = await Promise.all([
 			Promise.resolve()
-				.then(() => this.sources.signals?.())
+				.then(() => this.sources.signals?.(scope))
 				.catch(() => undefined),
 			this.todaysSpend(now),
 		]);
@@ -710,6 +737,17 @@ export class HeadquartersScreen implements vscode.Disposable {
 		);
 	}
 
+	/** The city on screen, for listing its own things; none without a world. */
+	private async scope(): Promise<CityScope | undefined> {
+		if (!this.world) return undefined;
+		try {
+			const key = this.viewing?.key ?? (await this.world.cityOf())?.key;
+			return key ? await this.world.scope(key) : undefined;
+		} catch {
+			return undefined;
+		}
+	}
+
 	/** The world map's cities and counts, after the city's own model. */
 	private async postWorld(
 		running: number,
@@ -724,9 +762,37 @@ export class HeadquartersScreen implements vscode.Disposable {
 			await this.world.remember(key, { floors, sites: siteCount });
 			const world = await this.world.view({ key, running, waiting });
 			await this.panel?.webview.postMessage({ type: "world", world });
+			if (this.pendingFocus && this.ready && this.panel) {
+				const target = this.pendingFocus;
+				this.pendingFocus = undefined;
+				await this.panel.webview.postMessage({ type: "focus", target });
+			}
 		} catch {
 			// The map is extra: the city still works without it.
 		}
+	}
+
+	/**
+	 * Opens on the World: a window with no folder is the home of every
+	 * repository, so it starts on the map rather than one city.
+	 */
+	async openWorld(): Promise<void> {
+		if (!this.world) return;
+		this.pendingFocus = "world";
+		const routed = await vscode.commands
+			.executeCommand("hitchquill.shell.navigate", "headquarters")
+			.then(
+				() => true,
+				() => false,
+			);
+		if (!routed || !this.panel) this.show();
+		if (this.ready) await this.refresh();
+	}
+
+	/** After signing out: Mini HQ closes, and the city stops showing others'. */
+	signedOut(): void {
+		this.mini.close();
+		this.leaveCity();
 	}
 
 	/** Back to the full screen from Mini HQ; with `decisions`, at the list. */

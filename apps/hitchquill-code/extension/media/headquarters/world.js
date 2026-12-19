@@ -223,6 +223,39 @@ function island(city, selected, arranging) {
  * Draws the world into `svg` (an <svg> element). `selected` outlines one
  * island; `arranging` shows the grid islands snap to.
  */
+/**
+ * Roads between cities: one depends on a package the other publishes, as
+ * their manifests say. A bridge over the water from one island's shore to
+ * the other's, named by the packages it carries.
+ */
+function roads(world, cities) {
+	if (world?.hideRoutes || !world?.routes?.length) return "";
+	const at = new Map(cities.map((city) => [city.key, project(city.plot)]));
+	const names = new Map(cities.map((city) => [city.key, city.name]));
+	// Where a line from the island's centre leaves its diamond.
+	const shore = (from, to) => {
+		const dx = to[0] - from[0];
+		const dy = to[1] - from[1];
+		const reach =
+			1 / (Math.abs(dx) / (TILE_W / 2) + Math.abs(dy) / (TILE_H / 2));
+		return [from[0] + dx * reach * 0.96, from[1] + dy * reach * 0.96];
+	};
+	return `<g class="roads">${world.routes
+		.map((route) => {
+			const a = at.get(route.from);
+			const b = at.get(route.to);
+			if (!a || !b || (a[0] === b[0] && a[1] === b[1])) return "";
+			const [x1, y1] = shore(a, b);
+			const [x2, y2] = shore(b, a);
+			const d = `M${x1.toFixed(1)} ${y1.toFixed(1)}L${x2.toFixed(1)} ${y2.toFixed(1)}`;
+			const via = route.via.slice(0, 3).join(", ");
+			const more =
+				route.via.length > 3 ? ` and ${route.via.length - 3} more` : "";
+			return `<g class="road" data-from="${esc(route.from)}" data-to="${esc(route.to)}"><title>${esc(names.get(route.from) ?? route.from)} uses ${esc(via)}${more} from ${esc(names.get(route.to) ?? route.to)}</title><path class="bed" d="${d}"/><path class="lane" d="${d}"/><circle class="end" cx="${x1.toFixed(1)}" cy="${y1.toFixed(1)}" r="5"/><circle class="end" cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="5"/></g>`;
+		})
+		.join("")}</g>`;
+}
+
 export function drawWorld(svg, world, options = {}) {
 	const cities = world?.cities ?? [];
 	if (!cities.length) {
@@ -266,5 +299,5 @@ export function drawWorld(svg, world, options = {}) {
 		.map((city) =>
 			island(city, city.key === options.selected, options.arranging),
 		)
-		.join("")}`;
+		.join("")}${roads(world, cities)}`;
 }

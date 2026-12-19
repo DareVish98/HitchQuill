@@ -10,7 +10,7 @@ import {
 	type McpFileServer,
 } from "@hitchquill/sdk";
 import * as vscode from "vscode";
-import { AgentNode, AgentsTree } from "./agents";
+import { AgentNode, type AgentRun, AgentsTree } from "./agents";
 import { answerAppDataRequests, appDataSources } from "./appDataHost";
 import { ApprovalInbox } from "./approvalInbox";
 import { artifactServerUrl, serverConfigured } from "./artifacts";
@@ -74,6 +74,7 @@ import { EditionService, registerEditionCommands } from "./editionService";
 import { HeadquartersScreen, type HeadquartersSite } from "./headquarters";
 import type { McpHealthInput } from "./headquartersLogic";
 import { siteState } from "./headquartersLogic";
+import type { CityScope } from "./headquartersWorld";
 import { registerHitchQuillSessionsBridge } from "./hitchquillSessionsBridge";
 import { HitchQuillInlineCompletionProvider } from "./inline";
 import { JiraEditTabs } from "./jiraEditTab";
@@ -441,39 +442,80 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 	);
 	// The district's buildings: what is set up to work on its own. Read when the
 	// screen refreshes, after everything below exists.
-	const headquartersSites = async (): Promise<HeadquartersSite[]> => {
-		const [scheduled, orchestrations] = await Promise.all([
-			scheduledTasks.snapshot().catch(() => undefined),
-			Promise.resolve().then(() => chat.orchestrationList()),
+	// Another repository's chat manager, reached without adding its folder
+	// to this window (as the business view lists every repository's chats).
+	const cityChat = async (root: string) => {
+		if (!repoWorkspaces) throw new Error("Repositories are not ready yet");
+		return (await repoWorkspaces.getOrCreate(root, { mount: false })).chat;
+	};
+	const cityDaemon = async (root: string) => {
+		if (root === vscode.workspace.workspaceFolders?.[0]?.uri.fsPath)
+			return daemon;
+		if (!repoWorkspaces) throw new Error("Repositories are not ready yet");
+		const client = repoWorkspaces.pool.get(root);
+		await client.start();
+		return client;
+	};
+	// One city's buildings: this window's own, or another repository's when
+	// Headquarters shows that city. Scheduled and cloud tasks belong to the
+	// city whose folder or remote they name; the rest live in Personal.
+	const headquartersSites = async (
+		scope?: CityScope,
+	): Promise<HeadquartersSite[]> => {
+		const away = scope !== undefined && !scope.here;
+		const [scheduled, orchestrations, subagents] = await Promise.all([
+			scheduledTasks
+				.snapshot(away ? { everyWindow: true } : {})
+				.catch(() => undefined),
+			away
+				? cityChat(scope.primary)
+						.then((other) => other.orchestrationList())
+						.catch(() => [])
+				: Promise.resolve().then(() => chat.orchestrationList()),
+			away
+				? cityDaemon(scope.primary)
+						.then(
+							(other) =>
+								other.listSubagents(undefined, {
+									compact: true,
+								}) as unknown as Promise<AgentRun[]>,
+						)
+						.catch(() => [] as AgentRun[])
+				: Promise.resolve(agents.list()),
 		]);
-		const cloud = cloudTasks.view().tasks.filter((task) => !task.hidden);
-		const running = agents
-			.list()
-			.filter((run) => run.mode === "background" && run.status === "running");
+		const owned = (place: string | undefined) => !scope || scope.owns(place);
+		const cloud = cloudTasks
+			.view()
+			.tasks.filter((task) => !task.hidden && owned(task.repository));
+		const running = subagents.filter(
+			(run) => run.mode === "background" && run.status === "running",
+		);
 		const cap = (text: string) =>
 			text ? text[0]?.toUpperCase() + text.slice(1) : text;
 		return [
-			...(scheduled?.tasks ?? []).map((task): HeadquartersSite => {
-				const last = task.last ?? task.runs[0];
-				return {
-					id: `task:${task.id}`,
-					kind: "schedule",
-					label: "Scheduled task",
-					name: task.name,
-					status: task.enabled ? "Active" : "Paused",
-					state: !task.enabled
-						? "Paused"
-						: last?.status === "waiting"
-							? "Idle"
-							: siteState(last?.status),
-					job: task.when,
-					successes: task.runs.filter((run) => run.status === "completed")
-						.length,
-					...(task.next ? { next: task.next } : {}),
-					...(last?.sessionId ? { sessionId: last.sessionId } : {}),
-					open: { command: "hitchquill.openScheduled" },
-				};
-			}),
+			...(scheduled?.tasks ?? [])
+				.filter((task) => owned(task.folder))
+				.map((task): HeadquartersSite => {
+					const last = task.last ?? task.runs[0];
+					return {
+						id: `task:${task.id}`,
+						kind: "schedule",
+						label: "Scheduled task",
+						name: task.name,
+						status: task.enabled ? "Active" : "Paused",
+						state: !task.enabled
+							? "Paused"
+							: last?.status === "waiting"
+								? "Idle"
+								: siteState(last?.status),
+						job: task.when,
+						successes: task.runs.filter((run) => run.status === "completed")
+							.length,
+						...(task.next ? { next: task.next } : {}),
+						...(last?.sessionId ? { sessionId: last.sessionId } : {}),
+						open: { command: "hitchquill.openScheduled" },
+					};
+				}),
 			...orchestrations.map(
 				(item): HeadquartersSite => ({
 					id: `crew:${item.id}`,
@@ -505,10 +547,15 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 							: "Starts with the orchestration",
 						after: child.after,
 					})),
-					open: {
-						command: "hitchquill.headquarters.openOrchestration",
-						args: [item.id],
-					},
+					open: away
+						? {
+								command: "hitchquill.headquarters.openCityOrchestration",
+								args: [scope.primary, item.id],
+							}
+						: {
+								command: "hitchquill.headquarters.openOrchestration",
+								args: [item.id],
+							},
 				}),
 			),
 			...cloud.map(
@@ -552,14 +599,23 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 		daemon,
 		edition,
 		headquartersSites,
-		() => chat.chatFolderLayout(),
+		async (scope) =>
+			scope && !scope.here
+				? (await cityChat(scope.primary)).chatFolderLayout()
+				: chat.chatFolderLayout(),
 		{
-			// The live signals behind Headquarters' incidents.
-			signals: async () => {
+			// The live signals behind Headquarters' incidents: connectors are the
+			// city's own; the cloud and the budget are the person's.
+			signals: async (scope) => {
 				const budget = budgetService()?.status;
 				const offline = cloudTasks.view().offline;
+				const source =
+					scope && !scope.here
+						? await cityDaemon(scope.primary).catch(() => undefined)
+						: daemon;
 				return {
-					mcps: (await daemon.listMcp().catch(() => [])) as McpHealthInput[],
+					mcps: ((await source?.listMcp().catch(() => [])) ??
+						[]) as McpHealthInput[],
 					...(offline ? { cloudOffline: offline } : {}),
 					...(budget
 						? {
@@ -579,15 +635,7 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 			world: {
 				roots: () => discoverCandidateRepoRoots(),
 				current: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
-				daemonFor: async (root) => {
-					if (root === vscode.workspace.workspaceFolders?.[0]?.uri.fsPath)
-						return daemon;
-					if (!repoWorkspaces)
-						throw new Error("Repositories are not ready yet");
-					const client = repoWorkspaces.pool.get(root);
-					await client.start();
-					return client;
-				},
+				daemonFor: cityDaemon,
 				openChat: async (root, sessionId) => {
 					if (!repoWorkspaces) return;
 					const bundle = await repoWorkspaces.getOrCreate(root, {
@@ -610,10 +658,24 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 		vscode.commands.registerCommand("hitchquill.headquarters.open", () =>
 			headquarters.show(),
 		),
+		vscode.commands.registerCommand("hitchquill.headquarters.openWorld", () =>
+			headquarters.openWorld(),
+		),
+		vscode.commands.registerCommand("_hitchquill.headquarters.signedOut", () =>
+			headquarters.signedOut(),
+		),
 		vscode.commands.registerCommand(
 			"hitchquill.headquarters.openOrchestration",
 			(id: unknown) =>
 				typeof id === "string" ? chat.openOrchestration(id) : undefined,
+		),
+		// An orchestration of another repository's city, in that repository.
+		vscode.commands.registerCommand(
+			"hitchquill.headquarters.openCityOrchestration",
+			async (root: unknown, id: unknown) => {
+				if (typeof root !== "string" || typeof id !== "string") return;
+				(await cityChat(root)).openOrchestration(id);
+			},
 		),
 		vscode.commands.registerCommand(
 			"hitchquill.headquarters.openCloud",
@@ -1007,6 +1069,12 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 			installMcpJsonSync(extensionContext, client, output, [repoRoot]);
 		},
 	);
+	// A window with no folder is the home of every repository: once the
+	// window has settled, it opens on the World rather than one city.
+	if (startedWithoutPrimaryWorkspace) {
+		const home = setTimeout(() => void headquarters.openWorld(), 1500);
+		extensionContext.subscriptions.push({ dispose: () => clearTimeout(home) });
+	}
 	// The business view lists chats from every repository, not just this
 	// window's: it reads each repository's chat list through that repository's
 	// own daemon and opens a chat through the manager that owns it.
@@ -1967,6 +2035,9 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 				"Sign out",
 			);
 			if (choice !== "Sign out") return;
+			void vscode.commands
+				.executeCommand("_hitchquill.headquarters.signedOut")
+				.then(undefined, () => undefined);
 			const client = await artifactDaemon();
 			await client.signOutArtifacts();
 			await client.artifactsSignedOut();

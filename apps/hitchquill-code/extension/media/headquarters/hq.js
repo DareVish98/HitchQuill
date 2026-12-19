@@ -301,6 +301,41 @@ function cityWalls() {
 	};
 }
 
+/**
+ * The close-up and the cutaway in the city's own colours: the art's fixed
+ * coral, lit windows and stone walls swapped for the city's palette, as the
+ * map's tower does. A city keeps the default art when the person chose a
+ * theme for it, or there is no world.
+ */
+function cityArt(svg) {
+	const walls = cityWalls();
+	const accent = city()?.palette?.accent;
+	if (!walls || !accent) return svg;
+	const swap = {
+		"#f44b21": accent,
+		"#ff3915": accent,
+		"#ff5724": accent,
+		"#ff8256": accent,
+		"#ff8150": walls.glow,
+		"#ff8051": walls.glow,
+		"#ffe2b1": "#f4f1ea",
+		"#f4cf9b": walls.glow,
+		"#faf6ec": walls.walls[0],
+		"#c4c1b9": walls.walls[1],
+		"#777979": walls.walls[2],
+	};
+	return svg.replace(
+		/#(?:f44b21|ff3915|ff5724|ff8256|ff8150|ff8051|ffe2b1|f4cf9b|faf6ec|c4c1b9|777979)\b/gi,
+		(hex) => swap[hex.toLowerCase()] ?? hex,
+	);
+}
+
+/** What the city's colours are now, for the art caches' keys. */
+function artTint() {
+	const walls = cityWalls();
+	return walls ? `${city()?.palette?.accent}${walls.glow}` : "";
+}
+
 /** Scrolling held at the city's widest view; enough of it opens the world. */
 let zoomOut = 0;
 /** Scrolling in over one island; enough of it enters that city. */
@@ -486,13 +521,20 @@ function worldPanel() {
 			const counts = item.live
 				? `${item.running} running · ${item.waiting} waiting`
 				: "Idle · nothing running";
-			return `<div class="cityrow${item.key === ui.island ? " on" : ""}"><button type="button" class="city" data-a="city:${esc(item.key)}"><span class="dot" data-hue="${esc(item.palette.accent)}"></span><span class="text"><span class="top"><strong>${esc(item.name)}</strong>${item.current ? '<span class="here">On screen</span>' : ""}${item.waiting ? `<span class="badge">${item.waiting}</span>` : ""}</span><span class="sub">${esc(item.label)} · ${esc(item.style)}${item.worktrees ? ` · ${plural(item.worktrees, "worktree")}` : ""}</span><span class="sub">${esc(counts)}</span>${item.summary ? `<span class="sub summary">${esc(item.summary)}</span>` : ""}</span></button><button type="button" class="ghost" data-a="cityLookOpen:${esc(item.key)}" title="Change ${esc(item.name)}'s look" aria-label="Change ${esc(item.name)}'s look">${icon("sliders")}</button></div>`;
+			const uses = (world.routes ?? [])
+				.filter((route) => route.from === item.key)
+				.map(
+					(route) =>
+						world.cities.find((other) => other.key === route.to)?.name ??
+						route.to,
+				);
+			return `<div class="cityrow${item.key === ui.island ? " on" : ""}"><button type="button" class="city" data-a="city:${esc(item.key)}"><span class="dot" data-hue="${esc(item.palette.accent)}"></span><span class="text"><span class="top"><strong>${esc(item.name)}</strong>${item.current ? '<span class="here">On screen</span>' : ""}${item.waiting ? `<span class="badge">${item.waiting}</span>` : ""}</span><span class="sub">${esc(item.label)} · ${esc(item.style)}${item.worktrees ? ` · ${plural(item.worktrees, "worktree")}` : ""}</span><span class="sub">${esc(counts)}</span>${item.summary ? `<span class="sub summary">${esc(item.summary)}</span>` : ""}${uses.length ? `<span class="sub">Uses ${esc(uses.join(", "))}</span>` : ""}</span></button><button type="button" class="ghost" data-a="cityLookOpen:${esc(item.key)}" title="Change ${esc(item.name)}'s look" aria-label="Change ${esc(item.name)}'s look">${icon("sliders")}</button></div>`;
 		})
 		.join("");
 	return `<div class="row wrap"><h2>Your cities</h2>${B("create", "New chat", "plus", "outline", "Start a chat in this window's city")}</div>
 	<p>Select an island to open its headquarters. Scroll over it to zoom in. Every repository you have worked in is a city; work outside one lives in Personal.</p>
 	${rows}
-	<article><h3>Map layout</h3><div class="col">${B("arrange", ui.arrange ? "Finish arranging" : "Arrange cities", "move", ui.arrange ? "on" : "")}${B("islandsAuto", "Automatic placement", "refresh")}${B("worldRefresh", "Look for repositories again", "pulse")}</div>
+	<article><h3>Map layout</h3><div class="col">${B("arrange", ui.arrange ? "Finish arranging" : "Arrange cities", "move", ui.arrange ? "on" : "")}${B("islandsAuto", "Automatic placement", "refresh")}${world.routes?.length ? B("roads", world.hideRoutes ? "Show roads" : "Hide roads", "branch") : ""}${B("worldRefresh", "Look for repositories again", "pulse")}</div>
 	<p class="sub">Each city's counts come from its own HitchQuill. A city whose HitchQuill is not running shows as idle until you open it.</p></article>`;
 }
 
@@ -595,7 +637,7 @@ function toolbar() {
 			? "Click headquarters to go inside"
 			: ui.mode === "Inside"
 				? state.model.floors > 6
-					? `${state.model.floors} floors · the busiest offices are shown · select one to see its chats`
+					? `${plural(state.model.floors, "floor")} · the busiest offices are shown · select one to see its chats`
 					: "Select an office to see its chats · the top floors open the command centre and archive"
 				: "Drag to pan · Scroll to zoom · Right-click for actions";
 }
@@ -1312,7 +1354,7 @@ function closeup(box) {
 	const monument = memories.filter(
 		(memory) => memory.kind === "monument",
 	).length;
-	const key = `${mood}${count}${stories}${ui.prefs.reduce}${plaque}${monument}`;
+	const key = `${mood}${count}${stories}${ui.prefs.reduce}${plaque}${monument}${artTint()}`;
 	const hero = app.querySelector("#hero");
 	if (key !== heroKey) {
 		heroKey = key;
@@ -1324,7 +1366,7 @@ function closeup(box) {
 			);
 		if (busy) art = art.replace("><defs>", `><style>${WINDOWS}</style><defs>`);
 		if (ui.prefs.reduce) art = art.replace(/<animate .*?[/]>/g, "");
-		setArt(hero, art);
+		setArt(hero, cityArt(art));
 	}
 	const height = 356 + rise;
 	const k = Math.min((box[1] - 87) / height, box[0] / 694) * ui.zoom;
@@ -1339,24 +1381,26 @@ function cutaway(box) {
 	const chosen = ui.chosen.startsWith("room:")
 		? Number(ui.chosen.slice(5))
 		: -1;
-	const key = `${model.inside}|${names.join("|")}|${assignments.join()}|${chosen}|${ui.prefs.reduce}`;
+	const key = `${model.inside}|${names.join("|")}|${assignments.join()}|${chosen}|${ui.prefs.reduce}|${artTint()}`;
 	const cut = app.querySelector("#cut");
 	if (key !== cutKey) {
 		cutKey = key;
 		setArt(
 			cut,
-			interior(
-				chosen,
-				[],
-				[],
-				model.inside,
-				false,
-				[],
-				ui.prefs.reduce ? "" : "day",
-				true,
-				assignments,
-				names,
-				UPPER,
+			cityArt(
+				interior(
+					chosen,
+					[],
+					[],
+					model.inside,
+					false,
+					[],
+					ui.prefs.reduce ? "" : "day",
+					true,
+					assignments,
+					names,
+					UPPER,
+				),
 			),
 		);
 	}
@@ -1673,6 +1717,10 @@ function act(a, x = 0, y = 0) {
 			return post({ type: "islandsAuto" });
 		case "worldRefresh":
 			return post({ type: "worldRefresh" });
+		case "roads":
+			world.hideRoutes = !world.hideRoutes;
+			render();
+			return post({ type: "routes", hidden: world.hideRoutes });
 		case "back":
 			if (ui.view) ui.view = "";
 			else if (ui.mode === "Campus" && ui.chosen) ui.chosen = "";
@@ -2125,6 +2173,10 @@ window.addEventListener("message", ({ data }) => {
 	}
 	if (data?.type === "focus" && data.target === "needs") {
 		act("needs");
+		return;
+	}
+	if (data?.type === "focus" && data.target === "world") {
+		if (world && ui.mode !== "World") act("mode:World");
 		return;
 	}
 	if (data?.type !== "model") return;

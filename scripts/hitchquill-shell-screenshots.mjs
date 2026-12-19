@@ -11,7 +11,14 @@ import path from "node:path";
 import WebSocket from "../vendor/code-oss/node_modules/ws/wrapper.mjs";
 import { createSmokeEnvironment } from "./hitchquill-code-smoke-harness.mjs";
 
-const [appPath, requestedOut] = process.argv.slice(2);
+/** Ends the home window's short run early (not a failure). */
+class Done extends Error {}
+
+// `--home`: a window with no folder, which should open on the World.
+const homeWindow = process.argv.includes("--home");
+const [appPath, requestedOut] = process.argv
+	.slice(2)
+	.filter((arg) => arg !== "--home");
 if (!appPath) {
 	console.error(
 		"usage: scripts/hitchquill-shell-screenshots.mjs <macOS .app> [out dir]",
@@ -70,7 +77,7 @@ const child = spawn(
 		// Never touch the real login keychain (and never ask for it).
 		"--use-mock-keychain",
 		"--new-window",
-		workspace,
+		...(homeWindow ? [] : [workspace]),
 	],
 	{
 		stdio: "ignore",
@@ -95,6 +102,24 @@ try {
 	await cdp.send("Runtime.enable");
 	await cdp.send("Page.enable");
 	await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+	if (homeWindow) {
+		await until(
+			cdp,
+			"Boolean(document.querySelector('.monaco-workbench') && document.title)",
+			60_000,
+		);
+		// The window settles, then Headquarters opens on its own, on the World.
+		let shown = false;
+		for (let i = 0; i < 30 && !shown; i++) {
+			await delay(1_000);
+			shown = await worldShown();
+		}
+		step(`home window opened on the World: ${shown}`);
+		await delay(1_500);
+		await shot(cdp, "home-world");
+		if (!shown) process.exitCode = 1;
+		throw new Done();
+	}
 	await until(
 		cdp,
 		"Boolean(document.querySelector('.monaco-workbench') && document.title)",
@@ -192,6 +217,8 @@ try {
 	);
 	console.log(JSON.stringify(state, null, 2));
 	await cdp.close();
+} catch (error) {
+	if (!(error instanceof Done)) throw error;
 } finally {
 	try {
 		process.kill(-child.pid, "SIGTERM");
@@ -207,6 +234,37 @@ try {
 	await rm(profile, { recursive: true, force: true }).catch(() => undefined);
 }
 for (const file of shots) console.log(file);
+
+/** Whether Headquarters is open with its World map on screen. */
+async function worldShown() {
+	const targets = await (
+		await fetch(`http://127.0.0.1:${port}/json/list`)
+	).json();
+	for (const target of targets) {
+		if (
+			!target.webSocketDebuggerUrl ||
+			!target.url.startsWith("vscode-webview")
+		)
+			continue;
+		const frame = await connect(target.webSocketDebuggerUrl).catch(
+			() => undefined,
+		);
+		if (!frame) continue;
+		try {
+			const shown = await evaluate(
+				frame,
+				`(() => {
+					const docs = [document, ...[...document.querySelectorAll('iframe')].map((f) => { try { return f.contentDocument; } catch { return null; } })];
+					return docs.some((d) => d?.querySelector('#world') && !d.querySelector('#world').hasAttribute('hidden'));
+				})()`,
+			);
+			if (shown) return true;
+		} finally {
+			await frame.close();
+		}
+	}
+	return false;
+}
 
 function step(text) {
 	console.log(`[${new Date().toISOString().slice(11, 19)}] ${text}`);

@@ -2,10 +2,14 @@ import { resolve } from "node:path";
 import type * as vscode from "vscode";
 import {
 	type CityLook,
+	type CityRoute,
 	cleanCityLook,
 	type IslandPlot,
+	learnFromChats,
+	ownerOf,
 	PERSONAL_CITY,
 	placeIslands,
+	routesBetween,
 	STYLE,
 } from "./cityIdentity";
 import { listCities, type RepoCity } from "./repoCities";
@@ -22,6 +26,7 @@ const ISLANDS_KEY = "hitchquill.headquarters.islands";
 const CITY_LOOKS_KEY = "hitchquill.headquarters.cityLooks";
 const CITY_STATS_KEY = "hitchquill.headquarters.cityStats";
 const HIDE_ROUTES_KEY = "hitchquill.headquarters.hideRoutes";
+const LEARNED_KEY = "hitchquill.headquarters.personalLearned";
 /** How long the list of cities is kept before folders are read again. */
 const CITIES_TTL = 60_000;
 
@@ -33,6 +38,7 @@ export type CityDaemon = Pick<
 	| "decideApproval"
 	| "onUpdate"
 > &
+	Partial<Pick<DaemonClient, "listMcp" | "listSubagents">> &
 	Partial<Pick<DaemonClient, "getRunEvents" | "getServerUsage">>;
 
 /** What the world asks the rest of the app for. */
@@ -47,6 +53,17 @@ export type WorldSource = {
 	openChat(root: string, sessionId: string): Promise<void>;
 	/** Starts a new chat in that folder's repository. */
 	newChat(root: string): Promise<void>;
+};
+
+/** One city as the rest of the app needs it to list that city's own things. */
+export type CityScope = {
+	key: string;
+	roots: string[];
+	primary: string;
+	/** Whether this is the window's own city. */
+	here: boolean;
+	/** Whether a folder or repository URL belongs to this city. */
+	owns(place: string | undefined): boolean;
 };
 
 /** What a city remembers between visits: its last skyline. */
@@ -76,6 +93,8 @@ export type WorldCity = {
 
 export type WorldView = {
 	cities: WorldCity[];
+	/** Roads: one city depends on a package another publishes. */
+	routes: CityRoute[];
 	viewing: string;
 	here: string;
 	hideRoutes: boolean;
@@ -128,6 +147,32 @@ export class HeadquartersWorld {
 
 	find(key: string): RepoCity | undefined {
 		return this.cached?.find((city) => city.key === key);
+	}
+
+	/** What the rest of the app needs to list one city's own things. */
+	async scope(key: string): Promise<CityScope | undefined> {
+		const cities = await this.cities();
+		const city = cities.find((item) => item.key === key);
+		if (!city) return undefined;
+		const here = (await this.cityOf())?.key ?? PERSONAL_CITY;
+		return {
+			key,
+			roots: city.roots,
+			primary: city.primary,
+			here: key === here,
+			owns: (place) => ownerOf(place, cities) === key,
+		};
+	}
+
+	/** Personal learns what kind of work happens there from its chat titles. */
+	async learn(titles: string[]): Promise<void> {
+		const learned = learnFromChats(titles);
+		const before =
+			this.context.globalState.get<ReturnType<typeof learnFromChats>>(
+				LEARNED_KEY,
+			);
+		if (JSON.stringify(before) === JSON.stringify(learned)) return;
+		await this.context.globalState.update(LEARNED_KEY, learned);
 	}
 
 	/** Keeps the skyline a city showed, for the map while its daemon sleeps. */
@@ -189,6 +234,12 @@ export class HeadquartersWorld {
 						]);
 						waiting += approvals.items.length;
 						running += runs.length;
+						// Personal learns from its chats even while another city is on screen.
+						if (city.key === PERSONAL_CITY)
+							await daemon
+								.listSessionSummaries({ limit: 300 })
+								.then((chats) => this.learn(chats.map((chat) => chat.title)))
+								.catch(() => undefined);
 					} catch {
 						// A daemon that stopped since the registry was read: nothing live.
 					}
@@ -196,25 +247,35 @@ export class HeadquartersWorld {
 				return { running, waiting, live: true };
 			}),
 		);
-		const list: WorldCity[] = cities.map((city, index) => ({
-			key: city.key,
-			name: city.name,
-			...(city.summary ? { summary: city.summary } : {}),
-			style: city.look.style,
-			purpose: city.look.purpose,
-			palette: city.look.palette,
-			traits: city.traits,
-			label: label(city.key),
-			worktrees: city.roots.length - 1,
-			...counted[index],
-			floors: stats[city.key]?.floors ?? 1,
-			sites: stats[city.key]?.sites ?? 0,
-			plot: plots[city.key] ?? { x: index, y: 0 },
-			current: city.key === viewing.key,
-			here: city.key === here,
-		}));
+		const learned =
+			this.context.globalState.get<ReturnType<typeof learnFromChats>>(
+				LEARNED_KEY,
+			);
+		const list: WorldCity[] = cities.map((city, index) => {
+			const personal = city.key === PERSONAL_CITY;
+			const summary =
+				personal && learned?.summary ? learned.summary : city.summary;
+			return {
+				key: city.key,
+				name: city.name,
+				...(summary ? { summary } : {}),
+				style: city.look.style,
+				purpose: city.look.purpose,
+				palette: city.look.palette,
+				traits: personal ? (learned?.traits ?? []) : city.traits,
+				label: label(city.key),
+				worktrees: city.roots.length - 1,
+				...counted[index],
+				floors: stats[city.key]?.floors ?? 1,
+				sites: stats[city.key]?.sites ?? 0,
+				plot: plots[city.key] ?? { x: index, y: 0 },
+				current: city.key === viewing.key,
+				here: city.key === here,
+			};
+		});
 		return {
 			cities: list,
+			routes: routesBetween(cities),
 			viewing: viewing.key,
 			here,
 			hideRoutes:

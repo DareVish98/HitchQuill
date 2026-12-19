@@ -191,6 +191,11 @@ test("the screen showing follows the tab in front", () => {
 		routeForViewType("mainThreadWebview-hitchquill.businessHome"),
 		"headquarters",
 	);
+	// Mini HQ's own window never moves the top bar off the screen showing.
+	assert.equal(
+		routeForViewType("mainThreadWebview-hitchquill.miniHeadquarters"),
+		undefined,
+	);
 	assert.equal(
 		routeForViewType("mainThreadWebview-hitchquill.library"),
 		"library",

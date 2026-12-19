@@ -13,6 +13,7 @@ import {
 	isWorktreePath,
 	PERSONAL_CITY,
 	type PurposeResult,
+	providesFrom,
 	type RepoFacts,
 } from "./cityIdentity";
 import { gitReadOnly } from "./gitReadOnly";
@@ -37,9 +38,18 @@ export type RepoCity = {
 	traits: PurposeResult["traits"];
 	/** Folders whose daemon is running now (only these are asked for counts). */
 	live: string[];
+	/** Package names it publishes and depends on, for the roads between cities. */
+	provides: string[];
+	uses: string[];
 };
 
-type Identity = { key: string; facts?: PurposeResult; at: number };
+type Identity = {
+	key: string;
+	facts?: PurposeResult;
+	provides: string[];
+	uses: string[];
+	at: number;
+};
 
 const IDENTITY_TTL = 6 * 60 * 60_000;
 const MAX_FILES = 4000;
@@ -146,6 +156,7 @@ export async function readFacts(root: string): Promise<RepoFacts> {
 	return {
 		files,
 		dependencies: dependenciesFrom(bodies),
+		provides: providesFrom(bodies),
 		readme: readmeName ? await text(join(root, readmeName), 6000) : undefined,
 	};
 }
@@ -166,9 +177,14 @@ async function identify(root: string, home: string): Promise<Identity> {
 		"--git-common-dir",
 	]);
 	const key = cityKey({ root, home, remote, commonDir: common });
-	const facts =
-		key === PERSONAL_CITY ? undefined : detectPurpose(await readFacts(root));
-	const identity = { key, facts, at: Date.now() };
+	const read = key === PERSONAL_CITY ? undefined : await readFacts(root);
+	const identity: Identity = {
+		key,
+		...(read ? { facts: detectPurpose(read) } : {}),
+		provides: read?.provides ?? [],
+		uses: read?.dependencies.map((name) => name.toLowerCase()) ?? [],
+		at: Date.now(),
+	};
 	identities.set(root, identity);
 	return identity;
 }
@@ -210,11 +226,17 @@ export async function listCities(
 				summary: identity.facts?.summary,
 				traits: identity.facts?.traits ?? [],
 				live: [],
+				provides: [],
+				uses: [],
 			};
 			cities.set(identity.key, city);
 		}
 		city.roots.push(root);
 		if (live) city.live.push(root);
+		for (const name of identity.provides)
+			if (!city.provides.includes(name)) city.provides.push(name);
+		for (const name of identity.uses)
+			if (!city.uses.includes(name)) city.uses.push(name);
 		// The main checkout is where new chats start; a worktree only if there is nothing else.
 		if (isWorktreePath(city.primary) && !isWorktreePath(root)) {
 			city.primary = root;

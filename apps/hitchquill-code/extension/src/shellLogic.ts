@@ -96,6 +96,8 @@ export function routeForViewType(
 	const type = viewType.replace(/^mainThreadWebview-/, "");
 	if (type === "hitchquill.headquarters" || type === "hitchquill.businessHome")
 		return "headquarters";
+	// Mini HQ sits in a small window of its own: it never changes the screen.
+	if (type === "hitchquill.miniHeadquarters") return undefined;
 	if (type === "hitchquill.library")
 		return librarySection === "scheduled" ? "scheduled" : "library";
 	if (

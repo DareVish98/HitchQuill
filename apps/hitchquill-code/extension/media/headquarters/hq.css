@@ -945,6 +945,31 @@ aside form select {
 	font-family: inherit;
 }
 
+#world .road .end {
+	fill: #c9b98f;
+}
+
+#world .road .bed {
+	fill: none;
+	stroke: #3a414b;
+	stroke-width: 12;
+	stroke-linecap: round;
+}
+
+#world .road .lane {
+	fill: none;
+	stroke: #c9b98f;
+	stroke-width: 1.6;
+	stroke-dasharray: 9 9;
+	stroke-linecap: round;
+	opacity: 0.7;
+}
+
+#world .road:hover .lane {
+	opacity: 1;
+	stroke: #f5f3f0;
+}
+
 #world[hidden] {
 	display: none;
 }

@@ -253,6 +253,9 @@ export type CloudTaskRow = {
 	live: boolean;
 	/** Empty for a task that brought files: it has no branch. */
 	branch: string;
+	/** The repository it was cloned from (empty for a task that brought
+	 * files), so Headquarters can put it in that repository's city. */
+	repository?: string;
 	/** What a task that brought files has saved so far (its report and `outputs/`). */
 	results?: { files: number; bytes: number };
 	branchUrl?: string;
@@ -1075,8 +1078,10 @@ export class CloudTasks implements vscode.Disposable {
 				// The chat the server recorded, else the one remembered here.
 				const chat = field(task, "chatId") ?? remembered[task.id]?.chatId;
 				const error = field(task, "error");
+				const repository = field(task, "repository");
 				return {
 					id: task.id,
+					...(repository ? { repository } : {}),
 					title: this.title(task),
 					status: task.status,
 					label: statusLabel(task.status),

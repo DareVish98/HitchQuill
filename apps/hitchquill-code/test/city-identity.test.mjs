@@ -8,11 +8,15 @@ import {
 	dependenciesFrom,
 	detectPurpose,
 	isWorktreePath,
+	learnFromChats,
+	ownerOf,
 	PERSONAL_CITY,
 	paletteFor,
 	placeIslands,
+	providesFrom,
 	readmeSummary,
 	remoteKey,
+	routesBetween,
 } from "../extension/src/cityIdentity.ts";
 
 test("clones, worktrees and branches of one repository share a city", () => {
@@ -218,4 +222,74 @@ test("islands keep their plots and new ones take free space", () => {
 		"git:a",
 	);
 	assert.deepEqual(moved["git:b"], { x: 4, y: -3 });
+});
+
+test("roads join a city to the one that publishes a package it uses", () => {
+	const provides = providesFrom([
+		{ name: "package.json", body: JSON.stringify({ name: "@acme/ui-kit" }) },
+		{ name: "go.mod", body: "module example.com/acme/ledger\n\ngo 1.22\n" },
+		{
+			name: "pyproject.toml",
+			body: '[project]\nname = "acme-models"\nversion = "1"\n',
+		},
+		{ name: "web/package.json", body: JSON.stringify({ name: "web" }) },
+	]);
+	// A bare, common name is not enough to join two cities.
+	assert.deepEqual(provides.sort(), [
+		"@acme/ui-kit",
+		"acme-models",
+		"example.com/acme/ledger",
+	]);
+	const routes = routesBetween([
+		{ key: "git:a/studio", provides: ["@acme/ui-kit"], uses: ["react"] },
+		{
+			key: "git:a/console",
+			provides: [],
+			uses: ["@acme/ui-kit", "acme-models", "web"],
+		},
+		{ key: "git:a/lab", provides: ["acme-models", "web"], uses: [] },
+	]);
+	assert.deepEqual(routes, [
+		{ from: "git:a/console", to: "git:a/lab", via: ["acme-models", "web"] },
+		{ from: "git:a/console", to: "git:a/studio", via: ["@acme/ui-kit"] },
+	]);
+});
+
+test("scheduled and cloud tasks belong to the city whose folder or remote they name", () => {
+	const cities = [
+		{ key: PERSONAL_CITY, roots: ["/home/me"] },
+		{
+			key: "git:gitlab.example.com/team/app",
+			roots: ["/w/app", "/w/app/.hitchquill/worktrees/fix"],
+		},
+		{ key: "local:1", roots: ["/w/app/tools"] },
+	];
+	assert.equal(
+		ownerOf("/w/app/src", cities),
+		"git:gitlab.example.com/team/app",
+	);
+	// The deepest folder wins: a repository nested in another is its own city.
+	assert.equal(ownerOf("/w/app/tools/x", cities), "local:1");
+	assert.equal(
+		ownerOf("https://gitlab.example.com/team/app.git", cities),
+		"git:gitlab.example.com/team/app",
+	);
+	assert.equal(ownerOf("/w/application", cities), PERSONAL_CITY);
+	assert.equal(ownerOf(undefined, cities), PERSONAL_CITY);
+	assert.equal(
+		ownerOf("https://example.com/other/repo", cities),
+		PERSONAL_CITY,
+	);
+});
+
+test("Personal learns the kind of work its chats are about", () => {
+	assert.deepEqual(learnFromChats(["One chat"]), { traits: [] });
+	const learned = learnFromChats([
+		"Draft the onboarding guide",
+		"Proofread the handbook chapter on writing docs",
+		"Write the documentation for the release notes",
+		"Edit the guide and the tutorial",
+	]);
+	assert.equal(learned.traits[0], "docs");
+	assert.match(learned.summary, /^Mostly writing/);
 });

@@ -134,6 +134,8 @@ export type RepoFacts = {
 	dependencies: string[];
 	/** The start of the README, if there is one. */
 	readme?: string;
+	/** Package names this repository publishes (see `providesFrom`). */
+	provides?: string[];
 };
 
 /** A test gives true/false or a strength (1 is a full match). */
@@ -709,3 +711,140 @@ export function dependenciesFrom(
 	}
 	return [...names];
 }
+
+/**
+ * The names a repository publishes for others to depend on: its package's
+ * own name in each manifest. Only names that are hard to share by chance
+ * (scoped, dotted, hyphenated or a module path) count, so two repositories
+ * that both call their app "web" are not joined.
+ */
+export function providesFrom(
+	manifests: { name: string; body: string }[],
+): string[] {
+	const names = new Set<string>();
+	const add = (value: string | undefined) => {
+		const name = value?.trim().toLowerCase();
+		if (name && name.length >= 3 && /[@/.-]/.test(name)) names.add(name);
+	};
+	for (const { name, body } of manifests) {
+		const file = name.split("/").pop() ?? name;
+		if (file === "package.json") {
+			try {
+				const json = JSON.parse(body) as { name?: unknown; private?: unknown };
+				if (typeof json.name === "string") add(json.name);
+			} catch {}
+		} else if (file === "go.mod") add(/^\s*module\s+(\S+)/m.exec(body)?.[1]);
+		else if (file === "pyproject.toml")
+			add(
+				/^\[(?:project|tool\.poetry)\][^[]*?^\s*name\s*=\s*["']([^"']+)["']/ms.exec(
+					body,
+				)?.[1],
+			);
+		else if (file === "Cargo.toml")
+			add(
+				/^\[package\][^[]*?^\s*name\s*=\s*["']([^"']+)["']/ms.exec(body)?.[1],
+			);
+		else if (file.endsWith(".csproj"))
+			add(
+				/<PackageId>([^<]+)<\/PackageId>/.exec(body)?.[1] ??
+					file.replace(/\.csproj$/, ""),
+			);
+	}
+	return [...names];
+}
+
+/** A road on the map: `from` depends on a package `to` publishes. */
+export type CityRoute = { from: string; to: string; via: string[] };
+
+/**
+ * The roads between cities, read from their manifests only: a city that
+ * lists another's published package among its dependencies. Nothing is
+ * guessed from names or chats.
+ */
+export function routesBetween(
+	cities: { key: string; provides: string[]; uses: string[] }[],
+): CityRoute[] {
+	const routes: CityRoute[] = [];
+	for (const from of cities) {
+		const uses = new Set(from.uses.map((name) => name.toLowerCase()));
+		for (const to of cities) {
+			if (to.key === from.key) continue;
+			const via = to.provides.filter((name) => uses.has(name)).sort();
+			if (via.length) routes.push({ from: from.key, to: to.key, via });
+		}
+	}
+	return routes.sort(
+		(a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to),
+	);
+}
+
+/**
+ * The city a scheduled task, cloud task or chat folder belongs to: the one
+ * whose folders hold the path, or whose remote the URL names. Anything else
+ * (no folder, a folder no city knows) lives in Personal.
+ */
+export function ownerOf(
+	place: string | undefined,
+	cities: { key: string; roots: string[] }[],
+): string {
+	if (!place) return PERSONAL_CITY;
+	if (/^(https?:|ssh:|git@|git:)/.test(place)) {
+		const key = remoteKey(place);
+		const found = key && cities.find((city) => city.key === `git:${key}`);
+		return found ? found.key : PERSONAL_CITY;
+	}
+	const path = place.replace(/[\\/]+$/, "");
+	let best: { key: string; length: number } | undefined;
+	for (const city of cities) {
+		if (city.key === PERSONAL_CITY) continue;
+		for (const root of city.roots) {
+			const base = root.replace(/[\\/]+$/, "");
+			if (
+				(path === base ||
+					path.startsWith(`${base}/`) ||
+					path.startsWith(`${base}\\`)) &&
+				base.length > (best?.length ?? -1)
+			)
+				best = { key: city.key, length: base.length };
+		}
+	}
+	return best?.key ?? PERSONAL_CITY;
+}
+
+/**
+ * What Personal has learned from its own chats: the kinds of work the
+ * titles talk about, by the same signals a README is read with. Personal
+ * keeps its garden; the traits show what grows there.
+ */
+export function learnFromChats(titles: string[]): {
+	traits: Purpose[];
+	summary?: string;
+} {
+	const text = titles
+		.map((title) => title.trim())
+		.filter(Boolean)
+		.slice(0, 300)
+		.join(". ");
+	if (titles.length < 3 || !text) return { traits: [] };
+	const found = detectPurpose({ files: [], dependencies: [], readme: text });
+	const traits = found.traits
+		.filter((trait) => trait !== "general")
+		.slice(0, 3);
+	return traits.length
+		? {
+				traits,
+				summary: `Mostly ${traits.map((trait) => TRAIT_WORDS[trait]).join(", ")} work, from your chats here`,
+			}
+		: { traits: [] };
+}
+
+const TRAIT_WORDS: Record<Purpose, string> = {
+	backend: "service",
+	frontend: "interface",
+	ai: "AI and agent",
+	data: "data",
+	infra: "infrastructure",
+	mobile: "mobile",
+	docs: "writing",
+	general: "general",
+};

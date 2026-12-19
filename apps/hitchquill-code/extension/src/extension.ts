@@ -24,6 +24,7 @@ import { CanvasManager } from "./canvas";
 import { CanvasesTree } from "./canvases";
 import { type ChangesSource, ChangesTabs } from "./changesView";
 import { deleteChatFolder, moveChatSession } from "./chatFolders";
+import { setCityLink } from "./cityLink";
 import {
 	answerAgentLogRequests,
 	CloudTasks,
@@ -45,6 +46,7 @@ import {
 import { CredentialKey } from "./credentialBroker";
 import {
 	discoverCandidateRepoRoots,
+	readSessionsFile,
 	registerCrossRepoSessions,
 } from "./crossRepoSessions";
 import { DatabricksSignInHandler } from "./databricksAuth";
@@ -643,17 +645,62 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 					});
 					await bundle.chat.openSession(sessionId);
 				},
-				newChat: async (root) => {
+				newChat: async (root, text) => {
 					if (!repoWorkspaces) return;
 					const bundle = await repoWorkspaces.getOrCreate(root, {
 						mount: false,
 					});
-					await bundle.chat.newChat();
+					await bundle.chat.newChatWith(text ?? "");
+				},
+				readChats: async (root) => {
+					const saved = await readSessionsFile(root);
+					if (saved === "encrypted" || !saved) return saved;
+					return saved.map((session) => ({
+						id: session.id,
+						title: session.title,
+						createdAt: session.createdAt,
+						updatedAt: session.updatedAt,
+						parentSessionId: session.parentSessionId,
+						sideChat: session.sideChat,
+					}));
 				},
 			},
 		},
 	);
+	// The one central app: the chat list shows every city's chats and a new
+	// chat can go to any city (or to Personal, for no project).
+	const cityWorld = headquarters.world;
+	const cityChanged = new vscode.EventEmitter<void>();
+	if (cityWorld)
+		setCityLink({
+			cityOf: async (root) => {
+				// A chat with no folder works in the home folder: Personal.
+				const city = await cityWorld.cityOf(root ?? homedir());
+				const all = await cityWorld.choices();
+				return (
+					all.find((item) => item.key === city?.key) ??
+					all.find((item) => item.personal)
+				);
+			},
+			choices: () => cityWorld.choices(),
+			chats: (except) => cityWorld.cityChats(except),
+			newChatIn: async (key, text) => {
+				const city = (await cityWorld.choices()).find(
+					(item) => item.key === key,
+				);
+				if (!city) return false;
+				const here = await cityWorld.cityOf();
+				if (here?.key === key) await chat.newChatWith(text ?? "");
+				else await cityWorld.source.newChat(city.primary, text);
+				cityWorld.forgetChats();
+				cityChanged.fire();
+				return true;
+			},
+			onChange: (listener) => cityChanged.event(listener),
+		});
 	extensionContext.subscriptions.push(
+		cityChanged,
+		{ dispose: () => setCityLink(undefined) },
 		headquarters,
 		vscode.commands.registerCommand("hitchquill.headquarters.open", () =>
 			headquarters.show(),

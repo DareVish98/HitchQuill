@@ -263,8 +263,13 @@ function render() {
 					"Open Mini HQ in its own window",
 				)) +
 		B("create", "Create", "plus", "primary");
-	app.querySelector("#away").innerHTML =
-		day || inWorld || away() ? "" : awayBar(model);
+	const awayEl = app.querySelector("#away");
+	awayEl.innerHTML = day || inWorld || away() ? "" : awayBar(model);
+	awayEl.dataset.tone = model.away?.waiting
+		? "wait"
+		: model.away?.failed
+			? "bad"
+			: "ok";
 	app.querySelector("#experiences").innerHTML = inWorld ? "" : strip();
 	const aside = app.querySelector("aside");
 	const top = aside.scrollTop;
@@ -666,13 +671,32 @@ function enterCity(key) {
 function awayBar(model) {
 	const away = model.away;
 	if (!away || (!away.finished && !away.failed && !away.waiting)) return "";
-	return `<strong>While you were away</strong>${
+	const stat = (act, kind, glyph, count, words) =>
+		`<button type="button" class="stat ${kind}" data-a="${act}" title="${esc(words)}">${icon(glyph)}<b>${count}</b><span>${esc(words.replace(/^\d+ /, ""))}</span></button>`;
+	const since = away.since
+		? `Since you looked ${esc(away.since)}`
+		: "Since you last looked";
+	return `<span class="badge">${icon(away.waiting ? "bell" : away.failed ? "warning" : "check")}</span><span class="say"><strong>While you were away</strong><small>${since}</small></span><span class="stats">${
 		away.finished
-			? B("activity", `${plural(away.finished, "run")} finished`, "check")
+			? stat(
+					"activity",
+					"ok",
+					"check",
+					away.finished,
+					`${plural(away.finished, "run")} finished`,
+				)
 			: ""
-	}${away.failed ? B("activity", `${away.failed} failed`, "warning") : ""}${
-		away.waiting ? B("needs", `${away.waiting} waiting`, "bell") : ""
-	}${B("dismissAway", "", "close", "", "Dismiss")}`;
+	}${away.failed ? stat("activity", "bad", "warning", away.failed, `${away.failed} failed`) : ""}${
+		away.waiting
+			? stat(
+					"needs",
+					"wait",
+					"bell",
+					away.waiting,
+					`${away.waiting} waiting on you`,
+				)
+			: ""
+	}</span>${away.waiting ? B("needs", `Review ${away.waiting}`, "", "go") : ""}${B("dismissAway", "", "close", "x", "Dismiss")}`;
 }
 
 function toolbar() {

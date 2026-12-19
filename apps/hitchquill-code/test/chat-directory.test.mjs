@@ -152,7 +152,15 @@ test("the business sidebar wires the merged list, routing and folders", async ()
 	const multi = await read("src/multiChat.ts");
 	// Folders come from the user's store in the business view.
 	assert.match(multi, /private folderRoot\(\)/);
-	assert.match(multi, /\.\.\.\(isBusiness\(\) \? this\.foreignChats : \[\]\)/);
+	// The business view lists every repository's chats (the central app too, by city).
+	assert.match(
+		multi,
+		/\.\.\.\(this\.listsOtherChats\(\) \? this\.foreignChats : \[\]\)/,
+	);
+	assert.match(
+		multi,
+		/return isBusiness\(\) \|\| \(shellOn\(\) && cityLink\(\) !== undefined\);/,
+	);
 	// Open, side, delete and rename reach the manager that owns the chat.
 	for (const action of ["openSession", "openToSide", "renameChat"])
 		assert.match(multi, new RegExp(`manager\\.${action}\\(other\\.id`));

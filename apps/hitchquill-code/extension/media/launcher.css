@@ -1242,3 +1242,105 @@ body[data-shell="on"] .group-name {
 body[data-shell="on"] #tabOrchestrations {
 	display: none;
 }
+
+/* The central app: one group per city, in that city's colour. */
+
+.city-section + .city-section,
+.section + .city-section {
+	margin-top: 6px;
+	border-top: 1px solid var(--t-line);
+}
+
+.group-row.city-row {
+	color: var(--t-fg);
+	font-size: 12.5px;
+}
+
+.group-row.city-row > .row-main {
+	padding-top: 11px;
+	padding-bottom: 5px;
+}
+
+.city-dot {
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--city);
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--city) 22%, transparent);
+}
+
+.city-row .group-trail {
+	gap: 6px;
+	padding-top: 11px;
+	padding-bottom: 5px;
+}
+
+.city-tag {
+	color: var(--t-faint);
+	font-size: 10.5px;
+	font-weight: var(--t-weight-medium);
+	letter-spacing: 0.02em;
+	white-space: nowrap;
+}
+
+.city-here .city-tag {
+	color: var(--city);
+}
+
+.city-new {
+	width: 20px;
+	height: 20px;
+	opacity: 0;
+}
+
+.city-row:hover .city-new,
+.city-row:focus-within .city-new {
+	opacity: 1;
+}
+
+.city-empty {
+	margin: 0;
+	padding: 2px 12px 8px 30px;
+	color: var(--t-faint);
+	font-size: 12px;
+}
+
+.row-text.with-city {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	column-gap: 6px;
+}
+
+.row-text.with-city > .row-title {
+	flex: 1;
+	min-width: 0;
+}
+
+.row-text.with-city > .row-sub {
+	flex-basis: 100%;
+}
+
+.city-mark {
+	flex: none;
+	max-width: 40%;
+	overflow: hidden;
+	padding: 0 6px;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--city) 16%, transparent);
+	color: var(--city);
+	font-size: 10.5px;
+	font-weight: 650;
+	line-height: 17px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+body[data-shell="on"] .city-row .group-name {
+	color: var(--t-fg);
+	font-size: 12.5px;
+	font-weight: 650;
+	letter-spacing: 0;
+	text-transform: none;
+}

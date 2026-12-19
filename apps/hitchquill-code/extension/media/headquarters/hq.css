@@ -138,27 +138,152 @@ small b {
 	color: var(--dim);
 }
 
+/* "While you were away": a card of its own, in the colour of what matters
+   most (waiting on you, then a failure, then finished work). */
 #away {
+	--tone: var(--ok);
+	position: relative;
+	gap: 14px;
 	margin: 18px 0 0;
-	padding: 7px 12px;
-	background: var(--panel);
-	border: 1px solid var(--line);
-	border-radius: 10px;
+	padding: 12px 14px 12px 16px;
+	overflow: hidden;
+	background:
+		linear-gradient(
+			90deg,
+			color-mix(in srgb, var(--tone) 16%, transparent),
+			transparent 55%
+		),
+		var(--card);
+	border: 1px solid color-mix(in srgb, var(--tone) 45%, var(--line));
+	border-radius: 12px;
+	box-shadow: 0 6px 24px rgb(0 0 0 / 22%);
 	font-size: 13px;
 	flex-wrap: wrap;
+	animation: away-in 0.35s ease-out;
 }
 
-#away button {
+#away::before {
+	content: "";
+	position: absolute;
+	inset: 0 auto 0 0;
+	width: 3px;
+	background: var(--tone);
+}
+
+#away[data-tone="wait"] {
+	--tone: #f6b93b;
+}
+
+#away[data-tone="bad"] {
+	--tone: var(--alert);
+}
+
+#away .badge {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: 32px;
+	height: 32px;
+	border-radius: 50%;
+	background: color-mix(in srgb, var(--tone) 20%, transparent);
+	color: var(--tone);
+}
+
+#away .say {
+	display: flex;
+	flex-direction: column;
+	line-height: 1.25;
+}
+
+#away .say strong {
+	font-size: 14px;
+}
+
+#away .say small {
+	color: var(--dim);
+	font: 12px / 1.3 var(--t-font);
+	letter-spacing: normal;
+	text-transform: none;
+}
+
+#away .stats {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-left: 6px;
+}
+
+#away .stat {
+	--c: var(--ok);
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 5px 10px;
+	border: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--c) 12%, transparent);
 	color: var(--t-fg);
-	opacity: 0.85;
 }
 
-#away button:last-child {
+#away .stat svg {
+	color: var(--c);
+}
+
+#away .stat b {
+	color: var(--c);
+	font-variant-numeric: tabular-nums;
+}
+
+#away .stat span {
+	color: var(--dim);
+}
+
+#away .stat.bad {
+	--c: var(--alert);
+}
+
+#away .stat.wait {
+	--c: #f6b93b;
+}
+
+#away .stat:hover,
+#away .stat:focus-visible {
+	background: color-mix(in srgb, var(--c) 22%, transparent);
+}
+
+#away .go {
+	margin-left: auto;
+	padding: 6px 14px;
+	border-radius: 8px;
+	background: var(--tone);
+	color: #17181b;
+	font-weight: 600;
+}
+
+#away .x {
+	color: var(--dim);
+}
+
+#away .stats:last-of-type + .x,
+#away .say + .stats + .x {
 	margin-left: auto;
 }
 
 #away:empty {
 	display: none;
+}
+
+@keyframes away-in {
+	from {
+		opacity: 0;
+		transform: translateY(-4px);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	#away {
+		animation: none;
+	}
 }
 
 #board {

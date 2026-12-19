@@ -10894,7 +10894,7 @@ function submit(delivery, failuresConfirmed = false) {
 		return;
 	}
 	closeSuggest();
-	const text = prompt.value.trim();
+	const text = withWhere(prompt.value.trim());
 	if (!text && pendingImageCount === 0 && pendingPastedTextCount === 0) return;
 	nextPromptText = "";
 	if (attachmentFailures.length > 0 && !failuresConfirmed) {
@@ -12967,6 +12967,157 @@ window.addEventListener("resize", () => {
 	if (workLocation.open) positionWorkLocationPopover();
 });
 
+// Which city (project) the chat works in, and whether it runs here or in the
+// cloud: chosen before the chat starts, like a new session's project. Another
+// city starts the chat over there with what was typed; Personal is no project.
+const cityChip = document.getElementById("city-chip");
+const cityMenu = document.getElementById("city-menu");
+const whereChip = document.getElementById("where-chip");
+const cityPlace = { data: null, where: "local", open: false };
+
+function cityName(city) {
+	return city?.personal ? "No project" : city?.name || "";
+}
+
+function applyCityChip() {
+	const data = cityPlace.data;
+	cityChip.hidden = !data || data.hidden || !data.current;
+	if (cityChip.hidden) {
+		whereChip.hidden = true;
+		closeCityMenu(false);
+		return;
+	}
+	const dot = document.createElement("span");
+	dot.className = "city-chip-dot";
+	dot.style.setProperty("--city", data.current.accent || "currentColor");
+	const label = document.createElement("span");
+	label.className = "workspace-chip-label";
+	label.textContent = cityName(data.current);
+	const parts = [dot, label];
+	if (data.canMove) parts.push(icon("caret-down", { size: "sm" }));
+	cityChip.replaceChildren(...parts);
+	cityChip.disabled = !data.canMove;
+	cityChip.title = data.canMove
+		? "Which project this chat works in"
+		: data.current.personal
+			? "This chat works outside any project"
+			: `This chat works in ${data.current.name}`;
+	// The cloud needs a repository to start from; once the chat runs it stays put.
+	whereChip.hidden = !data.canMove || data.current.personal;
+	if (whereChip.hidden) cityPlace.where = "local";
+	whereChip.replaceChildren(
+		icon(cityPlace.where === "cloud" ? "globe" : "desktop", { size: "sm" }),
+		cityPlace.where === "cloud" ? "Cloud" : "Local",
+	);
+	whereChip.dataset.where = cityPlace.where;
+	whereChip.setAttribute("aria-pressed", String(cityPlace.where === "cloud"));
+	whereChip.title =
+		cityPlace.where === "cloud"
+			? "Runs as a cloud task: it keeps going with this computer off. Click to run here."
+			: "Runs on this computer. Click to run it as a cloud task instead.";
+}
+
+/** The first message of a cloud chat is a /cloud task. */
+function withWhere(text) {
+	if (cityPlace.where !== "cloud" || whereChip.hidden || !text) return text;
+	return /^\/cloud\b/.test(text) ? text : `/cloud ${text}`;
+}
+
+function renderCityMenu() {
+	const data = cityPlace.data;
+	cityMenu.replaceChildren();
+	const heading = document.createElement("div");
+	heading.className = "city-menu-heading";
+	heading.textContent = "Work in";
+	cityMenu.append(heading);
+	// No project first (as Personal), then the cities by name.
+	const choices = [...(data?.choices || [])].sort(
+		(a, b) =>
+			Number(b.personal) - Number(a.personal) ||
+			String(a.name).localeCompare(String(b.name)),
+	);
+	for (const city of choices) {
+		const item = document.createElement("button");
+		item.type = "button";
+		item.className = "city-menu-item";
+		item.setAttribute("role", "menuitemradio");
+		const current = city.key === data.current?.key;
+		item.setAttribute("aria-checked", String(current));
+		const dot = document.createElement("span");
+		dot.className = "city-chip-dot";
+		dot.style.setProperty("--city", city.accent || "currentColor");
+		const name = document.createElement("span");
+		name.className = "city-menu-name";
+		name.textContent = city.personal ? "No project" : city.name;
+		const note = document.createElement("span");
+		note.className = "city-menu-note";
+		note.textContent = city.personal ? "Personal" : "";
+		item.append(dot, name, note);
+		if (current) item.append(icon("check", { size: "sm" }));
+		if (city.personal) item.classList.add("personal");
+		item.addEventListener("click", () => {
+			closeCityMenu(true);
+			if (current) return;
+			vscode.postMessage({
+				type: "moveToCity",
+				key: city.key,
+				text: prompt.value,
+			});
+		});
+		cityMenu.append(item);
+	}
+}
+
+function openCityMenu() {
+	if (!cityPlace.data?.canMove) return;
+	renderCityMenu();
+	cityPlace.open = true;
+	cityMenu.hidden = false;
+	cityChip.setAttribute("aria-expanded", "true");
+	const rect = cityChip.getBoundingClientRect();
+	cityMenu.style.left = `${Math.max(8, rect.left)}px`;
+	cityMenu.style.bottom = `${window.innerHeight - rect.top + 6}px`;
+	cityMenu.querySelector('[aria-checked="true"]')?.focus();
+}
+
+function closeCityMenu(restoreFocus) {
+	if (!cityPlace.open) return;
+	cityPlace.open = false;
+	cityMenu.hidden = true;
+	cityChip.setAttribute("aria-expanded", "false");
+	if (restoreFocus) cityChip.focus();
+}
+
+cityChip.addEventListener("click", () => {
+	if (cityPlace.open) closeCityMenu(true);
+	else openCityMenu();
+});
+cityMenu.addEventListener("keydown", (event) => {
+	const items = [...cityMenu.querySelectorAll(".city-menu-item")];
+	const at = items.indexOf(document.activeElement);
+	if (event.key === "Escape") {
+		event.preventDefault();
+		event.stopPropagation();
+		closeCityMenu(true);
+	} else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+		event.preventDefault();
+		const step = event.key === "ArrowDown" ? 1 : -1;
+		items[(at + step + items.length) % items.length]?.focus();
+	}
+});
+document.addEventListener("mousedown", (event) => {
+	if (
+		cityPlace.open &&
+		!cityMenu.contains(event.target) &&
+		!cityChip.contains(event.target)
+	)
+		closeCityMenu(false);
+});
+whereChip.addEventListener("click", () => {
+	cityPlace.where = cityPlace.where === "cloud" ? "local" : "cloud";
+	applyCityChip();
+});
+
 // `mode` is a plain object, not an element: it has no change event.
 applyModeColor();
 const PROMPT_MAX_HEIGHT = 220;
@@ -14348,6 +14499,9 @@ window.addEventListener("message", ({ data }) => {
 		rememberSelection();
 	} else if (data.type === "revealStep") {
 		revealStep(data.requestId);
+	} else if (data.type === "cityChip") {
+		cityPlace.data = data;
+		applyCityChip();
 	} else if (data.type === "workLocationChip") {
 		workLocation.chip = data;
 		applyWorkLocationChip();

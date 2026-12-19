@@ -821,11 +821,72 @@ function miniState() {
 	};
 }
 
+/** The cities as the composer's picker and the chat list's groups see them. */
+function cityChoices() {
+	return REPOS.map((repo) => {
+		const purpose = repo.facts ? detectPurpose(repo.facts) : undefined;
+		const fallback = cityLook(repo.key, purpose);
+		const look = world.looks[repo.key]
+			? cleanCityLook(world.looks[repo.key], fallback)
+			: fallback;
+		return {
+			key: repo.key,
+			name: repo.name,
+			accent: look.palette.accent,
+			primary: `/demo/${repo.name.toLowerCase()}`,
+			personal: repo.key === PERSONAL_CITY,
+		};
+	});
+}
+
+// Other cities' chats in the one central list (all invented).
+const CITY_CHATS = {
+	[S]: [
+		["sc-1", "Check which pages use the old colours", 3, "running"],
+		["sc-2", "Tidy the button sizes", 60 * 5],
+		["sc-3", "Write the release notes for the new kit", 60 * 26],
+	],
+	[H]: [
+		["hc-1", "Why the nightly load ran slow", 12, "waiting"],
+		["hc-2", "Add a check for empty files", 60 * 30],
+	],
+	[L]: [["lc-1", "Compare the two scoring runs", 60 * 3]],
+	[PERSONAL_CITY]: [
+		["pc-1", "Plan the team offsite", 60 * 2],
+		["pc-2", "Summarise the reading list", 60 * 50],
+	],
+};
+
 function navigatorSessions() {
+	const choices = cityChoices();
+	const here = choices.find((city) => city.key === W);
+	const others = choices
+		.filter((city) => city.key !== W)
+		.map((city) => ({
+			...city,
+			live: city.key !== C,
+			more: 0,
+			...(city.key === C ? { locked: true } : {}),
+		}));
+	const foreign = Object.entries(CITY_CHATS).flatMap(([city, list]) =>
+		list.map(([id, title, ago, status]) => ({
+			id,
+			sessionId: id,
+			title,
+			status: status === "waiting" ? "waiting_approval" : (status ?? "idle"),
+			activityAt: minutes(ago),
+			updatedAt: minutes(ago),
+			createdAt: minutes(ago),
+			city,
+			foreign: true,
+			preview: "",
+		})),
+	);
 	return {
 		type: "sessions",
 		edition: "business",
 		shell: true,
+		cities: { here, others },
 		folders: [
 			{
 				id: "f-launch",
@@ -854,23 +915,25 @@ function navigatorSessions() {
 		pinned: ["c-campaign"],
 		connection: "connected",
 		detail: "",
-		items: chats.map((chat) => ({
-			id: chat.id,
-			sessionId: chat.id,
-			title: chat.title,
-			status: statusOf(chat),
-			ask: approvals.find((a) => a.sessionId === chat.id)?.reason,
-			activity: chat.activity,
-			model: MODEL,
-			mode: "agent",
-			preview: chat.preview,
-			activityAt: chat.updatedAt,
-			updatedAt: chat.updatedAt,
-			createdAt: chat.updatedAt,
-			open: chat.id === state.chat,
-			orchestrationParent: chat.orchestrationParent,
-			folderId: chat.orchestrationParent ? "f-launch" : undefined,
-		})),
+		items: chats
+			.map((chat) => ({
+				id: chat.id,
+				sessionId: chat.id,
+				title: chat.title,
+				status: statusOf(chat),
+				ask: approvals.find((a) => a.sessionId === chat.id)?.reason,
+				activity: chat.activity,
+				model: MODEL,
+				mode: "agent",
+				preview: chat.preview,
+				activityAt: chat.updatedAt,
+				updatedAt: chat.updatedAt,
+				createdAt: chat.updatedAt,
+				open: chat.id === state.chat,
+				orchestrationParent: chat.orchestrationParent,
+				folderId: chat.orchestrationParent ? "f-launch" : undefined,
+			}))
+			.concat(foreign),
 	};
 }
 
@@ -1483,6 +1546,10 @@ function hostReplies(screen, message) {
 	}
 	if (screen === "navigator") {
 		if (type === "ready") return { replies: [navigatorSessions()] };
+		if (type === "new" || type === "newChatInCity") {
+			state.newCity = typeof message.key === "string" ? message.key : W;
+			return { nav: { route: "workspace", chat: "new" } };
+		}
 		if (type === "open" || type === "openSide") {
 			const id = message.id ?? message.sessionId;
 			return { nav: { route: "workspace", chat: id } };
@@ -1535,6 +1602,11 @@ function hostReplies(screen, message) {
 			};
 	}
 	if (screen === "chat" && type === "ready") return { replies: chatReplies() };
+	if (screen === "chat" && type === "moveToCity") {
+		// The real app starts the chat in that city's own window of chats.
+		state.newCity = typeof message.key === "string" ? message.key : W;
+		return { replies: [cityChipReply()] };
+	}
 	if (screen === "review" && type === "ready")
 		return { replies: [reviewReply()] };
 	return { replies: [] };
@@ -1591,9 +1663,27 @@ function libraryData(tab) {
 	return { type: "data", section: tab, data: make ? make() : {} };
 }
 
+/** The composer's project chip: a new chat can still go anywhere. */
+function cityChipReply() {
+	const choices = cityChoices();
+	const fresh = state.chat === "new";
+	const key = fresh ? (state.newCity ?? W) : W;
+	return {
+		type: "cityChip",
+		current: choices.find((city) => city.key === key),
+		choices,
+		canMove: fresh,
+	};
+}
+
+const NEW_CHAT = { id: "new", title: "New chat", messages: [] };
+
 function chatReplies() {
-	const chat = chats.find((c) => c.id === state.chat) ?? chats[0];
-	const replies = [{ type: "reset" }];
+	const chat =
+		state.chat === "new"
+			? NEW_CHAT
+			: (chats.find((c) => c.id === state.chat) ?? chats[0]);
+	const replies = [{ type: "reset" }, cityChipReply()];
 	for (const [i, [role, text]] of chat.messages.entries())
 		replies.push({
 			type: "history",
@@ -1709,7 +1799,10 @@ function chatPage(theme) {
 	const start = source.indexOf("<title>${title}</title></head>");
 	const end = source.indexOf("</html>`;", start);
 	const template = source.slice(start, end + "</html>".length);
-	const chat = chats.find((c) => c.id === state.chat) ?? chats[0];
+	const chat =
+		state.chat === "new"
+			? NEW_CHAT
+			: (chats.find((c) => c.id === state.chat) ?? chats[0]);
 	const scope = {
 		title: escapeHtml(chat.title),
 		currentEdition: () => "business",
@@ -1723,7 +1816,7 @@ function chatPage(theme) {
 	const self = {
 		sessionId: chat.id,
 		draft: { id: chat.id },
-		isBound: true,
+		isBound: chat !== NEW_CHAT,
 		daemon: { workspaceRoot: "" },
 		usesOwnFolder: () => true,
 	};

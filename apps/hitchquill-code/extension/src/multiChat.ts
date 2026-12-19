@@ -44,6 +44,8 @@ import {
 	renameChatFolder,
 } from "./chatFolders";
 import { ageLabel, chatsToAttach } from "./chatPicker";
+import type { CityChats } from "./cityChats";
+import { cityLink } from "./cityLink";
 import { ContextCollector, ImageCollector, promptContextItem } from "./context";
 import {
 	type Deliverable,
@@ -74,6 +76,7 @@ import {
 	gridLayoutWithout,
 	sessionChatFlags,
 } from "./gridLayout";
+import type { CityChoice } from "./headquartersWorld";
 import { InlineConfirm } from "./inlineConfirm";
 import {
 	createdMergeRequests,
@@ -190,6 +193,8 @@ function chatTabTitle(draft: DraftChatState): string {
 type OpenOptions = {
 	column?: vscode.ViewColumn;
 	preserveFocus?: boolean;
+	/** What a new chat's composer starts with (a chat moved from another city). */
+	composer?: string;
 };
 
 type WorkspaceState = {
@@ -561,6 +566,11 @@ export class MultiChatManager
 	private foreignHost?: ForeignChatHost;
 	private foreignRefresh?: Promise<void>;
 	private foreignTimer?: ReturnType<typeof setInterval>;
+	/** The central app's cities around this list: this window's and the rest. */
+	private cityGroups:
+		| { here?: CityChoice; others: Array<Omit<CityChats, "chats">> }
+		| undefined;
+	private cityWatch?: { dispose(): void };
 	private reconcileTimer?: ReturnType<typeof setInterval>;
 	private reconciling = false;
 	private readonly finishedRuns = new FinishedRuns();
@@ -665,7 +675,7 @@ export class MultiChatManager
 			shellWatch.dispose();
 		};
 		this.foreignTimer = setInterval(() => {
-			if (isBusiness() && this.launcher?.visible)
+			if (this.listsOtherChats() && this.launcher?.visible)
 				void this.refreshForeignChats();
 		}, 30_000);
 		// A chat that says "running" has to be running: ask the daemon about any
@@ -846,8 +856,19 @@ export class MultiChatManager
 		void this.refreshForeignChats();
 	}
 
+	/** The one central app lists every city's chats, as the business view
+	 * lists every repository's. */
+	private listsOtherChats(): boolean {
+		return isBusiness() || (shellOn() && cityLink() !== undefined);
+	}
+
+	/** Central (developer) app: other chats are grouped by city, not filed. */
+	private byCity(): boolean {
+		return !isBusiness() && shellOn() && cityLink() !== undefined;
+	}
+
 	private foreignChat(id: string): ForeignChat | undefined {
-		return isBusiness()
+		return this.listsOtherChats()
 			? this.foreignChats.find((chat) => chat.id === id)
 			: undefined;
 	}
@@ -857,6 +878,11 @@ export class MultiChatManager
 	private refreshForeignChats(): Promise<void> {
 		if (this.foreignRefresh) return this.foreignRefresh;
 		const host = this.foreignHost;
+		if (this.byCity()) return this.refreshCityChats();
+		if (this.cityGroups) {
+			this.cityGroups = undefined;
+			void this.refreshLauncher();
+		}
 		if (!host || !isBusiness()) {
 			if (this.foreignChats.length) {
 				this.foreignChats = [];
@@ -904,6 +930,63 @@ export class MultiChatManager
 			}
 		})();
 		return this.foreignRefresh;
+	}
+
+	/**
+	 * The central app's other cities and their chats, read without starting
+	 * any daemon (a city's saved chats when its HitchQuill is not running).
+	 */
+	private refreshCityChats(): Promise<void> {
+		const link = cityLink();
+		if (!link) return Promise.resolve();
+		this.cityWatch ??= link.onChange(() => void this.refreshForeignChats());
+		this.foreignRefresh = (async () => {
+			try {
+				const here = await link.cityOf(this.sessions.repoRoot ?? homedir());
+				const groups = await link.chats(here?.key);
+				const known = new Set(this.sessionsCache.map((session) => session.id));
+				const next: ForeignChat[] = [];
+				for (const group of groups)
+					for (const row of group.chats) {
+						if (known.has(row.sessionId)) continue;
+						const at = new Date(row.activityAt || 0).toISOString();
+						next.push({
+							id: row.sessionId,
+							title: row.title,
+							createdAt: at,
+							updatedAt: at,
+							isRunning: row.running,
+							root: row.root,
+							city: group.key,
+							waiting: row.waiting,
+						});
+					}
+				const others = groups.map(({ chats: _chats, ...meta }) => meta);
+				const signature = JSON.stringify([here, others, next]);
+				const changed =
+					signature !==
+					JSON.stringify([
+						this.cityGroups?.here,
+						this.cityGroups?.others,
+						this.foreignChats,
+					]);
+				this.cityGroups = { here, others };
+				this.foreignChats = next;
+				if (changed) void this.refreshLauncher();
+			} catch (error) {
+				this.output?.appendLine(
+					`[chats] other cities' chats skipped: ${String(error)}`,
+				);
+			} finally {
+				this.foreignRefresh = undefined;
+			}
+		})();
+		return this.foreignRefresh;
+	}
+
+	/** Starts a chat in this window's city, with text typed elsewhere. */
+	async newChatWith(text: string): Promise<void> {
+		await this.openChat(undefined, text ? { composer: text } : {});
 	}
 
 	/** Runs `action` on the manager that owns a chat from another repository. */
@@ -2217,6 +2300,7 @@ export class MultiChatManager
 						profile: configuredProfile(),
 						viewColumn: options.column,
 						permissionMode: defaultNewChatPermissionMode(),
+						...(options.composer ? { composer: options.composer } : {}),
 					});
 		} else {
 			draft =
@@ -5408,6 +5492,8 @@ export class MultiChatManager
 		} else if (message.type === "moveChatToFolder" && message.sessionId) {
 			const root = this.folderRoot();
 			if (!root) return;
+			// Another city's chat stays in its own city's list.
+			if (this.byCity() && this.foreignChat(message.sessionId)) return;
 			const drafts = await this.draftStore.list();
 			const draft = drafts.find((item) => item.id === message.sessionId);
 			const sessionId = draft?.sessionId ?? draft?.id ?? message.sessionId;
@@ -5426,6 +5512,10 @@ export class MultiChatManager
 					`Could not move chat: ${String(error)}`,
 				);
 			}
+		} else if (message.type === "newChatInCity") {
+			// A city's own New chat in the central list (Personal: no project).
+			const key = (message as { key?: unknown }).key;
+			if (typeof key === "string") await cityLink()?.newChatIn(key, "");
 		} else if (message.type === "newSide") await this.openToSide();
 		else if (message.type === "workspace" || message.type === "board")
 			await this.openAgentsWorkspace();
@@ -5944,6 +6034,9 @@ export class MultiChatManager
 			edition: isBusiness() ? "business" : "developer",
 			// The app shell's top bar has Headquarters and the Library already.
 			shell: shellOn(),
+			// The central app: this window's city and every other, for the list's
+			// city groups (each city's chats are the rows marked with its key).
+			...(this.byCity() && this.cityGroups ? { cities: this.cityGroups } : {}),
 			folders: folderLayout?.folders ?? [],
 			orchestrations: this.orchestrationSummaries(folderLayout?.folders),
 			folderEnabled: Boolean(root),
@@ -6042,7 +6135,7 @@ export class MultiChatManager
 					}),
 				// Business view: chats from every other repository, filed into the
 				// same folders as the rest.
-				...(isBusiness() ? this.foreignChats : [])
+				...(this.listsOtherChats() ? this.foreignChats : [])
 					.filter(
 						(chat) =>
 							!draftSessionIds.has(chat.id) &&

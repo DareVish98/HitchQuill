@@ -7120,3 +7120,85 @@ body[data-edition="business"] #thread-state[data-state="failed"] {
 	color: var(--t-fail);
 	background: color-mix(in srgb, var(--t-fail) 9%, var(--t-surface-1));
 }
+
+/* The composer's project and where-it-runs chips (central app). */
+
+.city-chip-dot {
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--city);
+}
+
+.city-chip:disabled {
+	opacity: 1;
+	cursor: default;
+}
+
+.where-chip[data-where="cloud"] {
+	border-color: color-mix(in srgb, var(--t-accent) 55%, transparent);
+	color: var(--t-accent);
+}
+
+.city-menu {
+	position: fixed;
+	z-index: 40;
+	display: flex;
+	flex-direction: column;
+	min-width: 220px;
+	max-width: 320px;
+	max-height: 320px;
+	overflow-y: auto;
+	padding: 4px;
+}
+
+.city-menu[hidden] {
+	display: none;
+}
+
+.city-menu-heading {
+	padding: 6px 8px 4px;
+	color: var(--t-faint);
+	font-size: 11px;
+	font-weight: var(--t-weight-strong);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+.city-menu-item {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	padding: 6px 8px;
+	background: transparent;
+	color: var(--t-fg);
+	text-align: left;
+}
+
+.city-menu-item:hover,
+.city-menu-item:focus-visible {
+	background: var(--t-surface-2);
+	outline: none;
+}
+
+.city-menu-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.city-menu-item.personal {
+	margin-bottom: 4px;
+	border-bottom: 1px solid var(--t-line);
+	border-radius: var(--t-radius-sm) var(--t-radius-sm) 0 0;
+}
+
+.city-menu-note {
+	color: var(--t-faint);
+	font-size: 11px;
+}

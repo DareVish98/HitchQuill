@@ -69,6 +69,9 @@ export function otherChatRoots(
 /** What the host remembers about a chat that belongs to another repository. */
 export interface ForeignChat extends ChatSummary {
 	root: string;
+	/** The central app's city it belongs to, and the approvals it waits on. */
+	city?: string;
+	waiting?: number;
 }
 
 /**
@@ -100,7 +103,13 @@ export function foreignChatRow(chat: ForeignChat, folderId?: string) {
 		createdAt: chat.createdAt,
 		folderId,
 		title: chat.title,
-		status: chat.isRunning ? "running" : "idle",
+		status: chat.waiting
+			? "waiting_approval"
+			: chat.isRunning
+				? "running"
+				: "idle",
+		...(chat.city ? { city: chat.city } : {}),
+		...(chat.waiting ? { pendingApprovals: chat.waiting } : {}),
 		mode: undefined,
 		model: undefined,
 		preview: "",

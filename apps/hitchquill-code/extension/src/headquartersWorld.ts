@@ -11,6 +11,12 @@ import {
 	touchesFrom,
 } from "./cityActivity";
 import {
+	type ChatSummaryLike,
+	type CityChats,
+	cityRows,
+	waitingBySession,
+} from "./cityChats";
+import {
 	type CityLook,
 	type CityRoute,
 	cleanCityLook,
@@ -68,8 +74,21 @@ export type WorldSource = {
 	daemonFor(root: string): Promise<CityDaemon>;
 	/** Opens a chat of that folder's repository, through its own chat manager. */
 	openChat(root: string, sessionId: string): Promise<void>;
-	/** Starts a new chat in that folder's repository. */
-	newChat(root: string): Promise<void>;
+	/** Starts a new chat in that folder's repository, with text typed already. */
+	newChat(root: string, text?: string): Promise<void>;
+	/** A folder's saved chats, read without a daemon (encrypted ones need one). */
+	readChats?(
+		root: string,
+	): Promise<readonly ChatSummaryLike[] | "encrypted" | undefined>;
+};
+
+/** A city a new chat can go to, for the composer's picker. */
+export type CityChoice = {
+	key: string;
+	name: string;
+	accent: string;
+	primary: string;
+	personal: boolean;
 };
 
 /** One city as the rest of the app needs it to list that city's own things. */
@@ -128,6 +147,9 @@ export class HeadquartersWorld {
 	/** Runs being watched for work in other cities, by city and run. */
 	private readonly tracks = new Map<string, RunTrack>();
 	private scannedAt = 0;
+	private chatGroups:
+		| { except: string | undefined; at: number; groups: CityChats[] }
+		| undefined;
 	private scanning: Promise<void> | undefined;
 	/** Chat titles and orchestration steps per city, read once a minute. */
 	private readonly chatInfo = new Map<
@@ -479,6 +501,79 @@ export class HeadquartersWorld {
 			waiting: list.reduce((sum, city) => sum + city.waiting, 0),
 			running: list.reduce((sum, city) => sum + city.running, 0),
 		};
+	}
+
+	/** Every city a chat can go to: Personal first, then by name. */
+	async choices(): Promise<CityChoice[]> {
+		return (await this.cities()).map((city) => this.choice(city));
+	}
+
+	private choice(city: RepoCity): CityChoice {
+		return {
+			key: city.key,
+			name: city.name,
+			accent: city.look.palette.accent,
+			primary: city.primary,
+			personal: city.key === PERSONAL_CITY,
+		};
+	}
+
+	/**
+	 * Every other city's chats, for the one Workspace list. A running daemon
+	 * is asked; otherwise the folder's saved chats are read. Looking never
+	 * starts a daemon. Kept for a few seconds so redraws stay cheap.
+	 */
+	async cityChats(except: string | undefined): Promise<CityChats[]> {
+		const cached = this.chatGroups;
+		if (cached && cached.except === except && Date.now() - cached.at < 15_000)
+			return cached.groups;
+		const cities = (await this.cities()).filter((city) => city.key !== except);
+		const groups = await Promise.all(
+			cities.map(async (city): Promise<CityChats> => {
+				let locked = false;
+				const folders = await Promise.all(
+					city.roots.slice(0, 8).map(async (root) => {
+						if (city.live.includes(root))
+							try {
+								const daemon = await this.source.daemonFor(root);
+								const [chats, approvals] = await Promise.all([
+									daemon.listSessionSummaries({ limit: 60 }),
+									daemon.listApprovals().catch(() => ({ items: [] })),
+								]);
+								return {
+									root,
+									chats,
+									waitingBySession: waitingBySession(approvals.items),
+								};
+							} catch {
+								// Stopped since the registry was read: read its file instead.
+							}
+						const saved = await this.source
+							.readChats?.(root)
+							.catch(() => undefined);
+						if (saved === "encrypted") locked = true;
+						return {
+							root,
+							chats: Array.isArray(saved) ? saved : [],
+						};
+					}),
+				);
+				const rows = cityRows(folders);
+				return {
+					...this.choice(city),
+					live: city.live.length > 0,
+					...rows,
+					...(locked && !rows.chats.length ? { locked: true } : {}),
+				};
+			}),
+		);
+		this.chatGroups = { except, at: Date.now(), groups };
+		return groups;
+	}
+
+	/** Forgets the chat lists, so the next one is read again (after a change). */
+	forgetChats(): void {
+		this.chatGroups = undefined;
 	}
 
 	/** Moves an island to a free plot the person chose. */

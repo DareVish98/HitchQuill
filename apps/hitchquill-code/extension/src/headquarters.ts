@@ -124,7 +124,7 @@ export class HeadquartersScreen implements vscode.Disposable {
 	private follow: Follow | undefined;
 	/** Chat titles from the last refresh, for the follow feed. */
 	private titles = new Map<string, string>();
-	private readonly world: HeadquartersWorld | undefined;
+	readonly world: HeadquartersWorld | undefined;
 	/** Set while another repository's city is on screen. */
 	private viewing: Viewing | undefined;
 	/** Whether the page has said it is ready for messages. */

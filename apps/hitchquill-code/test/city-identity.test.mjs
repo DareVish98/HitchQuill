@@ -17,14 +17,14 @@ import {
 
 test("clones, worktrees and branches of one repository share a city", () => {
 	const keys = [
-		"git@gitlab.example.com:platform/talos.git",
-		"https://someone:secret@GitLab.example.com/platform/talos",
-		"ssh://git@gitlab.example.com:22/platform/talos.git",
-		"https://gitlab.example.com/platform/talos.git/",
+		"git@gitlab.example.com:platform/billing-api.git",
+		"https://someone:secret@GitLab.example.com/platform/billing-api",
+		"ssh://git@gitlab.example.com:22/platform/billing-api.git",
+		"https://gitlab.example.com/platform/billing-api.git/",
 	].map(remoteKey);
 	assert.deepEqual(
 		new Set(keys),
-		new Set(["gitlab.example.com/platform/talos"]),
+		new Set(["gitlab.example.com/platform/billing-api"]),
 	);
 	// No credentials ever survive into the key.
 	assert.ok(keys.every((key) => !/secret|someone/.test(key)));
@@ -32,19 +32,19 @@ test("clones, worktrees and branches of one repository share a city", () => {
 	assert.equal(remoteKey("file:///tmp/repo"), undefined);
 
 	const main = cityKey({
-		root: "/w/talos",
-		remote: "git@gitlab.example.com:platform/talos.git",
+		root: "/w/billing-api",
+		remote: "git@gitlab.example.com:platform/billing-api.git",
 	});
 	const worktree = cityKey({
-		root: "/w/talos/.hitchquill/worktrees/fix",
-		remote: "https://gitlab.example.com/platform/talos",
+		root: "/w/billing-api/.hitchquill/worktrees/fix",
+		remote: "https://gitlab.example.com/platform/billing-api",
 	});
 	assert.equal(main, worktree);
-	assert.equal(main, "git:gitlab.example.com/platform/talos");
+	assert.equal(main, "git:gitlab.example.com/platform/billing-api");
 	// Same display name on another host is another city.
 	assert.notEqual(
 		main,
-		cityKey({ root: "/w/talos2", remote: "git@github.com:platform/talos.git" }),
+		cityKey({ root: "/w/billing-api2", remote: "git@github.com:platform/billing-api.git" }),
 	);
 	// No remote: the shared git folder joins worktrees; no repository at all: the path.
 	const localA = cityKey({ root: "/w/notes", commonDir: "/w/notes/.git" });
@@ -64,8 +64,8 @@ test("clones, worktrees and branches of one repository share a city", () => {
 		"Data harbour",
 	);
 	assert.equal(cityName(PERSONAL_CITY), "Personal");
-	assert.ok(isWorktreePath("/w/talos/.hitchquill/worktrees/fix"));
-	assert.ok(!isWorktreePath("/w/talos"));
+	assert.ok(isWorktreePath("/w/billing-api/.hitchquill/worktrees/fix"));
+	assert.ok(!isWorktreePath("/w/billing-api"));
 });
 
 test("what a repository does comes from its files, dependencies and README", () => {

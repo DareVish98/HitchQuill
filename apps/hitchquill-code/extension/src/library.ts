@@ -73,7 +73,7 @@ import type { DaemonClient } from "./rpc";
 import type { ScheduledForm, ScheduledTasksService } from "./scheduledService";
 import type { SessionTree } from "./sessions";
 import type { Skill, SkillsTree } from "./skills";
-import type { TaskTree } from "./tasks";
+import { labelTasks, type TaskTree } from "./tasks";
 import type { AgentTerminalTree } from "./terminals";
 import { moveToTrash, offerUndo } from "./trash";
 import { trackPanel } from "./uiViews";
@@ -704,7 +704,10 @@ export class LibraryPanel
 			case "activity":
 				return {
 					approvals: deps.approvals.list(),
-					tasks: deps.tasks.list(),
+					tasks: labelTasks(
+						deps.tasks.list(),
+						deps.edition?.effective() === "business",
+					),
 					processes: deps.terminals.list(),
 					health: await this.health(),
 				};

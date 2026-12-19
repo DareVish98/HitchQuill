@@ -202,6 +202,7 @@ function hasPrimaryWorkspaceFolder(): boolean {
 }
 
 export function activate(extensionContext: vscode.ExtensionContext): void {
+	readCommandTitles(extensionContext.extension.packageJSON);
 	// Before anything reads its storage: what Tandem Code stored (scheduled
 	// tasks, saved keys, drafts) is copied over once.
 	copyLegacyGlobalStorage(extensionContext.globalStorageUri.fsPath);
@@ -442,6 +443,9 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 		extensionContext,
 		edition,
 		async () => (await daemon.listSessionSummaries({ limit: 200 })) ?? [],
+		{
+			onStatus: (listener) => daemon.onStatus(listener),
+		},
 	);
 	// The district's buildings: what is set up to work on its own. Read when the
 	// screen refreshes, after everything below exists.
@@ -3515,6 +3519,14 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 		),
 		command("hitchquill.inspectCommandPolicy", async () => {
 			const policy = await daemon.getCommandPolicy();
+			const title = `Command policy: ${policy.mode} · sandbox ${policy.sandbox.available ? policy.sandbox.id : "unavailable"}`;
+			if (!policy.grants.length) {
+				void vscode.window.showInformationMessage(
+					`${title}. No workspace command grants.`,
+				);
+				return;
+			}
+			// Tick the grants to take back, then Done: one or several at once.
 			const selected = await showQuickPick(
 				policy.grants.map((grant) => ({
 					label: grant.commandPattern,
@@ -3523,20 +3535,31 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 					grant,
 				})),
 				{
-					title: `Command policy: ${policy.mode} · sandbox ${policy.sandbox.available ? policy.sandbox.id : "unavailable"}`,
-					placeHolder: policy.grants.length
-						? "Select a grant to revoke"
-						: "No workspace command grants",
+					title,
+					placeHolder: "Tick the grants to revoke",
+					canPickMany: true,
 				},
 			);
-			if (!selected) return;
+			if (!selected?.length) return;
 			const confirm = await showModalWarning(
-				`Revoke command grant “${selected.grant.commandPattern}”?`,
-				{ modal: true },
+				selected.length === 1
+					? `Revoke command grant “${selected[0].grant.commandPattern}”?`
+					: `Revoke ${selected.length} command grants?`,
+				{
+					modal: true,
+					...(selected.length > 1
+						? {
+								detail: selected
+									.map((item) => item.grant.commandPattern)
+									.join("\n"),
+							}
+						: {}),
+				},
 				"Revoke",
 			);
-			if (confirm === "Revoke")
-				await daemon.revokeCommandGrant(selected.grant.id);
+			if (confirm !== "Revoke") return;
+			for (const item of selected)
+				await daemon.revokeCommandGrant(item.grant.id);
 		}),
 		command("hitchquill.unattendedStatus", async () => {
 			const status = (await daemon.getUnattendedPowerStatus()) as {
@@ -4193,6 +4216,22 @@ async function keepHitchQuillCommandCurrent(
 	}
 }
 
+/** Each command's title from the manifest, for messages about it. */
+const commandTitles = new Map<string, string>();
+
+function readCommandTitles(manifest: unknown): void {
+	const list = (
+		manifest as {
+			contributes?: {
+				commands?: Array<{ command?: unknown; title?: unknown }>;
+			};
+		}
+	)?.contributes?.commands;
+	for (const entry of list ?? [])
+		if (typeof entry.command === "string" && typeof entry.title === "string")
+			commandTitles.set(entry.command, entry.title);
+}
+
 function command(
 	id: string,
 	callback: (...args: unknown[]) => unknown,
@@ -4207,8 +4246,9 @@ function command(
 			// own, so a failure here previously just looked like the button
 			// silently doing nothing, with no way to tell a real error from
 			// "the daemon returned nothing to show."
+			// Named as the person knows it ("Sign in with Databricks"), never by its id.
 			void vscode.window.showErrorMessage(
-				`HitchQuill: ${id} failed: ${error instanceof Error ? error.message : String(error)}`,
+				`${commandTitles.get(id) ?? "That"} didn't work: ${error instanceof Error ? error.message : String(error)}`,
 			);
 			throw error;
 		}

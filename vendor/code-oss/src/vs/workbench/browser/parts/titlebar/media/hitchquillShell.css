@@ -10,7 +10,7 @@
 }
 
 /* The shell replaces the title, menu and layout controls; window controls stay. */
-.monaco-workbench .part.titlebar.hq-shell-on > .titlebar-container > .titlebar-left > :not(.window-controls-container):not(.window-appicon),
+.monaco-workbench .part.titlebar.hq-shell-on > .titlebar-container > .titlebar-left > :not(.window-controls-container):not(.window-appicon):not(.menubar),
 .monaco-workbench .part.titlebar.hq-shell-on > .titlebar-container > .titlebar-center,
 .monaco-workbench .part.titlebar.hq-shell-on > .titlebar-container > .titlebar-right > :not(.window-controls-container) {
 	display: none !important;
@@ -19,6 +19,15 @@
 .monaco-workbench .part.titlebar.hq-shell-on > .titlebar-container > .titlebar-left {
 	flex-grow: 0;
 	width: auto;
+}
+
+/* Windows and Linux: File, Edit and the rest as one ☰ button before the wordmark
+   (menubarControl.ts folds them while the shell is on). */
+.monaco-workbench .part.titlebar.hq-shell-on > .titlebar-container > .titlebar-left > .menubar {
+	height: 100%;
+	display: flex;
+	align-items: center;
+	padding-left: 8px;
 }
 
 .monaco-workbench .part.titlebar.hq-shell-on > .titlebar-container > .titlebar-right {
@@ -87,6 +96,25 @@
 
 .hq-shell-wordmark .hq-shell-wordmark-accent {
 	fill: var(--vscode-button-background);
+}
+
+.hq-shell-history {
+	display: flex;
+	gap: 2px;
+	margin-right: 14px;
+}
+
+.hq-shell-icon-button.hq-shell-nav {
+	width: 28px;
+	height: 28px;
+	color: var(--vscode-foreground) !important;
+}
+
+.hq-shell-icon-button.hq-shell-nav:disabled {
+	opacity: 0.3;
+	cursor: default;
+	background: transparent !important;
+	color: var(--vscode-descriptionForeground) !important;
 }
 
 .hq-shell-tabs {
@@ -224,6 +252,7 @@
 	.hq-shell-tabs { gap: 2px; }
 	.hq-shell-tab { padding: 0 7px !important; }
 	.hq-shell-brand { margin-right: 5px; }
+	.hq-shell-history { margin-right: 4px; }
 	.hq-shell-wordmark { width: 112px; }
 	.hq-shell-search { min-width: 0; }
 	.hq-shell-search kbd { display: none; }
@@ -643,4 +672,139 @@
 
 .hq-menu-done:hover {
 	background: var(--vscode-button-hoverBackground, var(--vscode-button-background));
+}
+
+/* A question over the window: a field, or a few buttons. */
+.hq-prompt-scrim {
+	align-items: flex-start;
+	padding-top: 18vh;
+	background: rgba(0, 0, 0, 0.32);
+}
+
+.hq-menu.hq-prompt {
+	width: min(460px, calc(100vw - 32px));
+	padding: 20px 20px 16px;
+	gap: 0;
+}
+
+.hq-prompt-title {
+	font-size: 15px;
+	font-weight: 650;
+	line-height: 1.35;
+}
+
+.hq-prompt[data-tone="warning"] .hq-prompt-title::before,
+.hq-prompt[data-tone="error"] .hq-prompt-title::before {
+	content: '';
+	display: inline-block;
+	width: 8px;
+	height: 8px;
+	margin: 0 8px 2px 0;
+	border-radius: 50%;
+	background: var(--vscode-editorWarning-foreground, #e8a23a);
+}
+
+.hq-prompt[data-tone="error"] .hq-prompt-title::before {
+	background: var(--vscode-errorForeground, #f2665c);
+}
+
+.hq-prompt-body {
+	margin-top: 6px;
+	color: var(--vscode-descriptionForeground);
+	line-height: 1.5;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-height: 40vh;
+	overflow-y: auto;
+}
+
+.hq-prompt-input {
+	margin-top: 14px;
+	height: 34px;
+	padding: 0 10px;
+	border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, rgba(255, 255, 255, 0.12)));
+	border-radius: 8px;
+	background: var(--vscode-input-background);
+	color: var(--vscode-input-foreground);
+	font: inherit;
+	outline: none !important;
+}
+
+.hq-prompt-input:focus {
+	border-color: var(--vscode-focusBorder);
+}
+
+.hq-prompt-input[aria-invalid="true"] {
+	border-color: var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground));
+}
+
+.hq-prompt-error {
+	min-height: 18px;
+	margin-top: 6px;
+	color: var(--vscode-errorForeground);
+	font-size: 12px;
+}
+
+.hq-prompt-error:empty {
+	min-height: 0;
+	margin-top: 0;
+}
+
+.hq-prompt-actions {
+	display: flex;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 18px;
+}
+
+.hq-prompt-button {
+	height: 32px;
+	padding: 0 14px;
+	border: 1px solid var(--vscode-widget-border, rgba(255, 255, 255, 0.12));
+	border-radius: 8px;
+	background: transparent;
+	color: var(--vscode-foreground);
+	font: inherit;
+	cursor: pointer;
+}
+
+.hq-prompt-button:hover {
+	background: var(--vscode-toolbar-hoverBackground);
+}
+
+.hq-prompt-button:focus-visible {
+	outline: 2px solid var(--vscode-focusBorder);
+	outline-offset: 1px;
+}
+
+.hq-prompt-button.primary {
+	border-color: transparent;
+	background: var(--vscode-button-background);
+	color: var(--vscode-button-foreground);
+	font-weight: 600;
+}
+
+.hq-prompt-button.primary:hover {
+	background: var(--vscode-button-hoverBackground, var(--vscode-button-background));
+}
+
+/* A solid red in every theme: the theme's error text colour is a pale pink. */
+.hq-prompt-button.primary.danger {
+	background: #d43f37;
+	color: #fff;
+}
+
+.hq-prompt-button.primary.danger:hover {
+	background: #bf342d;
+}
+
+/* The notifications list drops down from the bell in the top bar, not from the
+   bottom corner far away from it. */
+.monaco-workbench:has(> .part.titlebar.hq-shell-on) > .notifications-center,
+.monaco-workbench:has(.part.titlebar.hq-shell-on) > .notifications-center {
+	top: 70px;
+	bottom: auto !important;
+	right: 72px;
+	border-radius: 12px;
 }

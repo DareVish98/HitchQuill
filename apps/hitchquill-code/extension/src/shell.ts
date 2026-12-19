@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { artifactServerUrl } from "./artifacts";
+import { artifactServerUrl, serverConfigured } from "./artifacts";
 import { showMenuPick } from "./dialogs";
 import { isBusiness } from "./edition";
 import type { EditionService } from "./editionService";
@@ -8,14 +8,19 @@ import {
 	type AccountMenu,
 	accountItems,
 	adminPage,
+	FULL_WIDTH,
 	findAccountItem,
 	findSearchItem,
+	footerConnection,
 	footerWorkspace,
 	initials,
 	parseRoute,
+	recentFolders,
 	routeForViewType,
 	routeTarget,
 	type SearchItem,
+	ShellHistory,
+	type ShellPlace,
 	type ShellRoute,
 	searchItems,
 	workspaceChat,
@@ -32,7 +37,16 @@ const CONTEXT = {
 	route: "hitchquill.shell.route",
 	admin: "hitchquill.shell.admin",
 	initials: "hitchquill.shell.initials",
+	canBack: "hitchquill.shell.canBack",
+	canForward: "hitchquill.shell.canForward",
 } as const;
+
+type ConnectionStatus = "connected" | "disconnected" | "reconnecting";
+
+/** The agent's connection, for the footer. */
+export type ShellConnection = {
+	onStatus(listener: (status: ConnectionStatus) => void): vscode.Disposable;
+};
 
 const setContext = (key: string, value: unknown) =>
 	vscode.commands.executeCommand("setContext", key, value);
@@ -49,11 +63,113 @@ export function registerShell(
 	edition: EditionService,
 	/** The newest chats for ⌘K; a failure just leaves them out. */
 	recentChats: () => Promise<readonly ChatSummary[]> = async () => [],
+	connection?: ShellConnection,
 ): void {
 	let route: ShellRoute = "workspace";
 	const show = (next: ShellRoute) => {
 		route = next;
 		void setContext(CONTEXT.route, next);
+	};
+
+	// Back and forward: every screen and chat brought to the front.
+	const history = new ShellHistory();
+	let moving = false;
+	const navState = () => {
+		const front = vscode.window.tabGroups.activeTabGroup.activeTab;
+		const away = Boolean(
+			front && history.current?.tab && history.current.tab !== front,
+		);
+		void setContext(CONTEXT.canBack, history.canBack || away);
+		void setContext(CONTEXT.canForward, history.canForward);
+	};
+	const visit = (tab: vscode.Tab | undefined, at: ShellRoute) => {
+		if (moving) return;
+		const input = tab?.input;
+		// A form asked for an answer: a moment, not a place to come back to.
+		if (
+			input instanceof vscode.TabInputWebview &&
+			input.viewType.endsWith("hitchquill.dialog")
+		)
+			return;
+		const current = history.current;
+		// The same tab with a new title (a chat named itself): the same place.
+		if (tab && current?.tab === tab) {
+			current.label = tab.label;
+			return;
+		}
+		history.visit({
+			route: at,
+			...(tab
+				? {
+						tab,
+						label: tab.label,
+						...(input instanceof vscode.TabInputWebview
+							? { viewType: input.viewType }
+							: {}),
+					}
+				: {}),
+		});
+		navState();
+	};
+	const findTab = (place: ShellPlace) => {
+		for (const group of vscode.window.tabGroups.all) {
+			const tabs = group.tabs;
+			let index = place.tab ? tabs.indexOf(place.tab as vscode.Tab) : -1;
+			if (index < 0 && place.viewType)
+				index = tabs.findIndex(
+					(tab) =>
+						tab.input instanceof vscode.TabInputWebview &&
+						tab.input.viewType === place.viewType &&
+						tab.label === place.label,
+				);
+			if (index >= 0) return { group, index };
+		}
+		return undefined;
+	};
+	// The panes around a screen: the Workspace keeps its chats and Review,
+	// every other screen is full width.
+	const layoutFor = async (at: ShellRoute) => {
+		const layout =
+			at === "workspace"
+				? [
+						"workbench.view.extension.hitchquill",
+						"workbench.view.extension.hitchquillReview",
+						"workbench.action.focusActiveEditorGroup",
+					]
+				: FULL_WIDTH;
+		for (const command of layout) await vscode.commands.executeCommand(command);
+	};
+	const go = async (place: ShellPlace | undefined) => {
+		if (!place) return;
+		navState();
+		moving = true;
+		try {
+			const found = place.viewType || place.tab ? findTab(place) : undefined;
+			show(place.route);
+			if (found) {
+				if (found.group !== vscode.window.tabGroups.activeTabGroup)
+					await vscode.commands.executeCommand(
+						"workbench.action.focusFirstEditorGroup",
+					);
+				await vscode.commands.executeCommand(
+					"workbench.action.openEditorAtIndex",
+					found.index,
+				);
+				await layoutFor(place.route);
+			} else {
+				// Closed since: the screen itself, as its tab would open it.
+				if (place.viewType || place.tab) history.forget(place);
+				await vscode.commands.executeCommand(
+					"hitchquill.shell.navigate",
+					place.route,
+				);
+			}
+		} finally {
+			setTimeout(() => {
+				moving = false;
+				navState();
+			}, 250);
+		}
 	};
 
 	const identity = () => {
@@ -68,7 +184,12 @@ export function registerShell(
 		const next = routeForViewType(
 			input instanceof vscode.TabInputWebview ? input.viewType : undefined,
 		);
-		if (!next) return;
+		if (!next) {
+			// A file or settings page in front: Back returns to the screen.
+			navState();
+			return;
+		}
+		const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
 		// A chat in front: the empty Workspace page has done its job.
 		if (
 			next === "workspace" &&
@@ -77,16 +198,21 @@ export function registerShell(
 		)
 			closeWorkspaceEmpty();
 		// The Board opened from the Orchestrations page is still that screen.
-		if (next === "workspace" && route === "orchestrations") return;
+		if (next === "workspace" && route === "orchestrations") {
+			visit(tab, route);
+			return;
+		}
 		show(next);
+		visit(tab, next);
 	};
 
-	const footer = new ShellFooter(edition);
+	const footer = new ShellFooter(edition, connection);
 	const menuItems = () =>
 		accountItems({
 			developer: !isBusiness(),
 			canSwitchView: edition.canSwitchView,
 			workAccount: !loginGateDisabled(),
+			signedIn: Boolean(edition.displayName),
 			...(edition.displayName ? { name: edition.displayName } : {}),
 		});
 
@@ -134,6 +260,7 @@ export function registerShell(
 			const items = searchItems({
 				admin: edition.isAdmin,
 				developer: !isBusiness(),
+				server: serverConfigured(),
 				chats,
 				openEditors: openEditors().map(({ id, label, description }) => ({
 					id,
@@ -233,6 +360,71 @@ export function registerShell(
 				...(item.arg === undefined ? [] : [item.arg]),
 			);
 		}),
+		// The view switch and a new launch put the panes back for the screen showing.
+		vscode.commands.registerCommand("hitchquill.shell.layout", () =>
+			layoutFor(route),
+		),
+		// Open recent as the app's own menu, not the editor's list at the top.
+		vscode.commands.registerCommand("hitchquill.shell.openRecent", async () => {
+			let paths: string[] = [];
+			try {
+				const recent = await vscode.commands.executeCommand<{
+					workspaces?: Array<{ folderUri?: vscode.Uri }>;
+				}>("_workbench.getRecentlyOpened");
+				paths = (recent?.workspaces ?? [])
+					.map((entry) => entry.folderUri)
+					.filter((uri): uri is vscode.Uri => uri?.scheme === "file")
+					.map((uri) => uri.fsPath);
+			} catch {
+				await vscode.commands.executeCommand("workbench.action.openRecent");
+				return;
+			}
+			const folders = recentFolders(paths, {
+				current: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+				home: process.env.HOME ?? process.env.USERPROFILE,
+			});
+			const picked = await showMenuPick<vscode.QuickPickItem & { id?: string }>(
+				[
+					{ label: "$(folder-opened) Open folder…", id: "browse" },
+					...(folders.length
+						? [
+								{
+									label: "Recent",
+									kind: vscode.QuickPickItemKind.Separator,
+								},
+								...folders.map((folder) => ({
+									label: `$(folder) ${folder.label}`,
+									description: folder.description,
+									id: folder.path,
+								})),
+							]
+						: []),
+				],
+				{ title: "Open a folder", placeHolder: "This window switches to it" },
+			);
+			if (!picked?.id) return;
+			if (picked.id === "browse") {
+				await vscode.commands.executeCommand(
+					"workbench.action.files.openFolder",
+				);
+				return;
+			}
+			await vscode.commands.executeCommand(
+				"vscode.openFolder",
+				vscode.Uri.file(picked.id),
+			);
+		}),
+		vscode.commands.registerCommand("hitchquill.shell.back", () => {
+			// Settings, a file or a diff in front: back is the screen behind it.
+			const front = vscode.window.tabGroups.activeTabGroup.activeTab;
+			const current = history.current;
+			if (front && current && current.tab !== front && findTab(current))
+				return go(current);
+			return go(history.back());
+		}),
+		vscode.commands.registerCommand("hitchquill.shell.forward", () =>
+			go(history.forward()),
+		),
 		vscode.window.tabGroups.onDidChangeTabGroups(follow),
 		vscode.window.tabGroups.onDidChangeTabs(follow),
 		edition.onDidChange(identity),
@@ -244,6 +436,7 @@ export function registerShell(
 	show(route);
 	identity();
 	follow();
+	navState();
 	// With no tab strip, an app with nothing open would show the editor's own
 	// empty screen: start on the Workspace instead, and go back to it whenever
 	// the last screen closes.
@@ -337,9 +530,28 @@ class ShellFooter implements vscode.Disposable {
 	private readonly view: vscode.StatusBarItem;
 	private readonly usage: vscode.StatusBarItem;
 	private readonly terminal: vscode.StatusBarItem;
+	private readonly connectionItem: vscode.StatusBarItem;
 	private readonly folders: vscode.Disposable;
+	private readonly statusListener: vscode.Disposable | undefined;
+	private status: ConnectionStatus;
 
-	constructor(private readonly edition: EditionService) {
+	constructor(
+		private readonly edition: EditionService,
+		connection?: ShellConnection,
+	) {
+		// Right: the agent's connection and the sign-in, only when something is wrong.
+		this.connectionItem = vscode.window.createStatusBarItem(
+			"hitchquill.footer.connection",
+			vscode.StatusBarAlignment.Right,
+			21,
+		);
+		this.connectionItem.name = "HitchQuill: footer connection";
+		// Quiet while the agent starts: only a dropped connection is news.
+		this.status = "connected";
+		this.statusListener = connection?.onStatus((status) => {
+			this.status = status;
+			this.update();
+		});
 		// Left: the folder this window works in; a click opens another.
 		this.workspace = vscode.window.createStatusBarItem(
 			"hitchquill.footer.workspace",
@@ -347,7 +559,7 @@ class ShellFooter implements vscode.Disposable {
 			100,
 		);
 		this.workspace.name = "HitchQuill: footer workspace";
-		this.workspace.command = "workbench.action.openRecent";
+		this.workspace.command = "hitchquill.shell.openRecent";
 		// The developer view's terminal, one click away (there is no panel bar).
 		this.terminal = vscode.window.createStatusBarItem(
 			"hitchquill.footer.terminal",
@@ -384,6 +596,7 @@ class ShellFooter implements vscode.Disposable {
 
 	update(): void {
 		if (!shellOn()) {
+			this.connectionItem.hide();
 			this.workspace.hide();
 			this.view.hide();
 			this.usage.hide();
@@ -411,11 +624,27 @@ class ShellFooter implements vscode.Disposable {
 		}
 		this.view.show();
 		this.usage.show();
+		const connection = footerConnection({
+			status: this.status,
+			workAccount: !loginGateDisabled(),
+			signedIn: Boolean(this.edition.displayName),
+		});
+		if (connection) {
+			this.connectionItem.text = connection.text;
+			this.connectionItem.tooltip = connection.tooltip;
+			this.connectionItem.command = connection.command;
+			this.connectionItem.backgroundColor = connection.warning
+				? new vscode.ThemeColor("statusBarItem.warningBackground")
+				: undefined;
+			this.connectionItem.show();
+		} else this.connectionItem.hide();
 		if (isBusiness()) this.terminal.hide();
 		else this.terminal.show();
 	}
 
 	dispose(): void {
+		this.statusListener?.dispose();
+		this.connectionItem.dispose();
 		this.folders.dispose();
 		this.workspace.dispose();
 		this.view.dispose();

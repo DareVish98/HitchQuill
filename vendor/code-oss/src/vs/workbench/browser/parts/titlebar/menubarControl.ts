@@ -365,6 +365,14 @@ export class CustomMenubarControl extends MenubarControl {
 		});
 
 		this.registerListeners();
+
+		// HitchQuill: the app shell's top bar has no room for File, Edit and the
+		// rest, so with the shell on the menus fold into one button beside it.
+		this._register(this.configurationService.onDidChangeConfiguration(e => {
+			if (e.affectsConfiguration('workbench.hitchquill.shell')) {
+				this.setupCustomMenubar(true);
+			}
+		}));
 	}
 
 	protected doUpdateMenubar(firstTime: boolean): void {
@@ -471,6 +479,10 @@ export class CustomMenubarControl extends MenubarControl {
 	}
 
 	private get currentCompactMenuMode(): IMenuDirection | undefined {
+		// HitchQuill: the shell's title bar shows the menus as one button.
+		if (this.configurationService.getValue<boolean>('workbench.hitchquill.shell') === true && this.currentMenubarVisibility !== 'compact') {
+			return { horizontal: HorizontalDirection.Right, vertical: VerticalDirection.Below };
+		}
 		if (this.currentMenubarVisibility !== 'compact') {
 			return undefined;
 		}

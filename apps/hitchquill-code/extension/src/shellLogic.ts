@@ -175,6 +175,8 @@ export function accountItems(options: {
 	developer?: boolean;
 	/** The work-account sign-in is required (it is what Sign out ends). */
 	workAccount?: boolean;
+	/** Signed in: without it a work account is offered Sign in, not Sign out. */
+	signedIn?: boolean;
 }): AccountItem[] {
 	const items: AccountItem[] = [
 		{
@@ -273,6 +275,16 @@ export function accountItems(options: {
 			command: "hitchquill.useClassicLayout",
 			section: "view",
 		});
+	if (options.workAccount && options.signedIn === false) {
+		items.push({
+			id: "signin",
+			label: "Sign in",
+			description: "With your work account",
+			command: "hitchquill.signInArtifacts",
+			section: "session",
+		});
+		return items;
+	}
 	items.push({
 		id: "signout",
 		label: "Sign out",
@@ -398,7 +410,7 @@ const SEARCH_SETTINGS: readonly Command[] = [
 	["support", "Copy details for support", "hitchquill.copySupportDetails"],
 	["welcome", "Getting started", "hitchquill.showWelcome"],
 	["folder", "Open folder…", "workbench.action.files.openFolder"],
-	["recent", "Open recent…", "workbench.action.openRecent"],
+	["recent", "Open recent…", "hitchquill.shell.openRecent"],
 	["updates", "Check for updates", "hitchquill.checkForUpdates"],
 ];
 
@@ -423,6 +435,8 @@ export function searchItems(options: {
 	admin: boolean;
 	/** The developer view: the terminal, files and git too. */
 	developer?: boolean;
+	/** A team server is set up (Sign-ins and My feedback need one). */
+	server?: boolean;
 	/** Files, diffs and settings open behind the screens (there are no tabs). */
 	openEditors?: ReadonlyArray<{
 		id: string;
@@ -469,7 +483,18 @@ export function searchItems(options: {
 			command: "hitchquill.openSession",
 			arg: chat.id,
 		}));
-	const library: SearchItem[] = SEARCH_LIBRARY.map(([tab, label]) => ({
+	// Only the sections this person's Library has (media/library.js): the
+	// developer view manages connectors as MCP servers, the business view has
+	// no Agents or Sign-ins, and without a team server there is no feedback.
+	const hasSection = (tab: string) =>
+		options.developer
+			? tab !== "connectors"
+			: tab !== "agents" && tab !== "signins";
+	const library: SearchItem[] = SEARCH_LIBRARY.filter(
+		([tab]) =>
+			hasSection(tab) &&
+			(options.server !== false || (tab !== "signins" && tab !== "feedback")),
+	).map(([tab, label]) => ({
 		id: `library:${tab}`,
 		label,
 		description: "Library",
@@ -492,8 +517,14 @@ export function searchItems(options: {
 			group: "Open",
 			command: "workbench.action.closeActiveEditor",
 		});
+	// Cloud tasks and unattended runs are developer tools.
 	const tools = [
-		...rows(SEARCH_TOOLS, "Tools"),
+		...rows(
+			options.developer
+				? SEARCH_TOOLS
+				: SEARCH_TOOLS.filter(([id]) => id !== "cloud" && id !== "unattended"),
+			"Tools",
+		),
 		...(options.developer ? rows(SEARCH_DEVELOPER, "Tools") : []),
 	];
 	const git = options.developer ? rows(SEARCH_GIT, "Git") : [];
@@ -615,11 +646,7 @@ export function chatActions(
 			command: "hitchquill.duplicateChat",
 			developer: true,
 		},
-		{
-			label: "Rename chat",
-			command: "hitchquill.renameCurrentChat",
-			developer: true,
-		},
+		{ label: "Rename chat", command: "hitchquill.renameCurrentChat" },
 		{ label: "Remember selection…", command: "hitchquill.rememberInChat" },
 		{ label: "Memory", command: "hitchquill.openMemory" },
 		{ label: "Export chat", command: "hitchquill.exportCurrentChat" },
@@ -632,4 +659,157 @@ export function chatActions(
 	return all
 		.filter((item) => !business || !item.developer)
 		.map(({ label, command }) => ({ label, command }));
+}
+
+/** A place the back and forward buttons return to: a screen, and the tab in
+ * front (a chat, a page) when there was one. */
+export type ShellPlace = {
+	route: ShellRoute;
+	viewType?: string;
+	label?: string;
+	/** The tab itself while it is open: a chat keeps its place when its title changes. */
+	tab?: object;
+};
+
+const samePlace = (a: ShellPlace, b: ShellPlace) =>
+	a.route === b.route &&
+	(a.tab && b.tab
+		? a.tab === b.tab
+		: a.viewType === b.viewType && a.label === b.label);
+
+/**
+ * Back and forward between screens and chats, like a browser: a new place
+ * drops what was ahead, the same place twice is one entry, and the list
+ * keeps the last fifty.
+ */
+export class ShellHistory {
+	private places: ShellPlace[] = [];
+	private at = -1;
+	private readonly limit: number;
+
+	constructor(limit = 50) {
+		this.limit = limit;
+	}
+
+	get canBack(): boolean {
+		return this.at > 0;
+	}
+
+	get canForward(): boolean {
+		return this.at < this.places.length - 1;
+	}
+
+	get current(): ShellPlace | undefined {
+		return this.places[this.at];
+	}
+
+	visit(place: ShellPlace): void {
+		const current = this.current;
+		if (current && samePlace(current, place)) return;
+		this.places = this.places.slice(0, this.at + 1);
+		this.places.push(place);
+		if (this.places.length > this.limit)
+			this.places.splice(0, this.places.length - this.limit);
+		this.at = this.places.length - 1;
+	}
+
+	back(): ShellPlace | undefined {
+		if (!this.canBack) return undefined;
+		this.at--;
+		return this.current;
+	}
+
+	forward(): ShellPlace | undefined {
+		if (!this.canForward) return undefined;
+		this.at++;
+		return this.current;
+	}
+
+	/** A place that can no longer be opened (its chat was deleted). */
+	forget(place: ShellPlace): void {
+		const current = this.current;
+		let at = this.at;
+		const kept: ShellPlace[] = [];
+		this.places.forEach((item, index) => {
+			const drop =
+				samePlace(item, place) ||
+				// Neighbours that are now the same place are one entry.
+				(kept.length > 0 && samePlace(kept[kept.length - 1], item));
+			if (drop) {
+				if (index <= this.at) at--;
+				return;
+			}
+			kept.push(item);
+		});
+		this.places = kept;
+		const still = current ? kept.findIndex((item) => item === current) : -1;
+		this.at = still >= 0 ? still : Math.max(0, Math.min(at, kept.length - 1));
+		if (!kept.length) this.at = -1;
+	}
+}
+
+/** What the footer says about the connection to the agent and the sign-in. */
+export type FooterConnection = {
+	text: string;
+	tooltip: string;
+	command?: string;
+	warning?: true;
+};
+
+export function footerConnection(options: {
+	status: "connected" | "disconnected" | "reconnecting";
+	workAccount: boolean;
+	signedIn: boolean;
+}): FooterConnection | undefined {
+	if (options.status === "reconnecting")
+		return {
+			text: "$(sync~spin) Reconnecting",
+			tooltip: "Reconnecting to the agent. Chats carry on once it is back.",
+		};
+	if (options.status === "disconnected")
+		return {
+			text: "$(debug-disconnect) Agent stopped",
+			tooltip: "The agent is not running. Click to start it again.",
+			command: "hitchquill.restartDaemon",
+			warning: true,
+		};
+	if (options.workAccount && !options.signedIn)
+		return {
+			text: "$(account) Sign in",
+			tooltip: "Sign in with your work account",
+			command: "hitchquill.signInArtifacts",
+			warning: true,
+		};
+	return undefined;
+}
+
+/** One row of the Open recent menu: a folder this app worked in. */
+export type RecentFolder = { path: string; label: string; description: string };
+
+/** The folders to offer under Open recent: newest first, no repeats, the one
+ * this window works in left out, home shortened to ~. */
+export function recentFolders(
+	paths: readonly string[],
+	options: { current?: string; home?: string; limit?: number } = {},
+): RecentFolder[] {
+	const seen = new Set<string>();
+	const rows: RecentFolder[] = [];
+	for (const raw of paths) {
+		const path = raw.replace(/[\\/]+$/, "") || raw;
+		if (!path || seen.has(path) || path === options.current) continue;
+		seen.add(path);
+		const parts = path.split(/[\\/]/).filter(Boolean);
+		const label = parts.at(-1) ?? path;
+		const home = options.home?.replace(/[\\/]+$/, "");
+		const shown =
+			home &&
+			(path === home ||
+				path.startsWith(`${home}/`) ||
+				path.startsWith(`${home}\\`))
+				? `~${path.slice(home.length)}`
+				: path;
+		rows.push({ path, label, description: shown });
+		if (rows.length >= (options.limit ?? 15)) break;
+	}
+	return rows;
 }

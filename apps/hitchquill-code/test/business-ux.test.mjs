@@ -69,7 +69,7 @@ test("business users see the chat navigator first, and still have the Library", 
 	const service = read("src/editionService.ts");
 	assert.match(
 		service,
-		/executeCommand\(\s*"workbench\.view\.extension\.hitchquill",?\s*\)/,
+		/shellOn\(\)\s*\?\s*"hitchquill\.shell\.layout"\s*:\s*"workbench\.view\.extension\.hitchquill"/,
 	);
 	assert.doesNotMatch(
 		service,

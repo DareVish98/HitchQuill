@@ -137,6 +137,18 @@ const threadStateLabel = document.getElementById("thread-state-label");
 const modelLabel = document.getElementById("model-label");
 // Business edition: chat first, no model names, no developer controls.
 const BUSINESS = document.body.dataset.edition === "business";
+// The business view names each permission by what it lets HitchQuill do.
+if (BUSINESS && permissionMode)
+	for (const [value, text] of [
+		["review", "Ask before each change"],
+		["acceptEdits", "Edit files, ask for the rest"],
+		["sandbox", "Work on its own, checked as it goes"],
+		["allowlist", "Only what my team allows"],
+		["unrestricted", "Never ask"],
+	]) {
+		const option = permissionMode.querySelector(`option[value="${value}"]`);
+		if (option) option.textContent = text;
+	}
 // Business users have no model or harness to wait for; say "settings".
 const SETTINGS_LOADING = BUSINESS
 	? "Loading settings"
@@ -10013,7 +10025,10 @@ function renderExactContextManifest(manifest) {
 	const record = document.createElement("details");
 	record.className = "context-manifest-inline";
 	const summary = document.createElement("summary");
-	summary.textContent = `Attached context · ~${Number(manifest.totalEstimatedTokens || 0).toLocaleString("en-US")} tokens`;
+	// The business view says what was read, not how many tokens it came to.
+	summary.textContent = BUSINESS
+		? "What HitchQuill read"
+		: `Attached context · ~${Number(manifest.totalEstimatedTokens || 0).toLocaleString("en-US")} tokens`;
 	summary.title = `${manifest.provider?.disclosure || "Show attached context"}. This estimate excludes conversation history, instructions, and tools.`;
 	const body = document.createElement("div");
 	body.className = "context-manifest-popover";
@@ -12384,9 +12399,11 @@ function wlBranchIcon() {
 function applyWorkLocationChip() {
 	const chip = workLocation.chip;
 	if (!chip) return;
-	// Outside a Git repository there is nothing to choose: hide the chip.
-	gitBranchButton.hidden = chip.hidden;
-	if (chip.hidden) {
+	// Outside a Git repository there is nothing to choose: hide the chip. The
+	// business view has no worktrees or branches to pick either.
+	const hidden = chip.hidden || BUSINESS;
+	gitBranchButton.hidden = hidden;
+	if (hidden) {
 		closeWorkLocationPopover(false);
 		return;
 	}
@@ -14293,6 +14310,9 @@ window.addEventListener("message", ({ data }) => {
 	} else if (data.type === "startupFailure") {
 		startupFailure = data.info ?? undefined;
 		renderConnectionNote(connectionState);
+	} else if (data.type === "shellChanged") {
+		const actions = document.getElementById("thread-actions");
+		if (actions) actions.hidden = data.on !== true;
 	} else if (data.type === "connectionState") {
 		if (data.state !== "connected" && connectionState === "connected")
 			outageStartedAt = Date.now();

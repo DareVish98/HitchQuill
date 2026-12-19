@@ -5,7 +5,7 @@
 
 import './media/hitchquillShell.css';
 import { $, addDisposableListener, append, EventType, getActiveWindow, reset } from '../../../../base/browser/dom.js';
-import { closeHitchQuillMenu, type IHitchQuillMenuRequest, type IHitchQuillProfile, openHitchQuillProfile, showHitchQuillMenu } from './hitchquillMenuView.js';
+import { closeHitchQuillMenu, type IHitchQuillMenuRequest, type IHitchQuillProfile, type IHitchQuillPromptRequest, openHitchQuillProfile, showHitchQuillMenu, showHitchQuillPrompt } from './hitchquillMenuView.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { isMacintosh } from '../../../../base/common/platform.js';
 import { localize } from '../../../../nls.js';
@@ -41,6 +41,9 @@ export const enum HitchQuillShellContext {
 	Attention = 'hitchquill.shell.attention',
 	/** The person's initials, for the account button. */
 	Initials = 'hitchquill.shell.initials',
+	/** Whether there is a screen or chat to go back, or forward, to. */
+	CanBack = 'hitchquill.shell.canBack',
+	CanForward = 'hitchquill.shell.canForward',
 }
 
 export const HITCHQUILL_SHELL_NAVIGATE = 'hitchquill.shell.navigate';
@@ -63,6 +66,15 @@ CommandsRegistry.registerCommand('_hitchquill.menu.show', (_accessor, request: I
 	return showHitchQuillMenu(host, request);
 });
 CommandsRegistry.registerCommand('_hitchquill.menu.close', () => closeHitchQuillMenu());
+/** A question that asks for a word or a button press, over the window too. */
+CommandsRegistry.registerCommand('_hitchquill.prompt.show', (_accessor, request: IHitchQuillPromptRequest) => {
+	if (!request || (request.kind !== 'input' && request.kind !== 'choice') || typeof request.title !== 'string') {
+		return undefined;
+	}
+	const doc = getActiveWindow().document;
+	const host = (doc.querySelector('.monaco-workbench') as HTMLElement | null) ?? doc.body;
+	return showHitchQuillPrompt(host, request);
+});
 
 /** ⌘K: screens, chats, Library sections, then files and commands (the extension's list). */
 const HITCHQUILL_SHELL_SEARCH = 'hitchquill.shell.search';
@@ -88,6 +100,8 @@ const KEYS = new Set<string>([
 	HitchQuillShellContext.Admin,
 	HitchQuillShellContext.Attention,
 	HitchQuillShellContext.Initials,
+	HitchQuillShellContext.CanBack,
+	HitchQuillShellContext.CanForward,
 	NotificationsCenterVisibleContext.key,
 ]);
 
@@ -112,6 +126,8 @@ const WORDMARK: ReadonlyArray<{ d: string; at?: string; accent?: boolean }> = [
 
 /** 16px line icons, drawn with the current text colour. */
 const ICONS: Record<string, readonly string[]> = {
+	back: ['M10 3 5 8l5 5'],
+	forward: ['M6 3l5 5-5 5'],
 	search: ['M7 12.5a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11Z', 'M11 11l3.5 3.5'],
 	sun: ['M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', 'M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3 3l1 1M12 12l1 1M3 13l1-1M12 4l1-1'],
 	moon: ['M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7Z'],
@@ -157,6 +173,8 @@ export class HitchQuillShellBar extends Disposable {
 	readonly element: HTMLElement;
 
 	private readonly tabsElement: HTMLElement;
+	private readonly backButton: HTMLButtonElement;
+	private readonly forwardButton: HTMLButtonElement;
 	private readonly themeButton: HTMLButtonElement;
 	private readonly bellButton: HTMLButtonElement;
 	private readonly accountButton: HTMLButtonElement;
@@ -178,6 +196,19 @@ export class HitchQuillShellBar extends Disposable {
 		brand.setAttribute('aria-label', localize('hq.homeLabel', "HitchQuill: go to Headquarters"));
 		brand.appendChild(wordmark());
 		this.onClick(brand, () => this.navigate('headquarters'));
+
+		// Back and forward between the screens and chats, like a browser.
+		const history = append(this.element, $('div.hq-shell-history'));
+		this.backButton = append(history, $('button.hq-shell-icon-button.hq-shell-nav', { type: 'button' })) as HTMLButtonElement;
+		this.backButton.appendChild(icon('back'));
+		this.backButton.title = localize('hq.back', "Back ({0})", isMacintosh ? '\u2318[' : 'Alt+Left');
+		this.backButton.setAttribute('aria-label', localize('hq.backLabel', "Back"));
+		this.onClick(this.backButton, () => this.commandService.executeCommand('hitchquill.shell.back'));
+		this.forwardButton = append(history, $('button.hq-shell-icon-button.hq-shell-nav', { type: 'button' })) as HTMLButtonElement;
+		this.forwardButton.appendChild(icon('forward'));
+		this.forwardButton.title = localize('hq.forward', "Forward ({0})", isMacintosh ? '\u2318]' : 'Alt+Right');
+		this.forwardButton.setAttribute('aria-label', localize('hq.forwardLabel', "Forward"));
+		this.onClick(this.forwardButton, () => this.commandService.executeCommand('hitchquill.shell.forward'));
 
 		this.tabsElement = append(this.element, $('nav.hq-shell-tabs'));
 		this.tabsElement.setAttribute('aria-label', localize('hq.screens', "Screens"));
@@ -283,6 +314,8 @@ export class HitchQuillShellBar extends Disposable {
 	}
 
 	private render(): void {
+		this.backButton.disabled = this.contextKeyService.getContextKeyValue<boolean>(HitchQuillShellContext.CanBack) !== true;
+		this.forwardButton.disabled = this.contextKeyService.getContextKeyValue<boolean>(HitchQuillShellContext.CanForward) !== true;
 		this.renderTabs();
 		this.renderTheme();
 		this.renderBell();

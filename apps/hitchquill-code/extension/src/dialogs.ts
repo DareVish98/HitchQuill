@@ -110,49 +110,93 @@ export function showInputBox(
 	token?: vscode.CancellationToken,
 ): Thenable<string | undefined> {
 	const native = () => vscode.window.showInputBox(options, token);
-	if (!extensionUri) return native();
 	const title =
 		options.title ?? firstSentence(options.prompt) ?? "Enter a value";
-	return openDialog<string>(
-		{
-			kind: "input",
+	const check = async (value: string) => {
+		const result = (await (options.validateInput?.(value) as
+			| Validation
+			| undefined)) as
+			| string
+			| vscode.InputBoxValidationMessage
+			| undefined
+			| null;
+		const text = typeof result === "string" ? result : result?.message;
+		const severity =
+			result && typeof result === "object" ? result.severity : undefined;
+		return {
+			text: text ?? "",
+			error:
+				Boolean(text) &&
+				(severity === undefined ||
+					severity === vscode.InputBoxValidationSeverity.Error),
+		};
+	};
+	const asTab = () => {
+		if (!extensionUri) return native();
+		return openDialog<string>(
+			{
+				kind: "input",
+				title,
+				// The title is a short form of the prompt; keep the full prompt as the
+				// line under it when they differ.
+				prompt: options.prompt ?? "",
+				value: options.value ?? "",
+				placeholder: options.placeHolder ?? "",
+				password: options.password === true,
+				accept: "OK",
+			},
 			title,
-			// The title is a short form of the prompt; keep the full prompt as the
-			// line under it when they differ.
-			prompt: options.prompt ?? "",
-			value: options.value ?? "",
-			placeholder: options.placeHolder ?? "",
-			password: options.password === true,
-			accept: "OK",
-		},
-		title,
-		async (message, reply) => {
-			if (message.type !== "validate") return;
-			const result = (await (options.validateInput?.(message.value) as
-				| Validation
-				| undefined)) as
-				| string
-				| vscode.InputBoxValidationMessage
-				| undefined
-				| null;
-			const text = typeof result === "string" ? result : result?.message;
-			const severity =
-				result && typeof result === "object" ? result.severity : undefined;
-			reply({
-				type: "validation",
-				id: message.id,
-				message: text ?? "",
-				error:
-					Boolean(text) &&
-					(severity === undefined ||
-						severity === vscode.InputBoxValidationSeverity.Error),
-			});
-		},
-		(message) => (message.type === "submit" ? message.value : undefined),
-		token,
-	).catch(native);
+			async (message, reply) => {
+				if (message.type !== "validate") return;
+				const result = await check(message.value);
+				reply({
+					type: "validation",
+					id: message.id,
+					message: result.text,
+					error: result.error,
+				});
+			},
+			(message) => (message.type === "submit" ? message.value : undefined),
+			token,
+		).catch(native);
+	};
+	// Over the window first: the screen it asks about stays in view. An answer
+	// the caller refuses comes back with the reason under the field.
+	return (async () => {
+		let value = options.value ?? "";
+		let error: string | undefined;
+		for (;;) {
+			if (token?.isCancellationRequested) return undefined;
+			const prompt = await inWindowPrompt(
+				{
+					kind: "input",
+					title,
+					...(options.prompt && options.prompt !== title
+						? { prompt: options.prompt }
+						: {}),
+					value,
+					...(options.placeHolder ? { placeholder: options.placeHolder } : {}),
+					...(options.password ? { password: true } : {}),
+					...(error ? { error } : {}),
+				},
+				token,
+			);
+			if (!prompt.shown) return asTab();
+			const answer = prompt.value;
+			if (!answer || !("value" in answer)) return undefined;
+			value = answer.value;
+			const result = await check(value);
+			if (!result.error) return value;
+			error = result.text;
+		}
+	})();
 }
 
+export function showQuickPick<T extends vscode.QuickPickItem>(
+	items: readonly T[] | Thenable<readonly T[]>,
+	options: vscode.QuickPickOptions & { canPickMany: true },
+	token?: vscode.CancellationToken,
+): Thenable<T[] | undefined>;
 export function showQuickPick<T extends vscode.QuickPickItem>(
 	items: readonly T[] | Thenable<readonly T[]>,
 	options?: vscode.QuickPickOptions,
@@ -460,7 +504,24 @@ function messageDialog(tone: "info" | "warning" | "error") {
 		// opens and no focus has to be given back. If the page cannot take it,
 		// the question opens in a small window as before.
 		const inline = fromOwnWindow.getStore()?.confirm;
-		if (!inline) return inWindow();
+		// Over the window: the screen behind the question stays in view.
+		const overWindow = () =>
+			inWindowPrompt({
+				kind: "choice",
+				title,
+				...(prompt ? { prompt } : {}),
+				tone,
+				buttons: labels,
+			}).then((answer) =>
+				answer.shown
+					? chosen(
+							answer.value && "index" in answer.value
+								? answer.value.index
+								: undefined,
+						)
+					: inWindow(),
+			);
+		if (!inline) return overWindow();
 		return inline({
 			title,
 			...(prompt ? { detail: prompt } : {}),
@@ -644,6 +705,42 @@ export function showMenuPick<T extends vscode.QuickPickItem>(
 /** The editor's own menu over the window (vendor titlebar/hitchquillMenuView.ts). */
 const MENU_SHOW = "_hitchquill.menu.show";
 const MENU_CLOSE = "_hitchquill.menu.close";
+const PROMPT_SHOW = "_hitchquill.prompt.show";
+
+type PromptRequest = {
+	kind: "input" | "choice";
+	title: string;
+	prompt?: string;
+	value?: string;
+	placeholder?: string;
+	password?: boolean;
+	buttons?: string[];
+	tone?: "info" | "warning" | "error";
+	error?: string;
+};
+type PromptAnswer = { value: string } | { index: number } | undefined;
+
+/** A question over the window (vendor titlebar/hitchquillMenuView.ts); not
+ * shown when the editor has no such question (then the dialog tab is used). */
+async function inWindowPrompt(
+	request: PromptRequest,
+	token?: vscode.CancellationToken,
+): Promise<{ shown: boolean; value?: PromptAnswer }> {
+	const cancel = token?.onCancellationRequested(() => {
+		void vscode.commands.executeCommand(MENU_CLOSE).then(undefined, () => {});
+	});
+	try {
+		const answer = await vscode.commands.executeCommand<PromptAnswer | null>(
+			PROMPT_SHOW,
+			request,
+		);
+		return { shown: true, value: answer ?? undefined };
+	} catch {
+		return { shown: false };
+	} finally {
+		cancel?.dispose();
+	}
+}
 
 /**
  * Asks the window to draw the choice as a menu: rows to click, a search box

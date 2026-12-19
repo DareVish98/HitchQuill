@@ -8,12 +8,14 @@ import {
 	FULL_WIDTH,
 	findAccountItem,
 	findSearchItem,
+	footerConnection,
 	footerWorkspace,
 	initials,
 	parseRoute,
 	routeForViewType,
 	routeTarget,
 	SHELL_ROUTES,
+	ShellHistory,
 	searchItems,
 	workspaceChat,
 } from "../extension/src/shellLogic.ts";
@@ -588,4 +590,188 @@ test("the developer view keeps every tool in the app layout, and can go back to 
 	);
 	// Cloud task output opens in the developer view's app layout.
 	assert.match(read("src/cloudTaskView.ts"), /if \(isBusiness\(\)\) return;/);
+});
+
+test("back and forward step through screens and chats like a browser", () => {
+	const history = new ShellHistory(3);
+	assert.equal(history.canBack, false);
+	const chat = {};
+	history.visit({ route: "headquarters" });
+	history.visit({ route: "workspace", tab: chat, label: "New chat" });
+	// The chat named itself: still the same place.
+	history.visit({ route: "workspace", tab: chat, label: "Fix login" });
+	assert.equal(history.canBack, true);
+	assert.deepEqual(history.back(), { route: "headquarters" });
+	assert.equal(history.canForward, true);
+	assert.equal(history.forward()?.tab, chat);
+	history.back();
+	// A new place drops what was ahead.
+	history.visit({ route: "library" });
+	assert.equal(history.canForward, false);
+	history.visit({ route: "scheduled" });
+	history.visit({ route: "orchestrations" });
+	// Only the last three are kept.
+	assert.equal(history.back()?.route, "scheduled");
+	assert.equal(history.back()?.route, "library");
+	assert.equal(history.canBack, false);
+});
+
+test("a closed chat drops out of the history and its neighbours merge", () => {
+	const history = new ShellHistory();
+	const chat = { route: "workspace", viewType: "chat", label: "Gone" };
+	history.visit({ route: "library" });
+	history.visit(chat);
+	history.visit({ route: "library" });
+	history.visit({ route: "headquarters" });
+	history.forget(chat);
+	assert.equal(history.current?.route, "headquarters");
+	assert.equal(history.back()?.route, "library");
+	assert.equal(history.canBack, false);
+});
+
+test("the footer speaks up only when the agent or the sign-in needs you", () => {
+	assert.equal(
+		footerConnection({
+			status: "connected",
+			workAccount: true,
+			signedIn: true,
+		}),
+		undefined,
+	);
+	assert.equal(
+		footerConnection({
+			status: "connected",
+			workAccount: false,
+			signedIn: false,
+		}),
+		undefined,
+	);
+	assert.match(
+		footerConnection({
+			status: "reconnecting",
+			workAccount: true,
+			signedIn: true,
+		}).text,
+		/Reconnecting/,
+	);
+	const stopped = footerConnection({
+		status: "disconnected",
+		workAccount: false,
+		signedIn: false,
+	});
+	assert.equal(stopped.command, "hitchquill.restartDaemon");
+	const signIn = footerConnection({
+		status: "connected",
+		workAccount: true,
+		signedIn: false,
+	});
+	assert.equal(signIn.command, "hitchquill.signInArtifacts");
+});
+
+test("a signed-out work account is offered Sign in, not Sign out", () => {
+	const items = accountItems({
+		canSwitchView: false,
+		workAccount: true,
+		signedIn: false,
+	});
+	assert.equal(items.at(-1).id, "signin");
+	assert.equal(
+		items.some((item) => item.id === "signout"),
+		false,
+	);
+});
+
+test("the top bar has back and forward, and Windows folds its menus into one button", () => {
+	const bar = vendor("browser/parts/titlebar/hitchquillShell.ts");
+	assert.match(bar, /hitchquill\.shell\.back/);
+	assert.match(bar, /hitchquill\.shell\.forward/);
+	assert.match(bar, /CanBack = 'hitchquill\.shell\.canBack'/);
+	const menubar = vendor("browser/parts/titlebar/menubarControl.ts");
+	assert.match(
+		menubar,
+		/workbench\.hitchquill\.shell'\) === true && this\.currentMenubarVisibility/,
+	);
+	const css = vendor("browser/parts/titlebar/media/hitchquillShell.css");
+	assert.match(css, /:not\(\.menubar\)/);
+	const manifest = JSON.parse(extension("package.json"));
+	assert.equal(
+		manifest.contributes.configurationDefaults[
+			"terminal.integrated.initialHint"
+		],
+		false,
+	);
+	const keys = manifest.contributes.keybindings.map((key) => key.command);
+	assert.ok(keys.includes("hitchquill.shell.back"));
+	assert.ok(keys.includes("hitchquill.shell.forward"));
+});
+
+test("the chat's ⋯ comes and goes with the app shell without a reload", () => {
+	assert.match(
+		extension("src/chat.ts"),
+		/type: "shellChanged", on: shellOn\(\)/,
+	);
+	assert.match(extension("media/chat.js"), /data\.type === "shellChanged"/);
+});
+
+test("Open recent is the app's own menu everywhere it is offered", async () => {
+	const { recentFolders } = await import("../extension/src/shellLogic.ts");
+	const rows = recentFolders(
+		[
+			"/Users/ada/src/api/",
+			"/Users/ada/src/api",
+			"/Users/ada/src/web",
+			"/opt/tools",
+		],
+		{ current: "/Users/ada/src/web", home: "/Users/ada" },
+	);
+	assert.deepEqual(
+		rows.map((row) => [row.label, row.description]),
+		[
+			["api", "~/src/api"],
+			["tools", "/opt/tools"],
+		],
+	);
+	for (const file of [
+		"src/shell.ts",
+		"src/shellLogic.ts",
+		"src/businessHomeLogic.ts",
+	])
+		assert.doesNotMatch(
+			extension(file).replace(/catch \{[\s\S]*?openRecent"\);/, ""),
+			/command: "workbench\.action\.openRecent"|"workbench\.action\.openRecent"\]/,
+		);
+	assert.match(
+		extension("src/shell.ts"),
+		/this\.workspace\.command = "hitchquill\.shell\.openRecent"/,
+	);
+});
+
+test("Back from a settings page or a file returns to the screen behind it", () => {
+	const shell = extension("src/shell.ts");
+	assert.match(shell, /current\.tab !== front && findTab\(current\)/);
+	assert.match(shell, /endsWith\("hitchquill\.dialog"\)/);
+});
+
+test("business ⌘K lists only the Library sections and tools that view has", () => {
+	const ids = (options) =>
+		searchItems({ admin: false, chats: [], ...options }).map((item) => item.id);
+	const business = ids({ developer: false, server: false });
+	assert.ok(business.includes("library:connectors"));
+	for (const id of [
+		"library:agents",
+		"library:signins",
+		"library:feedback",
+		"tools:cloud",
+		"tools:unattended",
+	])
+		assert.ok(!business.includes(id), id);
+	const developer = ids({ developer: true, server: true });
+	assert.ok(!developer.includes("library:connectors"));
+	for (const id of [
+		"library:agents",
+		"library:signins",
+		"library:feedback",
+		"tools:cloud",
+	])
+		assert.ok(developer.includes(id), id);
 });

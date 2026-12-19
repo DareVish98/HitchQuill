@@ -35,6 +35,7 @@ import {
 	pendingMemoryCount,
 } from "./learnedMemory";
 import type { DaemonClient } from "./rpc";
+import { shellOn } from "./windows";
 
 const KEY = {
 	server: "hitchquill.edition.server",
@@ -647,10 +648,16 @@ export class EditionService implements vscode.Disposable {
 				);
 			}
 			// Every launch opens on the chat navigator, not whatever sidebar the
-			// window was last left on (usually the file Explorer).
-			await vscode.commands.executeCommand(
-				"workbench.view.extension.hitchquill",
-			);
+			// window was last left on (usually the file Explorer). With the app
+			// shell on, the screen showing decides: full-width screens keep no
+			// sidebar (shell.ts hitchquill.shell.layout).
+			const navigator = () =>
+				vscode.commands.executeCommand(
+					shellOn()
+						? "hitchquill.shell.layout"
+						: "workbench.view.extension.hitchquill",
+				);
+			await navigator().then(undefined, () => undefined);
 			// The window restores its last sidebar around now too; look once more
 			// after it has settled so the chat navigator is what stays.
 			// A view switch restyles the window the same way, so it gets the same
@@ -661,9 +668,7 @@ export class EditionService implements vscode.Disposable {
 					this.sidebarTimer = undefined;
 					// Switched to the classic layout meanwhile: leave the sidebar be.
 					if (!this.appLayout) return;
-					void vscode.commands.executeCommand(
-						"workbench.view.extension.hitchquill",
-					);
+					void navigator().then(undefined, () => undefined);
 				},
 				first ? 2500 : 600,
 			);

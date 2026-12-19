@@ -1610,6 +1610,43 @@ function hostReplies(screen, message) {
 	// The chat's ⋯: the app's own rows, as a dropdown under the button.
 	if (screen === "chat" && type === "chatActions")
 		return { replies: [{ type: "chatActionsMenu", items: chatActions(true) }] };
+	// A row of the ⋯: the questions the app asks, over the window.
+	if (screen === "chat" && type === "runChatAction") {
+		if (message.command === "hitchquill.renameCurrentChat")
+			return {
+				notice: "In the app the name becomes editable right in the chat list.",
+			};
+		if (message.command === "hitchquill.rememberInChat")
+			return {
+				ask: {
+					kind: "input",
+					title: "Remember this",
+					prompt: "HitchQuill keeps it in Memory and uses it in later chats.",
+					value:
+						"Pacing reports compare against the weekly export, not the daily one.",
+					accept: "Remember",
+				},
+			};
+		if (message.command === "hitchquill.deleteCurrentChat")
+			return {
+				ask: {
+					kind: "choice",
+					title: "Delete “Q3 campaign performance summary”?",
+					prompt:
+						"The chat it was made from is not affected. You can undo for 30 seconds.",
+					tone: "warning",
+					buttons: ["Delete"],
+				},
+			};
+		const row = chatActions(true).find(
+			(item) => item.command === message.command,
+		);
+		return {
+			notice:
+				(row?.label ?? "That") +
+				" opens in the app; it is not part of this preview.",
+		};
+	}
 	if (screen === "chat" && type === "moveToCity") {
 		// The real app starts the chat in that city's own window of chats.
 		state.newCity = typeof message.key === "string" ? message.key : W;
@@ -1729,9 +1766,9 @@ window.acquireVsCodeApi = () => ({
 	setState: (value) => { saved = value; sessionStorage.setItem("state:" + screen, JSON.stringify(value)); return value; },
 	postMessage: async (message) => {
 		const response = await fetch("/rpc/" + screen, { method: "POST", body: JSON.stringify(message ?? null) });
-		const { replies = [], nav, refresh } = await response.json();
+		const { replies = [], nav, refresh, ask, notice } = await response.json();
 		for (const reply of replies) window.postMessage(reply, "*");
-		if (nav || refresh) parent.postMessage({ preview: true, nav, refresh }, "*");
+		if (nav || refresh || ask || notice) parent.postMessage({ preview: true, nav, refresh, ask, notice }, "*");
 	},
 });
 addEventListener("message", (event) => {
@@ -1878,6 +1915,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--vscode
 .body.three { grid-template-columns: 300px minmax(0, 1fr) 340px; }
 .body.no-side { grid-template-columns: minmax(0, 1fr); }
 .body.no-side #side, .body:not(.three) #review { display: none; }
+/* A narrow window keeps the chat readable: Review steps aside first, then the list narrows. */
+@media (max-width: 1040px) { .body.three { grid-template-columns: 260px minmax(0, 1fr); } .body.three #review { display: none; } }
+@media (max-width: 640px) { .body.three, .body { grid-template-columns: minmax(0, 1fr); } .body #side { display: none; } }
 #review { background: var(--vscode-sideBar-background); border-left: 1px solid var(--vscode-panel-border, transparent); }
 iframe { border: 0; width: 100%; height: 100%; display: block; }
 #side { background: var(--vscode-sideBar-background); border-right: 1px solid var(--vscode-panel-border, transparent); }
@@ -1895,8 +1935,8 @@ iframe { border: 0; width: 100%; height: 100%; display: block; }
 <div class="note">Preview with made-up data. The screens are the app's own pages; the editor around them is left out.</div>
 <script type="module">
 // The app's own menus (vendor titlebar/hitchquillMenuView.ts), served as is.
-import { openHitchQuillProfile, showHitchQuillMenu } from "/shell/hitchquillMenuView.js";
-window.hqMenu = { openHitchQuillProfile, showHitchQuillMenu };
+import { openHitchQuillProfile, showHitchQuillMenu, showHitchQuillPrompt } from "/shell/hitchquillMenuView.js";
+window.hqMenu = { openHitchQuillProfile, showHitchQuillMenu, showHitchQuillPrompt };
 </script>
 <script>
 const WORDMARK = ${grab("WORDMARK")};
@@ -1911,6 +1951,13 @@ function wordmark() { const s = el("svg", { viewBox: "0 0 1042 198", class: "hq-
 function drawBar() {
 	const bar = document.getElementById("bar"); bar.replaceChildren();
 	const brand = el("button", { type: "button", class: "hq-shell-brand", "aria-label": "HitchQuill: go to Headquarters" }); brand.append(wordmark()); brand.onclick = () => go("headquarters"); bar.append(brand);
+	// Back and forward, as in the app (src/shellLogic.ts ShellHistory).
+	const arrows = el("div", { class: "hq-shell-history" });
+	for (const [glyph, label, step, can] of [["back", "Back (⌘[)", -1, at > 0], ["forward", "Forward (⌘])", 1, at < places.length - 1]]) {
+		const b = el("button", { type: "button", class: "hq-shell-icon-button hq-shell-nav", title: label, "aria-label": label.split(" ")[0] });
+		b.disabled = !can; b.append(icon(glyph)); b.onclick = () => step < 0 ? back() : forward(); arrows.append(b);
+	}
+	bar.append(arrows);
 	const nav = el("nav", { class: "hq-shell-tabs", "aria-label": "Screens" });
 	for (const { id, label, icon: glyph } of TABS) {
 		const active = id === route;
@@ -1946,18 +1993,39 @@ function load(force) {
 	const key = want + ":" + chat + ":" + theme;
 	if (force || current.key !== key) { main.src = src(want); current = { want, key }; }
 }
+let places = [], at = -1;
+function remember() {
+	const place = { route, chat, tab: currentTab };
+	const last = places[at];
+	if (last && last.route === place.route && (place.route !== "workspace" || last.chat === place.chat) && last.tab === place.tab) return;
+	places = places.slice(0, at + 1); places.push(place); at = places.length - 1;
+}
+let currentTab;
+function back() { if (at > 0) { at--; const p = places[at]; go(p.route, { chat: p.chat, tab: p.tab, moving: true }); } }
+function forward() { if (at < places.length - 1) { at++; const p = places[at]; go(p.route, { chat: p.chat, tab: p.tab, moving: true }); } }
 async function go(next, options = {}) {
+	const chatBefore = chat;
 	if (options.chat) chat = options.chat;
+	currentTab = next === "library" ? options.tab : undefined;
 	await fetch("/state", { method: "POST", body: JSON.stringify({ chat, libraryTab: options.tab }) });
 	if (next === "library" && options.tab && current.want === "library") current = {};
 	if (next === "workspace" && options.chat) current = {};
-	route = next; drawBar();
+	route = next;
+	if (!options.moving) remember();
+	drawBar();
+	if (options.moving && next === "workspace" && chat !== chatBefore) current = {};
 	load(false);
 	if (options.chat) document.getElementById("side").contentWindow.postMessage({ previewReload: true }, "*");
 }
 addEventListener("message", async (event) => {
 	if (!event.data?.preview) return;
-	const { nav, refresh } = event.data;
+	const { nav, refresh, ask, notice } = event.data;
+	if (notice) note(notice);
+	if (ask) {
+		const answer = await window.hqMenu.showHitchQuillPrompt(document.body, ask);
+		if (answer && "value" in answer) note("Saved to Memory (the preview keeps no memory).");
+		else if (answer && "index" in answer) note("Deleted (the preview keeps its sample chats).");
+	}
 	if (refresh) { await poll(); document.getElementById("side").contentWindow.postMessage({ previewReload: true }, "*"); }
 	if (nav?.popup) { window.open(src(nav.popup), "mini-hq", "popup,width=330,height=275"); return; }
 	if (nav) go(nav.route, { chat: nav.chat, tab: nav.tab });
@@ -2001,12 +2069,17 @@ function run(item) {
 	else if (item.command === "hitchquill.openDashboard") go("library", { tab: "usage" });
 	else note(item.label + " opens in the app; it is not part of this preview.");
 }
-const hotkey = (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openSearch(); } };
+const hotkey = (e) => {
+	if (!(e.metaKey || e.ctrlKey)) return;
+	if (e.key.toLowerCase() === "k") { e.preventDefault(); openSearch(); }
+	else if (e.key === "[") { e.preventDefault(); back(); }
+	else if (e.key === "]") { e.preventDefault(); forward(); }
+};
 addEventListener("keydown", hotkey);
 // As in the app, ⌘K works with the focus inside a screen too.
 for (const frame of document.querySelectorAll("iframe")) frame.addEventListener("load", () => { try { frame.contentWindow.addEventListener("keydown", hotkey); } catch {} });
 document.getElementById("usage").onclick = () => go("library", { tab: "usage" });
-applyTheme(); poll(); setInterval(poll, 3000);
+remember(); applyTheme(); poll(); setInterval(poll, 3000);
 </script></body></html>`;
 }
 

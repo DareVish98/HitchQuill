@@ -83,6 +83,7 @@
 			"chat.defaultToCopilotHarness": false,
 			"chat.editor.localAgent.enabled": false,
 			"chat.disableAIFeatures": true,
+			"terminal.integrated.initialHint": false,
 			"files.watcherExclude": {
 				".git/objects/**": true,
 				".git/subtree-cache/**": true,
@@ -139,6 +140,23 @@
 				"command": "hitchquill.shell.search",
 				"title": "Search Chats, Files and Commands",
 				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.shell.openRecent",
+				"title": "Open Recent Folder",
+				"category": "HitchQuill"
+			},
+			{
+				"command": "hitchquill.shell.back",
+				"title": "Go Back",
+				"category": "HitchQuill",
+				"enablement": "hitchquill.shell.canBack"
+			},
+			{
+				"command": "hitchquill.shell.forward",
+				"title": "Go Forward",
+				"category": "HitchQuill",
+				"enablement": "hitchquill.shell.canForward"
 			},
 			{
 				"command": "hitchquill.chat.worktreeMenu",
@@ -2308,6 +2326,18 @@
 			]
 		},
 		"keybindings": [
+			{
+				"command": "hitchquill.shell.back",
+				"key": "alt+left",
+				"mac": "cmd+[",
+				"when": "config.workbench.hitchquill.shell && hitchquill.shell.canBack && !terminalFocus && !editorTextFocus"
+			},
+			{
+				"command": "hitchquill.shell.forward",
+				"key": "alt+right",
+				"mac": "cmd+]",
+				"when": "config.workbench.hitchquill.shell && hitchquill.shell.canForward && !terminalFocus && !editorTextFocus"
+			},
 			{
 				"command": "hitchquill.shell.search",
 				"key": "ctrl+k",

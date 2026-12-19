@@ -1202,6 +1202,11 @@ export class ChatView implements vscode.WebviewViewProvider {
 					this.postThinkingDisplay();
 				if (event.affectsConfiguration("hitchquill.computerUse.grantMinutes"))
 					this.postGrantMinutes();
+				// The ⋯ menu belongs to the app shell: it comes and goes with it.
+				if (event.affectsConfiguration("workbench.hitchquill.shell")) {
+					this.post({ type: "shellChanged", on: shellOn() });
+					void this.postCityChip();
+				}
 			}),
 		);
 		// The usage limit warning follows the window's one budget status.

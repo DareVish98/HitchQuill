@@ -127,3 +127,36 @@ test("a short menu is a set of tiles that a click chooses, with no Select button
 	assert.match(page, /dlg-swatch/);
 	assert.match(page, /dlg-badge/);
 });
+
+test("questions that ask for a word or a yes draw over the window, not as a page", () => {
+	const dialogs = readFileSync(path.join(src, "dialogs.ts"), "utf8");
+	// Input: over the window first, the dialog tab only when it cannot.
+	assert.match(
+		dialogs,
+		/const prompt = await inWindowPrompt\(\s*\{\s*kind: "input"/,
+	);
+	assert.match(dialogs, /if \(!prompt\.shown\) return asTab\(\);/);
+	// A refused answer comes back with its reason under the field.
+	assert.match(dialogs, /error = result\.text;/);
+	// Yes/no questions too, unless asked from a window with its own page.
+	assert.match(dialogs, /kind: "choice",[\s\S]*?: inWindow\(\)/);
+	assert.match(dialogs, /if \(!inline\) return overWindow\(\);/);
+	const view = readFileSync(
+		new URL(
+			"../../../vendor/code-oss/src/vs/workbench/browser/parts/titlebar/hitchquillMenuView.ts",
+			import.meta.url,
+		),
+		"utf8",
+	);
+	assert.match(view, /export function showHitchQuillPrompt\(/);
+	// A slip of the mouse never loses what was typed.
+	assert.match(view, /input && input\.value !== start/);
+	const shell = readFileSync(
+		new URL(
+			"../../../vendor/code-oss/src/vs/workbench/browser/parts/titlebar/hitchquillShell.ts",
+			import.meta.url,
+		),
+		"utf8",
+	);
+	assert.match(shell, /registerCommand\('_hitchquill\.prompt\.show'/);
+});

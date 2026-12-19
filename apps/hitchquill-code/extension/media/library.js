@@ -503,7 +503,9 @@ function empty(text, ...actions) {
 		"div",
 		{ class: "lib-empty" },
 		h("p", { text }),
-		actions.length ? h("div", { class: "lib-empty-actions" }, actions) : null,
+		actions.some(Boolean)
+			? h("div", { class: "lib-empty-actions" }, actions.filter(Boolean))
+			: null,
 	);
 }
 
@@ -790,28 +792,34 @@ function tabActions() {
 				key: "settings",
 			}),
 		],
-		activity: [
-			button("Share terminal…", () => act("shareTerminal"), {
-				kind: "t-ghost",
-				key: "share",
-			}),
-			button("New process", () => act("createProcess"), {
-				kind: "t-ghost",
-				iconName: "plus",
-				key: "process",
-			}),
-			button(
-				state.busy === "restartDaemon" ? "Restarting…" : "Restart daemons",
-				() => act("restartDaemon"),
-				{
-					kind: "t-ghost",
-					key: "restart-daemon",
-					disabled: state.busy === "restartDaemon",
-					title:
-						"Restarts the agent daemon for this window and for every other repository it has open, so they pick up new code, credentials and settings. Running chats are stopped (you're asked first).",
-				},
-			),
-		],
+		// Terminals, processes and daemons are developer tools.
+		activity:
+			EDITION === "business"
+				? []
+				: [
+						button("Share terminal…", () => act("shareTerminal"), {
+							kind: "t-ghost",
+							key: "share",
+						}),
+						button("New process", () => act("createProcess"), {
+							kind: "t-ghost",
+							iconName: "plus",
+							key: "process",
+						}),
+						button(
+							state.busy === "restartDaemon"
+								? "Restarting…"
+								: "Restart daemons",
+							() => act("restartDaemon"),
+							{
+								kind: "t-ghost",
+								key: "restart-daemon",
+								disabled: state.busy === "restartDaemon",
+								title:
+									"Restarts the agent daemon for this window and for every other repository it has open, so they pick up new code, credentials and settings. Running chats are stopped (you're asked first).",
+							},
+						),
+					],
 		history: state.data.history?.foldersAvailable
 			? [
 					button("New folder", () => act("newFolder"), {
@@ -1824,7 +1832,9 @@ function renderSkills(data) {
 					)
 				: null,
 			empty(
-				"No skills yet. A skill is a folder with a SKILL.md file in .hitchquill/skills, ~/.hitchquill/skills, .claude/skills or a plugin. HitchQuill picks up new ones automatically.",
+				EDITION === "business"
+					? "No skills yet. A skill teaches HitchQuill how your team does a task, such as a report or a review. Create one, or ask your team to share theirs."
+					: "No skills yet. A skill is a folder with a SKILL.md file in .hitchquill/skills, ~/.hitchquill/skills, .claude/skills or a plugin. HitchQuill picks up new ones automatically.",
 				button("Create skill", () => act("createSkill"), {
 					kind: "t-primary",
 					iconName: "plus",
@@ -2771,7 +2781,14 @@ function renderConnectors(data) {
 			),
 		);
 	let orgBody;
-	if (!SERVER) orgBody = null;
+	// No team server: the business view has nothing else on this page, so say
+	// why it is empty instead of showing a blank one.
+	if (!SERVER)
+		orgBody = business
+			? empty(
+					"Connectors your team sets up appear here. This app isn't connected to a team server, so there are none yet.",
+				)
+			: null;
 	else if (!data.signedIn)
 		orgBody = empty(
 			"Sign in to see the connectors your team has set up.",
@@ -5922,10 +5939,12 @@ function renderActivity(data) {
 					)
 				: empty(
 						"No agent processes. Agents start dev servers and long commands here.",
-						button("New process", () => act("createProcess"), {
-							kind: "t-ghost",
-							iconName: "plus",
-						}),
+						EDITION === "business"
+							? null
+							: button("New process", () => act("createProcess"), {
+									kind: "t-ghost",
+									iconName: "plus",
+								}),
 					),
 		),
 	];

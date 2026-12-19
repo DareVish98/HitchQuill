@@ -6,7 +6,8 @@
 /**
  * HitchQuill's menus, drawn in the window itself: the choice menu every
  * "pick one" question opens (in place of a form with a Filter box and
- * Cancel / Select), and the profile menu under the account button.
+ * Cancel / Select), the questions that ask for a word or a yes, and the
+ * profile menu under the account button.
  *
  * Plain DOM, no imports: the shell preview (scripts/hitchquill-shell-preview.mjs)
  * serves this same file to its page, so the preview and the app draw the same
@@ -333,6 +334,176 @@ export function showHitchQuillMenu(host: HTMLElement, request: IHitchQuillMenuRe
 				finish(undefined);
 			}
 		}, { once: true });
+	});
+}
+
+/**
+ * A question over the window: a field to fill in, or a few buttons. It never
+ * takes the screen away from what it asks about, as a page of its own would.
+ */
+export interface IHitchQuillPromptRequest {
+	readonly kind: 'input' | 'choice';
+	readonly title: string;
+	/** The line under the title. */
+	readonly prompt?: string;
+	/** The field's starting text, its hint and whether it hides what is typed. */
+	readonly value?: string;
+	readonly placeholder?: string;
+	readonly password?: boolean;
+	/** The OK button's words (input). */
+	readonly accept?: string;
+	/** The buttons (choice), first is the main one; Cancel is always there. */
+	readonly buttons?: readonly string[];
+	readonly tone?: 'info' | 'warning' | 'error';
+	/** Why the last answer was refused, shown under the field. */
+	readonly error?: string;
+}
+
+/** The text entered or the button pressed; undefined for Cancel. */
+export type HitchQuillPromptResult = { value: string } | { index: number } | undefined;
+
+/** Words that undo something: their button is drawn as a warning. */
+const DESTRUCTIVE = /\b(delete|remove|revoke|discard|reject|reset|sign out|stop|archive|forget|clear)\b/i;
+
+export function showHitchQuillPrompt(host: HTMLElement, request: IHitchQuillPromptRequest): Promise<HitchQuillPromptResult> {
+	closeOpen?.();
+	const doc = host.ownerDocument;
+	return new Promise<HitchQuillPromptResult>(resolve => {
+		const returnFocus = doc.activeElement as HTMLElement | null;
+		const scrim = make(doc, 'div', 'hq-menu-scrim hq-prompt-scrim');
+		const panel = make(doc, 'div', 'hq-menu hq-prompt');
+		panel.setAttribute('role', request.kind === 'choice' ? 'alertdialog' : 'dialog');
+		panel.setAttribute('aria-modal', 'true');
+		if (request.tone) {
+			panel.dataset.tone = request.tone;
+		}
+		scrim.append(panel);
+
+		const heading = make(doc, 'div', 'hq-prompt-title', request.title);
+		heading.id = 'hq-prompt-title';
+		panel.setAttribute('aria-labelledby', heading.id);
+		panel.append(heading);
+		if (request.prompt && request.prompt !== request.title) {
+			const body = make(doc, 'div', 'hq-prompt-body', request.prompt);
+			body.id = 'hq-prompt-body';
+			panel.setAttribute('aria-describedby', body.id);
+			panel.append(body);
+		}
+
+		let input: HTMLInputElement | undefined;
+		let error: HTMLElement | undefined;
+		const start = request.value ?? '';
+		if (request.kind === 'input') {
+			input = make(doc, 'input', 'hq-prompt-input');
+			input.type = request.password ? 'password' : 'text';
+			input.value = start;
+			input.placeholder = request.placeholder ?? '';
+			input.spellcheck = false;
+			input.autocomplete = 'off';
+			input.setAttribute('aria-labelledby', heading.id);
+			panel.append(input);
+			error = make(doc, 'div', 'hq-prompt-error');
+			error.setAttribute('role', 'status');
+			error.setAttribute('aria-live', 'polite');
+			if (request.error) {
+				error.textContent = request.error;
+				input.setAttribute('aria-invalid', 'true');
+			}
+			panel.append(error);
+		}
+
+		const actions = make(doc, 'div', 'hq-prompt-actions');
+		const cancel = make(doc, 'button', 'hq-prompt-button', 'Cancel');
+		cancel.type = 'button';
+		cancel.addEventListener('click', () => finish(undefined));
+		actions.append(cancel);
+		const main: HTMLButtonElement[] = [];
+		if (request.kind === 'input') {
+			const ok = make(doc, 'button', 'hq-prompt-button primary', request.accept || 'OK');
+			ok.type = 'button';
+			ok.addEventListener('click', () => finish({ value: input?.value ?? '' }));
+			actions.append(ok);
+			main.push(ok);
+		} else {
+			const buttons = request.buttons?.length ? request.buttons : ['OK'];
+			// The main answer sits last, nearest the hand, as in a system dialog.
+			buttons.forEach((label, index) => {
+				const button = make(doc, 'button', index === 0 ? 'hq-prompt-button primary' : 'hq-prompt-button', label);
+				button.type = 'button';
+				if (index === 0 && DESTRUCTIVE.test(label)) {
+					button.classList.add('danger');
+				}
+				button.addEventListener('click', () => finish({ index }));
+				main.push(button);
+			});
+			actions.append(...main.slice(1).reverse(), main[0]);
+		}
+		panel.append(actions);
+
+		let settled = false;
+		const finish = (result: HitchQuillPromptResult) => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			closeOpen = undefined;
+			doc.removeEventListener('keydown', onKey, true);
+			scrim.remove();
+			if (!result && returnFocus?.isConnected) {
+				returnFocus.focus();
+			}
+			resolve(result);
+		};
+		closeOpen = () => finish(undefined);
+
+		const focusable = () => [...panel.querySelectorAll<HTMLElement>('input, button')];
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key === 'Escape') {
+				event.preventDefault();
+				event.stopPropagation();
+				finish(undefined);
+			} else if (event.key === 'Enter' && input && doc.activeElement === input) {
+				event.preventDefault();
+				event.stopPropagation();
+				finish({ value: input.value });
+			} else if (event.key === 'Tab') {
+				// Focus stays in the question until it is answered.
+				const all = focusable();
+				const at = all.indexOf(doc.activeElement as HTMLElement);
+				event.preventDefault();
+				event.stopPropagation();
+				const next = event.shiftKey ? (at <= 0 ? all.length - 1 : at - 1) : (at + 1) % all.length;
+				all[next]?.focus();
+			}
+		};
+		doc.addEventListener('keydown', onKey, true);
+		// A click beside the question is Cancel, unless something was typed:
+		// a slip of the mouse never loses an answer.
+		scrim.addEventListener('mousedown', event => {
+			if (event.target !== scrim) {
+				return;
+			}
+			if (input && input.value !== start) {
+				event.preventDefault();
+				input.focus();
+				return;
+			}
+			finish(undefined);
+		});
+		input?.addEventListener('input', () => {
+			if (error?.textContent) {
+				error.textContent = '';
+				input?.removeAttribute('aria-invalid');
+			}
+		});
+
+		host.append(scrim);
+		if (input) {
+			input.focus();
+			input.select();
+		} else {
+			main[0]?.focus();
+		}
 	});
 }
 

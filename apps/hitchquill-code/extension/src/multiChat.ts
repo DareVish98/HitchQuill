@@ -2568,7 +2568,10 @@ export class MultiChatManager
 		const detail =
 			children > 0
 				? `It also has ${children} side chat${children === 1 ? "" : "s"} or fork${children === 1 ? "" : "s"}, which are deleted with it. You can undo for 30 seconds.`
-				: "The chat it was made from is not affected. You can undo for 30 seconds.";
+				: current.boundSessionId &&
+						this.sessions.hasParent(current.boundSessionId)
+					? "The chat it was made from is not affected. You can undo for 30 seconds."
+					: "You can undo for 30 seconds.";
 		const choice = await showModalWarning(
 			`Delete “${current.title}”?`,
 			{ modal: true, detail },

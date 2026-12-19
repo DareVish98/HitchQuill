@@ -144,6 +144,14 @@ export class SessionTree implements vscode.TreeDataProvider<ChatTreeNode> {
 		this.rebuild();
 	}
 
+	/** Whether the chat was made from another one (a fork or a side chat). */
+	hasParent(sessionId: string): boolean {
+		return Boolean(
+			this.sessions.find((session) => session.id === sessionId)
+				?.parentSessionId,
+		);
+	}
+
 	descendantIds(sessionId: string): string[] {
 		const ids = new Set([sessionId]);
 		for (let previous = -1; previous !== ids.size; ) {

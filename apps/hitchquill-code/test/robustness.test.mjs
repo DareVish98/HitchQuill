@@ -241,7 +241,7 @@ test("the Restart daemons button greys out and says Restarting… until the host
 	const script = read("media/library.js");
 	assert.match(
 		script,
-		/state\.busy === "restartDaemon" \? "Restarting…" : "Restart daemons"/,
+		/state\.busy === "restartDaemon"\s*\?\s*"Restarting…"\s*:\s*"Restart daemons"/,
 	);
 	assert.match(script, /disabled: state\.busy === "restartDaemon"/);
 	assert.match(script, /message\.type === "busy"/);

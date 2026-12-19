@@ -117,6 +117,14 @@ try {
 			await delay(2_500);
 			await shot(cdp, `developer-${screen.toLowerCase()}`);
 		}
+		await miniHeadquarters();
+		for (const lens of ["lens:command", "lens:incidents"]) {
+			if (await inHeadquarters(lens)) {
+				await delay(1_500);
+				await shot(cdp, `developer-headquarters-${lens.slice(5)}`);
+			}
+		}
+		await inHeadquarters("mode:Outside");
 		// The developer's Library sections, as the footer names the view.
 		const footer = await evaluate(
 			cdp,
@@ -246,6 +254,69 @@ async function runCommand(cdp, label) {
 			code: "Enter",
 			windowsVirtualKeyCode: 13,
 		});
+}
+
+/** Opens Mini HQ from Headquarters and captures its own window. */
+async function miniHeadquarters() {
+	const pages = async () =>
+		(await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).filter(
+			(target) => target.type === "page",
+		);
+	const before = new Set((await pages()).map((target) => target.id));
+	if (!(await inHeadquarters("mini"))) {
+		step("could not reach Headquarters' Mini HQ button");
+		return;
+	}
+	let target;
+	const deadline = Date.now() + 15_000;
+	while (!target && Date.now() < deadline) {
+		await delay(500);
+		target = (await pages()).find((page) => !before.has(page.id));
+	}
+	if (!target) {
+		step("Mini HQ opened no window of its own");
+		return;
+	}
+	await delay(6_000);
+	const mini = await connect(target.webSocketDebuggerUrl);
+	try {
+		await mini.send("Page.enable");
+		const facts = await evaluate(
+			mini,
+			"({ title: document.title, width: outerWidth, height: outerHeight, inner: [innerWidth, innerHeight], webviews: document.querySelectorAll('iframe.webview, .webview').length })",
+		);
+		step(`Mini HQ window: ${JSON.stringify(facts)}`);
+		const file = path.join(out, "shell-developer-mini-hq.png");
+		const { data } = await mini.send("Page.captureScreenshot", {
+			format: "png",
+		});
+		await writeFile(file, Buffer.from(data, "base64"));
+		shots.push(file);
+		step("captured developer-mini-hq");
+	} finally {
+		mini.close();
+	}
+	// The page inside it: its counts and buttons.
+	const targets = await (
+		await fetch(`http://127.0.0.1:${port}/json/list`)
+	).json();
+	for (const frame of targets.filter((t) =>
+		t.url.startsWith("vscode-webview"),
+	)) {
+		const socket = await connect(frame.webSocketDebuggerUrl).catch(
+			() => undefined,
+		);
+		if (!socket) continue;
+		try {
+			const text = await evaluate(
+				socket,
+				"(() => { const docs = [document, ...[...document.querySelectorAll('iframe')].map((f) => { try { return f.contentDocument; } catch { return null; } })]; const mini = docs.map((d) => d?.getElementById('mini')).find(Boolean); return mini ? { text: mini.innerText, pin: !mini.querySelector('#pin')?.hidden, svg: Boolean(mini.querySelector('#house svg')) } : null; })()",
+			);
+			if (text) step(`Mini HQ page: ${JSON.stringify(text)}`);
+		} finally {
+			socket.close();
+		}
+	}
 }
 
 /** Clicks a Headquarters button: the page sits in a webview frame of its own. */

@@ -68,11 +68,13 @@ export class MiniHeadquarters implements vscode.Disposable {
 				() => undefined,
 			);
 		this.windowId = placed?.windowId;
+		// Created into the new window's active group, then moved there by view
+		// type in case it landed elsewhere (as the Grid and Library windows do).
 		const panel = vscode.window.createWebviewPanel(
 			VIEW_TYPE,
 			"Mini HQ",
 			placed
-				? { viewColumn: vscode.ViewColumn.Active, preserveFocus: true }
+				? vscode.ViewColumn.Active
 				: { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
 			{
 				enableScripts: true,
@@ -111,6 +113,24 @@ export class MiniHeadquarters implements vscode.Disposable {
 			this.panel = undefined;
 			this.windowId = undefined;
 		});
+		if (placed) {
+			await vscode.commands
+				.executeCommand("_hitchquill.openEditorInWindow", {
+					key: WINDOW_KEY,
+					title: `Mini HQ · ${title}`,
+					persist: "global",
+					small: true,
+					pinned: this.pinned,
+					bounds: MINI_SIZE,
+					viewType: VIEW_TYPE,
+					preserveFocus: true,
+				})
+				.then(undefined, () => undefined);
+			// The companion floats beside the work: focus stays in the main window.
+			await vscode.commands
+				.executeCommand("_hitchquill.focusWindow", { key: "main" })
+				.then(undefined, () => undefined);
+		}
 	}
 
 	private async pin(on: boolean): Promise<void> {

@@ -656,6 +656,10 @@ export class HeadquartersScreen implements vscode.Disposable {
 			folders: layout.folders,
 			membership: layout.membership,
 			failedAt: failedRuns.map((run) => run.completedAt ?? run.updatedAt),
+			failedRuns: failedRuns.map((run) => ({
+				threadId: run.identity.threadId,
+				at: run.completedAt ?? run.updatedAt,
+			})),
 			...(this.away !== undefined ? { lastVisit: this.away } : {}),
 			approvals: this.approvals,
 			chats: chatList,

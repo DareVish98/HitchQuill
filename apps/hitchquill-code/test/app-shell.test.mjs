@@ -76,7 +76,17 @@ test("the top bar is the editor's own title bar, in the main window only", () =>
 	// extension says what is in it and runs the row chosen.
 	assert.match(bar, /'hitchquill\.shell\.accountMenu'/);
 	assert.match(bar, /'hitchquill\.shell\.accountRun'/);
-	assert.match(bar, /div\.hq-profile-menu/);
+	assert.match(bar, /openHitchQuillProfile\(/);
+	// Every "pick one" question opens as a menu over the window, drawn by
+	// the same plain-DOM file the shell preview serves.
+	assert.match(
+		bar,
+		/CommandsRegistry\.registerCommand\('_hitchquill\.menu\.show'/,
+	);
+	const menus = vendor("browser/parts/titlebar/hitchquillMenuView.ts");
+	assert.match(menus, /'hq-profile-menu'/);
+	assert.match(menus, /export function showHitchQuillMenu\(/);
+	assert.doesNotMatch(menus, /^import /m);
 	assert.match(
 		bar,
 		/this\.onClick\(this\.accountButton, \(\) => this\.toggleProfileMenu\(\)\)/,

@@ -58,6 +58,7 @@ const PATHS = {
 	split:
 		'<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M8 3v10"/>',
 	check: '<path d="m3.5 8.5 3 3 6-7"/>',
+	"arrow-right": '<path d="M3 8h10M9 4l4 4-4 4"/>',
 	close: '<path d="m4 4 8 8M12 4l-8 8"/>',
 	terminal: '<path d="m3 5 3 3-3 3M8 11h5"/>',
 	edit: '<path d="M3 13l1-3.5L10.5 3 13 5.5 6.5 12z"/>',

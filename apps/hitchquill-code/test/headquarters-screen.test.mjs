@@ -299,6 +299,10 @@ test("the city keeps every plot, offices are folders, and buildings open through
 			},
 		],
 		failedAt: [at(20), at(60 * 48)],
+		failedRuns: [
+			{ threadId: "o", at: at(20) },
+			{ threadId: "o", at: at(60 * 48) },
+		],
 		lastVisit: NOW - 60 * 60_000,
 		sites: placeSites(
 			[
@@ -323,12 +327,24 @@ test("the city keeps every plot, offices are folders, and buildings open through
 	// While you were away counts only what happened since the last visit;
 	// failures never raise the tower.
 	assert.deepEqual(
-		{ ...model.away, since: undefined },
-		{ finished: 1, failed: 1, waiting: 0, since: undefined },
+		{ ...model.away, since: undefined, items: undefined },
+		{ finished: 1, failed: 1, waiting: 0, since: undefined, items: undefined },
+	);
+	// The banner lists the chats behind the counts, one row a chat with its
+	// latest outcome, so a click opens the chat instead of another screen.
+	assert.deepEqual(
+		model.away.items.map((item) => [item.sessionId, item.chat, item.kind]),
+		[["o", "Launch review", "bad"]],
 	);
 	assert.equal(model.floors, towerFloors(1));
 
 	const page = extension("media/headquarters/hq.js");
+	// Finished and failed open their list in the banner; only "See all" goes
+	// to Activity.
+	assert.match(page, /"awayList:ok"/);
+	assert.match(page, /"awayList:bad"/);
+	assert.match(page, /data-a="open:\$\{esc\(item\.sessionId\)\}"/);
+	assert.doesNotMatch(page, /stat\(\s*"activity"/);
 	// The city is drawn by the map, and a building opens through the host,
 	// never a page command.
 	assert.match(page, /import \{[^}]*createMap[^}]*\} from "\.\/map\.js"/);

@@ -142,11 +142,11 @@ export function registerShell(
 				})),
 				now: Date.now(),
 			});
-			// The editor's own floating picker: a quick jump keeps the chat in view.
+			// A menu over the window with its search box: the chat stays in view.
 			const picked = await showMenuPick(withSeparators(items), {
-				title: "Search",
 				placeHolder: "Search chats, screens, Library and commands",
 				matchOnDescription: true,
+				search: true,
 			});
 			const item = findSearchItem(items, picked?.id);
 			if (!item) return;

@@ -11,6 +11,7 @@
 // Nothing here reads real data: every chat, approval and task is invented.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
+import { stripTypeScriptTypes } from "node:module";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -773,6 +774,10 @@ function hqModel() {
 			folders: FOLDERS.slice(0, stage.folders),
 			membership: MEMBERSHIP,
 			failedAt: stage.runs ? [minutes(70)] : [],
+			failedRuns:
+				stage.runs && chats[1]
+					? [{ threadId: chats[1].id, at: minutes(70) }]
+					: [],
 			...(stage.runs && !state.awayGone
 				? { lastVisit: Date.now() - 8 * 3_600_000 }
 				: {}),
@@ -1602,6 +1607,9 @@ function hostReplies(screen, message) {
 			};
 	}
 	if (screen === "chat" && type === "ready") return { replies: chatReplies() };
+	// The chat's ⋯: the app's own rows, as a dropdown under the button.
+	if (screen === "chat" && type === "chatActions")
+		return { replies: [{ type: "chatActionsMenu", items: chatActions(true) }] };
 	if (screen === "chat" && type === "moveToCity") {
 		// The real app starts the chat in that city's own window of chats.
 		state.newCity = typeof message.key === "string" ? message.key : W;
@@ -1861,6 +1869,7 @@ function shellPage() {
 <style id="theme"></style>
 <link rel="stylesheet" href="/media/tokens.css">
 <link rel="stylesheet" href="/shell/hitchquillShell.css">
+<link rel="stylesheet" href="/codicon/codicon.css">
 <style>
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--vscode-editor-background); color: var(--vscode-foreground); font-family: "Hanken Grotesk", system-ui, sans-serif; }
 .app { display: grid; grid-template-rows: 64px minmax(0, 1fr) 30px; height: 100vh; }
@@ -1876,13 +1885,7 @@ iframe { border: 0; width: 100%; height: 100%; display: block; }
 .footer { display: flex; justify-content: flex-end; align-items: center; gap: 22px; padding: 0 22px; font-size: 11.5px; color: var(--vscode-statusBar-foreground); background: var(--vscode-statusBar-background); border-top: 1px solid var(--vscode-panel-border, transparent); }
 .footer button { all: unset; cursor: pointer; }
 .note { position: fixed; left: 12px; bottom: 40px; font-size: 11px; color: var(--vscode-descriptionForeground); background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-panel-border); border-radius: 8px; padding: 6px 9px; opacity: .85; }
-dialog { background: var(--vscode-quickInput-background, var(--vscode-editorWidget-background)); color: var(--vscode-foreground); border: 1px solid var(--vscode-panel-border); border-radius: 12px; padding: 0; width: min(560px, 90vw); margin-top: 12vh; }
-dialog input { all: unset; display: block; box-sizing: border-box; width: 100%; padding: 14px 16px; border-bottom: 1px solid var(--vscode-panel-border); font-size: 14px; }
-dialog ul { list-style: none; margin: 0; padding: 6px; max-height: 50vh; overflow: auto; }
-dialog li.group { font-size: 11px; color: var(--vscode-descriptionForeground); padding: 8px 10px 4px; }
-dialog li button { all: unset; display: flex; justify-content: space-between; width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 7px; cursor: pointer; font-size: 13px; }
-dialog li button:hover, dialog li button:focus { background: var(--vscode-list-hoverBackground); }
-dialog li small { color: var(--vscode-descriptionForeground); }
+.note.preview-toast { left: 50%; bottom: 48px; transform: translateX(-50%); font-size: 12.5px; opacity: 1; z-index: 3000; }
 </style></head><body>
 <div class="app">
 	<header class="titlebar"><div class="hq-shell" id="bar"></div></header>
@@ -1890,7 +1893,11 @@ dialog li small { color: var(--vscode-descriptionForeground); }
 	<footer class="footer"><span title="This window works in Demo workspace">&#128193; Demo workspace</span><span class="grow"></span><span>v0.1.0</span><button type="button" title="Switch to the developer view (not part of this preview)">Business view</button><button type="button" id="usage">Usage</button></footer>
 </div>
 <div class="note">Preview with made-up data. The screens are the app's own pages; the editor around them is left out.</div>
-<dialog id="search"><input placeholder="Search chats, screens, Library and commands" aria-label="Search"><ul></ul></dialog>
+<script type="module">
+// The app's own menus (vendor titlebar/hitchquillMenuView.ts), served as is.
+import { openHitchQuillProfile, showHitchQuillMenu } from "/shell/hitchquillMenuView.js";
+window.hqMenu = { openHitchQuillProfile, showHitchQuillMenu };
+</script>
 <script>
 const WORDMARK = ${grab("WORDMARK")};
 const ICONS = ${grab("ICONS")};
@@ -1916,7 +1923,7 @@ function drawBar() {
 	const search = el("button", { type: "button", class: "hq-shell-search" }); search.append(icon("search"), Object.assign(el("span", { class: "hq-shell-search-label" }), { textContent: "Search" }), Object.assign(document.createElement("kbd"), { textContent: "⌘ K" })); search.onclick = openSearch;
 	const themeButton = el("button", { type: "button", class: "hq-shell-icon-button", "aria-label": "Switch to the " + (theme === "dark" ? "light" : "dark") + " theme" }); themeButton.append(icon(theme === "dark" ? "sun" : "moon")); themeButton.onclick = () => { theme = theme === "dark" ? "light" : "dark"; applyTheme(); };
 	const bell = el("button", { type: "button", class: "hq-shell-icon-button" + (attention ? " unread" : ""), "aria-label": "Notifications" }); bell.append(icon("bell")); bell.onclick = () => go("library", { tab: "activity" });
-	const account = el("button", { type: "button", class: "hq-shell-account", "aria-label": "Account" }); account.textContent = "AM";
+	const account = el("button", { type: "button", class: "hq-shell-account", "aria-label": "Account, preferences and the developer view", "aria-haspopup": "menu" }); account.textContent = "AM"; account.onclick = () => openProfile(account);
 	bar.append(search, themeButton, bell, account);
 }
 async function applyTheme() {
@@ -1956,20 +1963,33 @@ addEventListener("message", async (event) => {
 	if (nav) go(nav.route, { chat: nav.chat, tab: nav.tab });
 });
 async function poll() { const s = await (await fetch("/state")).json(); if (s.attention !== attention) { attention = s.attention; drawBar(); } }
-// ⌘K: the same list the app shows (src/shellLogic.ts searchItems).
-const dialog = document.getElementById("search");
+// ⌘K: the same list the app shows (src/shellLogic.ts searchItems), in the
+// app's own menu.
 async function openSearch() {
 	const items = await (await fetch("/search")).json();
-	const input = dialog.querySelector("input"), list = dialog.querySelector("ul");
-	const draw = () => {
-		const q = input.value.toLowerCase(); list.replaceChildren(); let group;
-		for (const item of items.filter((i) => (i.label + " " + (i.description || "")).toLowerCase().includes(q))) {
-			if (item.group !== group) { group = item.group; list.append(Object.assign(el("li", { class: "group" }), { textContent: group })); }
-			const li = el("li"), b = el("button", { type: "button" }); b.append(Object.assign(document.createElement("span"), { textContent: item.label }), Object.assign(document.createElement("small"), { textContent: item.description || "" }));
-			b.onclick = () => { dialog.close(); run(item); }; li.append(b); list.append(li);
-		}
-	};
-	input.value = ""; input.oninput = draw; draw(); dialog.showModal(); input.focus();
+	const rows = [], ids = [];
+	let group;
+	for (const item of items) {
+		if (item.group !== group) { group = item.group; rows.push({ label: group, separator: true }); ids.push(undefined); }
+		rows.push({ label: item.label, ...(item.description ? { description: item.description } : {}) }); ids.push(item);
+	}
+	const picked = await window.hqMenu.showHitchQuillMenu(document.body, { placeholder: "Search chats, screens, Library and commands", items: rows, search: true });
+	if (typeof picked === "number" && ids[picked]) run(ids[picked]);
+}
+// The profile menu under the account button (src/shellLogic.ts accountItems).
+let closeProfile;
+async function openProfile(button) {
+	if (closeProfile) { closeProfile(); return; }
+	const model = await (await fetch("/account")).json();
+	button.classList.add("open");
+	closeProfile = window.hqMenu.openHitchQuillProfile(button, model, (id) => {
+		const item = model.items.find((entry) => entry.id === id);
+		if (item) run(item);
+	}, () => { closeProfile = undefined; button.classList.remove("open"); });
+}
+function note(text) {
+	const tip = Object.assign(el("div", { class: "note preview-toast" }), { textContent: text });
+	document.body.append(tip); setTimeout(() => tip.remove(), 2600);
 }
 function run(item) {
 	if (item.command === "hitchquill.shell.navigate") go(item.arg);
@@ -1978,8 +1998,13 @@ function run(item) {
 	else if (item.command === "hitchquill.openScheduled") go("scheduled");
 	else if (item.command === "hitchquill.openOrchestrations") go("orchestrations");
 	else if (item.command === "hitchquill.newChat") go("workspace");
+	else if (item.command === "hitchquill.openDashboard") go("library", { tab: "usage" });
+	else note(item.label + " opens in the app; it is not part of this preview.");
 }
-addEventListener("keydown", (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openSearch(); } });
+const hotkey = (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openSearch(); } };
+addEventListener("keydown", hotkey);
+// As in the app, ⌘K works with the focus inside a screen too.
+for (const frame of document.querySelectorAll("iframe")) frame.addEventListener("load", () => { try { frame.contentWindow.addEventListener("keydown", hotkey); } catch {} });
 document.getElementById("usage").onclick = () => go("library", { tab: "usage" });
 applyTheme(); poll(); setInterval(poll, 3000);
 </script></body></html>`;
@@ -2027,7 +2052,13 @@ const readBody = (req) =>
 		});
 	});
 
-const { searchItems } = await import(join(extension, "src/shellLogic.ts"));
+const { accountItems, chatActions, searchItems } = await import(
+	join(extension, "src/shellLogic.ts")
+);
+const codicons = join(
+	root,
+	"vendor/code-oss/node_modules/@vscode/codicons/dist",
+);
 
 const server = createServer(async (req, res) => {
 	const url = new URL(req.url ?? "/", "http://localhost");
@@ -2046,6 +2077,33 @@ const server = createServer(async (req, res) => {
 			return serveFile(res, media, url.pathname.slice("/media/".length));
 		if (url.pathname === "/shell/hitchquillShell.css")
 			return serveFile(res, join(shellDir, "media"), "hitchquillShell.css");
+		// The app's menus, the same file the app builds (types stripped).
+		if (url.pathname === "/shell/hitchquillMenuView.js")
+			return send(
+				stripTypeScriptTypes(
+					readFileSync(join(shellDir, "hitchquillMenuView.ts"), "utf8"),
+				),
+				"text/javascript",
+			);
+		if (url.pathname.startsWith("/codicon/"))
+			return serveFile(res, codicons, url.pathname.slice("/codicon/".length));
+		if (url.pathname === "/account")
+			return send(
+				{
+					name: "Alex Morgan",
+					email: "alex@example.com",
+					initials: "AM",
+					status: "Signed in with Azure AD",
+					view: "business",
+					version: "0.1.0",
+					items: accountItems({
+						canSwitchView: true,
+						workAccount: true,
+						name: "Alex Morgan",
+					}),
+				},
+				"application/json",
+			);
 		if (url.pathname.startsWith("/screen/")) {
 			const html = screenPage(
 				url.pathname.slice("/screen/".length),

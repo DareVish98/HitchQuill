@@ -348,7 +348,21 @@ export type HeadquartersModel = {
 	recent: Array<{ sessionId: string; chat: string; age: string }>;
 	activity: Array<{ sessionId: string; text: string; age: string }>;
 	/** What changed since the last visit, or nothing on a first visit. */
-	away?: { finished: number; failed: number; waiting: number; since: string };
+	away?: {
+		finished: number;
+		failed: number;
+		waiting: number;
+		since: string;
+		/** The chats behind the counts, newest first: the banner lists them. */
+		items: Array<{
+			sessionId: string;
+			chat: string;
+			age: string;
+			kind: "ok" | "bad";
+			/** Runs of this chat in the count (a chat can finish twice). */
+			runs: number;
+		}>;
+	};
 };
 
 /** "just now", "5 min ago", "3 h ago", "2 days ago". */
@@ -391,6 +405,8 @@ export function headquartersModel(input: {
 	membership?: Readonly<Record<string, string>>;
 	/** Runs that failed, for the away summary. */
 	failedAt?: string[];
+	/** The same failed runs with their chats, for the banner's list. */
+	failedRuns?: Array<{ threadId: string; at: string }>;
 	/** The last time the person looked (ms); none on a first visit. */
 	lastVisit?: number;
 }): HeadquartersModel {
@@ -471,6 +487,16 @@ export function headquartersModel(input: {
 	const since = input.lastVisit;
 	const after = (iso: string | undefined) =>
 		since !== undefined && Date.parse(iso ?? "") > since;
+	const runsSince = (sessionId: string, kind: "ok" | "bad") =>
+		kind === "ok"
+			? finished.filter(
+					(run) =>
+						run.threadId === sessionId &&
+						after(run.completedAt ?? run.updatedAt),
+				).length
+			: (input.failedRuns ?? []).filter(
+					(run) => run.threadId === sessionId && after(run.at),
+				).length;
 	const summary = `${
 		needs.length
 			? `${plural(needs.length, "decision", "decisions")} waiting.`
@@ -527,6 +553,39 @@ export function headquartersModel(input: {
 						failed: (input.failedAt ?? []).filter(after).length,
 						waiting: needs.length,
 						since: ago(new Date(since).toISOString(), now),
+						items: [
+							...finished
+								.filter((run) => after(run.completedAt ?? run.updatedAt))
+								.map((run) => ({
+									sessionId: run.threadId,
+									at: run.completedAt ?? run.updatedAt,
+									kind: "ok" as const,
+								})),
+							...(input.failedRuns ?? [])
+								.filter((run) => after(run.at))
+								.map((run) => ({
+									sessionId: run.threadId,
+									at: run.at,
+									kind: "bad" as const,
+								})),
+						]
+							.sort((a, b) => b.at.localeCompare(a.at))
+							// One row a chat, its latest outcome.
+							.filter(
+								(item, index, all) =>
+									all.findIndex(
+										(other) => other.sessionId === item.sessionId,
+									) === index,
+							)
+							.slice(0, 8)
+							.map(({ sessionId, at, kind }) => ({
+								sessionId,
+								chat: title(sessionId),
+								age: ago(at, now),
+								kind,
+								// How many of the count this chat makes up.
+								runs: runsSince(sessionId, kind),
+							})),
 					},
 				}
 			: {}),

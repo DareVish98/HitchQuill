@@ -15,6 +15,8 @@ let pending = new Set();
 // What the person is looking at. Turn and lighting are kept across reloads.
 const saved = vscode.getState() ?? {};
 const ui = {
+	/** The away banner's open list: "ok" (finished), "bad" (failed) or none. */
+	awayList: "",
 	mode: "Outside",
 	/** The site, room or step picked: "site:<id>", "room:<n>", "step:<id>". */
 	chosen: "",
@@ -671,22 +673,39 @@ function enterCity(key) {
 function awayBar(model) {
 	const away = model.away;
 	if (!away || (!away.finished && !away.failed && !away.waiting)) return "";
-	const stat = (act, kind, glyph, count, words) =>
-		`<button type="button" class="stat ${kind}" data-a="${act}" title="${esc(words)}">${icon(glyph)}<b>${count}</b><span>${esc(words.replace(/^\d+ /, ""))}</span></button>`;
+	// Finished and failed open their chats right here; waiting goes to the
+	// decisions beside the scene. Nothing leaves the screen on its own.
+	const stat = (act, kind, glyph, count, words) => {
+		const open = act === `awayList:${ui.awayList}`;
+		return `<button type="button" class="stat ${kind}${open ? " open" : ""}" data-a="${act}" title="${esc(words)}"${act.startsWith("awayList") ? ` aria-expanded="${open}"` : ""}>${icon(glyph)}<b>${count}</b><span>${esc(words.replace(/^\d+ /, ""))}</span>${act.startsWith("awayList") ? icon("chevron-down") : ""}</button>`;
+	};
 	const since = away.since
 		? `Since you looked ${esc(away.since)}`
 		: "Since you last looked";
+	const shown = (away.items ?? []).filter((item) => item.kind === ui.awayList);
+	const list = ui.awayList
+		? `<div class="away-list" role="list">${
+				shown.length
+					? shown
+							.map(
+								(item) =>
+									`<button type="button" class="away-row ${item.kind}" role="listitem" data-a="open:${esc(item.sessionId)}" title="Open this chat">${icon(item.kind === "bad" ? "warning" : "check")}<span class="away-chat">${esc(item.chat)}</span><span class="away-age">${item.runs > 1 ? `${item.runs} runs ${item.kind === "bad" ? "failed" : "finished"} · latest ${esc(item.age)}` : `${item.kind === "bad" ? "failed" : "finished"} ${esc(item.age)}`}</span>${icon("arrow-right")}</button>`,
+							)
+							.join("")
+					: `<p class="away-none">${ui.awayList === "bad" ? "The failed runs are no longer listed." : "The finished runs are no longer listed."}</p>`
+			}${B("activity", "See all in Activity", "", "away-all")}</div>`
+		: "";
 	return `<span class="badge">${icon(away.waiting ? "bell" : away.failed ? "warning" : "check")}</span><span class="say"><strong>While you were away</strong><small>${since}</small></span><span class="stats">${
 		away.finished
 			? stat(
-					"activity",
+					"awayList:ok",
 					"ok",
 					"check",
 					away.finished,
 					`${plural(away.finished, "run")} finished`,
 				)
 			: ""
-	}${away.failed ? stat("activity", "bad", "warning", away.failed, `${away.failed} failed`) : ""}${
+	}${away.failed ? stat("awayList:bad", "bad", "warning", away.failed, `${away.failed} failed`) : ""}${
 		away.waiting
 			? stat(
 					"needs",
@@ -696,7 +715,7 @@ function awayBar(model) {
 					`${away.waiting} waiting on you`,
 				)
 			: ""
-	}</span>${away.waiting ? B("needs", `Review ${away.waiting}`, "", "go") : ""}${B("dismissAway", "", "close", "x", "Dismiss")}`;
+	}</span>${away.waiting ? B("needs", `Review ${away.waiting}`, "", "go") : ""}${B("dismissAway", "", "close", "x", "Dismiss")}${list}`;
 }
 
 function toolbar() {
@@ -1925,6 +1944,11 @@ function act(a, x = 0, y = 0) {
 			return post({ type: "open", sessionId: arg });
 		case "building":
 			return post({ type: "building", id: arg });
+		case "awayList":
+			ui.awayList = ui.awayList === arg ? "" : arg;
+			render();
+			app.querySelector(`#away [data-a="awayList:${arg}"]`)?.focus();
+			return;
 		case "workspace":
 		case "activity":
 		case "dismissAway":

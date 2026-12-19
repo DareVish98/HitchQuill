@@ -220,8 +220,7 @@ export class CloudTaskTabs implements vscode.Disposable {
 				allowed.some((model) => model.id === modelId)
 			)
 				await this.source.act({ type: "cloudModel", id: taskId, modelId });
-		}
-		else if (row.approval)
+		} else if (row.approval)
 			// The request answered is the one the task is waiting on now, from the
 			// service's own state, never one the page names.
 			await this.source.act({

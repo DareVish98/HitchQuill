@@ -552,5 +552,8 @@ test("the page is two columns: the run on the left, what it is and its tools on 
 		assert.match(page, new RegExp(`card\\("${title}"\\)`));
 	assert.match(page, /kind: "terminal"/);
 	assert.match(page, /kind: "copyBranch"/);
-	assert.match(css, /#app\.ct-layout \{[\s\S]{0,120}grid-template-columns: minmax\(0, 1fr\) 300px/);
+	assert.match(
+		css,
+		/#app\.ct-layout \{[\s\S]{0,120}grid-template-columns: minmax\(0, 1fr\) 300px/,
+	);
 });

@@ -41,6 +41,7 @@ const KEY = {
 	view: "hitchquill.edition.view",
 	admin: "hitchquill.edition.admin",
 	name: "hitchquill.edition.name",
+	email: "hitchquill.edition.email",
 	enabled: "hitchquill.edition.enabledConnectors",
 	seen: "hitchquill.edition.seenConnectors",
 	catalog: "hitchquill.edition.catalog",
@@ -132,6 +133,12 @@ export class EditionService implements vscode.Disposable {
 	get displayName(): string | undefined {
 		const name = this.context.globalState.get(KEY.name);
 		return typeof name === "string" ? name : undefined;
+	}
+
+	/** The person's email from the control plane, for the profile menu only. */
+	get email(): string | undefined {
+		const email = this.context.globalState.get(KEY.email);
+		return typeof email === "string" ? email : undefined;
 	}
 
 	/** Admins can look at either view; other business users cannot leave theirs. */
@@ -353,6 +360,12 @@ export class EditionService implements vscode.Disposable {
 					: typeof me.email === "string"
 						? me.email
 						: undefined,
+			);
+			await this.context.globalState.update(
+				KEY.email,
+				typeof me.email === "string" && me.email.trim()
+					? me.email.trim()
+					: undefined,
 			);
 			this.error = undefined;
 			try {

@@ -422,3 +422,13 @@ body.vscode-high-contrast-light {
 .t-context-menu-item:focus-visible {
 	background: var(--vscode-menu-selectionBackground, var(--t-selected));
 }
+
+.t-context-menu-sep {
+	height: 1px;
+	margin: 4px 2px;
+	background: var(--vscode-menu-separatorBackground, var(--t-line));
+}
+
+.t-context-menu-item.danger {
+	color: var(--vscode-errorForeground);
+}

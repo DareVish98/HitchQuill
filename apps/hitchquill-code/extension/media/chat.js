@@ -12303,11 +12303,43 @@ document
 	.getElementById("thread-search-close")
 	.addEventListener("click", closeThreadSearch);
 // The app layout has no editor title bar: the chat's actions open from here.
+// The extension sends the rows (chatActionsMenu); they open as a dropdown
+// under the button.
 document
 	.getElementById("thread-actions")
 	?.addEventListener("click", () =>
 		vscode.postMessage({ type: "chatActions" }),
 	);
+/** Before these, a line: the chat's own copies, memory, then delete. */
+const CHAT_ACTION_BREAKS = new Set([
+	"hitchquill.forkCurrentChat",
+	"hitchquill.rememberInChat",
+	"hitchquill.deleteCurrentChat",
+]);
+function openChatActionsMenu(items) {
+	const button = document.getElementById("thread-actions");
+	if (!button || !Array.isArray(items) || !items.length) return;
+	const bounds = button.getBoundingClientRect();
+	const rows = [];
+	for (const item of items) {
+		if (CHAT_ACTION_BREAKS.has(item.command) && rows.length)
+			rows.push({ separator: true });
+		rows.push({
+			label: item.label,
+			danger: item.command === "hitchquill.deleteCurrentChat",
+			run: () =>
+				vscode.postMessage({ type: "runChatAction", command: item.command }),
+		});
+	}
+	showContextMenu(
+		{
+			clientX: bounds.left,
+			clientY: bounds.bottom + 4,
+			preventDefault() {},
+		},
+		rows,
+	);
+}
 threadQuery.addEventListener("input", updateThreadSearch);
 // Messages are sent in the default mode: HitchQuill infers intent, and the agent
 // decides when a task needs a plan. "Plan" is only the one-shot hint /plan arms
@@ -14499,6 +14531,8 @@ window.addEventListener("message", ({ data }) => {
 		rememberSelection();
 	} else if (data.type === "revealStep") {
 		revealStep(data.requestId);
+	} else if (data.type === "chatActionsMenu") {
+		openChatActionsMenu(data.items);
 	} else if (data.type === "cityChip") {
 		cityPlace.data = data;
 		applyCityChip();

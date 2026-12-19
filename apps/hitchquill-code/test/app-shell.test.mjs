@@ -72,6 +72,15 @@ test("the top bar is the editor's own title bar, in the main window only", () =>
 	);
 	const bar = vendor("browser/parts/titlebar/hitchquillShell.ts");
 	assert.match(bar, /HITCHQUILL_SHELL_HEIGHT = 64/);
+	// The account button opens a dropdown profile menu, not a picker: the
+	// extension says what is in it and runs the row chosen.
+	assert.match(bar, /'hitchquill\.shell\.accountMenu'/);
+	assert.match(bar, /'hitchquill\.shell\.accountRun'/);
+	assert.match(bar, /div\.hq-profile-menu/);
+	assert.match(
+		bar,
+		/this\.onClick\(this\.accountButton, \(\) => this\.toggleProfileMenu\(\)\)/,
+	);
 	// The bar never builds a screen: it asks the extension to navigate.
 	assert.match(
 		bar,
@@ -247,7 +256,27 @@ test("the account menu offers the developer view only to those who may switch", 
 	const item = findAccountItem(developer, "developer");
 	assert.equal(item?.command, "hitchquill.switchToDeveloperView");
 	assert.equal(developer.at(-1)?.id, "signout");
-	assert.equal(developer.at(-1)?.description, "Ada Lovelace");
+	assert.equal(developer.at(-1)?.danger, true);
+	// Signing out ends the work-account sign-in when there is one.
+	assert.match(
+		accountItems({ canSwitchView: false, workAccount: true }).at(-1)
+			?.description ?? "",
+		/Azure AD and Databricks/,
+	);
+	// The developer view offers the way back, and the classic layout.
+	const inDeveloper = accountItems({ canSwitchView: true, developer: true });
+	assert.ok(inDeveloper.some((item) => item.id === "business"));
+	assert.ok(inDeveloper.some((item) => item.id === "classic"));
+	// Rows of a section sit together, in order.
+	const sections = developer.map((item) => item.section);
+	assert.deepEqual(
+		[...new Set(sections)],
+		["settings", "accounts", "usage", "help", "view", "session"],
+	);
+	for (let i = 1; i < sections.length; i++)
+		assert.ok(
+			sections.indexOf(sections[i]) >= sections.indexOf(sections[i - 1]),
+		);
 	// Only items from our own list run.
 	assert.equal(
 		findAccountItem(developer, "workbench.action.reloadWindow"),
@@ -541,6 +570,12 @@ test("the developer view keeps every tool in the app layout, and can go back to 
 	// The chat's actions open from its own header in the app layout.
 	assert.match(read("src/chat.ts"), /id="thread-actions"/);
 	assert.match(read("media/chat.js"), /type: "chatActions"/);
+	// …as a dropdown under the ⋯, and only rows from the list run.
+	assert.match(read("media/chat.js"), /data\.type === "chatActionsMenu"/);
+	assert.match(
+		read("src/chat.ts"),
+		/message\.type === "runChatAction"[\s\S]*?chatActions\(isBusiness\(\)\)\.find\(/,
+	);
 	// Cloud task output opens in the developer view's app layout.
 	assert.match(read("src/cloudTaskView.ts"), /if \(isBusiness\(\)\) return;/);
 });

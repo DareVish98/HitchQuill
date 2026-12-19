@@ -4,8 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import './media/hitchquillShell.css';
-import { $, addDisposableListener, append, EventType, reset } from '../../../../base/browser/dom.js';
-import { Disposable } from '../../../../base/common/lifecycle.js';
+import { $, addDisposableListener, append, EventType, getWindow, reset } from '../../../../base/browser/dom.js';
+import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.js';
 import { isMacintosh } from '../../../../base/common/platform.js';
 import { localize } from '../../../../nls.js';
 import { ICommandService } from '../../../../platform/commands/common/commands.js';
@@ -44,6 +44,45 @@ export const enum HitchQuillShellContext {
 
 export const HITCHQUILL_SHELL_NAVIGATE = 'hitchquill.shell.navigate';
 const HITCHQUILL_SHELL_ACCOUNT = 'hitchquill.shell.account';
+/** What the profile menu shows, and running one of its rows (the extension's list). */
+const HITCHQUILL_SHELL_ACCOUNT_MENU = 'hitchquill.shell.accountMenu';
+const HITCHQUILL_SHELL_ACCOUNT_RUN = 'hitchquill.shell.accountRun';
+
+/** The profile menu as the extension describes it (shellLogic.ts AccountMenu). */
+interface IAccountMenu {
+	readonly name?: string;
+	readonly email?: string;
+	readonly initials: string;
+	readonly status: string;
+	readonly view: 'business' | 'developer';
+	readonly version?: string;
+	readonly items: readonly {
+		readonly id: string;
+		readonly label: string;
+		readonly description?: string;
+		readonly section: string;
+		readonly danger?: boolean;
+	}[];
+}
+
+/** A codicon for each profile menu row. */
+const ACCOUNT_ICONS: Record<string, string> = {
+	settings: 'settings-gear',
+	theme: 'symbol-color',
+	keys: 'keyboard',
+	provider: 'server-environment',
+	signins: 'link',
+	usage: 'graph',
+	dashboard: 'dashboard',
+	welcome: 'rocket',
+	feedback: 'feedback',
+	support: 'copy',
+	updates: 'sync',
+	business: 'arrow-swap',
+	developer: 'arrow-swap',
+	classic: 'layout',
+	signout: 'sign-out',
+};
 /** ⌘K: screens, chats, Library sections, then files and commands (the extension's list). */
 const HITCHQUILL_SHELL_SEARCH = 'hitchquill.shell.search';
 
@@ -141,6 +180,9 @@ export class HitchQuillShellBar extends Disposable {
 	private readonly bellButton: HTMLButtonElement;
 	private readonly accountButton: HTMLButtonElement;
 	private unread = 0;
+	/** The open profile menu, and what closes it. */
+	private profileMenu: HTMLElement | undefined;
+	private readonly profileStore = this._register(new DisposableStore());
 
 	constructor(
 		@ICommandService private readonly commandService: ICommandService,
@@ -178,7 +220,9 @@ export class HitchQuillShellBar extends Disposable {
 
 		this.accountButton = append(this.element, $('button.hq-shell-account', { type: 'button' })) as HTMLButtonElement;
 		this.accountButton.title = localize('hq.account', "Account, preferences and the developer view");
-		this.onClick(this.accountButton, () => this.commandService.executeCommand(HITCHQUILL_SHELL_ACCOUNT));
+		this.accountButton.setAttribute('aria-haspopup', 'menu');
+		this.accountButton.setAttribute('aria-expanded', 'false');
+		this.onClick(this.accountButton, () => this.toggleProfileMenu());
 
 		// A dot on the bell for notifications that arrived since the list was last opened.
 		if (notificationService instanceof NotificationService) {
@@ -201,6 +245,150 @@ export class HitchQuillShellBar extends Disposable {
 		this._register(this.themeService.onDidColorThemeChange(() => this.renderTheme()));
 
 		this.render();
+	}
+
+	private async toggleProfileMenu(): Promise<void> {
+		if (this.profileMenu) {
+			this.closeProfileMenu(true);
+			return;
+		}
+		let menu: IAccountMenu | undefined;
+		try {
+			menu = await this.commandService.executeCommand<IAccountMenu>(HITCHQUILL_SHELL_ACCOUNT_MENU);
+		} catch {
+			menu = undefined;
+		}
+		if (!menu || !Array.isArray(menu.items)) {
+			// The extension is not ready yet: its own list, as before.
+			this.commandService.executeCommand(HITCHQUILL_SHELL_ACCOUNT);
+			return;
+		}
+		this.openProfileMenu(menu);
+	}
+
+	/**
+	 * A dropdown under the account button: who is signed in, then settings,
+	 * accounts, usage, help and the view, with Sign out last.
+	 */
+	private openProfileMenu(model: IAccountMenu): void {
+		const doc = this.element.ownerDocument;
+		const host = (this.element.closest('.monaco-workbench') as HTMLElement | null) ?? doc.body;
+		const menu = append(host, $('div.hq-profile-menu'));
+		menu.setAttribute('role', 'menu');
+		menu.setAttribute('aria-label', localize('hq.profile', "Profile"));
+		this.profileMenu = menu;
+
+		const head = append(menu, $('div.hq-profile-head'));
+		const avatar = append(head, $('span.hq-profile-avatar'));
+		if (model.initials) {
+			avatar.textContent = model.initials.slice(0, 2).toUpperCase();
+		} else {
+			append(avatar, $('span.codicon.codicon-account'));
+		}
+		const who = append(head, $('div.hq-profile-who'));
+		append(who, $('div.hq-profile-name')).textContent = model.name ?? localize('hq.profileYou', "Your account");
+		if (model.email) {
+			append(who, $('div.hq-profile-email')).textContent = model.email;
+		}
+		const status = append(who, $('div.hq-profile-status'));
+		append(status, $('span.hq-profile-dot'));
+		append(status, $('span')).textContent = model.status;
+
+		const rows: HTMLButtonElement[] = [];
+		let section: string | undefined;
+		let group: HTMLElement | undefined;
+		for (const item of model.items) {
+			if (item.section !== section || !group) {
+				section = item.section;
+				group = append(menu, $('div.hq-profile-section'));
+			}
+			const row = append(group, $('button.hq-profile-item', { type: 'button' })) as HTMLButtonElement;
+			row.setAttribute('role', 'menuitem');
+			row.tabIndex = -1;
+			row.classList.toggle('danger', item.danger === true);
+			append(row, $(`span.codicon.codicon-${ACCOUNT_ICONS[item.id] ?? 'circle-small'}`)).setAttribute('aria-hidden', 'true');
+			const text = append(row, $('span.hq-profile-text'));
+			append(text, $('span.hq-profile-label')).textContent = item.label;
+			if (item.description) {
+				append(text, $('span.hq-profile-desc')).textContent = item.description;
+			}
+			this.profileStore.add(addDisposableListener(row, EventType.CLICK, () => {
+				this.closeProfileMenu(false);
+				this.commandService.executeCommand(HITCHQUILL_SHELL_ACCOUNT_RUN, item.id);
+			}));
+			rows.push(row);
+		}
+
+		const foot = append(menu, $('div.hq-profile-foot'));
+		foot.textContent = [
+			model.version ? `HitchQuill ${model.version}` : 'HitchQuill',
+			model.view === 'business' ? localize('hq.businessView', "Business view") : localize('hq.developerView', "Developer view"),
+		].join(' \u00b7 ');
+
+		// Under the button, its right edge lined up with the button's.
+		const place = () => {
+			const bounds = this.accountButton.getBoundingClientRect();
+			const width = getWindow(this.element).innerWidth;
+			menu.style.top = `${Math.round(bounds.bottom + 8)}px`;
+			menu.style.right = `${Math.max(8, Math.round(width - bounds.right))}px`;
+		};
+		place();
+
+		const focus = (index: number) => {
+			const next = rows[(index + rows.length) % rows.length];
+			next?.focus();
+		};
+		this.profileStore.add(addDisposableListener(menu, EventType.KEY_DOWN, (event: KeyboardEvent) => {
+			const at = rows.indexOf(doc.activeElement as HTMLButtonElement);
+			if (event.key === 'ArrowDown') {
+				focus(at + 1);
+			} else if (event.key === 'ArrowUp') {
+				focus(at < 0 ? rows.length - 1 : at - 1);
+			} else if (event.key === 'Home') {
+				focus(0);
+			} else if (event.key === 'End') {
+				focus(rows.length - 1);
+			} else if (event.key === 'Escape' || event.key === 'Tab') {
+				this.closeProfileMenu(event.key === 'Escape');
+			} else {
+				return;
+			}
+			event.preventDefault();
+			event.stopPropagation();
+		}));
+		// A click anywhere else, a click into a page (the window loses focus)
+		// or a resize closes it.
+		this.profileStore.add(addDisposableListener(doc, EventType.MOUSE_DOWN, (event: MouseEvent) => {
+			const target = event.target as Node | null;
+			if (target && (menu.contains(target) || this.accountButton.contains(target))) {
+				return;
+			}
+			this.closeProfileMenu(false);
+		}, true));
+		this.profileStore.add(addDisposableListener(getWindow(this.element), EventType.BLUR, () => this.closeProfileMenu(false)));
+		this.profileStore.add(addDisposableListener(getWindow(this.element), EventType.RESIZE, () => this.closeProfileMenu(false)));
+
+		this.accountButton.setAttribute('aria-expanded', 'true');
+		this.accountButton.classList.add('open');
+		// The arrow keys move from here; a row is only lit once one is pressed.
+		menu.tabIndex = -1;
+		menu.focus();
+	}
+
+	private closeProfileMenu(refocus: boolean): void {
+		this.profileStore.clear();
+		this.profileMenu?.remove();
+		this.profileMenu = undefined;
+		this.accountButton.setAttribute('aria-expanded', 'false');
+		this.accountButton.classList.remove('open');
+		if (refocus) {
+			this.accountButton.focus();
+		}
+	}
+
+	override dispose(): void {
+		this.closeProfileMenu(false);
+		super.dispose();
 	}
 
 	private onClick(element: HTMLElement, run: () => unknown): void {

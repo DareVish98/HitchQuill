@@ -3,7 +3,9 @@ import { artifactServerUrl } from "./artifacts";
 import { showMenuPick } from "./dialogs";
 import { isBusiness } from "./edition";
 import type { EditionService } from "./editionService";
+import { loginGateDisabled } from "./loginState";
 import {
+	type AccountMenu,
 	accountItems,
 	adminPage,
 	findAccountItem,
@@ -80,6 +82,13 @@ export function registerShell(
 	};
 
 	const footer = new ShellFooter(edition);
+	const menuItems = () =>
+		accountItems({
+			developer: !isBusiness(),
+			canSwitchView: edition.canSwitchView,
+			workAccount: !loginGateDisabled(),
+			...(edition.displayName ? { name: edition.displayName } : {}),
+		});
 
 	context.subscriptions.push(
 		footer,
@@ -169,12 +178,46 @@ export function registerShell(
 				if (editor) await editor.show();
 			},
 		),
+		// The profile menu under the account button (drawn by the top bar,
+		// vendor titlebar/hitchquillShell.ts): what it shows, and running a row.
+		vscode.commands.registerCommand(
+			"hitchquill.shell.accountMenu",
+			(): AccountMenu => {
+				const name = edition.displayName;
+				const email = edition.email;
+				const workAccount = !loginGateDisabled();
+				return {
+					...(name ? { name } : {}),
+					...(email && email !== name ? { email } : {}),
+					initials: initials(name),
+					status: name
+						? workAccount
+							? "Signed in with Azure AD"
+							: "Signed in"
+						: workAccount
+							? "Not signed in"
+							: "Working on this computer",
+					view: isBusiness() ? "business" : "developer",
+					version: String(context.extension.packageJSON.version ?? ""),
+					items: menuItems(),
+				};
+			},
+		),
+		vscode.commands.registerCommand(
+			"hitchquill.shell.accountRun",
+			async (id: unknown) => {
+				// Only rows from our own list run.
+				const item = findAccountItem(menuItems(), id);
+				if (!item) return;
+				await vscode.commands.executeCommand(
+					item.command,
+					...(item.arg === undefined ? [] : [item.arg]),
+				);
+			},
+		),
+		// The same rows from the command palette, where there is no top bar.
 		vscode.commands.registerCommand("hitchquill.shell.account", async () => {
-			const items = accountItems({
-				developer: !isBusiness(),
-				canSwitchView: edition.canSwitchView,
-				...(edition.displayName ? { name: edition.displayName } : {}),
-			});
+			const items = menuItems();
 			const picked = await showMenuPick(
 				items.map((item) => ({
 					label: item.label,

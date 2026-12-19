@@ -146,98 +146,142 @@ export type AccountItem = {
 	description?: string;
 	command: string;
 	arg?: string;
+	/** Rows of one section sit together, with a line between sections. */
+	section: "settings" | "accounts" | "usage" | "help" | "view" | "session";
+	/** Drawn as a warning: sign out. */
+	danger?: true;
 };
 
-/** The account menu: preferences first, the developer view only for those who may switch. */
+/** What the profile menu under the account button shows. */
+export type AccountMenu = {
+	name?: string;
+	email?: string;
+	initials: string;
+	/** A line under the name: how this person is signed in. */
+	status: string;
+	view: "business" | "developer";
+	version?: string;
+	items: AccountItem[];
+};
+
+/**
+ * The profile menu: settings, accounts, usage, help, the view, then sign out.
+ * The developer view is only for those who may switch.
+ */
 export function accountItems(options: {
 	canSwitchView: boolean;
 	name?: string;
 	/** The developer view (business is the default when unsaid). */
 	developer?: boolean;
+	/** The work-account sign-in is required (it is what Sign out ends). */
+	workAccount?: boolean;
 }): AccountItem[] {
 	const items: AccountItem[] = [
 		{
 			id: "settings",
 			label: "Preferences",
-			description: "Models, approvals and notifications",
 			command: "hitchquill.openSettings",
+			section: "settings",
 		},
 		{
-			id: "provider",
-			label: "Provider setup",
-			description: "Databricks or another model provider",
-			command: "hitchquill.setupProvider",
-		},
-		{
-			id: "signins",
-			label: "Sign-ins",
-			description: "Connected accounts",
-			command: "hitchquill.openLibrary",
-			arg: "signins",
+			id: "theme",
+			label: "Theme colours",
+			command: "hitchquill.chooseThemeColours",
+			section: "settings",
 		},
 		{
 			id: "keys",
 			label: "Keyboard shortcuts",
 			command: "workbench.action.openGlobalKeybindings",
+			section: "settings",
 		},
 		{
-			id: "theme",
-			label: "Theme colours",
-			description: "Accent and grey",
-			command: "hitchquill.chooseThemeColours",
+			id: "provider",
+			label: "Model provider",
+			description: "Databricks or another provider",
+			command: "hitchquill.setupProvider",
+			section: "accounts",
+		},
+		{
+			id: "signins",
+			label: "Connected accounts",
+			command: "hitchquill.openLibrary",
+			arg: "signins",
+			section: "accounts",
 		},
 		{
 			id: "usage",
 			label: "Usage",
 			command: "hitchquill.openLibrary",
 			arg: "usage",
+			section: "usage",
 		},
 		{
 			id: "dashboard",
-			label: "Usage dashboard",
-			description: "Spend for you and your team",
+			label: "Team usage dashboard",
 			command: "hitchquill.openDashboard",
+			section: "usage",
 		},
 		{
 			id: "welcome",
 			label: "Getting started",
 			command: "hitchquill.showWelcome",
-		},
-		{
-			id: "support",
-			label: "Copy details for support",
-			command: "hitchquill.copySupportDetails",
-		},
-		{
-			id: "updates",
-			label: "Check for updates",
-			command: "hitchquill.checkForUpdates",
+			section: "help",
 		},
 		{
 			id: "feedback",
 			label: "Send feedback",
 			command: "hitchquill.sendFeedback",
+			section: "help",
+		},
+		{
+			id: "support",
+			label: "Copy details for support",
+			command: "hitchquill.copySupportDetails",
+			section: "help",
+		},
+		{
+			id: "updates",
+			label: "Check for updates",
+			command: "hitchquill.checkForUpdates",
+			section: "help",
 		},
 	];
+	if (options.canSwitchView)
+		items.push(
+			options.developer
+				? {
+						id: "business",
+						label: "Switch to the business view",
+						description: "Plain language and fewer tools",
+						command: "hitchquill.switchToBusinessView",
+						section: "view",
+					}
+				: {
+						id: "developer",
+						label: "Switch to the developer view",
+						description: "Files, git and the terminal",
+						command: "hitchquill.switchToDeveloperView",
+						section: "view",
+					},
+		);
 	if (options.developer)
 		items.push({
 			id: "classic",
 			label: "Use the classic editor layout",
 			description: "Tabs, the activity bar and the status bar",
 			command: "hitchquill.useClassicLayout",
-		});
-	if (options.canSwitchView)
-		items.push({
-			id: "developer",
-			label: "Switch to the developer view",
-			description: "The full editor: files, git and terminal",
-			command: "hitchquill.switchToDeveloperView",
+			section: "view",
 		});
 	items.push({
 		id: "signout",
 		label: "Sign out",
-		...(options.name ? { description: options.name } : {}),
+		description: options.workAccount
+			? "Azure AD and Databricks on this computer"
+			: "Databricks and Artifacts on this computer",
 		command: "hitchquill.signOut",
+		section: "session",
+		danger: true,
 	});
 	return items;
 }

@@ -5632,8 +5632,18 @@ function uptimeText(ms) {
  */
 function renderHealth(health) {
 	if (!health) return null;
+	// The business view says what is wrong in plain words and keeps the
+	// developer's figures (memory, uptime, swap) and the restart button out of
+	// the way: restarting is only offered when HitchQuill is not connected.
+	const business = EDITION === "business";
 	const restart = button(
-		state.busy === "restartDaemon" ? "Restarting…" : "Restart daemon",
+		state.busy === "restartDaemon"
+			? business
+				? "Starting…"
+				: "Restarting…"
+			: business
+				? "Start again"
+				: "Restart daemon",
 		() => act("restartDaemon"),
 		{
 			kind: "t-ghost",
@@ -5655,11 +5665,15 @@ function renderHealth(health) {
 					key: "health:down",
 					tone: "fail",
 					lead: dot("failed", "Not connected"),
-					title: "Not connected to the daemon",
-					sub: [
-						health.reason,
-						"Your chats are saved. Restarting the daemon usually fixes this.",
-					].filter(Boolean),
+					title: business
+						? "HitchQuill isn't connected"
+						: "Not connected to the daemon",
+					sub: business
+						? ["Your chats are saved. Starting again usually fixes this."]
+						: [
+								health.reason,
+								"Your chats are saved. Restarting the daemon usually fixes this.",
+							].filter(Boolean),
 					actions: [restart],
 				}),
 			),
@@ -5674,7 +5688,7 @@ function renderHealth(health) {
 	return section(
 		"Chat health",
 		chats.length + stuck.length,
-		[restart],
+		business ? [] : [restart],
 		h(
 			"div",
 			{ class: "lib-list" },
@@ -5683,13 +5697,21 @@ function renderHealth(health) {
 				tone: health.pressure === "ok" ? undefined : "attn",
 				lead: dot(
 					health.pressure === "ok" ? "done" : "waiting",
-					"Daemon status",
+					business ? "Status" : "Daemon status",
 				),
 				title:
 					health.pressure === "ok"
-						? "Connected and healthy"
-						: "Connected, but memory is high",
-				sub: [memoryLine, ...(health.warnings ?? [])],
+						? business
+							? "Connected and working"
+							: "Connected and healthy"
+						: business
+							? "Connected, but running low on memory"
+							: "Connected, but memory is high",
+				sub: business
+					? health.pressure === "ok"
+						? []
+						: ["Closing chats you're done with helps."]
+					: [memoryLine, ...(health.warnings ?? [])],
 			}),
 		),
 		chats.length
@@ -5845,10 +5867,12 @@ function renderActivity(data) {
 			"Agent tasks",
 			tasks.length,
 			[
-				button("Plan affected checks", () => act("verifyAffected"), {
-					kind: "t-ghost",
-					key: "verify",
-				}),
+				EDITION === "business"
+					? null
+					: button("Plan affected checks", () => act("verifyAffected"), {
+							kind: "t-ghost",
+							key: "verify",
+						}),
 				tasks.length
 					? button("Clear", () => act("clearTasks"), {
 							kind: "t-ghost",
@@ -5867,13 +5891,15 @@ function renderActivity(data) {
 		section(
 			"Agent processes",
 			processes.length,
-			[
-				button("Open terminal", () => act("openTerminal"), {
-					kind: "t-ghost",
-					iconName: "terminal",
-					key: "terminal",
-				}),
-			],
+			EDITION === "business"
+				? []
+				: [
+						button("Open terminal", () => act("openTerminal"), {
+							kind: "t-ghost",
+							iconName: "terminal",
+							key: "terminal",
+						}),
+					],
 			processes.length
 				? h(
 						"div",

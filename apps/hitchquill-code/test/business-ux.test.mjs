@@ -392,3 +392,28 @@ test("a business chat's empty state offers document examples, a developer's keep
 	assert.match(body, /Explain this codebase/);
 	assert.match(body, /Plan a change/);
 });
+
+test("business Activity: plain status words, no daemon restart, memory figures, checks or terminal", () => {
+	const script = read("media/library.js");
+	const health = script.slice(
+		script.indexOf("function renderHealth"),
+		script.indexOf("function renderHealth") + 4000,
+	);
+	assert.match(health, /const business = EDITION === "business";/);
+	assert.match(health, /"Start again"/);
+	assert.match(health, /"HitchQuill isn't connected"/);
+	assert.match(health, /business \? \[\] : \[restart\]/);
+	assert.match(health, /"Connected and working"/);
+	assert.match(
+		health,
+		/: \[memoryLine, \.\.\.\(health\.warnings \?\? \[\]\)\]/,
+	);
+	assert.match(
+		script,
+		/EDITION === "business"\s*\? null\s*: button\("Plan affected checks"/,
+	);
+	assert.match(
+		script,
+		/EDITION === "business"\s*\? \[\]\s*: \[\s*button\("Open terminal"/,
+	);
+});

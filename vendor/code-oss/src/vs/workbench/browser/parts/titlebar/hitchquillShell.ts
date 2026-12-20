@@ -5,8 +5,10 @@
 
 import './media/hitchquillShell.css';
 import { $, addDisposableListener, append, EventType, getActiveWindow, reset } from '../../../../base/browser/dom.js';
-import { closeHitchQuillMenu, type IHitchQuillFormRequest, type IHitchQuillMenuRequest, type IHitchQuillProfile, type IHitchQuillPromptRequest, openHitchQuillProfile, showHitchQuillForm, showHitchQuillMenu, showHitchQuillPrompt } from './hitchquillMenuView.js';
+import { closeHitchQuillMenu, type HitchQuillAttachOp, type IHitchQuillAttachArgs, type IHitchQuillAttachment, type IHitchQuillFormRequest, type IHitchQuillMenuRequest, type IHitchQuillProfile, type IHitchQuillPromptRequest, openHitchQuillProfile, showHitchQuillForm, showHitchQuillMenu, showHitchQuillPrompt } from './hitchquillMenuView.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
+import { type IRenderedMarkdown, renderMarkdown } from '../../../../base/browser/markdownRenderer.js';
+import { MarkdownString } from '../../../../base/common/htmlContent.js';
 import { isMacintosh } from '../../../../base/common/platform.js';
 import { localize } from '../../../../nls.js';
 import { CommandsRegistry, ICommandService } from '../../../../platform/commands/common/commands.js';
@@ -76,13 +78,48 @@ CommandsRegistry.registerCommand('_hitchquill.prompt.show', (_accessor, request:
 	return showHitchQuillPrompt(host, request);
 });
 
-CommandsRegistry.registerCommand('_hitchquill.form.show', (_accessor, request: IHitchQuillFormRequest) => {
+/** The extension's command that answers a form's attachment changes (dialogs.ts). */
+const HITCHQUILL_FORM_ATTACH = 'hitchquill._formAttach';
+
+CommandsRegistry.registerCommand('_hitchquill.form.show', (accessor, request: IHitchQuillFormRequest) => {
 	if (!request || typeof request.title !== 'string' || !Array.isArray(request.fields)) {
 		return undefined;
 	}
+	const commands = accessor.get(ICommandService);
 	const doc = getActiveWindow().document;
 	const host = (doc.querySelector('.monaco-workbench') as HTMLElement | null) ?? doc.body;
-	return showHitchQuillForm(host, request);
+	const formId = request.formId;
+	// Each preview replaces the last, so a render no longer on screen is let go.
+	let rendered: IRenderedMarkdown[] = [];
+	const release = (all: boolean) => {
+		rendered = rendered.filter(view => {
+			if (all || !view.element.isConnected) {
+				view.dispose();
+				return false;
+			}
+			return true;
+		});
+	};
+	return showHitchQuillForm(host, request, {
+		// The workbench's own renderer: sanitised, and no script or link runs.
+		renderMarkdown: (text, target) => {
+			// Once this pass is on screen, the one it replaced is not.
+			queueMicrotask(() => release(false));
+			const view = renderMarkdown(new MarkdownString(text, { supportThemeIcons: false, supportHtml: false }), {
+				// A preview: links do nothing, and no picture is fetched (only
+				// ones written into the text, as data, are drawn).
+				actionHandler: () => undefined,
+				transformUri: (href, kind) => kind === 'image' && !href.startsWith('data:') ? '' : href,
+				sanitizerConfig: { remoteImageIsAllowed: () => false },
+			});
+			rendered.push(view);
+			target.replaceChildren(view.element);
+		},
+		...(formId ? {
+			attach: (op: HitchQuillAttachOp, args?: IHitchQuillAttachArgs) =>
+				commands.executeCommand<readonly IHitchQuillAttachment[]>(HITCHQUILL_FORM_ATTACH, { formId, op, ...args }),
+		} : {}),
+	}).finally(() => release(true));
 });
 
 /** ⌘K: screens, chats, Library sections, then files and commands (the extension's list). */

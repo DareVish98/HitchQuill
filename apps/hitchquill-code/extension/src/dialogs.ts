@@ -21,6 +21,11 @@ let extensionUri: vscode.Uri | undefined;
 /** Called once from `activate`. Until then the native prompts are used. */
 export function installDialogs(context: vscode.ExtensionContext): void {
 	extensionUri = context.extensionUri;
+	context.subscriptions.push(
+		vscode.commands.registerCommand(FORM_ATTACH, (call: FormAttachCall) =>
+			answerFormAttach(call),
+		),
+	);
 }
 
 type DialogItem = {
@@ -624,12 +629,10 @@ export async function showForm(options: {
 }): Promise<Record<string, string> | undefined> {
 	const check = async (values: Record<string, string>) =>
 		(await options.validate?.(values)) ?? {};
-	// Over the window first, for forms of plain fields: the screen it asks about
-	// stays in view. Attachments and the Markdown editor keep the dialog tab.
-	if (formFitsWindow(options.fields)) {
-		const inline = await inWindowForm(options, check);
-		if (inline.shown) return inline.value;
-	}
+	// Over the window first, so the screen it asks about stays in view. The
+	// dialog tab is for an editor without HitchQuill's workbench.
+	const inline = await inWindowForm(options, check);
+	if (inline.shown) return inline.value;
 	return openDialog<Record<string, string>>(
 		{
 			kind: "form",
@@ -692,10 +695,47 @@ export async function showForm(options: {
 }
 
 export const FORM_SHOW = "_hitchquill.form.show";
+/** The window's form asks this about its attachments field (vendor hitchquillShell.ts). */
+export const FORM_ATTACH = "hitchquill._formAttach";
 
-/** Whether a form can be drawn over the window: only plain fields. */
-export function formFitsWindow(fields: readonly FormField[]): boolean {
-	return fields.every((field) => field.type !== "attachments" && !field.editor);
+type FormAttachCall = {
+	formId?: string;
+	op?: "pick" | "remove" | "bytes" | "image" | "uris";
+	id?: string;
+	name?: string;
+	mimeType?: string;
+	dataBase64?: string;
+	uris?: string[];
+};
+
+/** The attachments of each form open over the window, and the list last shown. */
+const openForms = new Map<
+	string,
+	{ attachments: FormAttachments; items: AttachmentChip[] }
+>();
+
+/** One change to an open form's attachments; answers with the list as it is
+ * now, or undefined for a form that is no longer open. */
+export async function answerFormAttach(
+	call: FormAttachCall,
+): Promise<AttachmentChip[] | undefined> {
+	const form = call?.formId ? openForms.get(call.formId) : undefined;
+	if (!form) return undefined;
+	const { attachments } = form;
+	let items: AttachmentChip[];
+	if (call.op === "pick") items = await attachments.pick();
+	else if (call.op === "remove" && call.id) items = attachments.remove(call.id);
+	else if (call.op === "bytes" && call.name && call.dataBase64)
+		items = await attachments.addBytes(call.name, call.dataBase64);
+	else if (call.op === "image" && call.mimeType && call.dataBase64)
+		items = attachments.addImage(call.name, call.mimeType, call.dataBase64);
+	else if (call.op === "uris" && Array.isArray(call.uris))
+		items = await attachments.addUris(
+			call.uris.filter((uri): uri is string => typeof uri === "string"),
+		);
+	else return form.items;
+	form.items = items;
+	return items;
 }
 
 /** Shows the form over the window until its answers pass `check`, each
@@ -707,8 +747,29 @@ async function inWindowForm(
 		prompt?: string;
 		accept?: string;
 		fields: FormField[];
+		attachments?: FormAttachments;
 	},
 	check: (values: Record<string, string>) => Promise<FormErrors>,
+): Promise<{ shown: boolean; value?: Record<string, string> }> {
+	const formId = options.attachments ? randomUUID() : undefined;
+	if (formId && options.attachments)
+		openForms.set(formId, { attachments: options.attachments, items: [] });
+	try {
+		return await askInWindow(options, check, formId);
+	} finally {
+		if (formId) openForms.delete(formId);
+	}
+}
+
+async function askInWindow(
+	options: {
+		title: string;
+		prompt?: string;
+		accept?: string;
+		fields: FormField[];
+	},
+	check: (values: Record<string, string>) => Promise<FormErrors>,
+	formId: string | undefined,
 ): Promise<{ shown: boolean; value?: Record<string, string> }> {
 	let fields = options.fields;
 	let errors: FormErrors | undefined;
@@ -723,6 +784,9 @@ async function inWindowForm(
 				accept: options.accept ?? "Save",
 				fields,
 				...(errors ? { errors } : {}),
+				...(formId
+					? { formId, attached: openForms.get(formId)?.items ?? [] }
+					: {}),
 			});
 		} catch {
 			return { shown: false };

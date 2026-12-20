@@ -161,10 +161,25 @@ test("questions that ask for a word or a yes draw over the window, not as a page
 	assert.match(shell, /registerCommand\('_hitchquill\.prompt\.show'/);
 });
 
-test("forms of plain fields draw over the window; attachments and the editor keep the tab", () => {
+test("every form draws over the window, attachments and the Markdown editor included", () => {
 	const dialogs = readFileSync(path.join(src, "dialogs.ts"), "utf8");
-	assert.match(dialogs, /if \(formFitsWindow\(options\.fields\)\) \{/);
-	assert.match(dialogs, /field\.type !== "attachments" && !field\.editor/);
+	assert.doesNotMatch(dialogs, /formFitsWindow/);
+	assert.match(
+		dialogs,
+		/const inline = await inWindowForm\(options, check\);\n\tif \(inline\.shown\) return inline\.value;/,
+	);
+	// Attachments stay with the extension: the window asks it, by form id, and
+	// the list survives a refusal.
+	assert.match(dialogs, /registerCommand\(FORM_ATTACH,/);
+	assert.match(
+		dialogs,
+		/export const FORM_ATTACH = "hitchquill\._formAttach";/,
+	);
+	assert.match(
+		dialogs,
+		/formId, attached: openForms\.get\(formId\)\?\.items \?\? \[\]/,
+	);
+	assert.match(dialogs, /if \(formId\) openForms\.delete\(formId\);/);
 	// A refused answer re-shows the form with what was typed and the reasons.
 	assert.match(
 		dialogs,
@@ -194,6 +209,19 @@ test("forms of plain fields draw over the window; attachments and the editor kee
 		"utf8",
 	);
 	assert.match(shell, /registerCommand\('_hitchquill\.form\.show'/);
+	assert.match(
+		shell,
+		/const HITCHQUILL_FORM_ATTACH = 'hitchquill\._formAttach';/,
+	);
+	// The preview is inert: no link opens and no picture is fetched.
+	assert.match(shell, /actionHandler: \(\) => undefined/);
+	assert.match(shell, /remoteImageIsAllowed: \(\) => false/);
+	assert.match(view, /function markdownEditor\(/);
+	assert.match(view, /function attachmentBox\(/);
+	// Adding or removing a file counts as a change: a click beside keeps the form.
+	assert.match(view, /if \(dirty \|\| JSON\.stringify/);
+	// Without the extension's help the attachments field is left out, not broken.
+	assert.match(view, /field\.type === 'attachments' && !formHost\.attach/);
 });
 
 test("a business user's message box asks in plain words", () => {

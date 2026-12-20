@@ -509,24 +509,35 @@ export function showHitchQuillPrompt(host: HTMLElement, request: IHitchQuillProm
 
 /**
  * Several related questions over the window (create an agent, a skill, a
- * scheduled task). The fields the extension describes (dialogs.ts FormField)
- * minus attachments and the Markdown editor, which keep their dialog tab.
- * The main button waits until every shown field that is not optional has an
- * answer; the extension checks the rest when it is pressed and shows the form
- * again with the reason under each field.
+ * scheduled task, an orchestration, the memory). The fields the extension
+ * describes (dialogs.ts FormField). The main button waits until every shown
+ * field that is not optional has an answer; the extension checks the rest
+ * when it is pressed and shows the form again with the reason under each field.
  */
 export interface IHitchQuillFormField {
 	readonly id: string;
 	readonly label: string;
 	readonly hint?: string;
-	readonly type: 'text' | 'password' | 'select' | 'textarea';
+	readonly type: 'text' | 'password' | 'select' | 'textarea' | 'attachments';
 	readonly value?: string;
 	readonly placeholder?: string;
 	readonly options?: readonly { readonly value: string; readonly label: string; readonly description?: string }[];
 	readonly optional?: boolean;
 	readonly rows?: number;
 	readonly code?: boolean;
+	/** Raw Markdown beside its rendered preview, with a live count; text past
+	 * `limit` is shown in red and is not read. */
+	readonly editor?: { readonly limit: number };
 	readonly showWhen?: { readonly field: string; readonly equals?: string; readonly notEquals?: string };
+}
+
+/** A file or image attached in the form; "failed" carries the reason in `note`. */
+export interface IHitchQuillAttachment {
+	readonly id: string;
+	readonly label: string;
+	readonly kind: 'file' | 'image' | 'failed';
+	readonly note?: string;
+	readonly dataUrl?: string;
 }
 
 export interface IHitchQuillFormRequest {
@@ -536,12 +547,33 @@ export interface IHitchQuillFormRequest {
 	readonly fields: readonly IHitchQuillFormField[];
 	/** Why the last answers were refused, per field id. */
 	readonly errors?: Readonly<Record<string, string>>;
+	/** Which form this is, for the extension's attachment calls. */
+	readonly formId?: string;
+	/** The attachments field's files, kept by the extension across a refusal. */
+	readonly attached?: readonly IHitchQuillAttachment[];
+}
+
+export type HitchQuillAttachOp = 'pick' | 'remove' | 'bytes' | 'image' | 'uris';
+export interface IHitchQuillAttachArgs {
+	readonly id?: string;
+	readonly name?: string;
+	readonly mimeType?: string;
+	readonly dataBase64?: string;
+	readonly uris?: readonly string[];
+}
+
+/** What the window adds to a form: the extension owns attached files, and the
+ * workbench renders Markdown safely. Without them a preview is plain text and
+ * the attachments field is left out. */
+export interface IHitchQuillFormHost {
+	renderMarkdown?(text: string, target: HTMLElement): void;
+	attach?(op: HitchQuillAttachOp, args?: IHitchQuillAttachArgs): Promise<readonly IHitchQuillAttachment[] | undefined>;
 }
 
 /** The answers of the fields shown when the main button was pressed; undefined for Cancel. */
 export type HitchQuillFormResult = { values: Record<string, string> } | undefined;
 
-export function showHitchQuillForm(host: HTMLElement, request: IHitchQuillFormRequest): Promise<HitchQuillFormResult> {
+export function showHitchQuillForm(host: HTMLElement, request: IHitchQuillFormRequest, formHost: IHitchQuillFormHost = {}): Promise<HitchQuillFormResult> {
 	closeOpen?.();
 	const doc = host.ownerDocument;
 	return new Promise<HitchQuillFormResult>(resolve => {
@@ -566,7 +598,12 @@ export function showHitchQuillForm(host: HTMLElement, request: IHitchQuillFormRe
 		type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 		const rows: { field: IHitchQuillFormField; wrap: HTMLElement; control: Control; error: HTMLElement }[] = [];
 		const fields = make(doc, 'div', 'hq-form-fields');
+		let attachments: AttachmentBox | undefined;
+		let dirty = false;
 		for (const [index, field] of request.fields.entries()) {
+			if (field.type === 'attachments' && !formHost.attach) {
+				continue;
+			}
 			const wrap = make(doc, 'div', 'hq-form-field');
 			const id = `hq-form-field-${index}`;
 			const label = make(doc, 'label', 'hq-form-label', field.label);
@@ -575,7 +612,14 @@ export function showHitchQuillForm(host: HTMLElement, request: IHitchQuillFormRe
 				label.append(make(doc, 'span', 'hq-form-optional', ' (optional)'));
 			}
 			let control: Control;
-			if (field.type === 'select') {
+			let shownControl: HTMLElement | undefined;
+			if (field.type === 'attachments') {
+				attachments = attachmentBox(doc, formHost, request.attached ?? [], () => {
+					dirty = true;
+				});
+				control = attachments.value;
+				shownControl = attachments.element;
+			} else if (field.type === 'select') {
 				const select = make(doc, 'select', 'hq-prompt-input hq-form-select');
 				for (const option of field.options ?? []) {
 					const element = make(doc, 'option', undefined, option.label);
@@ -597,6 +641,10 @@ export function showHitchQuillForm(host: HTMLElement, request: IHitchQuillFormRe
 					area.classList.add('code');
 				}
 				control = area;
+				if (field.editor) {
+					shownControl = markdownEditor(doc, area, field.editor.limit, formHost);
+					panel.classList.add('wide');
+				}
 			} else {
 				const input = make(doc, 'input', 'hq-prompt-input');
 				input.type = field.type === 'password' ? 'password' : 'text';
@@ -616,7 +664,7 @@ export function showHitchQuillForm(host: HTMLElement, request: IHitchQuillFormRe
 				control.setAttribute('aria-invalid', 'true');
 			}
 			const described = [error.id];
-			wrap.append(label, control);
+			wrap.append(label, shownControl ?? control);
 			if (field.hint) {
 				const hint = make(doc, 'div', 'hq-form-hint', field.hint);
 				hint.id = `${id}-hint`;
@@ -669,7 +717,7 @@ export function showHitchQuillForm(host: HTMLElement, request: IHitchQuillFormRe
 			for (const row of rows) {
 				const visible = shown(row.field);
 				row.wrap.hidden = !visible;
-				if (visible && !row.field.optional && row.field.type !== 'select' && !row.control.value.trim()) {
+				if (visible && !row.field.optional && row.field.type !== 'select' && row.field.type !== 'attachments' && !row.control.value.trim()) {
 					ready = false;
 				}
 			}
@@ -690,6 +738,7 @@ export function showHitchQuillForm(host: HTMLElement, request: IHitchQuillFormRe
 			settled = true;
 			closeOpen = undefined;
 			doc.removeEventListener('keydown', onKey, true);
+			attachments?.dispose();
 			scrim.remove();
 			if (!result && returnFocus?.isConnected) {
 				returnFocus.focus();
@@ -702,7 +751,11 @@ export function showHitchQuillForm(host: HTMLElement, request: IHitchQuillFormRe
 			.filter(element => !element.closest('[hidden]') && !(element as HTMLButtonElement).disabled);
 		const onKey = (event: KeyboardEvent) => {
 			const active = doc.activeElement;
-			if (event.key === 'Escape') {
+			if (event.key === 'Escape' && attachments?.closeLarger()) {
+				// Escape puts the larger picture away, not the whole form.
+				event.preventDefault();
+				event.stopPropagation();
+			} else if (event.key === 'Escape') {
 				event.preventDefault();
 				event.stopPropagation();
 				finish(undefined);
@@ -726,7 +779,7 @@ export function showHitchQuillForm(host: HTMLElement, request: IHitchQuillFormRe
 			if (event.target !== scrim) {
 				return;
 			}
-			if (JSON.stringify(rows.map(row => row.control.value)) !== start) {
+			if (dirty || JSON.stringify(rows.map(row => row.control.value)) !== start) {
 				event.preventDefault();
 				return;
 			}
@@ -744,15 +797,280 @@ export function showHitchQuillForm(host: HTMLElement, request: IHitchQuillFormRe
 			row.control.addEventListener('change', changed);
 		}
 
+		attachments?.listen(panel);
 		refresh();
 		host.append(scrim);
 		// Focus the field to fix, else the first one still empty, else the first.
 		const open = rows.filter(row => !row.wrap.hidden);
 		const first = open.find(row => row.control.getAttribute('aria-invalid'))
-			?? open.find(row => row.field.type !== 'select' && !row.control.value)
+			?? open.find(row => row.field.type !== 'select' && row.field.type !== 'attachments' && !row.control.value)
 			?? open[0];
 		first?.control.focus();
 	});
+}
+
+interface AttachmentBox {
+	readonly element: HTMLElement;
+	/** Stands in for a control: the field has no typed value of its own. */
+	readonly value: HTMLInputElement;
+	/** Paste and drop files anywhere on the form, like a chat prompt. */
+	listen(panel: HTMLElement): void;
+	/** Puts away the larger picture; false when none was open. */
+	closeLarger(): boolean;
+	dispose(): void;
+}
+
+function toBase64(buffer: ArrayBuffer): string {
+	const bytes = new Uint8Array(buffer);
+	let binary = '';
+	for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+		binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+	}
+	return btoa(binary);
+}
+
+const FILE_DRAG_TYPES = ['Files', 'CodeFiles', 'ResourceURLs', 'text/uri-list', 'application/vnd.code.uri-list'];
+
+/** "Attach files or images…", then a chip (or thumbnail) per file with ×. The
+ * extension keeps the files; each change answers with the list as it is now. */
+function attachmentBox(doc: Document, formHost: IHitchQuillFormHost, initial: readonly IHitchQuillAttachment[], changed: () => void): AttachmentBox {
+	const element = make(doc, 'div', 'hq-form-attach');
+	const add = make(doc, 'button', 'hq-prompt-button', 'Attach files or images…');
+	add.type = 'button';
+	const list = make(doc, 'ul', 'hq-form-attach-list');
+	list.setAttribute('aria-label', 'Attached files and images');
+	const status = make(doc, 'div', 'hq-prompt-error');
+	status.setAttribute('aria-live', 'polite');
+	element.append(add, list, status);
+	const value = make(doc, 'input');
+	value.type = 'hidden';
+	value.value = '';
+	let larger: HTMLElement | undefined;
+	let opener: HTMLElement | undefined;
+	const closeLarger = (): boolean => {
+		if (!larger) {
+			return false;
+		}
+		larger.remove();
+		larger = undefined;
+		opener?.focus();
+		return true;
+	};
+	const showLarger = (item: IHitchQuillAttachment, from: HTMLElement) => {
+		closeLarger();
+		opener = from;
+		const view = make(doc, 'div', 'hq-form-larger');
+		view.setAttribute('role', 'dialog');
+		view.setAttribute('aria-label', item.label);
+		const picture = make(doc, 'img');
+		picture.src = item.dataUrl ?? '';
+		picture.alt = item.label;
+		const bar = make(doc, 'div', 'hq-form-larger-bar');
+		const close = make(doc, 'button', 'hq-prompt-button', 'Close');
+		close.type = 'button';
+		close.addEventListener('click', () => closeLarger());
+		bar.append(make(doc, 'span', undefined, item.label), close);
+		view.append(picture, bar);
+		view.addEventListener('mousedown', event => {
+			if (event.target === view) {
+				event.stopPropagation();
+				closeLarger();
+			}
+		});
+		larger = view;
+		element.closest('.hq-form')?.append(view);
+		close.focus();
+	};
+	const run = async (op: HitchQuillAttachOp, args?: IHitchQuillAttachArgs) => {
+		status.textContent = '';
+		try {
+			const items = await formHost.attach?.(op, args);
+			if (items) {
+				draw(items);
+				changed();
+			}
+		} catch {
+			status.textContent = 'That could not be attached. Try again.';
+		}
+	};
+	const draw = (items: readonly IHitchQuillAttachment[]) => {
+		list.replaceChildren(...items.map(item => {
+			const picture = item.kind === 'image' && item.dataUrl;
+			const row = make(doc, 'li', picture ? 'hq-form-thumb' : `hq-form-chip${item.kind === 'failed' ? ' failed' : ''}`);
+			if (picture) {
+				const open = make(doc, 'button', 'hq-form-thumb-open');
+				open.type = 'button';
+				open.setAttribute('aria-label', `Open ${item.label}`);
+				const image = make(doc, 'img');
+				image.src = item.dataUrl ?? '';
+				image.alt = item.label;
+				open.append(image);
+				open.addEventListener('click', () => showLarger(item, open));
+				row.append(open);
+			} else {
+				row.append(make(doc, 'span', 'hq-form-chip-name', item.label));
+				if (item.note) {
+					row.append(make(doc, 'span', 'hq-form-chip-note', item.note));
+				}
+			}
+			const remove = make(doc, 'button', 'hq-form-chip-x', '×');
+			remove.type = 'button';
+			remove.setAttribute('aria-label', `Remove ${item.label}`);
+			remove.addEventListener('click', () => void run('remove', { id: item.id }));
+			row.append(remove);
+			return row;
+		}));
+	};
+	const send = async (file: File, fallback: string) => {
+		const name = file.name || fallback;
+		let dataBase64: string;
+		try {
+			dataBase64 = toBase64(await file.arrayBuffer());
+		} catch {
+			status.textContent = `${name} could not be read.`;
+			return;
+		}
+		await (file.type.startsWith('image/') ? run('image', { name, mimeType: file.type, dataBase64 }) : run('bytes', { name, dataBase64 }));
+	};
+	add.addEventListener('click', () => void run('pick'));
+	draw(initial);
+	const cleanups: (() => void)[] = [];
+	return {
+		element,
+		value,
+		closeLarger,
+		listen(panel) {
+			const onPaste = (event: ClipboardEvent) => {
+				const files = [...(event.clipboardData?.items ?? [])]
+					.filter(item => item.kind === 'file')
+					.map(item => item.getAsFile())
+					.filter((file): file is File => Boolean(file));
+				if (!files.length) {
+					return;
+				}
+				event.preventDefault();
+				for (const file of files) {
+					void send(file, file.type.startsWith('image/') ? 'Pasted image' : 'Pasted file');
+				}
+			};
+			const isFiles = (event: DragEvent) => [...(event.dataTransfer?.types ?? [])].some(type => FILE_DRAG_TYPES.includes(type));
+			const onOver = (event: DragEvent) => {
+				if (isFiles(event) && event.dataTransfer) {
+					event.preventDefault();
+					event.dataTransfer.dropEffect = 'copy';
+					panel.classList.add('dropping');
+				}
+			};
+			const onLeave = (event: DragEvent) => {
+				if (!panel.contains(event.relatedTarget as Node | null)) {
+					panel.classList.remove('dropping');
+				}
+			};
+			const onDrop = (event: DragEvent) => {
+				if (!isFiles(event) || !event.dataTransfer) {
+					return;
+				}
+				event.preventDefault();
+				event.stopPropagation();
+				panel.classList.remove('dropping');
+				const uris = (event.dataTransfer.getData('application/vnd.code.uri-list') || event.dataTransfer.getData('text/uri-list'))
+					.split(/\r?\n/)
+					.map(line => line.trim())
+					.filter(line => line && !line.startsWith('#'));
+				if (uris.length) {
+					void run('uris', { uris });
+					return;
+				}
+				for (const file of event.dataTransfer.files) {
+					void send(file, 'Dropped file');
+				}
+			};
+			panel.addEventListener('paste', onPaste);
+			panel.addEventListener('dragover', onOver);
+			panel.addEventListener('dragleave', onLeave);
+			panel.addEventListener('drop', onDrop);
+			cleanups.push(() => {
+				panel.removeEventListener('paste', onPaste);
+				panel.removeEventListener('dragover', onOver);
+				panel.removeEventListener('dragleave', onLeave);
+				panel.removeEventListener('drop', onDrop);
+			});
+		},
+		dispose() {
+			closeLarger();
+			for (const cleanup of cleanups.splice(0)) {
+				cleanup();
+			}
+		},
+	};
+}
+
+/** Raw Markdown on the left (text past `limit` in red), the rendered result on
+ * the right, and a live count underneath. */
+function markdownEditor(doc: Document, area: HTMLTextAreaElement, limit: number, formHost: IHitchQuillFormHost): HTMLElement {
+	const fmt = (n: number) => n.toLocaleString('en-US');
+	area.classList.add('code', 'hq-form-overlay');
+	area.spellcheck = false;
+	const mirror = make(doc, 'div', 'hq-form-mirror code');
+	mirror.setAttribute('aria-hidden', 'true');
+	const pane = make(doc, 'div', 'hq-form-pane');
+	pane.append(mirror, area);
+	const preview = make(doc, 'div', 'hq-form-preview');
+	preview.setAttribute('aria-label', 'Rendered preview');
+	const split = make(doc, 'div', 'hq-form-split');
+	split.append(pane, preview);
+	const count = make(doc, 'div', 'hq-form-count');
+	count.setAttribute('role', 'status');
+	const box = make(doc, 'div', 'hq-form-editor');
+	box.append(split, count);
+	const draw = (target: HTMLElement, text: string) => {
+		if (formHost.renderMarkdown) {
+			formHost.renderMarkdown(text, target);
+		} else {
+			target.textContent = text;
+			target.classList.add('plain');
+		}
+	};
+	const render = (inside: string, over: string) => {
+		const shown = make(doc, 'div', 'hq-form-preview-body');
+		draw(shown, inside);
+		const parts: HTMLElement[] = [shown];
+		if (over) {
+			const rest = make(doc, 'div', 'hq-form-preview-over');
+			rest.append(make(doc, 'p', 'hq-form-preview-note', `Past ${fmt(limit)} characters. HitchQuill won't read this.`));
+			const body = make(doc, 'div');
+			draw(body, over);
+			rest.append(body);
+			parts.push(rest);
+		}
+		preview.replaceChildren(...parts);
+	};
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const update = (now: boolean) => {
+		const text = area.value;
+		const inside = text.slice(0, limit);
+		const over = text.slice(limit);
+		mirror.replaceChildren(doc.createTextNode(inside), ...(over ? [make(doc, 'mark', 'hq-form-over', over)] : []), doc.createTextNode('\n'));
+		mirror.scrollTop = area.scrollTop;
+		count.dataset.over = String(Boolean(over));
+		count.textContent = over
+			? `${fmt(text.length)} / ${fmt(limit)} characters · ${fmt(over.length)} over, not read by HitchQuill`
+			: `${fmt(text.length)} / ${fmt(limit)} characters · ${fmt(limit - text.length)} left`;
+		// The preview waits for a pause in typing: rendering a long memory on
+		// every key would lag the text box.
+		clearTimeout(timer);
+		if (now) {
+			render(inside, over);
+		} else {
+			timer = setTimeout(() => render(inside, over), 150);
+		}
+	};
+	area.addEventListener('input', () => update(false));
+	area.addEventListener('scroll', () => {
+		mirror.scrollTop = area.scrollTop;
+	});
+	update(true);
+	return box;
 }
 
 /** The profile menu, as the extension describes it (shellLogic.ts AccountMenu). */

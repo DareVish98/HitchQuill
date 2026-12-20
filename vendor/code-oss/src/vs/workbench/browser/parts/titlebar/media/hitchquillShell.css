@@ -808,3 +808,80 @@
 	right: 72px;
 	border-radius: 12px;
 }
+
+/* Several questions over the window (create an agent, a skill…). */
+.hq-form-scrim {
+	padding-top: 10vh;
+}
+
+.hq-menu.hq-prompt.hq-form {
+	width: min(540px, calc(100vw - 32px));
+	max-height: 80vh;
+}
+
+.hq-form-fields {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	margin-top: 14px;
+	overflow-y: auto;
+	min-height: 0;
+	padding: 2px;
+}
+
+.hq-form-field[hidden] {
+	display: none;
+}
+
+.hq-form-field {
+	display: flex;
+	flex-direction: column;
+}
+
+.hq-form-label {
+	font-size: 12.5px;
+	font-weight: 600;
+}
+
+.hq-form-optional {
+	font-weight: 400;
+	color: var(--vscode-descriptionForeground);
+}
+
+.hq-form .hq-prompt-input {
+	margin-top: 6px;
+}
+
+.hq-form-select {
+	appearance: none;
+	padding-right: 32px;
+	cursor: pointer;
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23999' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+	background-repeat: no-repeat;
+	background-position: right 10px center;
+}
+
+.hq-form-textarea {
+	height: auto;
+	min-height: 64px;
+	padding: 8px 10px;
+	line-height: 1.45;
+	resize: vertical;
+}
+
+.hq-form-textarea.code {
+	font-family: var(--monaco-monospace-font, monospace);
+	font-size: 12px;
+}
+
+.hq-form-hint {
+	margin-top: 5px;
+	color: var(--vscode-descriptionForeground);
+	font-size: 12px;
+	line-height: 1.4;
+}
+
+.hq-prompt-button:disabled {
+	opacity: 0.45;
+	cursor: default;
+}

@@ -624,6 +624,12 @@ export async function showForm(options: {
 }): Promise<Record<string, string> | undefined> {
 	const check = async (values: Record<string, string>) =>
 		(await options.validate?.(values)) ?? {};
+	// Over the window first, for forms of plain fields: the screen it asks about
+	// stays in view. Attachments and the Markdown editor keep the dialog tab.
+	if (formFitsWindow(options.fields)) {
+		const inline = await inWindowForm(options, check);
+		if (inline.shown) return inline.value;
+	}
 	return openDialog<Record<string, string>>(
 		{
 			kind: "form",
@@ -683,6 +689,56 @@ export async function showForm(options: {
 			return false;
 		},
 	);
+}
+
+export const FORM_SHOW = "_hitchquill.form.show";
+
+/** Whether a form can be drawn over the window: only plain fields. */
+export function formFitsWindow(fields: readonly FormField[]): boolean {
+	return fields.every((field) => field.type !== "attachments" && !field.editor);
+}
+
+/** Shows the form over the window until its answers pass `check`, each
+ * refusal shown under its field. `shown` is false when this window cannot
+ * (an editor without HitchQuill's workbench). */
+async function inWindowForm(
+	options: {
+		title: string;
+		prompt?: string;
+		accept?: string;
+		fields: FormField[];
+	},
+	check: (values: Record<string, string>) => Promise<FormErrors>,
+): Promise<{ shown: boolean; value?: Record<string, string> }> {
+	let fields = options.fields;
+	let errors: FormErrors | undefined;
+	for (;;) {
+		let answer: { values: Record<string, string> } | null | undefined;
+		try {
+			answer = await vscode.commands.executeCommand<{
+				values: Record<string, string>;
+			} | null>(FORM_SHOW, {
+				title: options.title,
+				...(options.prompt ? { prompt: options.prompt } : {}),
+				accept: options.accept ?? "Save",
+				fields,
+				...(errors ? { errors } : {}),
+			});
+		} catch {
+			return { shown: false };
+		}
+		if (!answer) return { shown: true, value: undefined };
+		const result = await check(answer.values);
+		if (Object.keys(result).length === 0)
+			return { shown: true, value: answer.values };
+		// Ask again with what was typed and why it was refused.
+		fields = fields.map((field) =>
+			field.id in answer.values
+				? { ...field, value: answer.values[field.id] }
+				: field,
+		);
+		errors = result;
+	}
 }
 
 /**

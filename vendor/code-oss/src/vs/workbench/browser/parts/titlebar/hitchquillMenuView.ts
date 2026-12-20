@@ -507,6 +507,254 @@ export function showHitchQuillPrompt(host: HTMLElement, request: IHitchQuillProm
 	});
 }
 
+/**
+ * Several related questions over the window (create an agent, a skill, a
+ * scheduled task). The fields the extension describes (dialogs.ts FormField)
+ * minus attachments and the Markdown editor, which keep their dialog tab.
+ * The main button waits until every shown field that is not optional has an
+ * answer; the extension checks the rest when it is pressed and shows the form
+ * again with the reason under each field.
+ */
+export interface IHitchQuillFormField {
+	readonly id: string;
+	readonly label: string;
+	readonly hint?: string;
+	readonly type: 'text' | 'password' | 'select' | 'textarea';
+	readonly value?: string;
+	readonly placeholder?: string;
+	readonly options?: readonly { readonly value: string; readonly label: string; readonly description?: string }[];
+	readonly optional?: boolean;
+	readonly rows?: number;
+	readonly code?: boolean;
+	readonly showWhen?: { readonly field: string; readonly equals?: string; readonly notEquals?: string };
+}
+
+export interface IHitchQuillFormRequest {
+	readonly title: string;
+	readonly prompt?: string;
+	readonly accept?: string;
+	readonly fields: readonly IHitchQuillFormField[];
+	/** Why the last answers were refused, per field id. */
+	readonly errors?: Readonly<Record<string, string>>;
+}
+
+/** The answers of the fields shown when the main button was pressed; undefined for Cancel. */
+export type HitchQuillFormResult = { values: Record<string, string> } | undefined;
+
+export function showHitchQuillForm(host: HTMLElement, request: IHitchQuillFormRequest): Promise<HitchQuillFormResult> {
+	closeOpen?.();
+	const doc = host.ownerDocument;
+	return new Promise<HitchQuillFormResult>(resolve => {
+		const returnFocus = doc.activeElement as HTMLElement | null;
+		const scrim = make(doc, 'div', 'hq-menu-scrim hq-prompt-scrim hq-form-scrim');
+		const panel = make(doc, 'div', 'hq-menu hq-prompt hq-form');
+		panel.setAttribute('role', 'dialog');
+		panel.setAttribute('aria-modal', 'true');
+		scrim.append(panel);
+
+		const heading = make(doc, 'div', 'hq-prompt-title', request.title);
+		heading.id = 'hq-form-title';
+		panel.setAttribute('aria-labelledby', heading.id);
+		panel.append(heading);
+		if (request.prompt && request.prompt !== request.title) {
+			const body = make(doc, 'div', 'hq-prompt-body', request.prompt);
+			body.id = 'hq-form-body';
+			panel.setAttribute('aria-describedby', body.id);
+			panel.append(body);
+		}
+
+		type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+		const rows: { field: IHitchQuillFormField; wrap: HTMLElement; control: Control; error: HTMLElement }[] = [];
+		const fields = make(doc, 'div', 'hq-form-fields');
+		for (const [index, field] of request.fields.entries()) {
+			const wrap = make(doc, 'div', 'hq-form-field');
+			const id = `hq-form-field-${index}`;
+			const label = make(doc, 'label', 'hq-form-label', field.label);
+			label.htmlFor = id;
+			if (field.optional) {
+				label.append(make(doc, 'span', 'hq-form-optional', ' (optional)'));
+			}
+			let control: Control;
+			if (field.type === 'select') {
+				const select = make(doc, 'select', 'hq-prompt-input hq-form-select');
+				for (const option of field.options ?? []) {
+					const element = make(doc, 'option', undefined, option.label);
+					element.value = option.value;
+					if (option.description) {
+						element.title = option.description;
+					}
+					select.append(element);
+				}
+				select.value = field.value ?? field.options?.[0]?.value ?? '';
+				control = select;
+			} else if (field.type === 'textarea') {
+				const area = make(doc, 'textarea', 'hq-prompt-input hq-form-textarea');
+				area.rows = field.rows ?? 4;
+				area.value = field.value ?? '';
+				area.placeholder = field.placeholder ?? '';
+				area.spellcheck = !field.code;
+				if (field.code) {
+					area.classList.add('code');
+				}
+				control = area;
+			} else {
+				const input = make(doc, 'input', 'hq-prompt-input');
+				input.type = field.type === 'password' ? 'password' : 'text';
+				input.value = field.value ?? '';
+				input.placeholder = field.placeholder ?? '';
+				input.spellcheck = false;
+				input.autocomplete = 'off';
+				control = input;
+			}
+			control.id = id;
+			const error = make(doc, 'div', 'hq-prompt-error');
+			error.id = `${id}-error`;
+			error.setAttribute('aria-live', 'polite');
+			const refused = request.errors?.[field.id];
+			if (refused) {
+				error.textContent = refused;
+				control.setAttribute('aria-invalid', 'true');
+			}
+			const described = [error.id];
+			wrap.append(label, control);
+			if (field.hint) {
+				const hint = make(doc, 'div', 'hq-form-hint', field.hint);
+				hint.id = `${id}-hint`;
+				described.unshift(hint.id);
+				wrap.append(hint);
+			}
+			control.setAttribute('aria-describedby', described.join(' '));
+			wrap.append(error);
+			fields.append(wrap);
+			rows.push({ field, wrap, control, error });
+		}
+		panel.append(fields);
+
+		const byId = new Map(rows.map(row => [row.field.id, row]));
+		const shown = (field: IHitchQuillFormField): boolean => {
+			const when = field.showWhen;
+			if (!when) {
+				return true;
+			}
+			const other = byId.get(when.field);
+			if (!other || !shown(other.field)) {
+				return false;
+			}
+			const value = other.control.value;
+			return when.equals !== undefined ? value === when.equals : when.notEquals !== undefined ? value !== when.notEquals : true;
+		};
+		const values = (): Record<string, string> => {
+			const out: Record<string, string> = {};
+			for (const row of rows) {
+				if (shown(row.field)) {
+					out[row.field.id] = row.control.value;
+				}
+			}
+			return out;
+		};
+		const start = JSON.stringify(rows.map(row => row.control.value));
+
+		const actions = make(doc, 'div', 'hq-prompt-actions');
+		const cancel = make(doc, 'button', 'hq-prompt-button', 'Cancel');
+		cancel.type = 'button';
+		cancel.addEventListener('click', () => finish(undefined));
+		const ok = make(doc, 'button', 'hq-prompt-button primary', request.accept || 'Save');
+		ok.type = 'button';
+		ok.addEventListener('click', () => submit());
+		actions.append(cancel, ok);
+		panel.append(actions);
+
+		const refresh = () => {
+			let ready = true;
+			for (const row of rows) {
+				const visible = shown(row.field);
+				row.wrap.hidden = !visible;
+				if (visible && !row.field.optional && row.field.type !== 'select' && !row.control.value.trim()) {
+					ready = false;
+				}
+			}
+			ok.disabled = !ready;
+		};
+		const submit = () => {
+			refresh();
+			if (!ok.disabled) {
+				finish({ values: values() });
+			}
+		};
+
+		let settled = false;
+		const finish = (result: HitchQuillFormResult) => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			closeOpen = undefined;
+			doc.removeEventListener('keydown', onKey, true);
+			scrim.remove();
+			if (!result && returnFocus?.isConnected) {
+				returnFocus.focus();
+			}
+			resolve(result);
+		};
+		closeOpen = () => finish(undefined);
+
+		const focusable = () => [...panel.querySelectorAll<HTMLElement>('input, select, textarea, button')]
+			.filter(element => !element.closest('[hidden]') && !(element as HTMLButtonElement).disabled);
+		const onKey = (event: KeyboardEvent) => {
+			const active = doc.activeElement;
+			if (event.key === 'Escape') {
+				event.preventDefault();
+				event.stopPropagation();
+				finish(undefined);
+			} else if (event.key === 'Enter' && (active instanceof HTMLInputElement || ((event.metaKey || event.ctrlKey) && active instanceof HTMLTextAreaElement))) {
+				// Enter in a line, or ⌘Enter in a text area, presses the main button.
+				event.preventDefault();
+				event.stopPropagation();
+				submit();
+			} else if (event.key === 'Tab') {
+				const all = focusable();
+				const at = all.indexOf(active as HTMLElement);
+				event.preventDefault();
+				event.stopPropagation();
+				const next = event.shiftKey ? (at <= 0 ? all.length - 1 : at - 1) : (at + 1) % all.length;
+				all[next]?.focus();
+			}
+		};
+		doc.addEventListener('keydown', onKey, true);
+		// A click beside the form is Cancel only while nothing was changed.
+		scrim.addEventListener('mousedown', event => {
+			if (event.target !== scrim) {
+				return;
+			}
+			if (JSON.stringify(rows.map(row => row.control.value)) !== start) {
+				event.preventDefault();
+				return;
+			}
+			finish(undefined);
+		});
+		for (const row of rows) {
+			const changed = () => {
+				if (row.error.textContent) {
+					row.error.textContent = '';
+					row.control.removeAttribute('aria-invalid');
+				}
+				refresh();
+			};
+			row.control.addEventListener('input', changed);
+			row.control.addEventListener('change', changed);
+		}
+
+		refresh();
+		host.append(scrim);
+		// Focus the field to fix, else the first one still empty, else the first.
+		const open = rows.filter(row => !row.wrap.hidden);
+		const first = open.find(row => row.control.getAttribute('aria-invalid'))
+			?? open.find(row => row.field.type !== 'select' && !row.control.value)
+			?? open[0];
+		first?.control.focus();
+	});
+}
+
 /** The profile menu, as the extension describes it (shellLogic.ts AccountMenu). */
 export interface IHitchQuillProfile {
 	readonly name?: string;

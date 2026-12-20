@@ -9393,7 +9393,7 @@ export class ChatView implements vscode.WebviewViewProvider {
 <section id="pending-images" class="composer-images" aria-label="Attached images"></section>
 <div class="prompt-wrap">
 <div id="suggest-popup" class="suggest-popup" role="listbox" aria-label="Suggestions" hidden></div>
-<textarea id="prompt" placeholder="Ask HitchQuill to change, explain, or investigate…" aria-describedby="composer-help" role="combobox" aria-expanded="false" aria-controls="suggest-popup" aria-autocomplete="list" rows="1"></textarea>
+<textarea id="prompt" placeholder="${currentEdition() === "business" ? "Ask HitchQuill anything, or ask it to draft something…" : "Ask HitchQuill to change, explain, or investigate…"}" aria-describedby="composer-help" role="combobox" aria-expanded="false" aria-controls="suggest-popup" aria-autocomplete="list" rows="1"></textarea>
 </div>
 <div class="composer-controls">
 <button type="button" id="attach-plus" class="t-icon-btn" title="Add files, folder, selection, terminal, codebase context or an image (or just type @ or / in the message)" aria-label="Add context" aria-haspopup="listbox"><span data-icon="plus"></span></button>

@@ -1552,7 +1552,9 @@ function setRunningUI(isRunning) {
 			: (limitPlaceholder(budgetStatus) ??
 				(nextPromptText && !prompt.value
 					? nextPromptText
-					: "Ask HitchQuill to change, explain, or investigate…"));
+					: typeof BUSINESS !== "undefined" && BUSINESS
+						? "Ask HitchQuill anything, or ask it to draft something…"
+						: "Ask HitchQuill to change, explain, or investigate…"));
 	prompt.title =
 		!isRunning && nextPromptText && !prompt.value
 			? "Press Tab to use this suggestion"

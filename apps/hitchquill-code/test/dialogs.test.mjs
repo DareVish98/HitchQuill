@@ -160,3 +160,51 @@ test("questions that ask for a word or a yes draw over the window, not as a page
 	);
 	assert.match(shell, /registerCommand\('_hitchquill\.prompt\.show'/);
 });
+
+test("forms of plain fields draw over the window; attachments and the editor keep the tab", () => {
+	const dialogs = readFileSync(path.join(src, "dialogs.ts"), "utf8");
+	assert.match(dialogs, /if \(formFitsWindow\(options\.fields\)\) \{/);
+	assert.match(dialogs, /field\.type !== "attachments" && !field\.editor/);
+	// A refused answer re-shows the form with what was typed and the reasons.
+	assert.match(
+		dialogs,
+		/\{ \.\.\.field, value: answer\.values\[field\.id\] \}/,
+	);
+	assert.match(dialogs, /errors = result;/);
+	const view = readFileSync(
+		new URL(
+			"../../../vendor/code-oss/src/vs/workbench/browser/parts/titlebar/hitchquillMenuView.ts",
+			import.meta.url,
+		),
+		"utf8",
+	);
+	assert.match(view, /export function showHitchQuillForm\(/);
+	// The main button waits for every required shown field.
+	assert.match(view, /ok\.disabled = !ready;/);
+	// A click beside a changed form never loses it.
+	assert.match(
+		view,
+		/JSON\.stringify\(rows\.map\(row => row\.control\.value\)\) !== start/,
+	);
+	const shell = readFileSync(
+		new URL(
+			"../../../vendor/code-oss/src/vs/workbench/browser/parts/titlebar/hitchquillShell.ts",
+			import.meta.url,
+		),
+		"utf8",
+	);
+	assert.match(shell, /registerCommand\('_hitchquill\.form\.show'/);
+});
+
+test("a business user's message box asks in plain words", () => {
+	const chat = readFileSync(path.join(src, "chat.ts"), "utf8");
+	assert.match(
+		chat,
+		/"Ask HitchQuill anything, or ask it to draft something…"/,
+	);
+	const client = readFileSync(path.join(src, "..", "media", "chat.js"), "utf8");
+	assert.match(
+		client,
+		/typeof BUSINESS !== "undefined" && BUSINESS\s*\? "Ask HitchQuill anything, or ask it to draft something…"/,
+	);
+});

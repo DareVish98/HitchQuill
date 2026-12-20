@@ -5,7 +5,7 @@
 
 import './media/hitchquillShell.css';
 import { $, addDisposableListener, append, EventType, getActiveWindow, reset } from '../../../../base/browser/dom.js';
-import { closeHitchQuillMenu, type IHitchQuillMenuRequest, type IHitchQuillProfile, type IHitchQuillPromptRequest, openHitchQuillProfile, showHitchQuillMenu, showHitchQuillPrompt } from './hitchquillMenuView.js';
+import { closeHitchQuillMenu, type IHitchQuillFormRequest, type IHitchQuillMenuRequest, type IHitchQuillProfile, type IHitchQuillPromptRequest, openHitchQuillProfile, showHitchQuillForm, showHitchQuillMenu, showHitchQuillPrompt } from './hitchquillMenuView.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { isMacintosh } from '../../../../base/common/platform.js';
 import { localize } from '../../../../nls.js';
@@ -74,6 +74,15 @@ CommandsRegistry.registerCommand('_hitchquill.prompt.show', (_accessor, request:
 	const doc = getActiveWindow().document;
 	const host = (doc.querySelector('.monaco-workbench') as HTMLElement | null) ?? doc.body;
 	return showHitchQuillPrompt(host, request);
+});
+
+CommandsRegistry.registerCommand('_hitchquill.form.show', (_accessor, request: IHitchQuillFormRequest) => {
+	if (!request || typeof request.title !== 'string' || !Array.isArray(request.fields)) {
+		return undefined;
+	}
+	const doc = getActiveWindow().document;
+	const host = (doc.querySelector('.monaco-workbench') as HTMLElement | null) ?? doc.body;
+	return showHitchQuillForm(host, request);
 });
 
 /** ⌘K: screens, chats, Library sections, then files and commands (the extension's list). */

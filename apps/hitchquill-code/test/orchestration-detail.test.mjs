@@ -50,7 +50,8 @@ test("the host sends each child's last report in full, as markdown", () => {
 });
 
 test("the selected child is a card: report rendered, short worktree, taller box", () => {
-	const page = read("media/orchestration.js");
+	const page =
+		read("media/orchestration.js") + read("media/orchestration-ui.mjs");
 	assert.match(page, /function selectedPanel\(selected, w\)/);
 	assert.match(
 		page,
@@ -128,7 +129,8 @@ test("a step that waits for others shows as waiting, after what it follows", () 
 	const multi = read("src/multiChat.ts");
 	assert.match(multi, /held: waiting && !blocked/);
 	assert.match(multi, /orchestrationAfter/);
-	const page = read("media/orchestration.js");
+	const page =
+		read("media/orchestration.js") + read("media/orchestration-ui.mjs");
 	assert.match(page, /function orderChildren\(children\)/);
 	assert.match(page, /if \(item\.held\) return "Waiting"/);
 	assert.match(page, /`Waits for \$\{waitsFor\(child\)\}`/);

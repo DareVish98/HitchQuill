@@ -45,7 +45,7 @@ test("Library exposes a live repo and folder canvas browser", () => {
 	assert.match(extension, /new CanvasesTree\(output\)/);
 	assert.match(
 		extension,
-		/new LibraryPanel\(extensionContext, \{[\s\S]*canvases,/,
+		/const libraryDeps: LibraryDependencies = \{[\s\S]*canvases,/,
 	);
 	assert.match(library, /repos: deps\.canvases\.snapshot\(\)/);
 	assert.match(library, /deps\.canvases\.refresh\(\)/);

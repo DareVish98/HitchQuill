@@ -181,7 +181,7 @@ function developerModel(canSwitchView: boolean, memory: HomeItem): HomeModel {
 						label: "Open recent",
 						description: "Jump back into a project",
 						icon: "clock",
-						command: "workbench.action.openRecent",
+						command: "hitchquill.shell.openRecent",
 						keywords: "repo project workspace",
 					},
 				],

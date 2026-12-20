@@ -18,7 +18,9 @@ const load = (relative) => {
 };
 const clashes = load("../extension/src/stepClashes.ts");
 const templates = load("../extension/src/orchestrationTemplates.ts");
-const page = read("../extension/media/orchestration.js");
+const page =
+	read("../extension/media/orchestration.js") +
+	read("../extension/media/orchestration-ui.mjs");
 const grid = read("../extension/media/workspace.js");
 const multi = read("../extension/src/multiChat.ts");
 const view = read("../extension/src/orchestrationView.ts");

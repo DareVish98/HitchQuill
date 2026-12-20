@@ -47,6 +47,24 @@ export type GreyChoice = {
 };
 
 export const ACCENTS: Record<string, AccentChoice> = {
+	ember: {
+		label: "Ember",
+		dark: {
+			base: "#ff643e",
+			hover: "#ff7957",
+			link: "#ff9a7e",
+			selection: "#2c2e33",
+			onAccent: "#18110e",
+		},
+		light: {
+			// Text on the warm paper needs the deeper coral to stay readable.
+			base: "#ff643e",
+			hover: "#ff7957",
+			link: "#982e14",
+			selection: "#e4e1db",
+			onAccent: "#18110e",
+		},
+	},
 	indigo: {
 		label: "Indigo",
 		dark: {
@@ -186,6 +204,31 @@ export const ACCENTS: Record<string, AccentChoice> = {
 };
 
 export const GREYS: Record<string, GreyChoice> = {
+	graphite: {
+		label: "Graphite",
+		dark: {
+			activity: "#141517",
+			editor: "#151618",
+			side: "#1b1c1f",
+			input: "#222428",
+			hover: "#2c2e33",
+			border: "#303237",
+			faint: "#8c919b",
+			muted: "#adb1bb",
+			fg: "#f5f3f0",
+		},
+		light: {
+			activity: "#f8f7f4",
+			editor: "#fffefa",
+			side: "#f3f1ec",
+			input: "#ebe8e1",
+			hover: "#e4e1db",
+			border: "#dbd8d1",
+			faint: "#676963",
+			muted: "#575951",
+			fg: "#292825",
+		},
+	},
 	charcoal: {
 		label: "Charcoal",
 		dark: {
@@ -289,8 +332,8 @@ export const GREYS: Record<string, GreyChoice> = {
 };
 
 /** What the shipped themes use. */
-export const DEFAULT_ACCENT = "indigo";
-export const DEFAULT_GREY = "charcoal";
+export const DEFAULT_ACCENT = "ember";
+export const DEFAULT_GREY = "graphite";
 
 /** The editor's theme names, as `workbench.colorCustomizations` scopes them. */
 export const THEME_SCOPES: Record<ThemeMode, string> = {

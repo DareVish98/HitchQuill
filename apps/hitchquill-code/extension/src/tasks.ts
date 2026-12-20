@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import type { AgentEvent } from "./rpc";
+import { stepFromRequest, stepLabel, type TaskStep } from "./taskLabels";
 
 export type TaskState =
 	"running" | "waiting" | "complete" | "failed" | "cancelled";
@@ -11,6 +12,26 @@ export interface TaskRecord {
 	state: TaskState;
 	kind: "session" | "task" | "verification";
 	children: TaskRecord[];
+	/** What a step under a chat did, so the Activity page can name it in the
+	 * words of the view it is in. */
+	step?: TaskStep;
+}
+
+/** The records with every step named for the view: plain words for a
+ * business user, who also does not see a step's raw output. */
+export function labelTasks(
+	records: TaskRecord[],
+	business: boolean,
+): TaskRecord[] {
+	return records.map((record) => ({
+		...record,
+		label: record.step ? stepLabel(record.step, business) : record.label,
+		detail:
+			business && record.step && record.step.kind !== "approval"
+				? undefined
+				: record.detail,
+		children: labelTasks(record.children, business),
+	}));
 }
 
 export class TaskTree implements vscode.TreeDataProvider<TaskRecord> {
@@ -68,28 +89,32 @@ export class TaskTree implements vscode.TreeDataProvider<TaskRecord> {
 			let label: string;
 			let detail: string | undefined;
 			let state: TaskState;
+			let step: TaskStep | undefined;
 			switch (event.type) {
 				case "tool_request":
 					id = event.request.id;
-					label = event.request.tool;
+					step = stepFromRequest(event.request);
+					label = stepLabel(step);
 					detail = event.reason;
 					state = "running";
 					break;
 				case "tool_result":
 					id = event.requestId;
-					label = "Tool result";
+					step = { kind: "result" };
+					label = stepLabel(step);
 					detail = event.result;
 					state = "complete";
 					break;
 				case "approval_request":
 					id = event.requestId;
-					label = `${event.effect} approval`;
+					step = { kind: "approval", effect: event.effect };
+					label = stepLabel(step);
 					detail = event.reason;
 					state = "waiting";
 					break;
 				case "approval":
 					id = event.requestId;
-					label = "Approval";
+					label = event.decision === "approved" ? "Approved" : "Declined";
 					detail = event.decision;
 					state = event.decision === "approved" ? "complete" : "failed";
 					break;
@@ -124,6 +149,7 @@ export class TaskTree implements vscode.TreeDataProvider<TaskRecord> {
 					state,
 					kind: "task",
 					children: [],
+					step,
 				});
 			}
 		}

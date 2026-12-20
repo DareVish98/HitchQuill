@@ -476,6 +476,8 @@ test("the composer submits an image without requiring textbox content", async ()
 		mode: { value: "Agent" },
 		running: false,
 		runSlashCommand: () => false,
+		// Local chats send the text as typed (a cloud one starts with /cloud).
+		withWhere: (text) => text,
 		sendPrompt: (...args) => sent.push(args),
 	};
 	const submit = runInNewContext(`${chat.slice(start, end)}\nsubmit`, state);

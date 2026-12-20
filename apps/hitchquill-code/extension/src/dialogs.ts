@@ -21,6 +21,11 @@ let extensionUri: vscode.Uri | undefined;
 /** Called once from `activate`. Until then the native prompts are used. */
 export function installDialogs(context: vscode.ExtensionContext): void {
 	extensionUri = context.extensionUri;
+	context.subscriptions.push(
+		vscode.commands.registerCommand(FORM_ATTACH, (call: FormAttachCall) =>
+			answerFormAttach(call),
+		),
+	);
 }
 
 type DialogItem = {
@@ -110,49 +115,93 @@ export function showInputBox(
 	token?: vscode.CancellationToken,
 ): Thenable<string | undefined> {
 	const native = () => vscode.window.showInputBox(options, token);
-	if (!extensionUri) return native();
 	const title =
 		options.title ?? firstSentence(options.prompt) ?? "Enter a value";
-	return openDialog<string>(
-		{
-			kind: "input",
+	const check = async (value: string) => {
+		const result = (await (options.validateInput?.(value) as
+			| Validation
+			| undefined)) as
+			| string
+			| vscode.InputBoxValidationMessage
+			| undefined
+			| null;
+		const text = typeof result === "string" ? result : result?.message;
+		const severity =
+			result && typeof result === "object" ? result.severity : undefined;
+		return {
+			text: text ?? "",
+			error:
+				Boolean(text) &&
+				(severity === undefined ||
+					severity === vscode.InputBoxValidationSeverity.Error),
+		};
+	};
+	const asTab = () => {
+		if (!extensionUri) return native();
+		return openDialog<string>(
+			{
+				kind: "input",
+				title,
+				// The title is a short form of the prompt; keep the full prompt as the
+				// line under it when they differ.
+				prompt: options.prompt ?? "",
+				value: options.value ?? "",
+				placeholder: options.placeHolder ?? "",
+				password: options.password === true,
+				accept: "OK",
+			},
 			title,
-			// The title is a short form of the prompt; keep the full prompt as the
-			// line under it when they differ.
-			prompt: options.prompt ?? "",
-			value: options.value ?? "",
-			placeholder: options.placeHolder ?? "",
-			password: options.password === true,
-			accept: "OK",
-		},
-		title,
-		async (message, reply) => {
-			if (message.type !== "validate") return;
-			const result = (await (options.validateInput?.(message.value) as
-				| Validation
-				| undefined)) as
-				| string
-				| vscode.InputBoxValidationMessage
-				| undefined
-				| null;
-			const text = typeof result === "string" ? result : result?.message;
-			const severity =
-				result && typeof result === "object" ? result.severity : undefined;
-			reply({
-				type: "validation",
-				id: message.id,
-				message: text ?? "",
-				error:
-					Boolean(text) &&
-					(severity === undefined ||
-						severity === vscode.InputBoxValidationSeverity.Error),
-			});
-		},
-		(message) => (message.type === "submit" ? message.value : undefined),
-		token,
-	).catch(native);
+			async (message, reply) => {
+				if (message.type !== "validate") return;
+				const result = await check(message.value);
+				reply({
+					type: "validation",
+					id: message.id,
+					message: result.text,
+					error: result.error,
+				});
+			},
+			(message) => (message.type === "submit" ? message.value : undefined),
+			token,
+		).catch(native);
+	};
+	// Over the window first: the screen it asks about stays in view. An answer
+	// the caller refuses comes back with the reason under the field.
+	return (async () => {
+		let value = options.value ?? "";
+		let error: string | undefined;
+		for (;;) {
+			if (token?.isCancellationRequested) return undefined;
+			const prompt = await inWindowPrompt(
+				{
+					kind: "input",
+					title,
+					...(options.prompt && options.prompt !== title
+						? { prompt: options.prompt }
+						: {}),
+					value,
+					...(options.placeHolder ? { placeholder: options.placeHolder } : {}),
+					...(options.password ? { password: true } : {}),
+					...(error ? { error } : {}),
+				},
+				token,
+			);
+			if (!prompt.shown) return asTab();
+			const answer = prompt.value;
+			if (!answer || !("value" in answer)) return undefined;
+			value = answer.value;
+			const result = await check(value);
+			if (!result.error) return value;
+			error = result.text;
+		}
+	})();
 }
 
+export function showQuickPick<T extends vscode.QuickPickItem>(
+	items: readonly T[] | Thenable<readonly T[]>,
+	options: vscode.QuickPickOptions & { canPickMany: true },
+	token?: vscode.CancellationToken,
+): Thenable<T[] | undefined>;
 export function showQuickPick<T extends vscode.QuickPickItem>(
 	items: readonly T[] | Thenable<readonly T[]>,
 	options?: vscode.QuickPickOptions,
@@ -174,9 +223,13 @@ export function showQuickPick(
 				...args: unknown[]
 			) => Thenable<unknown>
 		)(items, options, token);
-	if (!extensionUri || options.canPickMany) return native();
 	return Promise.resolve(items).then(async (resolved) => {
 		const list = [...resolved];
+		// A menu over the window first; the dialog tab only where it cannot open.
+		const menu = await inWindowMenu(list, options, token);
+		if (menu.shown) return menu.value;
+		if (!extensionUri) return native();
+		if (options.canPickMany) return native();
 		const title = options.title ?? options.placeHolder ?? "Choose an option";
 		const view: DialogItem[] = list.map((item) =>
 			typeof item === "string"
@@ -456,7 +509,24 @@ function messageDialog(tone: "info" | "warning" | "error") {
 		// opens and no focus has to be given back. If the page cannot take it,
 		// the question opens in a small window as before.
 		const inline = fromOwnWindow.getStore()?.confirm;
-		if (!inline) return inWindow();
+		// Over the window: the screen behind the question stays in view.
+		const overWindow = () =>
+			inWindowPrompt({
+				kind: "choice",
+				title,
+				...(prompt ? { prompt } : {}),
+				tone,
+				buttons: labels,
+			}).then((answer) =>
+				answer.shown
+					? chosen(
+							answer.value && "index" in answer.value
+								? answer.value.index
+								: undefined,
+						)
+					: inWindow(),
+			);
+		if (!inline) return overWindow();
 		return inline({
 			title,
 			...(prompt ? { detail: prompt } : {}),
@@ -559,6 +629,10 @@ export async function showForm(options: {
 }): Promise<Record<string, string> | undefined> {
 	const check = async (values: Record<string, string>) =>
 		(await options.validate?.(values)) ?? {};
+	// Over the window first, so the screen it asks about stays in view. The
+	// dialog tab is for an editor without HitchQuill's workbench.
+	const inline = await inWindowForm(options, check);
+	if (inline.shown) return inline.value;
 	return openDialog<Record<string, string>>(
 		{
 			kind: "form",
@@ -618,4 +692,238 @@ export async function showForm(options: {
 			return false;
 		},
 	);
+}
+
+export const FORM_SHOW = "_hitchquill.form.show";
+/** The window's form asks this about its attachments field (vendor hitchquillShell.ts). */
+export const FORM_ATTACH = "hitchquill._formAttach";
+
+type FormAttachCall = {
+	formId?: string;
+	op?: "pick" | "remove" | "bytes" | "image" | "uris";
+	id?: string;
+	name?: string;
+	mimeType?: string;
+	dataBase64?: string;
+	uris?: string[];
+};
+
+/** The attachments of each form open over the window, and the list last shown. */
+const openForms = new Map<
+	string,
+	{ attachments: FormAttachments; items: AttachmentChip[] }
+>();
+
+/** One change to an open form's attachments; answers with the list as it is
+ * now, or undefined for a form that is no longer open. */
+export async function answerFormAttach(
+	call: FormAttachCall,
+): Promise<AttachmentChip[] | undefined> {
+	const form = call?.formId ? openForms.get(call.formId) : undefined;
+	if (!form) return undefined;
+	const { attachments } = form;
+	let items: AttachmentChip[];
+	if (call.op === "pick") items = await attachments.pick();
+	else if (call.op === "remove" && call.id) items = attachments.remove(call.id);
+	else if (call.op === "bytes" && call.name && call.dataBase64)
+		items = await attachments.addBytes(call.name, call.dataBase64);
+	else if (call.op === "image" && call.mimeType && call.dataBase64)
+		items = attachments.addImage(call.name, call.mimeType, call.dataBase64);
+	else if (call.op === "uris" && Array.isArray(call.uris))
+		items = await attachments.addUris(
+			call.uris.filter((uri): uri is string => typeof uri === "string"),
+		);
+	else return form.items;
+	form.items = items;
+	return items;
+}
+
+/** Shows the form over the window until its answers pass `check`, each
+ * refusal shown under its field. `shown` is false when this window cannot
+ * (an editor without HitchQuill's workbench). */
+async function inWindowForm(
+	options: {
+		title: string;
+		prompt?: string;
+		accept?: string;
+		fields: FormField[];
+		attachments?: FormAttachments;
+	},
+	check: (values: Record<string, string>) => Promise<FormErrors>,
+): Promise<{ shown: boolean; value?: Record<string, string> }> {
+	const formId = options.attachments ? randomUUID() : undefined;
+	if (formId && options.attachments)
+		openForms.set(formId, { attachments: options.attachments, items: [] });
+	try {
+		return await askInWindow(options, check, formId);
+	} finally {
+		if (formId) openForms.delete(formId);
+	}
+}
+
+async function askInWindow(
+	options: {
+		title: string;
+		prompt?: string;
+		accept?: string;
+		fields: FormField[];
+	},
+	check: (values: Record<string, string>) => Promise<FormErrors>,
+	formId: string | undefined,
+): Promise<{ shown: boolean; value?: Record<string, string> }> {
+	let fields = options.fields;
+	let errors: FormErrors | undefined;
+	for (;;) {
+		let answer: { values: Record<string, string> } | null | undefined;
+		try {
+			answer = await vscode.commands.executeCommand<{
+				values: Record<string, string>;
+			} | null>(FORM_SHOW, {
+				title: options.title,
+				...(options.prompt ? { prompt: options.prompt } : {}),
+				accept: options.accept ?? "Save",
+				fields,
+				...(errors ? { errors } : {}),
+				...(formId
+					? { formId, attached: openForms.get(formId)?.items ?? [] }
+					: {}),
+			});
+		} catch {
+			return { shown: false };
+		}
+		if (!answer) return { shown: true, value: undefined };
+		const result = await check(answer.values);
+		if (Object.keys(result).length === 0)
+			return { shown: true, value: answer.values };
+		// Ask again with what was typed and why it was refused.
+		fields = fields.map((field) =>
+			field.id in answer.values
+				? { ...field, value: answer.values[field.id] }
+				: field,
+		);
+		errors = result;
+	}
+}
+
+/**
+ * A menu of places and actions (⌘K, the account menu, a chat's ⋯): the
+ * editor's floating picker, not a dialog tab. Nothing typed can be lost, and
+ * the screen behind it (the chat an action applies to) stays in view and in
+ * front.
+ */
+export function showMenuPick<T extends vscode.QuickPickItem>(
+	items: readonly T[],
+	options: vscode.QuickPickOptions & { search?: boolean },
+): Thenable<T | undefined> {
+	return inWindowMenu(items, options).then((menu) =>
+		menu.shown
+			? (menu.value as T | undefined)
+			: vscode.window.showQuickPick(items, options),
+	);
+}
+
+/** The editor's own menu over the window (vendor titlebar/hitchquillMenuView.ts). */
+const MENU_SHOW = "_hitchquill.menu.show";
+const MENU_CLOSE = "_hitchquill.menu.close";
+const PROMPT_SHOW = "_hitchquill.prompt.show";
+
+type PromptRequest = {
+	kind: "input" | "choice";
+	title: string;
+	prompt?: string;
+	value?: string;
+	placeholder?: string;
+	password?: boolean;
+	buttons?: string[];
+	tone?: "info" | "warning" | "error";
+	error?: string;
+};
+type PromptAnswer = { value: string } | { index: number } | undefined;
+
+/** A question over the window (vendor titlebar/hitchquillMenuView.ts); not
+ * shown when the editor has no such question (then the dialog tab is used). */
+async function inWindowPrompt(
+	request: PromptRequest,
+	token?: vscode.CancellationToken,
+): Promise<{ shown: boolean; value?: PromptAnswer }> {
+	const cancel = token?.onCancellationRequested(() => {
+		void vscode.commands.executeCommand(MENU_CLOSE).then(undefined, () => {});
+	});
+	try {
+		const answer = await vscode.commands.executeCommand<PromptAnswer | null>(
+			PROMPT_SHOW,
+			request,
+		);
+		return { shown: true, value: answer ?? undefined };
+	} catch {
+		return { shown: false };
+	} finally {
+		cancel?.dispose();
+	}
+}
+
+/**
+ * Asks the window to draw the choice as a menu: rows to click, a search box
+ * for long lists, ticks and Done for several. `shown` is false when this
+ * window cannot (an editor without HitchQuill's workbench).
+ */
+async function inWindowMenu(
+	list: readonly unknown[],
+	options: vscode.QuickPickOptions & {
+		canPickMany?: boolean;
+		search?: boolean;
+	},
+	token?: vscode.CancellationToken,
+): Promise<{ shown: boolean; value?: unknown }> {
+	const items = list.map((item) => {
+		if (typeof item === "string") return { label: withoutIcons(item) };
+		const pick = item as vscode.QuickPickItem;
+		const label = String(pick.label ?? "");
+		const glyph = /^\$\(([\w~-]+)\)/.exec(label)?.[1];
+		const view = extras(item);
+		return {
+			label: withoutIcons(label),
+			...(pick.description
+				? { description: withoutIcons(pick.description) }
+				: {}),
+			...(pick.detail ? { detail: withoutIcons(pick.detail) } : {}),
+			...(pick.kind === vscode.QuickPickItemKind.Separator
+				? { separator: true }
+				: {}),
+			...(pick.picked ? { picked: true } : {}),
+			...(glyph ? { icon: glyph.replace(/~.*$/, "") } : {}),
+			...view,
+		};
+	});
+	const request = {
+		...(options.title ? { title: options.title } : {}),
+		...(options.placeHolder ? { placeholder: options.placeHolder } : {}),
+		items,
+		...(options.canPickMany ? { multi: true } : {}),
+		...(options.search ? { search: true } : {}),
+	};
+	const cancel = token?.onCancellationRequested(() => {
+		void vscode.commands.executeCommand(MENU_CLOSE).then(undefined, () => {});
+	});
+	try {
+		const result = await vscode.commands.executeCommand<
+			number | number[] | undefined | null
+		>(MENU_SHOW, request);
+		if (Array.isArray(result))
+			return {
+				shown: true,
+				value: result
+					.filter((index) => Number.isInteger(index))
+					.map((index) => list[index])
+					.filter((value) => value !== undefined),
+			};
+		return {
+			shown: true,
+			value: typeof result === "number" ? list[result] : undefined,
+		};
+	} catch {
+		return { shown: false };
+	} finally {
+		cancel?.dispose();
+	}
 }

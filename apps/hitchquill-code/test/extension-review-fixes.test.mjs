@@ -157,9 +157,9 @@ test("settings sync, view switching and the welcome command are safe to repeat",
 	// A skill is not downloaded again within the hour, nor rewritten unchanged.
 	assert.match(source, /Date\.now\(\) - installed\.mtimeMs < SKILL_REFRESH_MS/);
 	assert.match(source, /if \(current !== text\)/);
-	// Applying a view is one at a time; the delayed sidebar open obeys the view.
+	// Applying a view is one at a time; the delayed sidebar open obeys the layout.
 	assert.match(source, /private applyShell\(\): Promise<void> \{/);
-	assert.match(source, /if \(this\.effective\(\) !== "business"\) return;/);
+	assert.match(source, /if \(!this\.appLayout\) return;/);
 	assert.match(
 		source,
 		/missing = Object\.keys\(BUSINESS_WORKBENCH_SETTINGS\)\.filter/,

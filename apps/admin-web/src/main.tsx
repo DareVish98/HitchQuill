@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ArtifactsPage } from "./ArtifactsPage";
 import { AdminApp } from "./admin/AdminApp";
+import "./inApp";
 import { EmptyState, SkeletonFigures, SkeletonRows } from "./ui";
 import "./styles.css";
 

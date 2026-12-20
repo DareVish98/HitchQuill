@@ -241,6 +241,12 @@ export class DiffManager
 				command: "hitchquill.applySelectedEdits",
 				arguments: [target.requestId],
 			}),
+			// The app layout has no editor title bar, where Reject used to be.
+			new vscode.CodeLens(top, {
+				title: "Reject every change",
+				command: "hitchquill.rejectDiff",
+				arguments: [target.requestId],
+			}),
 		];
 		for (const hunk of file.hunks) {
 			const range = new vscode.Range(

@@ -436,7 +436,9 @@ export class ReviewView
 			cloud: isBusiness() ? undefined : this.cloud?.view(),
 			empty: this.following
 				? "Focus a tile to see its changes."
-				: "Open a chat to see its changes.",
+				: isBusiness()
+					? "Open a chat to see what it made for you."
+					: "Open a chat to see its changes.",
 		};
 		const text = JSON.stringify(message);
 		if (text === this.lastPosted) return;

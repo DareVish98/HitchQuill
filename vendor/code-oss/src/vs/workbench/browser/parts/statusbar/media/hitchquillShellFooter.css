@@ -1,0 +1,22 @@
+/*---------------------------------------------------------------------------------------------
+ *  HitchQuill: the app shell's footer (the status bar in the business view).
+ *--------------------------------------------------------------------------------------------*/
+
+.monaco-workbench .part.statusbar.hq-shell-on {
+	height: 30px;
+	font-family: "Hanken Grotesk", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+	font-size: 11.5px;
+	color: var(--vscode-descriptionForeground);
+	border-top: 1px solid var(--vscode-panel-border, transparent);
+	padding: 0 clamp(10px, 2.2vw, 52px);
+	box-sizing: border-box;
+}
+
+.monaco-workbench .part.statusbar.hq-shell-on > .items-container > .statusbar-item {
+	line-height: 29px;
+}
+
+.monaco-workbench .part.statusbar.hq-shell-on > .items-container > .statusbar-item > .statusbar-item-label {
+	padding: 1px 6px;
+	border-radius: 6px;
+}

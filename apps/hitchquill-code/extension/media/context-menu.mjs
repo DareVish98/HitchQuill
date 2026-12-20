@@ -9,11 +9,20 @@ export function showContextMenu(event, items, doc = document) {
 	menu.setAttribute("role", "menu");
 	const close = () => closeContextMenu(doc);
 	for (const item of items) {
+		// A line between groups.
+		if (item.separator) {
+			const line = doc.createElement("div");
+			line.className = "t-context-menu-sep";
+			line.setAttribute("role", "separator");
+			menu.append(line);
+			continue;
+		}
 		const button = doc.createElement("button");
 		button.type = "button";
 		button.className = "t-context-menu-item";
 		button.setAttribute("role", "menuitem");
 		button.textContent = item.label;
+		if (item.danger) button.classList.add("danger");
 		button.addEventListener("click", () => {
 			close();
 			item.run();
@@ -41,6 +50,13 @@ export function showContextMenu(event, items, doc = document) {
 	};
 	const key = (next) => {
 		if (next.key === "Escape") close();
+		else if (next.key === "ArrowDown" || next.key === "ArrowUp") {
+			const rows = [...menu.querySelectorAll("button")];
+			const at = rows.indexOf(doc.activeElement);
+			const step = next.key === "ArrowDown" ? 1 : -1;
+			rows[(at + step + rows.length) % rows.length]?.focus();
+			next.preventDefault();
+		}
 	};
 	doc.addEventListener("pointerdown", away, true);
 	doc.addEventListener("keydown", key, true);

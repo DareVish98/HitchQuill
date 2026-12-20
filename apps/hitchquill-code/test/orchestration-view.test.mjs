@@ -6,7 +6,9 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const launcher = read("../extension/media/launcher.js");
 const multi = read("../extension/src/multiChat.ts");
 const view = read("../extension/src/orchestrationView.ts");
-const page = read("../extension/media/orchestration.js");
+const page =
+	read("../extension/media/orchestration.js") +
+	read("../extension/media/orchestration-ui.mjs");
 
 test("orchestrations are listed before plain folders", () => {
 	const order = launcher.indexOf(
@@ -338,10 +340,15 @@ test("the full prompt opens as rendered markdown, not raw marks", () => {
 
 test("a step that stopped partial or blocked can be finished or accepted from the page", async () => {
 	const { readFile } = await import("node:fs/promises");
-	const page = await readFile(
-		new URL("../extension/media/orchestration.js", import.meta.url),
-		"utf8",
-	);
+	const page =
+		(await readFile(
+			new URL("../extension/media/orchestration.js", import.meta.url),
+			"utf8",
+		)) +
+		(await readFile(
+			new URL("../extension/media/orchestration-ui.mjs", import.meta.url),
+			"utf8",
+		));
 	const view = await readFile(
 		new URL("../extension/src/orchestrationView.ts", import.meta.url),
 		"utf8",
@@ -364,7 +371,9 @@ test("a step that stopped partial or blocked can be finished or accepted from th
 });
 
 test("needs you has one tab per chat waiting on the person", async () => {
-	const page = read("../extension/media/orchestration.js");
+	const page =
+		read("../extension/media/orchestration.js") +
+		read("../extension/media/orchestration-ui.mjs");
 	// The orchestrator when it needs you, then each step that asks, wants an
 	// approval, failed, or stopped partial or blocked.
 	assert.match(

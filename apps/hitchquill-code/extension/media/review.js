@@ -2931,6 +2931,8 @@ window.addEventListener("message", (event) => {
 		server: data.server !== false,
 		cloud: data.cloud,
 	};
+	// The business view takes the app's (the design mocks') look.
+	document.body.dataset.edition = current.business ? "business" : "developer";
 	render();
 });
 

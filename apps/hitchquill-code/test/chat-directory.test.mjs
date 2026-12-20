@@ -46,7 +46,12 @@ test("business folders live in ~/HitchQuill; developers keep the repository's", 
 		"/home/ada/HitchQuill",
 	);
 	assert.equal(directory.chatFolderRoot(false, "/work/repo"), "/work/repo");
-	assert.equal(directory.chatFolderRoot(false, undefined), undefined);
+	// A developer with no folder open files where an orchestration started
+	// there was kept: their home.
+	assert.equal(
+		directory.chatFolderRoot(false, undefined, "/home/ada"),
+		"/home/ada",
+	);
 });
 
 test("a developer switching to business keeps their folders, once", () => {
@@ -152,7 +157,15 @@ test("the business sidebar wires the merged list, routing and folders", async ()
 	const multi = await read("src/multiChat.ts");
 	// Folders come from the user's store in the business view.
 	assert.match(multi, /private folderRoot\(\)/);
-	assert.match(multi, /\.\.\.\(isBusiness\(\) \? this\.foreignChats : \[\]\)/);
+	// The business view lists every repository's chats (the central app too, by city).
+	assert.match(
+		multi,
+		/\.\.\.\(this\.listsOtherChats\(\) \? this\.foreignChats : \[\]\)/,
+	);
+	assert.match(
+		multi,
+		/return isBusiness\(\) \|\| \(shellOn\(\) && cityLink\(\) !== undefined\);/,
+	);
 	// Open, side, delete and rename reach the manager that owns the chat.
 	for (const action of ["openSession", "openToSide", "renameChat"])
 		assert.match(multi, new RegExp(`manager\\.${action}\\(other\\.id`));

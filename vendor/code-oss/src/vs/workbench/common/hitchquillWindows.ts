@@ -25,6 +25,11 @@ export interface IHitchQuillWindowDescriptor {
 	 * `workspace` (per folder), `global` (per profile) or `false` (never).
 	 */
 	readonly persist?: 'workspace' | 'global' | false;
+	/**
+	 * A small companion window (Mini HQ) that may be narrower than the
+	 * editor's usual minimum. See `HITCHQUILL_SMALL_WINDOW_MIN_SIZE`.
+	 */
+	readonly small?: boolean;
 }
 
 export interface IHitchQuillWindowBounds {
@@ -43,6 +48,9 @@ export interface IHitchQuillWorkArea {
 
 /** Smallest window a dedicated surface is opened at. */
 export const HITCHQUILL_WINDOW_MIN_SIZE = { width: 480, height: 360 } as const;
+
+/** Smallest size of a small companion window (Mini HQ). */
+export const HITCHQUILL_SMALL_WINDOW_MIN_SIZE = { width: 260, height: 200 } as const;
 
 /** How much of a window must stay on a display to count as visible. */
 export const HITCHQUILL_WINDOW_VISIBLE_MARGIN = 128;
@@ -74,13 +82,13 @@ export function toHitchQuillWindowDescriptor(value: unknown): IHitchQuillWindowD
 	if (!value || typeof value !== 'object') {
 		return undefined;
 	}
-	const candidate = value as { key?: unknown; title?: unknown; persist?: unknown };
+	const candidate = value as { key?: unknown; title?: unknown; persist?: unknown; small?: unknown };
 	if (!isHitchQuillWindowKey(candidate.key)) {
 		return undefined;
 	}
 	const title = typeof candidate.title === 'string' && candidate.title.trim() ? candidate.title.trim().slice(0, 200) : candidate.key;
 	const persist = candidate.persist === 'workspace' || candidate.persist === 'global' ? candidate.persist : false;
-	return { key: candidate.key, title, persist };
+	return candidate.small === true ? { key: candidate.key, title, persist, small: true } : { key: candidate.key, title, persist };
 }
 
 /**

@@ -80,6 +80,89 @@ export type OrchestrationViewActions = {
 	closed?(folderId: string): void;
 };
 
+/** What an orchestration's page posts: the full tab and the app's
+ * Orchestrations page send the same messages. */
+export type OrchestrationMessage = {
+	type?: string;
+	sessionId?: string;
+	text?: string;
+	runId?: string;
+	requestId?: string;
+	answer?: string;
+	approved?: boolean;
+	action?: string;
+	url?: string;
+};
+
+/** Routes one message from an orchestration's page to what it asks for. */
+export function routeOrchestrationMessage(
+	folderId: string,
+	message: OrchestrationMessage,
+	actions: OrchestrationViewActions,
+	parentSessionId: string | undefined,
+): void {
+	if (!message || typeof message !== "object") return;
+	if (message.type === "openChat" && message.sessionId)
+		actions.openChat(message.sessionId);
+	else if (message.type === "openParent") {
+		if (parentSessionId) actions.openChat(parentSessionId);
+	} else if (message.type === "openOnGrid") actions.openOnGrid(folderId);
+	else if (message.type === "stop") actions.stop(folderId);
+	else if (
+		message.type === "answer" &&
+		message.sessionId &&
+		message.runId &&
+		message.requestId &&
+		typeof message.answer === "string"
+	)
+		actions.answer(
+			message.sessionId,
+			message.runId,
+			message.requestId,
+			message.answer,
+		);
+	else if (
+		message.type === "decide" &&
+		message.sessionId &&
+		message.runId &&
+		message.requestId &&
+		typeof message.approved === "boolean"
+	)
+		actions.decide(
+			message.sessionId,
+			message.runId,
+			message.requestId,
+			message.approved,
+		);
+	else if (
+		message.type === "step" &&
+		message.sessionId &&
+		message.action &&
+		STEP_ACTIONS.has(message.action)
+	)
+		actions.stepAction(
+			folderId,
+			message.sessionId,
+			message.action as StepAction,
+		);
+	else if (message.type === "followUp" && message.sessionId)
+		actions.followUp(folderId, message.sessionId);
+	else if (message.type === "saveTemplate") actions.saveTemplate(folderId);
+	else if (
+		message.type === "openLink" &&
+		typeof message.url === "string" &&
+		/^https:\/\//.test(message.url)
+	)
+		void vscode.env.openExternal(vscode.Uri.parse(message.url));
+	else if (
+		message.type === "tell" &&
+		message.sessionId &&
+		typeof message.text === "string" &&
+		message.text.trim()
+	)
+		actions.tellParent(folderId, message.sessionId, message.text);
+}
+
 /**
  * One editor tab per orchestration: the parent, each child with its status and
  * model, and the latest report. It is a view over data the Chats list already
@@ -124,78 +207,16 @@ export class OrchestrationViews implements vscode.Disposable {
 			if (event.webviewPanel.active) this.actions.follow?.(folderId);
 		});
 		if (panel.active) this.actions.follow?.(folderId);
-		panel.webview.onDidReceiveMessage(
-			(message: {
-				type?: string;
-				sessionId?: string;
-				text?: string;
-				runId?: string;
-				requestId?: string;
-				answer?: string;
-				approved?: boolean;
-				action?: string;
-				url?: string;
-			}) => {
-				if (message.type === "ready") this.post(folderId);
-				else if (message.type === "openChat" && message.sessionId)
-					this.actions.openChat(message.sessionId);
-				else if (message.type === "openParent") {
-					const parent = this.latest.get(folderId)?.parentSessionId;
-					if (parent) this.actions.openChat(parent);
-				} else if (message.type === "openOnGrid")
-					this.actions.openOnGrid(folderId);
-				else if (message.type === "stop") this.actions.stop(folderId);
-				else if (
-					message.type === "answer" &&
-					message.sessionId &&
-					message.runId &&
-					message.requestId &&
-					typeof message.answer === "string"
-				)
-					this.actions.answer(
-						message.sessionId,
-						message.runId,
-						message.requestId,
-						message.answer,
-					);
-				else if (
-					message.type === "decide" &&
-					message.sessionId &&
-					message.runId &&
-					message.requestId &&
-					typeof message.approved === "boolean"
-				)
-					this.actions.decide(
-						message.sessionId,
-						message.runId,
-						message.requestId,
-						message.approved,
-					);
-				else if (
-					message.type === "step" &&
-					message.sessionId &&
-					message.action &&
-					STEP_ACTIONS.has(message.action)
-				)
-					this.actions.stepAction(
-						folderId,
-						message.sessionId,
-						message.action as StepAction,
-					);
-				else if (message.type === "followUp" && message.sessionId)
-					this.actions.followUp(folderId, message.sessionId);
-				else if (message.type === "saveTemplate")
-					this.actions.saveTemplate(folderId);
-				else if (
-					message.type === "openLink" &&
-					typeof message.url === "string" &&
-					/^https:\/\//.test(message.url)
-				)
-					void vscode.env.openExternal(vscode.Uri.parse(message.url));
-				else if (message.type === "tell" && message.sessionId && message.text)
-					this.actions.tellParent(folderId, message.sessionId, message.text);
-			},
-		);
+		panel.webview.onDidReceiveMessage((message: OrchestrationMessage) => {
+			if (message?.type === "ready") this.post(folderId);
+			else
+				routeOrchestrationMessage(
+					folderId,
+					message,
+					this.actions,
+					this.latest.get(folderId)?.parentSessionId,
+				);
+		});
 	}
 
 	/** Whether any orchestration tab is open. */
@@ -245,7 +266,7 @@ export class OrchestrationViews implements vscode.Disposable {
 		return `<!doctype html><html lang="en"><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}' ${webview.cspSource}; font-src ${webview.cspSource}; img-src ${webview.cspSource};">
-<link rel="stylesheet" href="${media("tokens.css")}"><link rel="stylesheet" href="${media("orchestration.css")}"><title>Orchestration</title></head>
+<link rel="stylesheet" href="${media("tokens.css")}"><link rel="stylesheet" href="${media("orchestration-page.css")}"><link rel="stylesheet" href="${media("orchestration.css")}"><title>Orchestration</title></head>
 <body><main id="root" aria-live="polite"><p class="empty">Loading…</p></main>
 <script type="module" nonce="${nonce}" src="${media("orchestration.js")}"></script></body></html>`;
 	}

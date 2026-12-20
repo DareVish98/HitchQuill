@@ -43,6 +43,14 @@ test("the dialog keeps the native signatures and falls back when it cannot open"
 	const dialogs = readFileSync(path.join(src, "dialogs.ts"), "utf8");
 	assert.match(dialogs, /export function showInputBox\(/);
 	assert.match(dialogs, /export function showQuickPick</);
+	// A choice opens as a menu over the window first (never a form with
+	// Filter and Select); only where that cannot open, the dialog tab.
+	assert.match(
+		dialogs,
+		/const menu = await inWindowMenu\(list, options, token\);\s*if \(menu\.shown\) return menu\.value;/,
+	);
+	assert.match(dialogs, /"_hitchquill\.menu\.show"/);
+	assert.match(dialogs, /onCancellationRequested\([\s\S]*?MENU_CLOSE/);
 	// Not installed, multi-select or a webview failure: the native prompt.
 	assert.match(dialogs, /if \(!extensionUri\) return native\(\)/);
 	assert.match(dialogs, /options\.canPickMany\) return native\(\)/);
@@ -118,4 +126,113 @@ test("a short menu is a set of tiles that a click chooses, with no Select button
 	// A colour option can carry real swatches and a tag, not a hex code.
 	assert.match(page, /dlg-swatch/);
 	assert.match(page, /dlg-badge/);
+});
+
+test("questions that ask for a word or a yes draw over the window, not as a page", () => {
+	const dialogs = readFileSync(path.join(src, "dialogs.ts"), "utf8");
+	// Input: over the window first, the dialog tab only when it cannot.
+	assert.match(
+		dialogs,
+		/const prompt = await inWindowPrompt\(\s*\{\s*kind: "input"/,
+	);
+	assert.match(dialogs, /if \(!prompt\.shown\) return asTab\(\);/);
+	// A refused answer comes back with its reason under the field.
+	assert.match(dialogs, /error = result\.text;/);
+	// Yes/no questions too, unless asked from a window with its own page.
+	assert.match(dialogs, /kind: "choice",[\s\S]*?: inWindow\(\)/);
+	assert.match(dialogs, /if \(!inline\) return overWindow\(\);/);
+	const view = readFileSync(
+		new URL(
+			"../../../vendor/code-oss/src/vs/workbench/browser/parts/titlebar/hitchquillMenuView.ts",
+			import.meta.url,
+		),
+		"utf8",
+	);
+	assert.match(view, /export function showHitchQuillPrompt\(/);
+	// A slip of the mouse never loses what was typed.
+	assert.match(view, /input && input\.value !== start/);
+	const shell = readFileSync(
+		new URL(
+			"../../../vendor/code-oss/src/vs/workbench/browser/parts/titlebar/hitchquillShell.ts",
+			import.meta.url,
+		),
+		"utf8",
+	);
+	assert.match(shell, /registerCommand\('_hitchquill\.prompt\.show'/);
+});
+
+test("every form draws over the window, attachments and the Markdown editor included", () => {
+	const dialogs = readFileSync(path.join(src, "dialogs.ts"), "utf8");
+	assert.doesNotMatch(dialogs, /formFitsWindow/);
+	assert.match(
+		dialogs,
+		/const inline = await inWindowForm\(options, check\);\n\tif \(inline\.shown\) return inline\.value;/,
+	);
+	// Attachments stay with the extension: the window asks it, by form id, and
+	// the list survives a refusal.
+	assert.match(dialogs, /registerCommand\(FORM_ATTACH,/);
+	assert.match(
+		dialogs,
+		/export const FORM_ATTACH = "hitchquill\._formAttach";/,
+	);
+	assert.match(
+		dialogs,
+		/formId, attached: openForms\.get\(formId\)\?\.items \?\? \[\]/,
+	);
+	assert.match(dialogs, /if \(formId\) openForms\.delete\(formId\);/);
+	// A refused answer re-shows the form with what was typed and the reasons.
+	assert.match(
+		dialogs,
+		/\{ \.\.\.field, value: answer\.values\[field\.id\] \}/,
+	);
+	assert.match(dialogs, /errors = result;/);
+	const view = readFileSync(
+		new URL(
+			"../../../vendor/code-oss/src/vs/workbench/browser/parts/titlebar/hitchquillMenuView.ts",
+			import.meta.url,
+		),
+		"utf8",
+	);
+	assert.match(view, /export function showHitchQuillForm\(/);
+	// The main button waits for every required shown field.
+	assert.match(view, /ok\.disabled = !ready;/);
+	// A click beside a changed form never loses it.
+	assert.match(
+		view,
+		/JSON\.stringify\(rows\.map\(row => row\.control\.value\)\) !== start/,
+	);
+	const shell = readFileSync(
+		new URL(
+			"../../../vendor/code-oss/src/vs/workbench/browser/parts/titlebar/hitchquillShell.ts",
+			import.meta.url,
+		),
+		"utf8",
+	);
+	assert.match(shell, /registerCommand\('_hitchquill\.form\.show'/);
+	assert.match(
+		shell,
+		/const HITCHQUILL_FORM_ATTACH = 'hitchquill\._formAttach';/,
+	);
+	// The preview is inert: no link opens and no picture is fetched.
+	assert.match(shell, /actionHandler: \(\) => undefined/);
+	assert.match(shell, /remoteImageIsAllowed: \(\) => false/);
+	assert.match(view, /function markdownEditor\(/);
+	assert.match(view, /function attachmentBox\(/);
+	// Adding or removing a file counts as a change: a click beside keeps the form.
+	assert.match(view, /if \(dirty \|\| JSON\.stringify/);
+	// Without the extension's help the attachments field is left out, not broken.
+	assert.match(view, /field\.type === 'attachments' && !formHost\.attach/);
+});
+
+test("a business user's message box asks in plain words", () => {
+	const chat = readFileSync(path.join(src, "chat.ts"), "utf8");
+	assert.match(
+		chat,
+		/"Ask HitchQuill anything, or ask it to draft something…"/,
+	);
+	const client = readFileSync(path.join(src, "..", "media", "chat.js"), "utf8");
+	assert.match(
+		client,
+		/typeof BUSINESS !== "undefined" && BUSINESS\s*\? "Ask HitchQuill anything, or ask it to draft something…"/,
+	);
 });

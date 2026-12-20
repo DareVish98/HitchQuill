@@ -46,14 +46,25 @@ const expandedForks = new Set(saved.forksOpen || []);
 let forkIndex = new Map();
 const SHOW_LIMIT = 50;
 const RECENT_LIMIT = 10;
-const GROUP_LABELS = { folder: "folder", status: "status", repo: "repo" };
+const GROUP_LABELS = {
+	folder: "folder",
+	status: "status",
+	repo: "repo",
+	city: "city",
+};
 
 /** Business users have no projects: their chats are never grouped by repo. */
 function inBusinessView() {
 	return document.body.dataset.edition === "business";
 }
-/** The grouping in force: the saved one, except "repo" in the business view. */
+/** The central app lists every city's chats: they are grouped by city. */
+function byCity() {
+	return Boolean(latestSessionsData?.cities);
+}
+/** The grouping in force: the saved one, except "repo" in the business view,
+ * and by city (or status) in the central app, whose cities are its repos. */
 function activeGroup() {
+	if (byCity()) return groupBy === "status" ? "status" : "city";
 	return inBusinessView() && groupBy === "repo" ? "folder" : groupBy;
 }
 
@@ -135,7 +146,7 @@ function buildChrome() {
 				? `<button type="button" id="${entry[0]}" role="menuitem"${entry[2] ? ` title="${entry[2]}"` : ""}>${entry[1]}</button>`
 				: '<div class="menu-sep" role="separator"></div>',
 		).join("");
-		head.innerHTML = `<div class="nav-tabs" role="tablist" aria-label="Navigator"><button type="button" role="tab" id="tabChats" class="nav-tab" aria-selected="true">Chats<span class="nav-count" id="countChats" hidden></span></button><button type="button" role="tab" id="tabOrchestrations" class="nav-tab" aria-selected="false">Orchestrations<span class="nav-count" id="countOrchestrations" hidden></span></button></div><span class="sp"></span><button type="button" id="new" class="t-btn t-primary head-btn" title="New chat">New</button><button type="button" id="businessLibrary" class="t-btn t-ghost head-btn" title="Connectors, skills and your files" hidden>Library</button><button type="button" id="businessMenu" class="t-btn t-ghost head-btn" title="Chats, connectors, skills, settings and more" hidden>Menu</button><details class="new-more"><summary class="t-btn t-ghost head-btn head-more" aria-label="More chat actions" title="More chat actions" aria-haspopup="menu">${iconSvg("chevron-down", { size: "sm" })}</summary><div class="t-menu menu" role="menu" aria-label="Chat actions">${menu.replace('id="new" role', 'id="newMenu" role')}</div></details>`;
+		head.innerHTML = `<div class="nav-tabs" role="tablist" aria-label="Navigator"><button type="button" role="tab" id="tabChats" class="nav-tab" aria-selected="true">Chats<span class="nav-count" id="countChats" hidden></span></button><button type="button" role="tab" id="tabOrchestrations" class="nav-tab" aria-selected="false">Orchestrations<span class="nav-count" id="countOrchestrations" hidden></span></button></div><span class="sp"></span><span class="head-group"></span><button type="button" id="new" class="t-btn t-primary head-btn" title="New chat">New</button><button type="button" id="businessLibrary" class="t-btn t-ghost head-btn" title="Connectors, skills and your files" hidden>Library</button><button type="button" id="businessMenu" class="t-btn t-ghost head-btn" title="Chats, connectors, skills, settings and more" hidden>Menu</button><details class="new-more"><summary class="t-btn t-ghost head-btn head-more" aria-label="More chat actions" title="More chat actions" aria-haspopup="menu">${iconSvg("chevron-down", { size: "sm" })}</summary><div class="t-menu menu" role="menu" aria-label="Chat actions">${menu.replace('id="new" role', 'id="newMenu" role')}</div></details>`;
 		document.body.prepend(head);
 	}
 	let connectionNode = document.getElementById("connection");
@@ -857,11 +868,17 @@ function runMenuAction(action, chatId, folderId) {
 
 function showGroupMenu(event) {
 	openMenuAt(event, (add) => {
-		for (const [value, label] of [
-			["folder", "Folder"],
-			["status", "Status"],
-			["repo", "Repo"],
-		]) {
+		const choices = byCity()
+			? [
+					["city", "City"],
+					["status", "Status"],
+				]
+			: [
+					["folder", "Folder"],
+					["status", "Status"],
+					["repo", "Repo"],
+				];
+		for (const [value, label] of choices) {
 			if (value === "repo" && inBusinessView()) continue;
 			add(
 				label,
@@ -1413,6 +1430,7 @@ function makeSessionRow(
 		now,
 		parentFolderId,
 		showFolder,
+		showCity,
 		worktreeTag,
 		child,
 		depth = 0,
@@ -1538,6 +1556,19 @@ function makeSessionRow(
 		sub = [folderNames.get(item.folderId) || "Recent", sub]
 			.filter(Boolean)
 			.join(" · ");
+	// Outside its city's own group, a chat says which city it is in.
+	// "always" in lists that mix cities; otherwise only another city's chat.
+	const city =
+		byCity() && (showCity === "always" || (showCity && item.city))
+			? cityOf(item.city)
+			: undefined;
+	if (city) {
+		const tag = element("span", "city-mark", city.name);
+		tag.title = city.personal ? "No project" : `In ${city.name}`;
+		tag.style.setProperty("--city", city.accent || "var(--t-accent)");
+		copy.classList.add("with-city");
+		copy.prepend(tag);
+	}
 	if (sub || (item.worktree && !worktreeTag)) {
 		const line = element("span", "row-sub", sub);
 		if (previewLine) line.classList.add("preview");
@@ -1825,10 +1856,19 @@ function renderIncomingSessions(data) {
 	document.body.dataset.edition = business ? "business" : "developer";
 	// The Menu (HitchQuill Home) is for both editions: with editors open, the
 	// developer edition had no way to it but closing every tab.
+	// In the app shell the top bar carries Headquarters (the Menu) and the
+	// Library, so the navigator does not repeat them.
+	const shell = data.shell === true;
+	document.body.dataset.shell = shell ? "on" : "off";
+	// In the app shell, Orchestrations has its own screen in the top bar: the
+	// list here is chats only.
+	const orchestrationsTab = document.getElementById("tabOrchestrations");
+	if (orchestrationsTab) orchestrationsTab.hidden = shell;
+	if (shell && navTab === "orchestrations") setNavTab("chats");
 	const menuButton = document.getElementById("businessMenu");
-	if (menuButton) menuButton.hidden = false;
+	if (menuButton) menuButton.hidden = shell;
 	const libraryButton = document.getElementById("businessLibrary");
-	if (libraryButton) libraryButton.hidden = !business;
+	if (libraryButton) libraryButton.hidden = !business || shell;
 	const more = document.querySelector(".new-more");
 	if (more) more.hidden = business;
 	const signature = sessionsSignature(data);
@@ -1999,9 +2039,20 @@ function syncGroupToggle() {
 			toggle.remove();
 		return;
 	}
-	const trail = sessionTree.querySelector(".group-row .group-trail");
+	// The central app's city headers already carry their tags and "+": the
+	// switch goes in the Chats header instead.
+	const head = byCity() ? document.querySelector(".chats-head") : null;
+	const trail = head
+		? head.querySelector(".head-group")
+		: sessionTree.querySelector(".group-row .group-trail");
+	if (head) {
+		for (const toggle of sessionTree.querySelectorAll(".group-toggle"))
+			toggle.remove();
+	} else document.querySelector(".chats-head .head-group")?.replaceChildren();
 	if (!trail) return;
-	const toggles = [...sessionTree.querySelectorAll(".group-toggle")];
+	const toggles = [
+		...(head ? trail : sessionTree).querySelectorAll(".group-toggle"),
+	];
 	if (toggles.length === 1 && trail.firstElementChild === toggles[0]) {
 		const label = `Group: ${GROUP_LABELS[activeGroup()]} `;
 		if (toggles[0].firstChild?.textContent === label) return;
@@ -2189,7 +2240,7 @@ function buildSessionTree(data, items, now) {
 			(folder) => folder.kind !== "orchestration",
 		),
 	};
-	if (!items.length && !(data.folders || []).length) {
+	if (!items.length && !(data.folders || []).length && !data.cities) {
 		renderEmpty();
 		return;
 	}
@@ -2205,6 +2256,7 @@ function buildSessionTree(data, items, now) {
 			: items;
 		if (activeGroup() === "status") renderByStatus(rest, now);
 		else if (activeGroup() === "repo") renderByRepo(rest, now);
+		else if (activeGroup() === "city") renderByCity(data, rest, now);
 		else renderByFolder(data, rest, now);
 	}
 }
@@ -2216,7 +2268,9 @@ function renderEmpty() {
 		element(
 			"p",
 			"",
-			"Start a chat to plan, build or review a change. Use an orchestration when the work needs several chats working in parallel.",
+			inBusinessView()
+				? "Start a chat to ask a question, draft something or look through your files."
+				: "Start a chat to plan, build or review a change. Use an orchestration when the work needs several chats working in parallel.",
 		),
 	);
 	const actions = element("div", "empty-actions");
@@ -2228,7 +2282,9 @@ function renderEmpty() {
 	orchestrate.addEventListener("click", () =>
 		vscode.postMessage({ type: "newOrchestration" }),
 	);
-	actions.append(start, orchestrate);
+	// Orchestrations have their own tab; a business user starts with a chat.
+	if (inBusinessView()) actions.append(start);
+	else actions.append(start, orchestrate);
 	empty.append(actions);
 	sessionTree.append(empty);
 }
@@ -2263,7 +2319,7 @@ function renderSearch(items, now) {
 		section.append(empty);
 	} else
 		appendLimited(section, matches, "search", (item) =>
-			makeSession(item, { now, showFolder: true }),
+			makeSession(item, { now, showFolder: true, showCity: "always" }),
 		);
 	sessionTree.append(section);
 }
@@ -2298,7 +2354,8 @@ function renderWaiting(items, now, label = "Waiting for you") {
 		collapsible: false,
 	});
 	section.append(header);
-	for (const item of waiting) section.append(makeSession(item, { now }));
+	for (const item of waiting)
+		section.append(makeSession(item, { now, showCity: "always" }));
 	sessionTree.append(section);
 	return waiting;
 }
@@ -2325,7 +2382,7 @@ function renderFlatGroup(key, label, list, now, options = {}) {
 			children,
 			list,
 			key,
-			(item) => makeSession(item, { now }),
+			(item) => makeSession(item, { now, showCity: true }),
 			options.limit,
 		);
 		if (!list.length && options.empty)
@@ -2371,6 +2428,128 @@ function renderByRepo(items, now) {
 		renderFlatGroup(`repo:${label}`, label, list, now);
 }
 
+/** A city of the central app: this window's or another's, by its key. */
+function cityOf(key) {
+	const cities = latestSessionsData?.cities;
+	if (!cities) return undefined;
+	if (!key || cities.here?.key === key) return cities.here;
+	return (cities.others || []).find((city) => city.key === key);
+}
+
+/** A city's heading: its colour, its name, how many chats, and New chat. */
+function cityHeader(city, count, { here = false } = {}) {
+	const key = `city:${city.key}`;
+	const { header, trail, collapsed } = groupHeader({
+		key,
+		label: city.name,
+		count,
+		className: `city-row${here ? " city-here" : ""}`,
+		ariaLabel: `${city.name}${here ? ", this window's city" : ""}, ${count} chat${count === 1 ? "" : "s"}`,
+		focusKey: `city:${city.key}`,
+	});
+	header.style.setProperty("--city", city.accent || "var(--t-accent)");
+	const dot = element("span", "city-dot");
+	dot.setAttribute("aria-hidden", "true");
+	header.querySelector(".chevron")?.after(dot);
+	if (here) trail.append(element("span", "city-tag", "This window"));
+	else if (city.locked) trail.append(element("span", "city-tag", "Encrypted"));
+	else if (!city.live && count)
+		trail.append(element("span", "city-tag", "Not running"));
+	const add = element("button", "t-icon-btn city-new");
+	add.type = "button";
+	add.title = city.personal
+		? "New chat in Personal (no project)"
+		: `New chat in ${city.name}`;
+	add.setAttribute("aria-label", add.title);
+	add.dataset.focusKey = `city-new:${city.key}`;
+	add.insertAdjacentHTML("beforeend", iconSvg("plus", { size: "sm" }));
+	add.addEventListener("click", (event) => {
+		event.stopPropagation();
+		post("newChatInCity", { key: city.key });
+	});
+	trail.append(add);
+	header.sig += JSON.stringify([city.accent, city.live, city.locked, here]);
+	return { header, collapsed };
+}
+
+/**
+ * The central app's list: what waits on you from every city first, then
+ * this window's city with its folders, then every other city (busiest and
+ * most recent first), then Personal for chats outside any project.
+ */
+function renderByCity(data, items, now) {
+	const cities = data.cities;
+	const waiting = new Set(renderWaiting(items, now));
+	const own = items.filter((item) => !item.city);
+	const here = cities.here || { key: "", name: "This window", accent: "" };
+	const ownCount = own.filter((item) => !waiting.has(item)).length;
+	const top = element("section", "section city-section");
+	const { header, collapsed } = cityHeader(here, ownCount, { here: true });
+	top.append(header);
+	sessionTree.append(top);
+	if (!collapsed) {
+		if (ownCount || (data.folders || []).length)
+			renderByFolder(data, own, now, waiting);
+		else {
+			const empty = element("p", "folder-empty city-empty", "No chats yet");
+			empty.sig = JSON.stringify([renderContext, "city-empty", here.key]);
+			top.append(empty);
+		}
+	}
+	const rows = new Map();
+	for (const item of items) {
+		if (!item.city || waiting.has(item)) continue;
+		if (!rows.has(item.city)) rows.set(item.city, []);
+		rows.get(item.city).push(item);
+	}
+	const latest = (list) =>
+		Math.max(0, ...list.map((item) => parseTime(item.activityAt) || 0));
+	const others = [...(cities.others || [])].sort((a, b) => {
+		const ra = rows.get(a.key) || [];
+		const rb = rows.get(b.key) || [];
+		return (
+			Number(a.personal) - Number(b.personal) ||
+			Number(rb.some(isRunning)) - Number(ra.some(isRunning)) ||
+			latest(rb) - latest(ra) ||
+			String(a.name).localeCompare(String(b.name))
+		);
+	});
+	for (const city of others) {
+		const list = rows.get(city.key) || [];
+		const section = element("section", "section city-section");
+		const { header, collapsed } = cityHeader(
+			city,
+			list.length + (city.more || 0),
+		);
+		section.append(header);
+		if (!collapsed) {
+			const children = element("div", "group-children");
+			children.setAttribute("role", "list");
+			if (list.length)
+				appendLimited(
+					children,
+					list,
+					`city:${city.key}`,
+					(item) => makeSession(item, { now }),
+					5,
+				);
+			else {
+				const empty = element(
+					"p",
+					"folder-empty city-empty",
+					city.locked
+						? "Its chats show while its HitchQuill runs"
+						: "No chats yet",
+				);
+				empty.sig = JSON.stringify([renderContext, "city-empty", city.key]);
+				children.append(empty);
+			}
+			section.append(children);
+		}
+		sessionTree.append(section);
+	}
+}
+
 /** Fills `forkIndex` and returns the forks that now sit under their chat. */
 function nestForks(items, waiting) {
 	forkIndex = new Map();
@@ -2399,13 +2578,13 @@ function nestForks(items, waiting) {
 	return nested;
 }
 
-function renderByFolder(data, items, now) {
+function renderByFolder(data, items, now, shownWaiting) {
 	const orchestrations = new Map(
 		(data.orchestrations || []).map((item) => [item.id, item]),
 	);
 	// Chats waiting on you move up to "Waiting for you" while they wait.
 	// Orchestration children also stay nested so the run reads complete.
-	const waiting = new Set(renderWaiting(items, now));
+	const waiting = shownWaiting ?? new Set(renderWaiting(items, now));
 	const contents = new Map([...foldersById.keys()].map((id) => [id, []]));
 	const unfiled = [];
 	// A fork nests under the chat it was made from, wherever that chat is

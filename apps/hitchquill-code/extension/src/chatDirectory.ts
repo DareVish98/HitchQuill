@@ -17,13 +17,15 @@ export function businessFolderRoot(home: string = homedir()): string {
 }
 
 /** Where a window files its chats into folders: the user's own store in the
- * business view, the repository's in the developer view. */
+ * business view, the repository's in the developer view. A developer with no
+ * folder open (a "No project" chat in the central app) files into their home,
+ * where an orchestration started there is kept, so it can be found again. */
 export function chatFolderRoot(
 	business: boolean,
 	repoRoot: string | undefined,
 	home: string = homedir(),
-): string | undefined {
-	return business ? businessFolderRoot(home) : repoRoot;
+): string {
+	return business ? businessFolderRoot(home) : (repoRoot ?? home);
 }
 
 /**
@@ -69,6 +71,9 @@ export function otherChatRoots(
 /** What the host remembers about a chat that belongs to another repository. */
 export interface ForeignChat extends ChatSummary {
 	root: string;
+	/** The central app's city it belongs to, and the approvals it waits on. */
+	city?: string;
+	waiting?: number;
 }
 
 /**
@@ -100,7 +105,13 @@ export function foreignChatRow(chat: ForeignChat, folderId?: string) {
 		createdAt: chat.createdAt,
 		folderId,
 		title: chat.title,
-		status: chat.isRunning ? "running" : "idle",
+		status: chat.waiting
+			? "waiting_approval"
+			: chat.isRunning
+				? "running"
+				: "idle",
+		...(chat.city ? { city: chat.city } : {}),
+		...(chat.waiting ? { pendingApprovals: chat.waiting } : {}),
 		mode: undefined,
 		model: undefined,
 		preview: "",

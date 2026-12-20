@@ -90,6 +90,8 @@ const BUILT_INS: SubagentDefinition[] = [
 	{
 		id: "explore",
 		name: "Explore",
+		description:
+			"Looks through the code and reports what it finds. Changes nothing.",
 		kind: "explore",
 		instructions:
 			"Inspect repository state and return evidence without mutations. You may run non-mutating CLI commands (git, gh, glab, curl, etc.) to gather information — e.g. reading a merge request's diff/comments — but never anything that writes to the workspace or a remote.",
@@ -106,6 +108,7 @@ const BUILT_INS: SubagentDefinition[] = [
 	{
 		id: "shell",
 		name: "Shell",
+		description: "Runs approved commands and reports their output.",
 		kind: "shell",
 		instructions: "Run allowlisted commands with bounded output.",
 		tools: ["process"],
@@ -117,6 +120,7 @@ const BUILT_INS: SubagentDefinition[] = [
 	{
 		id: "browser",
 		name: "Browser",
+		description: "Reads web pages, merge requests and APIs. Changes nothing.",
 		kind: "browser",
 		// There is no actual browser-automation tool wired into the subagent
 		// tool set (the model is only ever offered readFile/writeFile/run/
@@ -140,6 +144,8 @@ const BUILT_INS: SubagentDefinition[] = [
 	{
 		id: "verifier",
 		name: "Verifier",
+		description:
+			"Checks the work against what was asked and shows the evidence.",
 		kind: "verifier",
 		instructions: "Verify acceptance criteria and produce evidence.",
 		tools: ["read", "search", "process"],
@@ -151,6 +157,7 @@ const BUILT_INS: SubagentDefinition[] = [
 	{
 		id: "test-runner",
 		name: "Test runner",
+		description: "Finds and runs the tests, and fixes small failures.",
 		kind: "test-runner",
 		instructions: "Discover and run tests with bounded repair attempts.",
 		tools: ["read", "process"],
@@ -162,6 +169,8 @@ const BUILT_INS: SubagentDefinition[] = [
 	{
 		id: "general-purpose",
 		name: "General purpose",
+		description:
+			"Researches, searches the code and works through multi-step tasks on its own.",
 		kind: "generalPurpose",
 		instructions:
 			"Research complex questions, search code, and execute multi-step tasks autonomously.",

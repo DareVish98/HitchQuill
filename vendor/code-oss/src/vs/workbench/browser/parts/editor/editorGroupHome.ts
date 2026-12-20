@@ -85,7 +85,7 @@ const DEVELOPER_HOME: HomeModel = {
 				item('chats', 'Chats', 'All your conversations', 'chat', 'workbench.view.extension.hitchquill', undefined, 'conversations history'),
 				item('review', 'Review', 'Changes, files and merge requests', 'sparkle', 'hitchquill.openReview', undefined, 'diff changes files terminal made for you'),
 				item('open-folder', 'Open folder', 'Work in another repository', 'folder', 'workbench.action.files.openFolder', undefined, 'repo project workspace'),
-				item('open-recent', 'Open recent', 'Jump back into a project', 'clock', 'workbench.action.openRecent', undefined, 'repo project workspace'),
+				item('open-recent', 'Open recent', 'Jump back into a project', 'clock', 'hitchquill.shell.openRecent', undefined, 'repo project workspace'),
 			]
 		},
 		{

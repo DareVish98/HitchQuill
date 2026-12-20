@@ -10,6 +10,7 @@ import {
 	showQuickPick,
 	showWeightsDialog,
 } from "./dialogs";
+import { modelLabel } from "./modelNames";
 import type { DaemonClient } from "./rpc";
 
 function subagentsConfig() {
@@ -65,7 +66,7 @@ export async function selectSubagentModel(daemon: DaemonClient): Promise<void> {
 					"Clears the hitchquill.subagents.model override; falls back to hitchquill.subagents.modelPolicy's default preference.",
 			},
 			...models.map((model) => ({
-				label: model.displayName || model.id,
+				label: modelLabel(model),
 				description: [model.id, model.id === current ? "Current" : undefined]
 					.filter(Boolean)
 					.join(" · "),

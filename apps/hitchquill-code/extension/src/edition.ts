@@ -348,10 +348,16 @@ export const BUSINESS_WORKBENCH_SETTINGS: Record<string, unknown> = {
 	// entries are hidden while the activity bar is hidden; see statusbarModel.ts).
 	"workbench.statusBar.visible": true,
 	"workbench.activityBar.location": "hidden",
-	"workbench.editor.showTabs": "multiple",
+	// No tab strip: the top bar's screens are the way around, as in the design.
+	"workbench.editor.showTabs": "none",
 	"workbench.layoutControl.enabled": false,
 	"workbench.startupEditor": "none",
 	"window.commandCenter": false,
+	// The app shell: the top bar with the screens, search and notifications.
+	"workbench.hitchquill.shell": true,
+	// The top bar's theme button switches between HitchQuill's two themes.
+	"workbench.preferredDarkColorTheme": "HitchQuill Soft Dark",
+	"workbench.preferredLightColorTheme": "HitchQuill Light",
 	"breadcrumbs.enabled": false,
 	"workbench.tips.enabled": false,
 	"workbench.welcomePage.walkthroughs.openOnInstall": false,

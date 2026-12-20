@@ -23,7 +23,7 @@ import { IDialogService } from '../../../../platform/dialogs/common/dialogs.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { ITelemetryService } from '../../../../platform/telemetry/common/telemetry.js';
-import { DEFAULT_AUX_WINDOW_SIZE, IRectangle, WindowMinimumSize } from '../../../../platform/window/common/window.js';
+import { DEFAULT_AUX_WINDOW_SIZE, HITCHQUILL_SMALL_WINDOW_MINIMUM, IRectangle, WindowMinimumSize } from '../../../../platform/window/common/window.js';
 import { BaseWindow } from '../../../browser/window.js';
 import { IWorkbenchEnvironmentService } from '../../environment/common/environmentService.js';
 import { IHostService } from '../../host/browser/host.js';
@@ -49,6 +49,8 @@ export interface IAuxiliaryWindowOpenOptions {
 	readonly mode?: AuxiliaryWindowMode;
 	readonly zoomLevel?: number;
 	readonly alwaysOnTop?: boolean;
+	/** HitchQuill: a small companion window, below the usual minimum size. */
+	readonly small?: boolean;
 
 	readonly nativeTitlebar?: boolean;
 	readonly disableFullscreen?: boolean;
@@ -333,10 +335,10 @@ export class BrowserAuxiliaryWindowService extends Disposable implements IAuxili
 
 		const width = options?.frameless
 			? (options?.bounds?.width ?? defaultSize.width)
-			: Math.max(options?.bounds?.width ?? defaultSize.width, WindowMinimumSize.WIDTH);
+			: Math.max(options?.bounds?.width ?? defaultSize.width, options?.small ? HITCHQUILL_SMALL_WINDOW_MINIMUM.WIDTH : WindowMinimumSize.WIDTH);
 		const height = options?.frameless
 			? (options?.bounds?.height ?? defaultSize.height)
-			: Math.max(options?.bounds?.height ?? defaultSize.height, WindowMinimumSize.HEIGHT);
+			: Math.max(options?.bounds?.height ?? defaultSize.height, options?.small ? HITCHQUILL_SMALL_WINDOW_MINIMUM.HEIGHT : WindowMinimumSize.HEIGHT);
 
 		let newWindowBounds: IRectangle = {
 			x: options?.bounds?.x ?? Math.max(activeWindowBounds.x + activeWindowBounds.width / 2 - width / 2, 0),
@@ -366,6 +368,7 @@ export class BrowserAuxiliaryWindowService extends Disposable implements IAuxili
 			options?.nativeTitlebar ? 'window-native-titlebar=yes' : undefined,
 			options?.disableFullscreen ? 'window-disable-fullscreen=yes' : undefined,
 			options?.alwaysOnTop ? 'window-always-on-top=yes' : undefined,
+			options?.small ? 'window-small=yes' : undefined,
 			options?.mode === AuxiliaryWindowMode.Maximized ? 'window-maximized=yes' : undefined,
 			options?.mode === AuxiliaryWindowMode.Fullscreen ? 'window-fullscreen=yes' : undefined,
 			options?.frameless ? 'window-frameless=yes' : undefined,

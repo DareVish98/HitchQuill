@@ -55,7 +55,9 @@ test("the form offers the limit to developers, records it on the parent, and tel
 });
 
 test("the view shows the cost against the limit, and when it is reached", () => {
-	const page = read("../extension/media/orchestration.js");
+	const page =
+		read("../extension/media/orchestration.js") +
+		read("../extension/media/orchestration-ui.mjs");
 	assert.match(page, /function costLine\(cost, limit\)/);
 	assert.match(page, /costLine\(data\.cost, data\.budgetUsd\)/);
 	assert.match(page, /of \$\{usd\(Number\(limit\)\)\} limit/);

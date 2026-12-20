@@ -69,7 +69,7 @@ test("business users see the chat navigator first, and still have the Library", 
 	const service = read("src/editionService.ts");
 	assert.match(
 		service,
-		/executeCommand\(\s*"workbench\.view\.extension\.hitchquill",?\s*\)/,
+		/shellOn\(\)\s*\?\s*"hitchquill\.shell\.layout"\s*:\s*"workbench\.view\.extension\.hitchquill"/,
 	);
 	assert.doesNotMatch(
 		service,
@@ -313,7 +313,7 @@ test("published rows say when the file was edited and offer an update when it ch
 
 test("every edition has a My feedback section at the end of the Library, with text and several attachments", () => {
 	const ui = read("media/library.js");
-	assert.match(ui, /id: "feedback", label: "My feedback"/);
+	assert.match(ui, /id: "feedback",\s*label: "My feedback"/);
 	assert.match(ui, /"usage",\s*"notifications",\s*"feedback",\s*\]/);
 	assert.match(ui, /type: "file",\s*multiple: ""/);
 	assert.match(ui, /onpaste/);
@@ -344,11 +344,8 @@ test("My feedback is a conversation: the sender can add to an item and answer th
 	);
 });
 
-test("business windows show tabs for chats, and Fork is the one way to branch a chat", () => {
-	assert.match(
-		read("src/edition.ts"),
-		/"workbench\.editor\.showTabs": "multiple"/,
-	);
+test("business windows have no tab strip (the top bar is the way around), and Fork is the one way to branch a chat", () => {
+	assert.match(read("src/edition.ts"), /"workbench\.editor\.showTabs": "none"/);
 	const pkg = JSON.parse(read("package.json"));
 	const commands = pkg.contributes.commands.map((entry) => entry.command);
 	for (const gone of [
@@ -394,4 +391,51 @@ test("a business chat's empty state offers document examples, a developer's keep
 	assert.match(business, /Draft a Word document/);
 	assert.match(body, /Explain this codebase/);
 	assert.match(body, /Plan a change/);
+});
+
+test("business Activity: plain status words, no daemon restart, memory figures, checks or terminal", () => {
+	const script = read("media/library.js");
+	const health = script.slice(
+		script.indexOf("function renderHealth"),
+		script.indexOf("function renderHealth") + 4000,
+	);
+	assert.match(health, /const business = EDITION === "business";/);
+	assert.match(health, /"Start again"/);
+	assert.match(health, /"HitchQuill isn't connected"/);
+	assert.doesNotMatch(health, /business \? \[\] : \[restart\]/);
+	assert.match(
+		health,
+		/chats\.length \+ stuck\.length,\s*\/\/[^\n]*\n[^\n]*\n\s*\[\],/,
+	);
+	assert.match(health, /"Connected and working"/);
+	assert.match(
+		health,
+		/: \[memoryLine, \.\.\.\(health\.warnings \?\? \[\]\)\]/,
+	);
+	assert.match(
+		script,
+		/EDITION === "business"\s*\? null\s*: button\("Plan affected checks"/,
+	);
+	assert.match(
+		script,
+		/EDITION === "business"\s*\? \[\]\s*: \[\s*button\("Open terminal"/,
+	);
+});
+
+test("screenshot gaps: one restart button, plain business empty list and meter, agent kinds in words", () => {
+	const library = read("media/library.js");
+	assert.match(library, /const AGENT_KIND_TEXT = \{/);
+	assert.match(library, /generalPurpose: "Can change files"/);
+	assert.match(library, /text: agentKindText\(definition\)/);
+	assert.doesNotMatch(library, /: \(definition\.kind \?\? ""\)/);
+	const launcher = read("media/launcher.js");
+	assert.match(
+		launcher,
+		/inBusinessView\(\)\s*\? "Start a chat to ask a question, draft something or look through your files\."/,
+	);
+	assert.match(launcher, /if \(inBusinessView\(\)\) actions\.append\(start\);/);
+	assert.match(
+		read("media/chat.js"),
+		/BUSINESS && !contextDetail\s*\? `\$\{Math\.round\(percent\)\}% full`/,
+	);
 });

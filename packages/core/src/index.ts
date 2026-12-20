@@ -67,12 +67,20 @@ export type Policy = {
 	maxOutputBytes?: number;
 };
 
+/** Why a step waits, in the words the approval card shows. */
+const EFFECT_APPROVAL: Record<ToolEffect, string> = {
+	read: "Reading files needs your approval",
+	write: "Changing files needs your approval",
+	execute: "Running a command needs your approval",
+	network: "Using the network needs your approval",
+};
+
 export function authorize(
 	policy: Policy,
 	request: { effect: ToolEffect; path?: string; host?: string },
 ): { allowed: boolean; reason: string } {
 	if (!policy.allowedEffects.includes(request.effect)) {
-		return { allowed: false, reason: `${request.effect} requires approval` };
+		return { allowed: false, reason: EFFECT_APPROVAL[request.effect] };
 	}
 	if (request.path) {
 		const root = resolve(policy.workspaceRoot);

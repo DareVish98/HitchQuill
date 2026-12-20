@@ -139,7 +139,11 @@ test("with no server the views hide what needs one", () => {
 		library,
 		/SERVER_ONLY_TABS = new Set\(\["signins", "feedback"\]\)/,
 	);
-	assert.match(library, /if \(!SERVER\) orgBody = null;/);
+	// No team server: nothing from the team, and the business view says why.
+	assert.match(
+		library,
+		/if \(!SERVER\)\s+orgBody = business\s+\? empty\([\s\S]*?isn't connected to a team server[\s\S]*?: null;/,
+	);
 	assert.match(
 		library,
 		/if \(SERVER\)\s+parts\.push\(\s+section\(\s+"Published"/,

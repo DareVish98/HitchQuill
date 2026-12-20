@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import {
 	type ChatFolder,
 	type ChatFolderLayout,
@@ -8,14 +9,16 @@ import {
 
 /**
  * Where a scheduled task's chat is filed among the person's chat folders.
- *
- * Nothing is created: if the person has made no folder for scheduled tasks, the
- * chat is left where new chats go. The rules, in order:
+ * The rules, in order:
  *   1. A folder the person chose for this task, if it still exists.
  *   2. A folder named for the task, anywhere inside their "Scheduled tasks"
  *      folder (a sub-folder, or one inside a sub-folder; the nearest wins).
- *   3. The "Scheduled tasks" folder itself.
- * Folders that group an orchestration are never used.
+ *   3. The "Scheduled tasks" folder itself (`pickFilingFolder` only).
+ * When a run's chat is filed (`fileScheduledChat`), a task with no folder of
+ * its own gets one: "Scheduled tasks / <task name>", made as needed, so every
+ * task's runs sit together even after their chosen folder was deleted or the
+ * folders came from another install. Folders that group an orchestration are
+ * never used.
  */
 
 const FILING_NAMES = new Set(["scheduled tasks", "scheduled"]);
@@ -136,9 +139,12 @@ export function filingChoices(
 }
 
 /**
- * Files a chat the scheduler started. Returns the folder it went into, or
- * undefined when it was left unfiled. A problem with the folder file never
- * stops a run: the chat is simply left where it is.
+ * Files a chat the scheduler started: in the folder `pickFilingFolder` finds
+ * for the task, or else in "Scheduled tasks / <task name>", made when it is
+ * not there. Returns the folder it went into, or undefined when the task
+ * leaves its chats unfiled. A problem with the folder file never stops a run,
+ * and a file that cannot be read is never written over: the chat is simply
+ * left where it is.
  */
 export function fileScheduledChat(
 	projectRoot: string,
@@ -146,8 +152,18 @@ export function fileScheduledChat(
 	task: { name: string; filingFolderId?: string },
 ): string | undefined {
 	try {
-		const folderId = pickFilingFolder(readChatFolders(projectRoot), task);
-		if (!folderId) return undefined;
+		if (task.filingFolderId === NO_FILING) return undefined;
+		// A project folder that is gone (moved, deleted, another machine's path)
+		// is never made again just to hold a folder file.
+		if (!statSync(projectRoot).isDirectory()) return undefined;
+		const layout = readChatFolders(projectRoot, true);
+		const picked = pickFilingFolder(layout, task);
+		const ownFolder =
+			picked &&
+			(picked === task.filingFolderId || picked !== schedulingRoot(layout)?.id);
+		const folderId = ownFolder
+			? picked
+			: ensureTaskFolder(projectRoot, task.name);
 		moveChatSession(projectRoot, sessionId, folderId);
 		return folderId;
 	} catch {

@@ -10,6 +10,7 @@ import {
 } from "@hitchquill/core/schedule";
 import type { ReasoningEffort } from "@hitchquill/protocol";
 import * as vscode from "vscode";
+import { businessFolderRoot } from "./chatDirectory";
 import { createChatFolder, readChatFolders } from "./chatFolders";
 import { showModalWarning } from "./dialogs";
 import type { DaemonClient } from "./rpc";
@@ -1883,8 +1884,19 @@ export function catchUpPrompt(
 }
 
 function defaultFileChat(task: ScheduledTask, sessionId: string): void {
-	// No project, no project chat folders to file it in.
-	if (task.folder) fileScheduledChat(task.folder, sessionId, task);
+	// A task with no project files its chats in the person's own folders, the
+	// ones the business view and a window with no folder show.
+	if (task.folder) {
+		fileScheduledChat(task.folder, sessionId, task);
+		return;
+	}
+	const own = businessFolderRoot();
+	try {
+		mkdirSync(own, { recursive: true });
+	} catch {
+		return;
+	}
+	fileScheduledChat(own, sessionId, task);
 }
 
 /** How much of a run's answer the tab carries. */

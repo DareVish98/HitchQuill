@@ -60,7 +60,12 @@ export function parseSessionResource(
  * caller should fall back to going through a live daemon instead.
  */
 type OnDiskSessionStore =
-	| { format: "hitchquill-encrypted-session-store"; [key: string]: unknown }
+	| {
+			format:
+				| "hitchquill-encrypted-session-store"
+				| "tandem-encrypted-session-store";
+			[key: string]: unknown;
+	  }
 	| { [sessionId: string]: Session };
 
 /**
@@ -84,8 +89,9 @@ export async function readSessionsFile(
 		if (
 			parsed &&
 			typeof parsed === "object" &&
-			(parsed as { format?: string }).format ===
-				"hitchquill-encrypted-session-store"
+			/^(hitchquill|tandem)-encrypted-session-store$/.test(
+				String((parsed as { format?: string }).format),
+			)
 		) {
 			return "encrypted";
 		}

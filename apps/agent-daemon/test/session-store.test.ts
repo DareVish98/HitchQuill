@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
 	mkdtemp,
 	readdir,
@@ -2120,6 +2121,32 @@ describe("session store without encryption", () => {
 		// Once rewritten it opens with no key.
 		const keyless = new SessionStore(path, { encryptWrites: false });
 		expect((await keyless.get("old"))?.messages).toHaveLength(2);
+	});
+
+	it("opens a chat Tandem encrypted, with Tandem's format and key id", async () => {
+		const { root, path } = await temporaryStore("hitchquill-tandem-encrypted-");
+		const writer = new SessionStore(path, { encryptionKey: key });
+		await writer.addMessage("tandem", {
+			role: "user",
+			content: "written by Tandem",
+		});
+		const file = join(root, "sessions", "tandem.json");
+		const envelope = JSON.parse(await readFile(file, "utf8"));
+		envelope.format = "tandem-encrypted-session-store";
+		envelope.metadata.keyId = createHash("sha256")
+			.update("tandem-session-store-key-id-v1\0")
+			.update(Buffer.from(key, "base64"))
+			.digest("hex")
+			.slice(0, 32);
+		await writeFile(file, JSON.stringify(envelope));
+
+		const store = new SessionStore(path, {
+			encryptionKey: key,
+			encryptWrites: false,
+		});
+		expect((await store.get("tandem"))?.messages[0]?.content).toBe(
+			"written by Tandem",
+		);
 	});
 
 	it("still cannot open an encrypted chat without the key, and leaves it alone", async () => {

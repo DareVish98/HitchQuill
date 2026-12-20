@@ -2452,7 +2452,6 @@ function cityHeader(city, count, { here = false } = {}) {
 	dot.setAttribute("aria-hidden", "true");
 	header.querySelector(".chevron")?.after(dot);
 	if (here) trail.append(element("span", "city-tag", "This window"));
-	else if (city.locked) trail.append(element("span", "city-tag", "Encrypted"));
 	else if (!city.live && count)
 		trail.append(element("span", "city-tag", "Not running"));
 	const add = element("button", "t-icon-btn city-new");

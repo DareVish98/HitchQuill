@@ -340,6 +340,27 @@ export function routingTableToPreferences(
 }
 
 /**
+ * What leaving the app layout puts back when the saved originals are missing.
+ * The editor's extension state can drop a value saved moments before (a late
+ * change notice overwrites it), and then nothing was restored: the classic
+ * layout kept the hidden tab strip and the top bar. Only the settings that
+ * still hold the app layout's own values are reset; one the person set
+ * themselves stays.
+ */
+export function appLayoutLeftovers(
+	current: (key: string) => unknown,
+	skip: ReadonlySet<string> = new Set(),
+): Record<string, null> {
+	const same = (a: unknown, b: unknown) =>
+		JSON.stringify(a) === JSON.stringify(b);
+	return Object.fromEntries(
+		Object.entries(BUSINESS_WORKBENCH_SETTINGS)
+			.filter(([key, value]) => !skip.has(key) && same(current(key), value))
+			.map(([key]) => [key, null]),
+	);
+}
+
+/**
  * Workbench settings that make the window chat-first. Written to the user
  * profile on entering the business view and restored when leaving it.
  */

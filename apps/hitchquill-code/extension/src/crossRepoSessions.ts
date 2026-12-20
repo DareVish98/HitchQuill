@@ -146,7 +146,13 @@ export async function discoverCandidateRepoRoots(): Promise<string[]> {
 	// bounded recent-workspace list. Keep only entries with a session store,
 	// so stale registry files never cause arbitrary daemons to be started.
 	try {
-		const registryDir = join(homedir(), ".hitchquill", "daemon");
+		// The same registry repoCities reads: a test or a second install that
+		// moves HitchQuill's state elsewhere never sees this machine's repos.
+		const registryDir = join(
+			process.env.HITCHQUILL_STATE_HOME ?? homedir(),
+			".hitchquill",
+			"daemon",
+		);
 		for (const name of await readdir(registryDir)) {
 			if (!name.endsWith(".json") || name.includes(".tmp")) continue;
 			try {

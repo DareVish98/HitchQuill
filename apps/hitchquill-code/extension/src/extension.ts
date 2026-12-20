@@ -977,6 +977,8 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 			open: (id) => chat.openOrchestration(id),
 			stop: (id) => chat.stopOrchestrationFromPage(id),
 			retry: (id, childId) => chat.retryOrchestrationStep(id, childId),
+			message: (id, message) => chat.orchestrationPageMessage(id, message),
+			onDidChange: chat.onDidChangeOrchestrations,
 		},
 	};
 	const library = new LibraryPanel(extensionContext, libraryDeps);

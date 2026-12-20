@@ -1149,6 +1149,7 @@ const LIBRARY = {
 						after: ["Rewrite the onboarding copy"],
 					},
 				],
+				full: launchFull(),
 			},
 			{
 				id: "f-quarter",
@@ -1587,6 +1588,18 @@ function hostReplies(screen, message) {
 			if (!page) state.libraryTab = tab;
 			return { replies: [libraryData(tab)] };
 		}
+		// The map page's buttons are the full orchestration tab's: a chat opens.
+		if (type === "action" && message.action === "orchestrationMessage") {
+			const sent = message.message ?? {};
+			if (sent.type === "openChat" || sent.type === "openParent")
+				return {
+					nav: {
+						route: "workspace",
+						chat: sent.sessionId ?? "o-launch",
+					},
+				};
+			return { replies: [] };
+		}
 		if (type === "action" && message.action === "openOrchestration")
 			return { nav: { route: "workspace", chat: "o-launch" } };
 		if (
@@ -1655,6 +1668,96 @@ function hostReplies(screen, message) {
 	if (screen === "review" && type === "ready")
 		return { replies: [reviewReply()] };
 	return { replies: [] };
+}
+
+/** Everything the full orchestration tab shows for the launch review: a step
+ * asking a question, a report, steers, models, what it has cost and a step
+ * the plan named that has no chat yet. Made up. */
+function launchFull() {
+	const list = { id: "c-research", title: "Check the launch list" };
+	const copy = { id: "c-campaign", title: "Rewrite the onboarding copy" };
+	return {
+		id: "f-launch",
+		title: "Launch readiness review",
+		objective:
+			"Check the launch list, the onboarding copy and the sign-off note.",
+		parentSessionId: "o-launch",
+		parentStatus: "running",
+		parentModel: "claude-sonnet-5-5",
+		childModels: { mode: "parent-picks" },
+		startedAt: minutes(42),
+		budgetUsd: 5,
+		plannedSteps: [
+			{ title: "Check the launch list" },
+			{
+				title: "Rewrite the onboarding copy",
+				after: ["Check the launch list"],
+			},
+			{
+				title: "Draft the sign-off note",
+				after: ["Rewrite the onboarding copy"],
+			},
+			{ title: "Share it with the team", after: ["Draft the sign-off note"] },
+		],
+		cost: {
+			total: { spentUsd: 1.42 },
+			parent: { spentUsd: 0.31, calls: 9 },
+			checkIns: 6,
+			children: [
+				{ id: "c-research", cost: { spentUsd: 0.58 } },
+				{ id: "c-campaign", cost: { spentUsd: 0.53 } },
+			],
+		},
+		children: [
+			{
+				...list,
+				status: "completed",
+				model: "claude-haiku-5-5",
+				updatedAt: minutes(31),
+				runStartedAt: minutes(41),
+				runEndedAt: minutes(31),
+				worktreePath: "/work/launch/.worktrees/check-the-launch-list",
+				after: [],
+				report:
+					"**Outcome**\n\nThe launch list is complete apart from two items.\n\n**Still to do**\n\n1. The pricing page has no FAQ yet\n2. Support has not seen the new plan names\n\n**Checked**\n\n- Release notes: ready\n- Status page: ready",
+			},
+			{
+				...copy,
+				status: "needs_input",
+				model: "claude-sonnet-5-5",
+				updatedAt: minutes(2),
+				activity: "Rewriting the welcome email",
+				after: [list],
+				worktreePath: "/work/launch/.worktrees/rewrite-the-onboarding-copy",
+				question: {
+					runId: "r-copy",
+					requestId: "q-tone",
+					text: "Should the welcome email keep the friendly tone of the old one, or match the shorter style of the new product pages?",
+					options: ["Keep it friendly", "Match the product pages"],
+				},
+				steers: [
+					{
+						at: minutes(12),
+						from: "you",
+						text: "Use the new plan names everywhere.",
+					},
+					{
+						at: minutes(11),
+						from: "parent",
+						text: "The person wants the new plan names in every email.",
+					},
+				],
+				preview: "Rewrote the first two emails; asking about the tone.",
+			},
+			{
+				id: "c-newsletter",
+				title: "Draft the sign-off note",
+				status: "queued",
+				held: true,
+				after: [copy],
+			},
+		],
+	};
 }
 
 const LIBRARY_SCREENS = ["library", "orchestrations", "scheduled"];
@@ -1824,7 +1927,10 @@ function screenPage(screen, theme) {
 		return page(
 			screen,
 			theme,
-			css("tokens.css") + css("library.css") + css("budget.css"),
+			css("tokens.css") +
+				css("library.css") +
+				css("budget.css") +
+				css("orchestration.css"),
 			`<body><main id="app" class="library" aria-busy="true"><p class="lib-loading">Loading Library…</p></main>${js("library.js")}</body>`,
 		);
 	if (screen === "cloudtask")

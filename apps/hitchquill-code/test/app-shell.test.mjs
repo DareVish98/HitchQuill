@@ -391,7 +391,9 @@ test("an orchestration and a scheduled task open as pages, as in the mocks", () 
 	assert.match(view, /function orchestrationDetail\(item\)/);
 	assert.match(view, /orch\.detail = item\.id/);
 	assert.match(view, /import \{ campus \} from "\.\/headquarters\/art\.js"/);
-	assert.match(view, /"Open child chat"/);
+	// The picked step is drawn with the full orchestration tab's own parts.
+	assert.match(view, /orchestrationMapParts\(/);
+	assert.match(view, /act\("orchestrationMessage"/);
 	assert.match(view, /act\("orchestrationRetry"/);
 	assert.match(view, /"Execution plan"/);
 	assert.match(view, /function scheduledDetail\(task, now\)/);
@@ -774,4 +776,54 @@ test("business ⌘K lists only the Library sections and tools that view has", ()
 		"tools:cloud",
 	])
 		assert.ok(developer.includes(id), id);
+});
+
+test("the orchestration map page has everything the full orchestration tab has", () => {
+	const parts = extension("media/orchestration-ui.mjs");
+	const view = extension("media/library.js");
+	// One set of parts, drawn on both: the overview (progress, cost, forecast,
+	// full prompt), "Needs you", the summary, the orchestrator and the step.
+	assert.match(parts, /export function orchestrationMapParts\(pickedId\)/);
+	for (const part of ["overview", "needs", "summary", "parent", "step"])
+		assert.match(parts, new RegExp(`\\n\\t\\t${part}: `), part);
+	assert.match(parts, /selectedPanel\(pickedChild, w\)/);
+	assert.match(parts, /needsYouSection\(/);
+	assert.match(parts, /summarySection\(children, state, w\)/);
+	assert.match(parts, /stepWaves\(children, planned, data\.plannedSteps\)/);
+	assert.match(view, /parts\.overview, parts\.needs, parts\.summary/);
+	assert.match(view, /orch\.step = "parent"/);
+	assert.match(view, /from "\.\/orchestration-ui\.mjs"/);
+	// The full tab is the same module.
+	assert.match(
+		extension("media/orchestration.js"),
+		/from "\.\/orchestration-ui\.mjs"/,
+	);
+	// Its buttons post the full tab's messages, routed the same way.
+	assert.match(
+		view,
+		/act\("orchestrationMessage", \{ id: orchestrationOpen, message \}\)/,
+	);
+	const panel = extension("src/library.ts");
+	assert.match(
+		panel,
+		/case "orchestrationMessage":[\s\S]*?deps\.orchestrations\?\.message\?\.\(/,
+	);
+	assert.match(panel, /href="\$\{media\("orchestration\.css"\)\}"/);
+	assert.match(
+		panel,
+		/watch\(deps\.orchestrations\?\.onDidChange, "orchestrations"\)/,
+	);
+	const host = extension("src/orchestrationView.ts");
+	assert.match(host, /export function routeOrchestrationMessage\(/);
+	assert.match(host, /routeOrchestrationMessage\(\s*folderId,/);
+	const chat = extension("src/multiChat.ts");
+	assert.match(
+		chat,
+		/orchestrationPageMessage\(id: string, message: OrchestrationMessage\)[\s\S]*?routeOrchestrationMessage\(/,
+	);
+	assert.match(chat, /full: item as OrchestrationData/);
+	assert.match(chat, /this\.orchestrationsChanged\.fire\(\)/);
+	// The tab's page rules stay off the Library's page.
+	assert.doesNotMatch(extension("media/orchestration.css"), /^(body|main) \{/m);
+	assert.match(extension("media/orchestration-page.css"), /^body \{/m);
 });

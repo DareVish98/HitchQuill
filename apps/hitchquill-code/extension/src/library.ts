@@ -68,6 +68,10 @@ import {
 	sendTestNotification,
 } from "./notifications";
 import { openFileForUser } from "./openFile";
+import type {
+	OrchestrationData,
+	OrchestrationMessage,
+} from "./orchestrationView";
 import type { RepoWorkspaceRegistry } from "./repoWorkspaces";
 import type { DaemonClient } from "./rpc";
 import type { ScheduledForm, ScheduledTasksService } from "./scheduledService";
@@ -169,6 +173,10 @@ export type LibraryDependencies = {
 		open(id: string): Promise<void>;
 		stop?(id: string): Promise<void>;
 		retry?(id: string, childId: string): Promise<void>;
+		/** A button from the full orchestration tab, drawn on the page's map. */
+		message?(id: string, message: OrchestrationMessage): void;
+		/** A step moved on or a cost came in. */
+		onDidChange?: vscode.Event<void>;
 	};
 };
 
@@ -192,6 +200,8 @@ export type OrchestrationListItem = {
 		held: boolean;
 		after: string[];
 	}>;
+	/** Everything the full orchestration tab shows. */
+	full?: OrchestrationData;
 };
 
 /** The Library as a page of its own: one section, its own tab (the shell's
@@ -225,6 +235,8 @@ type LibraryMessage = {
 	requestId?: string;
 	sessionId?: string;
 	childId?: string;
+	/** An orchestration page's own message, routed as its full tab's is. */
+	message?: unknown;
 	title?: string;
 	query?: string;
 	kind?: string;
@@ -339,6 +351,7 @@ export class LibraryPanel
 		watch(deps.approvals.onDidChangeTreeData, "activity");
 		watch(deps.sessions.onDidChangeTreeData, "history");
 		watch(deps.sessions.onDidChangeTreeData, "orchestrations");
+		watch(deps.orchestrations?.onDidChange, "orchestrations");
 		watch(deps.scheduled?.onDidChange, "scheduled");
 		watch(deps.signins?.onDidChange, "signins");
 		if (deps.edition)
@@ -983,6 +996,13 @@ export class LibraryPanel
 				if (choice === 0) await deps.orchestrations?.stop?.(id);
 				return;
 			}
+			case "orchestrationMessage":
+				if (id && message.message && typeof message.message === "object")
+					deps.orchestrations?.message?.(
+						id,
+						message.message as OrchestrationMessage,
+					);
+				return;
 			case "orchestrationRetry":
 				if (id && typeof message.childId === "string")
 					await deps.orchestrations?.retry?.(id, message.childId);
@@ -1954,6 +1974,7 @@ export class LibraryPanel
 <link rel="stylesheet" href="${media("tokens.css")}">
 <link rel="stylesheet" href="${media("library.css")}">
 <link rel="stylesheet" href="${media("budget.css")}">
+<link rel="stylesheet" href="${media("orchestration.css")}">
 <title>${this.page?.title ?? "Library"}</title></head>
 <body><main id="app" class="library" aria-busy="true"><p class="lib-loading">Loading Library…</p></main>
 <script type="module" nonce="${nonce}" src="${media("library.js")}"></script>

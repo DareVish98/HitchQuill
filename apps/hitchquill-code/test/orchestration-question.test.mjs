@@ -10,7 +10,9 @@ const read = (relative) =>
 // or the chat. It is answered where it is seen.
 
 test("the orchestration tab shows a parent's or a step's question with its answers", () => {
-	const page = read("../extension/media/orchestration.js");
+	const page =
+		read("../extension/media/orchestration.js") +
+		read("../extension/media/orchestration-ui.mjs");
 	assert.match(page, /function questionBlock\(item, sessionId\)/);
 	// The options are buttons, and there is an "Other…" box.
 	assert.match(page, /questionOptions\(question\)/);
@@ -67,14 +69,18 @@ test("the plan's steps are kept with the orchestration and listed as planned unt
 		multi,
 		/plannedSteps: parent\?\.contextMetadata\?\.orchestrationPlannedSteps/,
 	);
-	const page = read("../extension/media/orchestration.js");
+	const page =
+		read("../extension/media/orchestration.js") +
+		read("../extension/media/orchestration-ui.mjs");
 	assert.match(page, /plannedSteps\(data\.plannedSteps, children\)/);
 	assert.match(page, /pill\("Planned", "idle"\)/);
 	assert.match(page, /`Starts after \$\{step\.after\.join\(", "\)\}`/);
 });
 
 test("typing in the tell and answer boxes survives the page being rebuilt on every update", () => {
-	const page = read("../extension/media/orchestration.js");
+	const page =
+		read("../extension/media/orchestration.js") +
+		read("../extension/media/orchestration-ui.mjs");
 	// Every update rebuilds the page; what was typed and the cursor are kept.
 	assert.match(page, /const drafts = new Map\(\)/);
 	assert.match(
@@ -83,7 +89,7 @@ test("typing in the tell and answer boxes survives the page being rebuilt on eve
 	);
 	assert.match(
 		page,
-		/function render\(\) \{\s*const focused = focusedDraft\(\);\s*root\.replaceChildren\(\);\s*try \{\s*build\(\);\s*\} finally \{\s*restoreFocus\(focused\);/,
+		/function render\(\) \{\s*const focused = focusedDraft\(\);\s*root\.replaceChildren\(\);\s*try \{\s*buildOrchestration\(root\);\s*\} finally \{\s*restoreFocus\(focused\);/,
 	);
 	assert.match(page, /next\.setSelectionRange\(saved\.start, saved\.end\)/);
 	// Both boxes use it, keyed by what they are for.
@@ -105,7 +111,9 @@ test("the orchestrator tells every step to limit test parallelism, since steps s
 });
 
 test("the tab shows Blocked and Partial for a step that stopped without doing its job, and the steps carry their result", () => {
-	const page = read("../extension/media/orchestration.js");
+	const page =
+		read("../extension/media/orchestration.js") +
+		read("../extension/media/orchestration-ui.mjs");
 	assert.match(
 		page,
 		/fellShort\(item\)\)\s*return item\.result\.kind === "blocked" \? "Blocked" : "Partial"/,

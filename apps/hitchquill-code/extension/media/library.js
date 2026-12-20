@@ -33,6 +33,11 @@ import { groupHistory } from "./history-groups.mjs";
 import { icon } from "./icons.mjs";
 import { mountInlineConfirm } from "./inline-confirm.mjs";
 import {
+	configureOrchestration,
+	orchestrationMapParts,
+	setOrchestration,
+} from "./orchestration-ui.mjs";
+import {
 	CUT_NOTE,
 	chatLine,
 	chatOptions,
@@ -1255,24 +1260,9 @@ const ORCHESTRATION_STATE = {
 let pageDetail = false;
 
 /** The orchestration open on the app's page, its picked step and map page. */
-const orch = { detail: undefined, step: undefined, page: 0 };
+const orch = { detail: undefined, step: undefined, page: undefined };
 
 /** A step's state on the map: [word, map class, chip tone]. */
-function stationState(child, stopped) {
-	const status = child.status;
-	if (status === "completed" || status === "done")
-		return ["Complete", "complete", "ok"];
-	if (status === "failed") return ["Failed", "failed", "fail"];
-	if (stopped) return ["Stopped", "paused", ""];
-	if (status === "running" || status === "starting")
-		return ["Running", "running", "blue"];
-	if (status === "waiting_approval" || status === "needs_input")
-		return ["Needs you", "paused", "warm"];
-	if (status === "cancelled" || status === "interrupted")
-		return ["Stopped", "paused", ""];
-	return ["Waiting", "waiting", "warm"];
-}
-
 /** Isometric art drawn as markup: style attributes move onto the CSS object
  * model, which the webview's CSP allows. */
 function art(markup) {
@@ -1320,11 +1310,65 @@ const STATION_SPOTS = [
 	],
 ];
 
-/** One orchestration on the app's page: the map of its steps round the
- * coordination hub, the picked step and the whole plan. */
+/** The map's look for a step, from the full tab's kind for it. */
+const MAP_KIND = {
+	done: ["complete", "ok"],
+	running: ["running", "blue"],
+	waiting: ["paused", "warm"],
+	failed: ["failed", "fail"],
+	idle: ["waiting", ""],
+};
+
+/** What the full tab needs, from a list item that came without it (the
+ * shell preview): the steps' states and what each starts after. */
+function fullOrchestration(item) {
+	if (item.full) return item.full;
+	const children = item.children ?? [];
+	const ids = new Map(children.map((child) => [child.title, child.id]));
+	return {
+		id: item.id,
+		title: item.title,
+		objective: item.objective,
+		parentSessionId: item.parentSessionId,
+		parentStatus: item.status,
+		startedAt: item.startedAt,
+		...(item.stopped ? { stopped: {} } : {}),
+		children: children.map((child) => ({
+			id: child.id,
+			title: child.title,
+			status: child.status,
+			held: child.held,
+			after: (child.after ?? []).map((title) => ({
+				id: ids.get(title) ?? title,
+				title,
+			})),
+		})),
+	};
+}
+
+/** The full tab's buttons, drawn on this page, post through the Library. */
+let orchestrationOpen;
+configureOrchestration({
+	postMessage: (message) =>
+		orchestrationOpen &&
+		act("orchestrationMessage", { id: orchestrationOpen, message }),
+	render: () => renderPanel(),
+});
+
+/** One orchestration on the app's page: its progress and what needs you, the
+ * map of its steps round the coordination hub, and the picked step with
+ * everything the full orchestration tab shows for it. */
 function orchestrationDetail(item) {
 	pageDetail = true;
-	const steps = item.children ?? [];
+	orchestrationOpen = item.id;
+	setOrchestration(fullOrchestration(item), {
+		business: EDITION === "business",
+		now: Date.now(),
+	});
+	const parts = orchestrationMapParts(
+		orch.step === "parent" ? undefined : orch.step,
+	);
+	const steps = parts.waves.flatMap((wave) => wave.steps);
 	const back = button(
 		"All orchestrations",
 		() => {
@@ -1335,7 +1379,7 @@ function orchestrationDetail(item) {
 	);
 	const running =
 		!item.stopped &&
-		steps.some((child) => stationState(child, false)[1] === "running");
+		!["done", "incomplete", "failed", "cancelled"].includes(parts.state);
 	const coordination = () =>
 		item.parentSessionId &&
 		act("openSession", { sessionId: item.parentSessionId });
@@ -1345,16 +1389,21 @@ function orchestrationDetail(item) {
 		h(
 			"div",
 			{ class: "lib-page-heading" },
-			h("div", { class: "lib-eyebrow", text: "ORCHESTRATION" }),
+			h(
+				"div",
+				{ class: "lib-eyebrow" },
+				"ORCHESTRATION · ",
+				h("span", { text: parts.stateWord.toUpperCase() }),
+			),
 			h("h1", { class: "lib-page-title" }, item.title || "Orchestration"),
 			item.objective
-				? h("p", { class: "lib-page-about" }, item.objective)
+				? h("p", { class: "lib-page-about orch-about" }, item.objective)
 				: null,
 		),
 		h(
 			"div",
 			{ class: "lib-toolbar-actions" },
-			running
+			running && item.parentSessionId
 				? button("Stop", () => act("orchestrationStop", { id: item.id }), {
 						iconName: "stop",
 						key: "orch-stop",
@@ -1367,40 +1416,46 @@ function orchestrationDetail(item) {
 				key: "orch-chat",
 				disabled: !item.parentSessionId,
 			}),
-			button("Open on Board", () => act("openOrchestration", { id: item.id }), {
-				iconName: "orchestration",
-				key: "orch-board",
-			}),
+			EDITION === "business"
+				? null
+				: button(
+						"Open on Board",
+						() => act("openOrchestration", { id: item.id }),
+						{ iconName: "orchestration", key: "orch-board" },
+					),
 		),
 	);
+	const top = [back, head, parts.overview, parts.needs, parts.summary];
 	if (!steps.length)
 		return [
-			back,
-			head,
+			...top,
 			h(
 				"div",
-				{ class: "lib-panel-box lib-empty" },
-				h("p", {
-					text: "No steps yet. The coordination chat is planning them.",
-				}),
+				{ class: "crew-layout crew-layout-empty" },
+				h(
+					"div",
+					{ class: "lib-panel-box lib-empty" },
+					h("p", {
+						text: "No steps yet. The coordination chat is planning them.",
+					}),
+				),
+				h("aside", { class: "station-inspector orch-inspector" }, parts.parent),
 			),
 		];
 	const pages = Math.max(1, Math.ceil(steps.length / 5));
-	const page = Math.min(orch.page, pages - 1);
+	const parentPicked = orch.step === "parent";
+	const index = Math.max(
+		0,
+		steps.findIndex((step) => step.id === parts.picked),
+	);
+	const page = Math.min(orch.page ?? Math.floor(index / 5), pages - 1);
 	const start = page * 5;
 	const shown = steps.slice(start, start + 5);
-	const firstRunning = steps.findIndex(
-		(child) => stationState(child, item.stopped)[1] === "running",
-	);
-	const pickedIndex = steps.findIndex((child) => child.id === orch.step);
-	const index = pickedIndex >= 0 ? pickedIndex : Math.max(0, firstRunning);
-	const step = steps[index];
 	const spots = STATION_SPOTS[shown.length - 1];
-	const complete = steps.filter(
-		(child) => stationState(child, false)[1] === "complete",
-	).length;
-	const pick = (child) => {
-		orch.step = child.id;
+	const complete = steps.filter((step) => step.kind === "done").length;
+	const planned = steps.filter((step) => step.planned).length;
+	const pick = (step) => {
+		orch.step = step.id;
 		renderPanel();
 	};
 	const svgNs = "http://www.w3.org/2000/svg";
@@ -1409,10 +1464,10 @@ function orchestrationDetail(item) {
 	paths.setAttribute("viewBox", "0 0 100 100");
 	paths.setAttribute("preserveAspectRatio", "none");
 	paths.setAttribute("aria-hidden", "true");
-	shown.forEach((child, i) => {
+	shown.forEach((step, i) => {
 		const [x, y] = spots[i];
 		const path = document.createElementNS(svgNs, "path");
-		path.setAttribute("class", stationState(child, item.stopped)[1]);
+		path.setAttribute("class", MAP_KIND[step.kind]?.[0] ?? "waiting");
 		path.setAttribute(
 			"d",
 			`M50 50 L${(50 + x) / 2} ${50 + (y - 50) * 0.22} L${x} ${y}`,
@@ -1423,11 +1478,15 @@ function orchestrationDetail(item) {
 		"button",
 		{
 			type: "button",
-			class: "station hub-station",
+			class: `station hub-station${parentPicked ? " station-selected" : ""}`,
 			style: { "--x": "50%", "--y": "50%" },
-			"aria-label": "Open the coordination chat",
+			"aria-pressed": parentPicked ? "true" : "false",
+			"aria-label": "The orchestrator",
 			"data-key": "orch-hub",
-			onclick: coordination,
+			onclick: () => {
+				orch.step = "parent";
+				renderPanel();
+			},
 		},
 		art(campus(2, "alert", false, "hub")),
 		h(
@@ -1437,30 +1496,34 @@ function orchestrationDetail(item) {
 			"Coordination hub",
 		),
 	);
-	const stations = shown.map((child, i) => {
+	const stations = shown.map((step, i) => {
 		const [x, y] = spots[i];
-		const [word, kind] = stationState(child, item.stopped);
-		const selected = start + i === index;
+		const kind = MAP_KIND[step.kind]?.[0] ?? "waiting";
+		const selected = !parentPicked && start + i === index;
 		return h(
 			"button",
 			{
 				type: "button",
-				class: `station ${kind}${selected ? " station-selected" : ""}`,
+				class: `station ${kind}${selected ? " station-selected" : ""}${step.planned ? " station-planned" : ""}`,
 				style: { "--x": `${x}%`, "--y": `${y}%` },
 				"aria-pressed": selected ? "true" : "false",
-				"aria-label": `${child.title} · ${word}`,
-				"data-key": `orch-station:${child.id}`,
-				onclick: () => pick(child),
+				"aria-label": `${step.title} · ${step.label}`,
+				"data-key": `orch-station:${step.id}`,
+				onclick: () => pick(step),
 			},
 			art(
 				campus(
 					1,
-					kind === "running" ? "working" : "ready",
+					kind === "running"
+						? "working"
+						: kind === "paused"
+							? "alert"
+							: "ready",
 					false,
 					`station-${i}`,
 				),
 			),
-			h("span", { class: "station-label" }, h("i"), h("span", {}, child.title)),
+			h("span", { class: "station-label" }, h("i"), h("span", {}, step.title)),
 		);
 	});
 	const pager =
@@ -1487,8 +1550,9 @@ function orchestrationDetail(item) {
 		[
 			["complete", "Complete"],
 			["running", "Running"],
+			["paused", "Needs you"],
+			["failed", "Failed"],
 			["waiting", "Waiting"],
-			["paused", "Paused"],
 		].map(([kind, word]) => h("span", {}, h("i", { class: kind }), word)),
 	);
 	const map = h(
@@ -1498,79 +1562,80 @@ function orchestrationDetail(item) {
 			"header",
 			{},
 			h("h2", { text: "Orchestration map" }),
-			h("span", { text: `${complete} of ${steps.length} complete` }),
+			h("span", {
+				text: `${complete} of ${steps.length - planned} complete${planned ? ` · ${planned} planned` : ""}`,
+			}),
 		),
 		h("div", { class: "campus-ground" }, paths, hub, stations),
 		pager,
 		legend,
 	);
-	const [stepWord, , stepTone] = stationState(step, item.stopped);
-	const inspector = h(
-		"aside",
-		{ class: "station-inspector" },
-		h(
-			"div",
-			{ class: "lib-section-title" },
-			h("h2", { text: step.title }),
-			chip(stepWord, stepTone),
-		),
-		h("p", {
-			class: "lib-faint",
-			text: step.after?.length
-				? `Starts after ${step.after.join(", ")}.`
-				: "Starts as soon as the orchestration runs.",
-		}),
-		h(
-			"div",
-			{ class: "lib-detail-actions" },
-			button(
-				"Open child chat",
-				() => act("openSession", { sessionId: step.id }),
-				{ kind: "t-primary", iconName: "chat", key: "orch-step-chat" },
-			),
-			button(
-				"Retry step",
-				() => act("orchestrationRetry", { id: item.id, childId: step.id }),
-				{
-					iconName: "refresh",
-					key: "orch-step-retry",
-					disabled: stepWord === "Waiting" || stepWord === "Running",
-					title: "A fresh attempt in the same worktree, with the same brief",
-				},
-			),
-		),
-		h(
-			"section",
-			{},
-			h("h3", { text: "Execution plan" }),
+	// The plan in waves: a step starts once what it waits for has finished.
+	const plan = h(
+		"section",
+		{ class: "orch-plan" },
+		h("h3", { text: "Execution plan" }),
+		parts.waves.map((wave) =>
 			h(
-				"ol",
-				{ class: "crew-steps" },
-				steps.map((child, i) => {
-					const [word, kind, tone] = stationState(child, item.stopped);
-					return h(
-						"li",
-						{},
-						h(
-							"button",
-							{
-								type: "button",
-								class: i === index ? "selected" : "",
-								"data-key": `orch-plan:${child.id}`,
-								onclick: () => {
-									orch.page = Math.floor(i / 5);
-									pick(child);
+				"div",
+				{ class: "orch-plan-wave" },
+				wave.label
+					? h("p", { class: "orch-wave-label", text: wave.label })
+					: null,
+				h(
+					"ol",
+					{ class: "crew-steps" },
+					wave.steps.map((step) => {
+						const [kind, tone] = MAP_KIND[step.kind] ?? ["waiting", ""];
+						const i = steps.indexOf(step);
+						return h(
+							"li",
+							{},
+							h(
+								"button",
+								{
+									type: "button",
+									class: !parentPicked && i === index ? "selected" : "",
+									"data-key": `orch-plan:${step.id}`,
+									onclick: () => {
+										orch.page = Math.floor(i / 5);
+										pick(step);
+									},
 								},
-							},
-							h("span", {}, h("i", { class: kind }), child.title),
-							chip(word, tone),
-						),
-					);
-				}),
+								h("span", {}, h("i", { class: kind }), step.title),
+								chip(step.label, tone),
+							),
+						);
+					}),
+				),
 			),
 		),
 	);
-	return [back, head, h("div", { class: "crew-layout" }, map, inspector)];
+	// A step that finished can still be run again with the same brief, next to
+	// its "Open chat"; one that fell short or failed offers "Try again on…".
+	const picked = steps[index];
+	const panel = parentPicked ? [parts.parent] : parts.step;
+	if (!parentPicked && picked && !picked.planned && picked.kind === "done")
+		panel
+			.find((node) => node.classList?.contains("orch-sel-actions"))
+			?.append(
+				button(
+					"Retry step",
+					() => act("orchestrationRetry", { id: item.id, childId: picked.id }),
+					{
+						iconName: "refresh",
+						key: "orch-step-retry",
+						title: "A fresh attempt in the same worktree, with the same brief",
+					},
+				),
+			);
+	const inspector = h(
+		"aside",
+		{ class: "station-inspector orch-inspector" },
+		...panel,
+		plan,
+	);
+	return [...top, h("div", { class: "crew-layout" }, map, inspector)];
 }
 
 function renderOrchestrations(data) {
@@ -1607,7 +1672,7 @@ function renderOrchestrations(data) {
 					titleAction: () => {
 						orch.detail = item.id;
 						orch.step = undefined;
-						orch.page = 0;
+						orch.page = undefined;
 						renderPanel();
 					},
 					sub: item.objective || undefined,

@@ -115,7 +115,10 @@ import {
 } from "./orchestrationTemplates";
 import {
 	type OrchestrationData,
+	type OrchestrationMessage,
+	type OrchestrationViewActions,
 	OrchestrationViews,
+	routeOrchestrationMessage,
 } from "./orchestrationView";
 import type {
 	ReviewAction,
@@ -1561,12 +1564,10 @@ export class MultiChatManager
 		});
 	}
 
-	/** The orchestration tab: parent, children, their models and latest reports. */
-	openOrchestrationView(folderId: string): void {
-		const root = this.folderRoot();
-		const folders = root ? readChatFolders(root).folders : [];
-		this.startStepClock();
-		this.orchestrationViews ??= new OrchestrationViews(this.extensionUri, {
+	/** What an orchestration's buttons do, on its own tab and on the app's
+	 * Orchestrations page alike. */
+	private orchestrationActions(): OrchestrationViewActions {
+		return {
 			openChat: (sessionId) => void this.openSession(sessionId),
 			openOnGrid: (id) => void this.openOrchestrationOnGrid(id),
 			stop: (id) => void this.stopOrchestration(id),
@@ -1612,7 +1613,34 @@ export class MultiChatManager
 				if (MultiChatManager.review?.followedKey === `orch:${id}`)
 					this.followActiveChat();
 			},
-		});
+		};
+	}
+
+	/** A button on the Orchestrations page's map: the same as on the full tab. */
+	orchestrationPageMessage(id: string, message: OrchestrationMessage): void {
+		const root = this.folderRoot();
+		const folders = root ? readChatFolders(root).folders : [];
+		const data = this.orchestrationSummaries(folders).find(
+			(item) => item.id === id,
+		);
+		if (!data) return;
+		routeOrchestrationMessage(
+			id,
+			message,
+			this.orchestrationActions(),
+			data.parentSessionId,
+		);
+	}
+
+	/** The orchestration tab: parent, children, their models and latest reports. */
+	openOrchestrationView(folderId: string): void {
+		const root = this.folderRoot();
+		const folders = root ? readChatFolders(root).folders : [];
+		this.startStepClock();
+		this.orchestrationViews ??= new OrchestrationViews(
+			this.extensionUri,
+			this.orchestrationActions(),
+		);
 		const data = this.orchestrationSummaries(folders).find(
 			(item) => item.id === folderId,
 		);
@@ -1629,6 +1657,7 @@ export class MultiChatManager
 		const current = folders ?? (root ? readChatFolders(root).folders : []);
 		const summaries = this.orchestrationSummaries(current);
 		this.orchestrationViews?.update(summaries as OrchestrationData[]);
+		this.orchestrationsChanged.fire();
 		this.pinOrchestrations(summaries);
 		// Review follows the open orchestration: its children may have changed.
 		if (MultiChatManager.review?.followedKey?.startsWith("orch:"))
@@ -1674,6 +1703,12 @@ export class MultiChatManager
 	}
 
 	private readonly orchestrationReviewChanged = new vscode.EventEmitter<void>();
+	/** The orchestrations changed (a step moved on, a cost came in): the app's
+	 * Orchestrations page redraws. */
+	private readonly orchestrationsChanged = new vscode.EventEmitter<void>();
+	readonly onDidChangeOrchestrations = this.orchestrationsChanged.event;
+	/** The Orchestrations page has asked for the list: keep it fresh. */
+	private orchestrationPageWatching = false;
 	/** Deliverable id to the chat that made it, per orchestration, for Review's actions. */
 	private readonly orchestrationOwners = new Map<string, Map<string, string>>();
 
@@ -3159,9 +3194,14 @@ export class MultiChatManager
 			held: boolean;
 			after: string[];
 		}>;
+		/** Everything the full orchestration tab shows, for the page's map. */
+		full: OrchestrationData;
 	}> {
 		const root = this.daemon.workspaceRoot;
 		const folders = root ? readChatFolders(root).folders : [];
+		// "Quiet for" and the elapsed times move on while the page is open.
+		this.orchestrationPageWatching = true;
+		this.startStepClock();
 		return this.orchestrationSummaries(folders)
 			.map((item) => ({
 				id: item.id,
@@ -3182,6 +3222,7 @@ export class MultiChatManager
 					held: Boolean(child.held),
 					after: child.after.map((step) => step.title),
 				})),
+				full: item as OrchestrationData,
 			}))
 			.sort((a, b) =>
 				String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")),
@@ -3405,7 +3446,8 @@ export class MultiChatManager
 	 * waiting for an event that may never come. */
 	private startStepClock(): void {
 		this.orchestrationClock ??= setInterval(() => {
-			if (this.orchestrationViews?.hasOpen()) this.pushOrchestrationViews();
+			if (this.orchestrationViews?.hasOpen() || this.orchestrationPageWatching)
+				this.pushOrchestrationViews();
 			if (
 				this.workspacePanel &&
 				this.sessionsCache.some(
@@ -4240,6 +4282,7 @@ export class MultiChatManager
 		this.sharedSessionsWatcher?.dispose();
 		this.stopEditionWatch();
 		if (this.orchestrationClock) clearInterval(this.orchestrationClock);
+		this.orchestrationsChanged.dispose();
 		if (this.foreignTimer) clearInterval(this.foreignTimer);
 		if (this.reconcileTimer) clearInterval(this.reconcileTimer);
 		this.chatFoldersWatcher?.dispose();

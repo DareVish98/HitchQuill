@@ -3804,3 +3804,82 @@ body.vscode-light .crew-layout {
 		animation: none;
 	}
 }
+
+/* One orchestration: the full tab's parts round the map. */
+.orch-about {
+	display: -webkit-box;
+	-webkit-line-clamp: 3;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.orch-overview {
+	margin: 0 0 var(--t-space-4);
+	display: grid;
+	gap: 6px;
+}
+
+.orch-overview-line {
+	margin: 0;
+}
+
+.orch-overview .orch-bar {
+	margin: 2px 0 4px;
+}
+
+.orch-overview .orch-more {
+	justify-self: start;
+}
+
+.library .orch-needs,
+.library .orch-summary-card {
+	margin-bottom: var(--t-space-4);
+}
+
+.crew-layout:has(.orch-inspector) {
+	grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
+}
+
+.crew-layout-empty {
+	grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
+}
+
+.orch-inspector {
+	display: grid;
+	align-content: start;
+	gap: 10px;
+	max-height: none;
+}
+
+.orch-inspector .orch-parent {
+	margin: 0;
+}
+
+.orch-plan h3 {
+	margin: 6px 0 4px;
+}
+
+.orch-plan .orch-wave-label {
+	margin: 8px 0 2px;
+	color: var(--t-muted);
+	font-size: 12px;
+}
+
+.station-planned .station-art {
+	opacity: 0.45;
+}
+
+/* The full tab's section labels keep their small caps here too. */
+.station-inspector h2.orch-label,
+.library h2.orch-label {
+	margin: 10px 0 4px;
+	color: var(--t-faint);
+	font-size: var(--t-text-xs);
+	font-weight: var(--t-weight-medium);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+.station-inspector .orch-sel-name {
+	font-size: 17px;
+}

@@ -1,0 +1,13 @@
+/* The orchestration tab's page; its parts are in orchestration.css. */
+body {
+	margin: 0;
+	background: var(--t-surface-0);
+	color: var(--t-fg);
+	font-family: var(--t-font);
+	font-size: var(--t-text-md);
+}
+main {
+	max-width: 1100px;
+	margin: 0 auto;
+	padding: var(--t-space-5) var(--t-space-5) var(--t-space-6);
+}

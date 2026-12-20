@@ -224,6 +224,11 @@ button {
 	font-weight: 600;
 }
 
+.send:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
 .composer {
 	max-width: 760px;
 	width: 100%;

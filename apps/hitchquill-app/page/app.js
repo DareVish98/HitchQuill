@@ -22,6 +22,10 @@ const state = {
 	sessionId: /** @type {string | undefined} */ (undefined),
 	runId: /** @type {string | undefined} */ (undefined),
 	streaming: /** @type {HTMLElement | undefined} */ (undefined),
+	/** The run each chat has going, so coming back to a chat shows Stop. */
+	active: new Map(),
+	/** Approvals still waiting, by chat, so they survive switching chats. */
+	waiting: new Map(),
 };
 
 function element(tag, className, text) {
@@ -37,6 +41,10 @@ function status(text) {
 
 function running(runId) {
 	state.runId = runId;
+	if (state.sessionId) {
+		if (runId) state.active.set(state.sessionId, runId);
+		else state.active.delete(state.sessionId);
+	}
 	$("stop").hidden = !runId;
 	$("send").disabled = Boolean(runId);
 	if (!runId) status("");
@@ -92,7 +100,7 @@ async function loadChats() {
 async function openChat(sessionId) {
 	state.sessionId = sessionId;
 	state.streaming = undefined;
-	running(undefined);
+	running(state.active.get(sessionId));
 	const chat = await hq.request({ kind: "chat", sessionId });
 	$("chat-title").textContent = chat?.title || "New chat";
 	$("transcript").replaceChildren();
@@ -103,6 +111,9 @@ async function openChat(sessionId) {
 			if (message.toolRequest) toolLine(message.toolRequest);
 		}
 	}
+	for (const [key, event] of state.waiting.get(sessionId) ?? [])
+		approval(sessionId, key.slice(0, key.lastIndexOf(":")), event);
+	if (state.runId && !state.waiting.get(sessionId)?.size) status("Working");
 	$("transcript").scrollTop = $("transcript").scrollHeight;
 	await loadChats();
 	$("prompt").focus();
@@ -116,7 +127,12 @@ function approval(sessionId, runId, event) {
 		: undefined;
 	if (command) card.append(element("code", undefined, command));
 	const actions = element("div", "actions");
+	const key = `${runId}:${event.requestId}`;
+	const waiting = state.waiting.get(sessionId) ?? new Map();
+	waiting.set(key, event);
+	state.waiting.set(sessionId, waiting);
 	const decide = async (decision) => {
+		waiting.delete(key);
 		actions.replaceChildren(
 			element("span", "status", decision === "approve" ? "Allowed" : "Denied"),
 		);
@@ -140,18 +156,34 @@ function approval(sessionId, runId, event) {
 	status("Waiting for you");
 }
 
+function settle(sessionId, runId) {
+	if (state.active.get(sessionId) === runId) state.active.delete(sessionId);
+	const waiting = state.waiting.get(sessionId);
+	for (const key of waiting?.keys() ?? [])
+		if (key.startsWith(`${runId}:`)) waiting?.delete(key);
+}
+
 hq.onEvent((message) => {
+	if (message.end) settle(message.sessionId, message.runId);
+	else if (!state.active.has(message.sessionId))
+		state.active.set(message.sessionId, message.runId);
 	if (message.sessionId !== state.sessionId) {
 		if (message.end) void loadChats();
+		else if (message.event?.type === "approval_request") {
+			const waiting = state.waiting.get(message.sessionId) ?? new Map();
+			waiting.set(`${message.runId}:${message.event.requestId}`, message.event);
+			state.waiting.set(message.sessionId, waiting);
+		}
 		return;
 	}
 	if (message.end) {
 		state.streaming = undefined;
 		if (message.error) say("error", message.error);
-		if (message.runId === state.runId) running(undefined);
+		if (!state.active.has(message.sessionId)) running(undefined);
 		void loadChats();
 		return;
 	}
+	if (!state.runId) running(message.runId);
 	const event = message.event;
 	switch (event.type) {
 		case "text":

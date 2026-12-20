@@ -1,0 +1,23 @@
+{
+	"name": "@hitchquill/app",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"description": "The HitchQuill app: chats, cities and runs without an editor.",
+	"main": "dist/main.mjs",
+	"scripts": {
+		"build": "tsc -p tsconfig.json --noEmit && node scripts/build.mjs",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"test": "vitest run --passWithNoTests",
+		"electron:install": "node node_modules/electron/install.js",
+		"start": "node scripts/build.mjs && electron ."
+	},
+	"dependencies": {
+		"node-pty": "^1.1.0"
+	},
+	"devDependencies": {
+		"@hitchquill/client": "workspace:*",
+		"@hitchquill/protocol": "workspace:*",
+		"electron": "42.6.0"
+	}
+}

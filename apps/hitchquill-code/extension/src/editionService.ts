@@ -14,6 +14,7 @@ import {
 } from "./crashRecovery";
 import { showQuickPick } from "./dialogs";
 import {
+	appLayoutLeftovers,
 	applyCatalogToMcpConfig,
 	BUSINESS_WORKBENCH_SETTINGS,
 	type CatalogEntry,
@@ -673,10 +674,18 @@ export class EditionService implements vscode.Disposable {
 				first ? 2500 : 600,
 			);
 			this.sidebarTimer.unref?.();
-		} else if (restore) {
+		} else {
+			// Lost or never saved: reset what still holds the app layout's values.
+			const back =
+				restore ??
+				appLayoutLeftovers(
+					(key) => configuration.inspect(key)?.globalValue,
+					edition === "business" ? undefined : BUSINESS_ONLY_SETTINGS,
+				);
+			if (!Object.keys(back).length) return;
 			if (this.sidebarTimer) clearTimeout(this.sidebarTimer);
 			this.sidebarTimer = undefined;
-			for (const [key, value] of Object.entries(restore))
+			for (const [key, value] of Object.entries(back))
 				await configuration
 					.update(
 						key,

@@ -431,3 +431,25 @@ test("suggested memory is off for business users unless the server turns it on",
 	);
 	assert.equal(edition.parsePolicy(undefined).learnedMemory, true);
 });
+
+test("leaving the app layout with no saved originals resets only its own values", () => {
+	const settings = {
+		"workbench.editor.showTabs": "none",
+		"workbench.hitchquill.shell": true,
+		// The person's own choice, not the app layout's value: kept.
+		"workbench.startupEditor": "welcomePage",
+	};
+	const back = edition.appLayoutLeftovers((key) => settings[key]);
+	assert.equal(back["workbench.editor.showTabs"], null);
+	assert.equal(back["workbench.hitchquill.shell"], null);
+	assert.ok(!("workbench.startupEditor" in back));
+	// A classic window that never had the app layout: nothing to reset.
+	assert.deepEqual(
+		edition.appLayoutLeftovers(() => undefined),
+		{},
+	);
+	// Settings the developer view keeps as its own are never reset.
+	const own = Object.keys(edition.BUSINESS_WORKBENCH_SETTINGS)[0];
+	const all = (key) => edition.BUSINESS_WORKBENCH_SETTINGS[key];
+	assert.ok(!(own in edition.appLayoutLeftovers(all, new Set([own]))));
+});

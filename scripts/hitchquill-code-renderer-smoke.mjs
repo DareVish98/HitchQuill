@@ -144,6 +144,25 @@ try {
 	await assertNoSignIn(cdp);
 	const launcherScreenshot = path.join(evidenceDir, "hitchquill-launcher.png");
 	await captureScreenshot(cdp, launcherScreenshot);
+	// The default window is the app shell: its top bar and screens.
+	await waitForAppShell(cdp, child);
+	const shellScreenshot = path.join(evidenceDir, "app-shell.png");
+	await captureScreenshot(cdp, shellScreenshot);
+	// A new profile opens in the app layout (top bar, no tab strip). The checks
+	// below drive the classic editor window: its tabs, side-by-side chats and
+	// activity bar, once HitchQuill has loaded. Switching also proves the classic layout comes back.
+	// The command shows once HitchQuill has set its layout flags, a moment
+	// after the sidebar loads.
+	for (let attempt = 0; ; attempt++) {
+		try {
+			await runCommand(cdp, "HitchQuill: Use the Classic Editor Layout");
+			break;
+		} catch (error) {
+			if (attempt >= 9) throw error;
+			await delay(2_000);
+		}
+	}
+	await waitForClassicLayout(cdp, child);
 	await runCommand(cdp, "HitchQuill: New Chat");
 	await waitForEditorTabs(cdp, 1, child);
 	await delay(1_000);
@@ -228,6 +247,10 @@ try {
 			promptText,
 		);
 		await runCommand(cdp, "HitchQuill: Restart Agent Daemon");
+		// The command starts the restart a moment after the palette closes: wait
+		// for it to finish before checking the connection, or the follow-up is
+		// sent into the restart and rejected.
+		await waitForWorkbenchText(cdp, child, /Restarted \d+ agent daemon/i);
 		await waitForHitchQuillConnected(cdp, child);
 		await assertNoContradictoryDaemonStatus(cdp);
 		await assertSessionStoreRetained(storePath, sessionStoreBeforeRestart);
@@ -466,7 +489,7 @@ async function waitForHitchQuillConnected(cdp, process) {
 		text = response.result.value || "";
 		if (
 			(await daemonLooksConnected(text)) &&
-			!/Reconnecting|HitchQuill disconnected|could not start its agent daemon/i.test(
+			!/Reconnecting|Restarting HitchQuill agent daemons|HitchQuill disconnected|could not start its agent daemon/i.test(
 				text,
 			)
 		) {
@@ -490,9 +513,9 @@ async function waitForHitchQuillConnected(cdp, process) {
  * which is empty with data-state="connected", is the positive signal. */
 async function daemonLooksConnected(workbenchText) {
 	if (
-		/HitchQuill (?:ready|\d+ (?:running|needs? you))|\b\d+ (?:running|needs? you)\b/i.test(
-			workbenchText,
-		)
+		// Only the status item: the app's screens show counts such as
+		// "0 running · 0 waiting" whether or not the daemon is connected.
+		/HitchQuill (?:ready|\d+ (?:running|needs? you))/i.test(workbenchText)
 	)
 		return true;
 	return Boolean(
@@ -531,7 +554,7 @@ async function waitForWorkbench(cdp, process, timeoutMs) {
 				readyState: document.readyState,
 				title: document.title,
 				workbench: Boolean(document.querySelector(".monaco-workbench")),
-				activityBar: Boolean(document.querySelector(".part.activitybar"))
+				activityBar: (document.querySelector(".part.activitybar")?.offsetWidth ?? 0) > 0
 			})`,
 			returnByValue: true,
 		});
@@ -675,6 +698,63 @@ async function waitForCommandMatch(cdp, label) {
 		await delay(50);
 	}
 	return matches;
+}
+
+async function waitForWorkbenchText(cdp, process, pattern) {
+	const deadline = Date.now() + 30_000;
+	while (Date.now() < deadline) {
+		assertRunning(process);
+		const response = await cdp.send("Runtime.evaluate", {
+			expression: "document.body.innerText",
+			returnByValue: true,
+		});
+		if (pattern.test(response.result.value || "")) return;
+		await delay(200);
+	}
+	throw new Error(`The workbench never showed ${pattern}`);
+}
+
+async function waitForAppShell(cdp, process) {
+	const screens = [
+		"Headquarters",
+		"Workspace",
+		"Orchestrations",
+		"Scheduled",
+		"Library",
+	];
+	const deadline = Date.now() + 20_000;
+	let labels = [];
+	while (Date.now() < deadline) {
+		assertRunning(process);
+		const response = await cdp.send("Runtime.evaluate", {
+			expression:
+				'[...document.querySelectorAll(".hq-shell-tab")].map((tab) => tab.getAttribute("aria-label") || "")',
+			returnByValue: true,
+		});
+		labels = response.result.value || [];
+		if (screens.every((screen) => labels.includes(screen))) return;
+		await delay(200);
+	}
+	throw new Error(
+		`The app shell's top bar did not show its screens: ${JSON.stringify(labels)}`,
+	);
+}
+
+async function waitForClassicLayout(cdp, process) {
+	const deadline = Date.now() + 12_000;
+	while (Date.now() < deadline) {
+		assertRunning(process);
+		const response = await cdp.send("Runtime.evaluate", {
+			expression:
+				'!document.querySelector(".hq-shell-tab") && (document.querySelector(".part.activitybar")?.offsetWidth ?? 0) > 0',
+			returnByValue: true,
+		});
+		if (response.result.value === true) return;
+		await delay(200);
+	}
+	throw new Error(
+		"The classic editor layout did not come back: the app shell is still on",
+	);
 }
 
 async function waitForEditorTabs(cdp, minimum, process) {

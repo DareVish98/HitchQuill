@@ -2,11 +2,13 @@
  * Every request the page may send, by screen. Each screen's file owns its
  * requests; a request name is `<screen>.<what>`.
  */
+import { accountHandlers } from "./account.js";
 import { appHandlers } from "./app.js";
 import { chatHandlers } from "./chat.js";
 import { headquartersHandlers } from "./headquarters.js";
 import { libraryHandlers } from "./library.js";
 import { orchestrationHandlers } from "./orchestrations.js";
+import { reviewHandlers } from "./review.js";
 import { scheduledHandlers } from "./scheduled.js";
 import type { Handlers } from "./types.js";
 import { workspaceHandlers } from "./workspace.js";
@@ -15,6 +17,8 @@ export function allHandlers(): Handlers {
 	const merged: Handlers = {};
 	for (const group of [
 		appHandlers,
+		accountHandlers,
+		reviewHandlers,
 		chatHandlers,
 		workspaceHandlers,
 		headquartersHandlers,

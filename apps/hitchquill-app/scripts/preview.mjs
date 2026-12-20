@@ -8,7 +8,11 @@ import { fileURLToPath } from "node:url";
 import { buildPage } from "./build.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const out = resolve(root, "dist/preview");
+const portIndexEarly = process.argv.indexOf("--port");
+const out = resolve(
+	root,
+	`dist/preview-${portIndexEarly > 0 ? process.argv[portIndexEarly + 1] : 4400}`,
+);
 const portIndex = process.argv.indexOf("--port");
 const port = Number(portIndex > 0 ? process.argv[portIndex + 1] : 4400);
 const types = {

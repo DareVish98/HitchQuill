@@ -65,3 +65,30 @@ folder to the editor.
 
 Neutral demo content only. A company's server, sign-in and model settings stay in
 the private overlay's config, as for HitchQuill Code.
+
+## How a screen is built
+
+- **Page** (`page/src/screens/<screen>/`): plain ES modules and CSS, bundled
+  by esbuild (`scripts/build.mjs`). A screen exports
+  `{ mount(root, context, arg) => cleanup, update?(arg) }`. `context`
+  (`page/src/context.js`) has `request(kind, fields)`, `on(topic, listener)`,
+  `navigate(route, arg)`, `setAttention(count)`, the shell's own `menu`,
+  `prompt` and `form` (real dropdowns and dialogs, never picker lists) and
+  `toast`.
+- **Shared, not copied**: editor-free modules of HitchQuill Code are imported
+  as they are: `@media/<file>` (its page helpers and city art, such as
+  `@media/chat-ui.mjs`, `@media/headquarters/art.js`), `@shell/<file>` (its
+  editor-free logic in `extension/src`, such as `@shell/headquartersLogic`)
+  and `@menus` (the shell's menus). Its stylesheets can be imported the same
+  way (`import "@media/chat.css"`), since the app defines the same theme
+  variables.
+- **Host** (`src/host/<screen>.ts`): one `handler(check, run)` per request,
+  named `<screen>.<what>`. `check` takes each field through `host/check.ts`
+  and throws on anything wrong; `run` talks to the daemon through
+  `context.client(folder)`. Events reach the page as `context.send(topic,
+  payload)`.
+- **Preview** (`scripts/preview/<screen>.js`): answers the same requests with
+  made-up data, so the screen can be clicked through in a browser:
+  `node scripts/preview.mjs --port <port>`. To drive it from a script,
+  `electron scripts/preview-window.cjs http://127.0.0.1:<port>/
+  --remote-debugging-port=<port>` and `node scripts/drive.mjs <port> eval|shot|click|type|key`.

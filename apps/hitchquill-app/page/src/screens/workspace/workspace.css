@@ -1,6 +1,17 @@
 .screen.workspace {
 	display: grid;
-	grid-template-columns: 300px minmax(0, 1fr);
+	grid-template-columns: 300px minmax(0, 1fr) auto;
+}
+
+.ws-review {
+	width: 340px;
+	background: var(--vscode-sideBar-background);
+	border-left: 1px solid var(--vscode-panel-border, transparent);
+	overflow-y: auto;
+}
+
+.ws-review[hidden] {
+	display: none;
 }
 
 .ws-chats {

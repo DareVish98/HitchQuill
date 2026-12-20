@@ -206,6 +206,20 @@ export function registerShell(
 		visit(tab, next);
 	};
 
+	// When the tab in front closes, the event can still name it as active and
+	// no second event says which tab took its place: the top bar then kept
+	// "Workspace" over the Scheduled screen. Look again once the editor has
+	// settled.
+	let settle: ReturnType<typeof setTimeout> | undefined;
+	const followSoon = () => {
+		follow();
+		if (settle) clearTimeout(settle);
+		settle = setTimeout(() => {
+			settle = undefined;
+			follow();
+		}, 60);
+	};
+
 	const footer = new ShellFooter(edition, connection);
 	const menuItems = () =>
 		accountItems({
@@ -425,8 +439,8 @@ export function registerShell(
 		vscode.commands.registerCommand("hitchquill.shell.forward", () =>
 			go(history.forward()),
 		),
-		vscode.window.tabGroups.onDidChangeTabGroups(follow),
-		vscode.window.tabGroups.onDidChangeTabs(follow),
+		vscode.window.tabGroups.onDidChangeTabGroups(followSoon),
+		vscode.window.tabGroups.onDidChangeTabs(followSoon),
 		edition.onDidChange(identity),
 		vscode.workspace.onDidChangeConfiguration((event) => {
 			if (event.affectsConfiguration("workbench.hitchquill.shell"))

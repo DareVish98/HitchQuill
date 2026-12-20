@@ -17,13 +17,15 @@ export function businessFolderRoot(home: string = homedir()): string {
 }
 
 /** Where a window files its chats into folders: the user's own store in the
- * business view, the repository's in the developer view. */
+ * business view, the repository's in the developer view. A developer with no
+ * folder open (a "No project" chat in the central app) files into their home,
+ * where an orchestration started there is kept, so it can be found again. */
 export function chatFolderRoot(
 	business: boolean,
 	repoRoot: string | undefined,
 	home: string = homedir(),
-): string | undefined {
-	return business ? businessFolderRoot(home) : repoRoot;
+): string {
+	return business ? businessFolderRoot(home) : (repoRoot ?? home);
 }
 
 /**

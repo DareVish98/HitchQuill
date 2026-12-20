@@ -86,6 +86,7 @@ import {
 	defaultNewChatModel,
 	defaultNewChatPermissionMode,
 } from "./modelConfiguration";
+import { modelLabel } from "./modelNames";
 import {
 	notificationKind,
 	orchestrationHasLiveSteps,
@@ -1850,7 +1851,7 @@ export class MultiChatManager
 			: (models[0]?.id ?? "");
 		const modelOptions = models.map((model) => ({
 			value: model.id,
-			label: model.displayName || model.id,
+			label: modelLabel(model),
 		}));
 		const context = new ContextCollector();
 		const images = new ImageCollector();
@@ -3197,7 +3198,8 @@ export class MultiChatManager
 		/** Everything the full orchestration tab shows, for the page's map. */
 		full: OrchestrationData;
 	}> {
-		const root = this.daemon.workspaceRoot;
+		// The same store the orchestration was filed in, folder open or not.
+		const root = this.folderRoot();
 		const folders = root ? readChatFolders(root).folders : [];
 		// "Quiet for" and the elapsed times move on while the page is open.
 		this.orchestrationPageWatching = true;

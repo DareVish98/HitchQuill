@@ -115,6 +115,7 @@ import {
 	defaultNewChatPermissionMode,
 	setDefaultNewChatPermissionMode,
 } from "./modelConfiguration";
+import { modelLabel } from "./modelNames";
 import { MultiChatManager } from "./multiChat";
 import {
 	registerNativeChatParticipant,
@@ -750,7 +751,7 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 		async () =>
 			(await daemon.listModels()).map((model) => ({
 				id: model.id,
-				label: model.displayName || model.id,
+				label: modelLabel(model),
 			})),
 	);
 	// Watched and controlled from the Review panel's Cloud tab.
@@ -3451,7 +3452,7 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 						model: undefined as { id: string } | undefined,
 					},
 					...compatibleModels.map((model) => ({
-						label: model.displayName || model.id,
+						label: modelLabel(model),
 						description: [
 							model.id,
 							!auto && model.id === configuredChatModel()

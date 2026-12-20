@@ -53,6 +53,12 @@ describe("policy", () => {
 				{ effect: "execute" },
 			).allowed,
 		).toBe(false);
+		expect(
+			authorize(
+				{ ...policy, allowedEffects: [...policy.allowedEffects] },
+				{ effect: "execute" },
+			).reason,
+		).toBe("Running a command needs your approval");
 	});
 });
 

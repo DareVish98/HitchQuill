@@ -46,7 +46,12 @@ test("business folders live in ~/HitchQuill; developers keep the repository's", 
 		"/home/ada/HitchQuill",
 	);
 	assert.equal(directory.chatFolderRoot(false, "/work/repo"), "/work/repo");
-	assert.equal(directory.chatFolderRoot(false, undefined), undefined);
+	// A developer with no folder open files where an orchestration started
+	// there was kept: their home.
+	assert.equal(
+		directory.chatFolderRoot(false, undefined, "/home/ada"),
+		"/home/ada",
+	);
 });
 
 test("a developer switching to business keeps their folders, once", () => {

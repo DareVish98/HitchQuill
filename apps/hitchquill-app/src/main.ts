@@ -1,117 +1,66 @@
 /**
- * The HitchQuill app's main process. It finds or starts the daemon for the
- * app's folder, opens one window, and answers the page's requests through
- * the allow-list in bridge.ts. The page never talks to the daemon itself.
+ * The HitchQuill app's main process. It opens one window and answers the
+ * page's requests (host/*.ts, checked field by field) by talking to the
+ * daemons of the folders the app works in. The page never talks to a daemon
+ * itself and never sees credentials.
  */
-import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-	HitchQuillClient,
-	type RunHandle,
-	supervisedTransport,
-} from "@hitchquill/client";
-import { PromptParams } from "@hitchquill/protocol";
 import { app, BrowserWindow, ipcMain, shell } from "electron";
-import { type BridgeRequest, checkRequest } from "./bridge.js";
+import { dispatch } from "./host/dispatch.js";
+import { Folders } from "./host/folders.js";
+import { allHandlers } from "./host/index.js";
+import type { HostContext } from "./host/types.js";
+import { Settings } from "./settings.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const folder = resolve(process.env.HITCHQUILL_APP_FOLDER ?? homedir());
+const handlers = allHandlers();
+const settings = new Settings(
+	resolve(app.getPath("userData"), "settings.json"),
+);
 
 /** The daemon uses node-pty, built for Node rather than Electron, so it runs
  * with Node: HITCHQUILL_NODE when set, else the `node` on PATH. */
-function daemonClient(): HitchQuillClient {
-	return new HitchQuillClient(
-		supervisedTransport({
-			workspace: folder,
-			daemonEntry: resolve(here, "hitchquill-agent.js"),
-			execPath: process.env.HITCHQUILL_NODE ?? "node",
-			env: {
-				...process.env,
-				HITCHQUILL_COMMAND_POLICY:
-					process.env.HITCHQUILL_COMMAND_POLICY === "sandbox"
-						? "sandbox"
-						: "always-ask",
-			},
-			onLog: (message) => console.log(`[daemon] ${message}`),
-		}),
-	);
-}
+const folders = new Folders({
+	daemonEntry: resolve(here, "hitchquill-agent.js"),
+	execPath: process.env.HITCHQUILL_NODE ?? "node",
+	env: {
+		...process.env,
+		HITCHQUILL_COMMAND_POLICY:
+			process.env.HITCHQUILL_COMMAND_POLICY === "sandbox"
+				? "sandbox"
+				: "always-ask",
+	},
+	added: () => settings.get<string[]>("folders") ?? [],
+	log: (message) => console.log(`[daemon] ${message}`),
+});
 
-let client: HitchQuillClient | undefined;
-const runs = new Map<string, RunHandle>();
-
-function connected(): HitchQuillClient {
-	client ??= daemonClient();
-	return client;
-}
-
-async function stream(window: BrowserWindow, handle: RunHandle) {
-	const { sessionId, runId } = handle;
-	const send = (message: object) => {
-		if (!window.isDestroyed())
-			window.webContents.send("hq:event", { sessionId, runId, ...message });
-	};
-	runs.set(runId, handle);
-	try {
-		for await (const event of handle.events) send({ event });
-		send({ end: true });
-	} catch (error) {
-		send({ end: true, error: (error as Error).message });
-	} finally {
-		runs.delete(runId);
-	}
-}
-
-async function answer(window: BrowserWindow, request: BridgeRequest) {
-	const hq = connected();
-	await hq.initialize();
-	switch (request.kind) {
-		case "folder":
-			return { folder, home: folder === resolve(homedir()) };
-		case "chats":
-			return (await hq.listSessionSummaries()).filter(
-				(chat) => !chat.parentSessionId && !chat.sideChat,
-			);
-		case "chat":
-			return (await hq.getSession(request.sessionId)) ?? null;
-		case "newChat":
-			return hq.createSession(request.title ? { title: request.title } : {});
-		case "send": {
-			const handle = await hq.prompt(
-				PromptParams.parse({
-					sessionId: request.sessionId,
-					prompt: request.prompt,
-				}),
-			);
-			void stream(window, handle);
-			return { runId: handle.runId, queued: handle.queued };
-		}
-		case "stop": {
-			const handle = runs.get(request.runId);
-			if (handle) await handle.cancel();
-			return { stopped: Boolean(handle) };
-		}
-		case "decide":
-			return hq.decideApproval({
-				sessionId: request.sessionId,
-				runId: request.runId,
-				requestId: request.requestId,
-				decision: request.decision,
-				choice: request.decision === "approve" ? "this-time" : "deny",
-			});
-	}
-}
+const context: HostContext = {
+	client: (folder) => folders.client(folder),
+	folders: () => folders.list(),
+	send(topic, payload = {}) {
+		for (const window of BrowserWindow.getAllWindows())
+			if (!window.isDestroyed())
+				window.webContents.send("hq:event", { topic, ...payload });
+	},
+	settings,
+	async openExternal(target) {
+		if (/^https:\/\//.test(target)) await shell.openExternal(target);
+		else if (target.startsWith("/")) shell.showItemInFolder(target);
+	},
+	appVersion: app.getVersion(),
+};
 
 function openWindow() {
 	const window = new BrowserWindow({
-		width: 1280,
-		height: 820,
-		minWidth: 860,
-		minHeight: 560,
+		width: 1360,
+		height: 880,
+		minWidth: 900,
+		minHeight: 600,
 		title: "HitchQuill",
-		backgroundColor: "#151618",
+		backgroundColor: settings.get("theme") === "light" ? "#f7f5f2" : "#151618",
 		titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
+		trafficLightPosition: { x: 16, y: 24 },
 		webPreferences: {
 			preload: resolve(here, "preload.cjs"),
 			contextIsolation: true,
@@ -129,13 +78,13 @@ function openWindow() {
 }
 
 ipcMain.handle("hq:request", async (event, input: unknown) => {
-	const window = BrowserWindow.fromWebContents(event.sender);
-	if (!window || !event.senderFrame?.url.startsWith("file://"))
+	if (!event.senderFrame?.url.startsWith("file://"))
 		throw new Error("Not the HitchQuill page");
-	return answer(window, checkRequest(input));
+	return dispatch(handlers, input, context);
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+	await settings.load();
 	openWindow();
 	app.on("activate", () => {
 		if (!BrowserWindow.getAllWindows().length) openWindow();

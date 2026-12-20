@@ -1,0 +1,185 @@
+.screen.workspace {
+	display: grid;
+	grid-template-columns: 300px minmax(0, 1fr);
+}
+
+.ws-chats {
+	background: var(--vscode-sideBar-background);
+	border-right: 1px solid var(--vscode-panel-border, transparent);
+	padding: var(--t-space-3);
+	overflow-y: auto;
+}
+
+.ws-new {
+	width: 100%;
+	padding: 8px;
+	border: 0;
+	border-radius: var(--t-radius-lg);
+	background: var(--vscode-button-background);
+	color: var(--vscode-button-foreground);
+	font: inherit;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.ws-list {
+	list-style: none;
+	margin: var(--t-space-3) 0 0;
+	padding: 0;
+}
+
+.ws-list button {
+	all: unset;
+	box-sizing: border-box;
+	width: 100%;
+	padding: 7px 8px;
+	border-radius: var(--t-radius-md);
+	display: flex;
+	gap: 8px;
+	align-items: center;
+	cursor: pointer;
+}
+
+.ws-list button:hover,
+.ws-list button[aria-current="true"] {
+	background: var(--vscode-list-hoverBackground);
+}
+
+.ws-name {
+	flex: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ws-running {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--vscode-button-background);
+}
+
+.ws-chat {
+	display: grid;
+	grid-template-rows: auto 1fr auto;
+	min-height: 0;
+	padding: var(--t-space-4) var(--t-space-5);
+}
+
+.ws-title {
+	font-size: var(--t-text-lg);
+	font-weight: var(--t-weight-strong);
+	margin: 0 0 var(--t-space-3);
+}
+
+.ws-transcript {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: var(--t-space-3);
+	max-width: var(--t-measure);
+	width: 100%;
+	justify-self: center;
+}
+
+.ws-message {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.ws-message.user {
+	align-self: flex-end;
+	background: var(--vscode-input-background);
+	padding: 8px 12px;
+	border-radius: var(--t-radius-lg);
+	max-width: 80%;
+}
+
+.ws-message.tool {
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--t-text-xs);
+}
+
+.ws-message.error {
+	color: var(--vscode-errorForeground);
+}
+
+.ws-approval {
+	background: var(--vscode-editorWidget-background);
+	border: 1px solid var(--vscode-panel-border);
+	border-radius: var(--t-radius-lg);
+	padding: 10px 12px;
+	display: grid;
+	gap: 8px;
+}
+
+.ws-approval code {
+	font-family: var(--t-font-code);
+	font-size: var(--t-text-code-lg);
+	white-space: pre-wrap;
+}
+
+.ws-approval-actions {
+	display: flex;
+	gap: 8px;
+}
+
+.ws-approval button,
+.ws-stop,
+.ws-send {
+	border: 0;
+	border-radius: var(--t-radius-md);
+	padding: 6px 12px;
+	background: var(--vscode-button-secondaryBackground);
+	color: var(--vscode-button-secondaryForeground);
+	font: inherit;
+	cursor: pointer;
+}
+
+.ws-approval .ws-allow,
+.ws-send {
+	background: var(--vscode-button-background);
+	color: var(--vscode-button-foreground);
+	font-weight: 600;
+}
+
+.ws-send:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.ws-composer {
+	max-width: var(--t-measure);
+	width: 100%;
+	justify-self: center;
+	margin-top: var(--t-space-3);
+	background: var(--vscode-input-background);
+	border-radius: var(--t-radius-lg);
+	padding: 8px;
+}
+
+.ws-composer textarea {
+	width: 100%;
+	resize: none;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	outline: none;
+}
+
+.ws-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	justify-content: flex-end;
+}
+
+.ws-status {
+	margin-right: auto;
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--t-text-xs);
+}

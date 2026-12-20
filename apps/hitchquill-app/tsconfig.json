@@ -1,9 +1,19 @@
 {
 	"extends": "../../tsconfig.base.json",
 	"compilerOptions": {
-		"outDir": "dist",
-		"rootDir": "src",
-		"noEmit": true
+		"noEmit": true,
+		"noUncheckedIndexedAccess": false,
+		"module": "ESNext",
+		"moduleResolution": "Bundler",
+		"lib": ["ES2024", "DOM"],
+		"declaration": false,
+		"declarationMap": false,
+		"paths": {
+			"@hitchquill/client": ["../../packages/client/src/index.ts"],
+			"@hitchquill/protocol": ["../../packages/protocol/src/index.ts"],
+			"@hitchquill/core/*": ["../../packages/core/src/*.ts"],
+			"@shell/*": ["../hitchquill-code/extension/src/*"]
+		}
 	},
 	"include": ["src/**/*.ts"]
 }

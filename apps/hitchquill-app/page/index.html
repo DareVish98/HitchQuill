@@ -1,45 +1,24 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 	<head>
 		<meta charset="utf-8" />
 		<meta
 			http-equiv="Content-Security-Policy"
-			content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:"
+			content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'"
 		/>
 		<title>HitchQuill</title>
-		<link rel="stylesheet" href="app.css" />
-		<script type="module" src="app.js"></script>
+		<link rel="stylesheet" href="theme.css" />
+		<link rel="stylesheet" href="tokens.css" />
+		<link rel="stylesheet" href="codicons/codicon.css" />
+		<link rel="stylesheet" href="shell.css" />
+		<link rel="stylesheet" href="main.css" />
+		<script type="module" src="main.js"></script>
 	</head>
 	<body>
-		<header class="top">
-			<span class="brand">HitchQuill</span>
-			<nav class="tabs" aria-label="Screens">
-				<button type="button" class="tab" aria-current="page">Workspace</button>
-			</nav>
-			<span class="folder" id="folder"></span>
-		</header>
-		<main class="workspace">
-			<aside class="chats" aria-label="Chats">
-				<button type="button" class="new-chat" id="new-chat">New chat</button>
-				<ul id="chat-list"></ul>
-			</aside>
-			<section class="chat" aria-label="Chat">
-				<h1 class="chat-title" id="chat-title">Start a chat</h1>
-				<ol class="transcript" id="transcript" aria-live="polite"></ol>
-				<form class="composer" id="composer">
-					<textarea
-						id="prompt"
-						rows="3"
-						placeholder="Ask HitchQuill to do something"
-						aria-label="Message"
-					></textarea>
-					<div class="composer-actions">
-						<span class="status" id="status" role="status"></span>
-						<button type="button" class="stop" id="stop" hidden>Stop</button>
-						<button type="submit" class="send" id="send">Send</button>
-					</div>
-				</form>
-			</section>
-		</main>
+		<div class="monaco-workbench app" id="app">
+			<header class="part titlebar hq-shell-on"><div class="hq-shell" id="bar"></div></header>
+			<main class="screen" id="screen" tabindex="-1"></main>
+			<footer class="footer" id="footer"></footer>
+		</div>
 	</body>
 </html>

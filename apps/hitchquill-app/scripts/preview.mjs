@@ -1,12 +1,14 @@
-// Serves the app's page in a browser with made-up chats (preview-bridge.js
-// stands in for the Electron bridge). node scripts/preview.mjs [--port 4400]
+// Serves the app's page in a browser with made-up data (scripts/preview/
+// stands in for the Electron bridge). Rebuilt on every page load.
+//   node scripts/preview.mjs [--port 4400]
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname, extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildPage } from "./build.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const page = resolve(root, "page");
+const out = resolve(root, "dist/preview");
 const portIndex = process.argv.indexOf("--port");
 const port = Number(portIndex > 0 ? process.argv[portIndex + 1] : 4400);
 const types = {
@@ -14,20 +16,24 @@ const types = {
 	".js": "text/javascript; charset=utf-8",
 	".css": "text/css; charset=utf-8",
 	".woff2": "font/woff2",
+	".ttf": "font/ttf",
+	".svg": "image/svg+xml",
+	".png": "image/png",
+	".json": "application/json",
 };
-const files = {
-	"/preview-bridge.js": resolve(root, "scripts/preview-bridge.js"),
-	"/fonts/HankenGrotesk.woff2": resolve(
-		root,
-		"../hitchquill-code/extension/media/fonts/HankenGrotesk.woff2",
-	),
-};
+const build = () => buildPage(out, [resolve(root, "scripts/preview/index.js")]);
+let building = build();
 
 createServer(async (request, response) => {
 	const path = new URL(request.url ?? "/", "http://localhost").pathname;
-	const file =
-		files[path] ?? resolve(page, `.${path === "/" ? "/index.html" : path}`);
-	if (!files[path] && !file.startsWith(page + sep)) {
+	if (path === "/") {
+		building = build().catch((error) => {
+			console.error(error);
+		});
+	}
+	await building;
+	const file = resolve(out, `.${path === "/" ? "/index.html" : path}`);
+	if (!file.startsWith(out + sep)) {
 		response.writeHead(404).end();
 		return;
 	}
@@ -36,8 +42,8 @@ createServer(async (request, response) => {
 		if (file.endsWith("index.html"))
 			body = Buffer.from(
 				String(body).replace(
-					'<script type="module" src="app.js"></script>',
-					'<script src="preview-bridge.js"></script>\n\t\t<script type="module" src="app.js"></script>',
+					'<script type="module" src="main.js"></script>',
+					'<script type="module" src="index.js"></script>\n\t\t<script type="module" src="main.js"></script>',
 				),
 			);
 		response

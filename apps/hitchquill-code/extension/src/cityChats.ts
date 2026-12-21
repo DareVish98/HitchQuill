@@ -28,7 +28,12 @@ export type CityChatRow = {
 	root: string;
 	/** A fork of another chat of this city (shown under it in the chat). */
 	fork?: boolean;
+	/** The city's own chat folder it was filed in. */
+	folderId?: string;
 };
+
+/** A chat folder of a city, as its own window lists it. */
+export type CityFolder = { id: string; name: string; parentId?: string };
 
 export type CityChats = {
 	key: string;
@@ -44,10 +49,12 @@ export type CityChats = {
 	more: number;
 	/** Its chats are encrypted at rest and its HitchQuill is not running. */
 	locked?: boolean;
+	/** Its chat folders (orchestrations live on their own page). */
+	folders?: CityFolder[];
 };
 
 /** Chats listed per city; the rest open from the city's own list. */
-export const CITY_CHAT_LIMIT = 30;
+export const CITY_CHAT_LIMIT = 200;
 
 /**
  * One city's rows from the chats of each of its folders: orchestration steps
@@ -58,6 +65,8 @@ export function cityRows(
 		root: string;
 		chats: readonly ChatSummaryLike[];
 		waitingBySession?: ReadonlyMap<string, number>;
+		/** Which of its folders each chat is filed in. */
+		membership?: Readonly<Record<string, string>>;
 	}>,
 	limit = CITY_CHAT_LIMIT,
 ): { chats: CityChatRow[]; more: number } {
@@ -79,6 +88,9 @@ export function cityRows(
 				waiting: folder.waitingBySession?.get(chat.id) ?? 0,
 				root: folder.root,
 				...(chat.parentSessionId ? { fork: true } : {}),
+				...(folder.membership?.[chat.id]
+					? { folderId: folder.membership[chat.id] }
+					: {}),
 			});
 		}
 	// Waiting and running chats first, then the newest.
@@ -92,6 +104,33 @@ export function cityRows(
 		chats: rows.slice(0, limit),
 		more: Math.max(0, rows.length - limit),
 	};
+}
+
+/** A city's chat folders, from each of its folders' layouts: each folder
+ * once, orchestration folders left out (they have a page of their own). */
+export function cityFolders(
+	layouts: ReadonlyArray<{
+		folders: ReadonlyArray<{
+			id: string;
+			name: string;
+			parentId?: string;
+			kind?: string;
+		}>;
+	}>,
+): CityFolder[] {
+	const seen = new Set<string>();
+	const out: CityFolder[] = [];
+	for (const layout of layouts)
+		for (const folder of layout.folders) {
+			if (folder.kind === "orchestration" || seen.has(folder.id)) continue;
+			seen.add(folder.id);
+			out.push({
+				id: folder.id,
+				name: folder.name,
+				...(folder.parentId ? { parentId: folder.parentId } : {}),
+			});
+		}
+	return out;
 }
 
 /** Approvals per chat, from a daemon's pending list. */

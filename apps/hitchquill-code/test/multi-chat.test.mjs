@@ -353,7 +353,7 @@ test("Chat Navigator exposes a manual daemon restart control", async () => {
 			"utf8",
 		),
 	]);
-	assert.match(client, /"restartDaemon",\s*"Restart daemon"/);
+	assert.match(client, /"restartDaemon",\s*"Restart the agent"/);
 	assert.match(client, /\["restartDaemon", "restartDaemon"\]/);
 	assert.match(
 		host,

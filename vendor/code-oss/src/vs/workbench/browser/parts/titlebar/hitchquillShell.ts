@@ -12,6 +12,7 @@ import { MarkdownString } from '../../../../base/common/htmlContent.js';
 import { isMacintosh } from '../../../../base/common/platform.js';
 import { localize } from '../../../../nls.js';
 import { CommandsRegistry, ICommandService } from '../../../../platform/commands/common/commands.js';
+import { IConfigurationService, ConfigurationTarget } from '../../../../platform/configuration/common/configuration.js';
 import { IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
 import { INotificationService } from '../../../../platform/notification/common/notification.js';
 import { IThemeService } from '../../../../platform/theme/common/themeService.js';
@@ -233,6 +234,7 @@ export class HitchQuillShellBar extends Disposable {
 		@IContextKeyService private readonly contextKeyService: IContextKeyService,
 		@INotificationService notificationService: INotificationService,
 		@IThemeService private readonly themeService: IThemeService,
+		@IConfigurationService private readonly configurationService: IConfigurationService,
 	) {
 		super();
 
@@ -376,8 +378,25 @@ export class HitchQuillShellBar extends Disposable {
 		this.accountButton.setAttribute('aria-label', this.accountButton.title);
 	}
 
+	private tabsRoute: string | undefined;
+	/** The Workspace keeps a tab per open chat (and browser); every other
+	 * screen is a full page with no tab strip. Held in memory only, so no
+	 * settings file is written on every switch. */
+	private editorTabsFor(route: string): void {
+		if (route === this.tabsRoute) {
+			return;
+		}
+		this.tabsRoute = route;
+		const showTabs = route === 'workspace' ? 'multiple' : 'none';
+		if (this.configurationService.getValue('workbench.editor.showTabs') === showTabs) {
+			return;
+		}
+		void this.configurationService.updateValue('workbench.editor.showTabs', showTabs, ConfigurationTarget.MEMORY);
+	}
+
 	private renderTabs(): void {
 		const route = this.contextKeyService.getContextKeyValue<string>(HitchQuillShellContext.Route) ?? 'workspace';
+		this.editorTabsFor(route);
 		const admin = this.contextKeyService.getContextKeyValue<boolean>(HitchQuillShellContext.Admin) === true;
 		const attention = Number(this.contextKeyService.getContextKeyValue<number>(HitchQuillShellContext.Attention)) || 0;
 		const buttons: HTMLElement[] = [];

@@ -881,6 +881,13 @@ body[data-shell="on"] .chats-head {
 	border-bottom: 1px solid var(--t-line);
 	margin-bottom: 10px;
 }
+/* The app's top bar has Library (and its Memory section): the chat menu
+ * does not repeat them. */
+body[data-shell="on"] .new-more #library,
+body[data-shell="on"] .new-more #memory {
+	display: none;
+}
+
 body[data-shell="on"] .nav-tabs {
 	align-self: stretch;
 	gap: 18px;

@@ -5,12 +5,13 @@ import test from "node:test";
 const read = (path) =>
 	readFile(new URL(`../extension/${path}`, import.meta.url), "utf8");
 
-test("the Library window has Sign out under its last section, while signed in", async () => {
+test("the Library window has Sign out under its last section, while signed in (classic layout)", async () => {
 	const view = await read("media/library.js");
 	// After the section list, not one of its tabs, and only when signed in.
+	// The app layout has it in the top bar's profile menu instead.
 	assert.match(
 		view,
-		/tabs,\s*\/\/ Not a section[\s\S]*?signedIn\s*\? h\("button", \{[\s\S]*?text: "Sign out",\s*onclick: \(\) => act\("signOut"\)/,
+		/tabs,\s*\/\/ Not a section[\s\S]*?signedIn && !SHELL\s*\? h\("button", \{[\s\S]*?text: "Sign out",\s*onclick: \(\) => act\("signOut"\)/,
 	);
 	assert.match(view, /message\.type === "signedIn"/);
 	const host = await read("src/library.ts");

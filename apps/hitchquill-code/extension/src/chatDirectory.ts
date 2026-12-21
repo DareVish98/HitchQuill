@@ -74,6 +74,8 @@ export interface ForeignChat extends ChatSummary {
 	/** The central app's city it belongs to, and the approvals it waits on. */
 	city?: string;
 	waiting?: number;
+	/** The folder of its own city it was filed in. */
+	cityFolderId?: string;
 }
 
 /**
@@ -111,6 +113,7 @@ export function foreignChatRow(chat: ForeignChat, folderId?: string) {
 				? "running"
 				: "idle",
 		...(chat.city ? { city: chat.city } : {}),
+		...(chat.cityFolderId ? { cityFolderId: chat.cityFolderId } : {}),
 		...(chat.waiting ? { pendingApprovals: chat.waiting } : {}),
 		mode: undefined,
 		model: undefined,

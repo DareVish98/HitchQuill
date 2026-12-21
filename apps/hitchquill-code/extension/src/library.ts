@@ -213,6 +213,8 @@ export type LibraryPage = {
 };
 
 const FEEDBACK_MAX_FILES = 5;
+/** How soon a Library page shown again reads its section again. */
+const LIBRARY_REFRESH_MS = 5_000;
 const FEEDBACK_MAX_FILE_BYTES = 5 * 1024 * 1024;
 const FEEDBACK_MAX_TOTAL_BYTES = 8 * 1024 * 1024;
 
@@ -472,7 +474,22 @@ export class LibraryPanel
 			this.attach(panel);
 		}
 		if (this.ready) void this.post({ type: "tab", tab: this.tab });
-		await this.refreshTab(this.tab);
+		// Shown at once with what it last had; what changed comes in after.
+		void this.refreshSoon();
+	}
+
+	private refreshed: { tab: LibraryTab; at: number } | undefined;
+	/** Reads the section again, at most once in a short while: opening the
+	 * page and it becoming visible both ask. */
+	private refreshSoon(): Promise<void> {
+		const now = Date.now();
+		if (
+			this.refreshed?.tab === this.tab &&
+			now - this.refreshed.at < LIBRARY_REFRESH_MS
+		)
+			return Promise.resolve();
+		this.refreshed = { tab: this.tab, at: now };
+		return this.refreshTab(this.tab);
 	}
 
 	async deserializeWebviewPanel(
@@ -524,7 +541,7 @@ export class LibraryPanel
 				? [this.deps.edition.onSignInChanged(() => void this.postSignedIn())]
 				: []),
 			panel.onDidChangeViewState(({ webviewPanel }) => {
-				if (webviewPanel.visible) void this.refreshTab(this.tab);
+				if (webviewPanel.visible) void this.refreshSoon();
 			}),
 			new vscode.Disposable(() => {
 				if (this.publishedTimer) clearInterval(this.publishedTimer);

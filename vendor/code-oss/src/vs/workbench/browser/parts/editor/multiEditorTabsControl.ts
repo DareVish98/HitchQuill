@@ -1703,6 +1703,15 @@ export class MultiEditorTabsControl extends EditorTabsControl {
 			tabContainer.setAttribute('aria-description', '');
 		}
 
+		// HitchQuill: name a webview tab's type, so the app layout can leave its
+		// screens (Headquarters, Library...) out of the Workspace's tab strip.
+		const viewType = (editor as { viewType?: unknown }).viewType;
+		if (typeof viewType === 'string') {
+			tabContainer.setAttribute('data-hq-view', viewType.replace(/^mainThreadWebview-/, ''));
+		} else {
+			tabContainer.removeAttribute('data-hq-view');
+		}
+
 		// Label
 		tabLabelWidget.setResource(
 			{ name, description, resource: EditorResourceAccessor.getOriginalUri(editor, { supportSideBySide: SideBySideEditor.BOTH }) },

@@ -1155,3 +1155,17 @@
 	gap: 12px;
 	font-size: 12px;
 }
+
+/* The Workspace's tab strip holds chats, the browser and files: the screens
+   reached from the top bar have no tab of their own. */
+.monaco-workbench .tabs-container > .tab[data-hq-view="hitchquill.headquarters"],
+.monaco-workbench .tabs-container > .tab[data-hq-view="hitchquill.businessHome"],
+.monaco-workbench .tabs-container > .tab[data-hq-view="hitchquill.library"],
+.monaco-workbench .tabs-container > .tab[data-hq-view="hitchquill.orchestrationsScreen"],
+.monaco-workbench .tabs-container > .tab[data-hq-view="hitchquill.scheduledScreen"],
+.monaco-workbench .tabs-container > .tab[data-hq-view="hitchquill.workspaceEmpty"] {
+	display: none !important;
+}
+.monaco-workbench .tabs-container > .tab[data-hq-view="hitchquill.adminScreen"] {
+	display: none !important;
+}

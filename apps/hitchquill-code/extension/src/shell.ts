@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { artifactServerUrl, serverConfigured } from "./artifacts";
+import { serverConfigured } from "./artifacts";
 import { showMenuPick } from "./dialogs";
 import { isBusiness } from "./edition";
 import type { EditionService } from "./editionService";
@@ -7,7 +7,6 @@ import { loginGateDisabled } from "./loginState";
 import {
 	type AccountMenu,
 	accountItems,
-	adminPage,
 	FULL_WIDTH,
 	findAccountItem,
 	findSearchItem,
@@ -178,6 +177,19 @@ export function registerShell(
 		footer.update();
 	};
 
+	// The chat the Workspace last showed, to come back to.
+	let lastChat: { label: string; viewType: string } | undefined;
+	const lastChatIndex = () => {
+		if (!lastChat) return -1;
+		const tabs = vscode.window.tabGroups.activeTabGroup.tabs;
+		return tabs.findIndex(
+			(tab) =>
+				tab.label === lastChat?.label &&
+				tab.input instanceof vscode.TabInputWebview &&
+				tab.input.viewType === lastChat.viewType,
+		);
+	};
+
 	// The tab in front says which screen is showing.
 	const follow = () => {
 		const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
@@ -202,6 +214,13 @@ export function registerShell(
 			visit(tab, route);
 			return;
 		}
+		if (
+			next === "workspace" &&
+			tab &&
+			input instanceof vscode.TabInputWebview &&
+			!input.viewType.endsWith(WORKSPACE_EMPTY_VIEW)
+		)
+			lastChat = { label: tab.label, viewType: input.viewType };
 		show(next);
 		visit(tab, next);
 	};
@@ -240,10 +259,23 @@ export function registerShell(
 				if (next === "admin" && !edition.isAdmin) return;
 				show(next);
 				const target = routeTarget(next);
-				await vscode.commands.executeCommand(
-					target.command,
-					...(target.arg === undefined ? [] : [target.arg]),
-				);
+				const open = () =>
+					vscode.commands.executeCommand(
+						target.command,
+						...(target.arg === undefined ? [] : [target.arg]),
+					);
+				if (next !== "workspace") {
+					// A full-width screen: the side bars go at once, without
+					// waiting for the screen to load what it shows.
+					await Promise.all([
+						open(),
+						...(target.after ?? []).map((command) =>
+							vscode.commands.executeCommand(command),
+						),
+					]);
+					return;
+				}
+				await open();
 				for (const command of target.after ?? [])
 					await vscode.commands.executeCommand(command);
 			},
@@ -261,6 +293,16 @@ export function registerShell(
 				routeForViewType(type) === "workspace"
 			)
 				return;
+			// Back to the chat that was in front, already open: no wait for the
+			// list of chats.
+			const index = lastChatIndex();
+			if (index >= 0) {
+				await vscode.commands.executeCommand(
+					"workbench.action.openEditorAtIndex",
+					index,
+				);
+				return;
+			}
 			const id = workspaceChat(await recentChats().catch(() => []));
 			if (id) {
 				closeWorkspaceEmpty();
@@ -301,15 +343,8 @@ export function registerShell(
 		// editor without one opens the system browser instead.
 		vscode.commands.registerCommand("hitchquill.shell.admin", async () => {
 			if (!edition.isAdmin) return;
-			const page = adminPage(artifactServerUrl());
-			try {
-				await vscode.commands.executeCommand("workbench.action.browser.open", {
-					url: page.url,
-					reuseUrlFilter: page.reuse,
-				});
-			} catch {
-				await vscode.env.openExternal(vscode.Uri.parse(page.url, true));
-			}
+			// A screen of the app, with the person's own sign-in: no browser.
+			await vscode.commands.executeCommand("hitchquill.openAdmin");
 		}),
 		// A file, diff or settings page open behind the screens, brought to the front.
 		vscode.commands.registerCommand(

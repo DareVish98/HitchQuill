@@ -255,6 +255,16 @@ test("the top bar never stays on Workspace over another screen", () => {
 		shell,
 		/await recentChats\(\)[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*if \(route !== "workspace"\) return;/,
 	);
+	// Saved tabs back after the first look, and the window in front again:
+	// the tab in front says the screen again.
+	assert.match(
+		shell,
+		/\[800, 2500, 6000\]\.map\(\(ms\) => setTimeout\(follow, ms\)\)/,
+	);
+	assert.match(
+		shell,
+		/onDidChangeWindowState\(\(state\) => \{\s*if \(state\.focused\) follow\(\);/,
+	);
 });
 
 test("the Library is a screen of the main window while the shell is on", () => {

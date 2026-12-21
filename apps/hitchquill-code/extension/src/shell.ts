@@ -564,9 +564,18 @@ export function registerShell(
 		);
 	};
 	const startup = setTimeout(toWorkspace, 800);
+	// The editor can bring its saved tabs back after the first look, without
+	// reporting a change: the top bar then kept "Workspace" and its tab strip
+	// over Headquarters. Look again once the window has settled, and whenever
+	// it comes back to the front.
+	const settled = [800, 2500, 6000].map((ms) => setTimeout(follow, ms));
 	let closing: ReturnType<typeof setTimeout> | undefined;
 	context.subscriptions.push(
 		{ dispose: () => clearTimeout(startup) },
+		{ dispose: () => settled.forEach(clearTimeout) },
+		vscode.window.onDidChangeWindowState((state) => {
+			if (state.focused) follow();
+		}),
 		{ dispose: () => clearTimeout(closing) },
 		vscode.window.tabGroups.onDidChangeTabs((event) => {
 			if (!event.closed.length) return;

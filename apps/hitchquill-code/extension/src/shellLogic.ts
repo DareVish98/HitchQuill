@@ -61,7 +61,6 @@ function screenTarget(route: ShellRoute): ShellTarget {
 			return {
 				command: "hitchquill.shell.workspace",
 				after: [
-					"workbench.view.extension.hitchquill",
 					"workbench.view.extension.hitchquillReview",
 					"workbench.view.extension.hitchquill",
 				],
@@ -74,7 +73,7 @@ function screenTarget(route: ShellRoute): ShellTarget {
 		case "library":
 			return { command: "hitchquill.openLibrary" };
 		case "admin":
-			// Inside the app, in the editor's own browser.
+			// A screen of the app, signed in as the person.
 			return { command: "hitchquill.shell.admin" };
 	}
 }
@@ -106,6 +105,7 @@ export function routeForViewType(
 	)
 		return "orchestrations";
 	if (type === "hitchquill.scheduledScreen") return "scheduled";
+	if (type === "hitchquill.adminScreen") return "admin";
 	if (type.startsWith("hitchquill.")) return "workspace";
 	return undefined;
 }

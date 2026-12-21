@@ -964,6 +964,7 @@ export class MultiChatManager
 							root: row.root,
 							city: group.key,
 							waiting: row.waiting,
+							...(row.folderId ? { cityFolderId: row.folderId } : {}),
 						});
 					}
 				const others = groups.map(({ chats: _chats, ...meta }) => meta);
@@ -6085,7 +6086,11 @@ export class MultiChatManager
 			shell: shellOn(),
 			// The central app: this window's city and every other, for the list's
 			// city groups (each city's chats are the rows marked with its key).
-			...(this.byCity() && this.cityGroups ? { cities: this.cityGroups } : {}),
+			// Sent before the other cities are read too, so the list never shows
+			// the single-window grouping while it waits.
+			...(this.byCity()
+				? { cities: this.cityGroups ?? { here: undefined, others: [] } }
+				: {}),
 			folders: folderLayout?.folders ?? [],
 			orchestrations: this.orchestrationSummaries(folderLayout?.folders),
 			folderEnabled: Boolean(root),

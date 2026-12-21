@@ -179,7 +179,6 @@ test("every screen has a route and opens an existing surface", () => {
 	assert.equal(routeTarget("workspace").command, "hitchquill.shell.workspace");
 	// The Workspace is three panes: Review (Made for you) opens on the right.
 	assert.deepEqual(routeTarget("workspace").after, [
-		"workbench.view.extension.hitchquill",
 		"workbench.view.extension.hitchquillReview",
 		"workbench.view.extension.hitchquill",
 	]);
@@ -322,23 +321,18 @@ test("the business composer is the mock's rounded box", () => {
 	);
 });
 
-test("Admin opens inside the app, in the editor's own browser", () => {
+test("Admin is a screen of the app, signed in as the person: no browser", async () => {
 	assert.equal(routeTarget("admin").command, "hitchquill.shell.admin");
-	assert.deepEqual(adminPage("https://hq.example.org/"), {
-		url: "https://hq.example.org/admin?in=app",
-		reuse: "https://hq.example.org/admin*",
-	});
+	assert.equal(
+		routeForViewType("mainThreadWebview-hitchquill.adminScreen"),
+		"admin",
+	);
 	const shell = extension("src/shell.ts");
 	assert.match(
 		shell,
-		/"workbench\.action\.browser\.open", \{\s*url: page\.url,\s*reuseUrlFilter: page\.reuse,/,
+		/if \(!edition\.isAdmin\) return;[\s\S]{0,120}"hitchquill\.openAdmin"/,
 	);
-	// Only admins, and the system browser when the editor has no browser.
-	assert.match(
-		shell,
-		/if \(!edition\.isAdmin\) return;\s*const page = adminPage/,
-	);
-	assert.match(shell, /catch \{\s*await vscode\.env\.openExternal/);
+	assert.doesNotMatch(shell, /workbench\.action\.browser\.open/);
 });
 
 test("Orchestrations and Scheduled are full pages of their own", () => {

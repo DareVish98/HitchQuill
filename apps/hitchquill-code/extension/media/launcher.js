@@ -2524,15 +2524,18 @@ function renderByCity(data, items, now) {
 		if (!collapsed) {
 			const children = element("div", "group-children");
 			children.setAttribute("role", "list");
-			if (list.length)
+			const loose = list.length
+				? renderCityFolders(children, city, list, now)
+				: [];
+			if (loose.length)
 				appendLimited(
 					children,
-					list,
+					loose,
 					`city:${city.key}`,
 					(item) => makeSession(item, { now }),
-					5,
+					10,
 				);
-			else {
+			else if (!list.length) {
 				const empty = element(
 					"p",
 					"folder-empty city-empty",
@@ -2547,6 +2550,67 @@ function renderByCity(data, items, now) {
 		}
 		sessionTree.append(section);
 	}
+}
+
+/**
+ * Another city's own chat folders, each holding its chats, as that city's
+ * window files them. Returns the chats in no folder of the city's.
+ */
+function renderCityFolders(container, city, list, now) {
+	const folders = Array.isArray(city.folders) ? city.folders : [];
+	if (!folders.length) return list;
+	const known = new Set(folders.map((folder) => folder.id));
+	const inFolder = new Map(folders.map((folder) => [folder.id, []]));
+	const loose = [];
+	for (const item of list)
+		(known.has(item.cityFolderId)
+			? inFolder.get(item.cityFolderId)
+			: loose
+		).push(item);
+	const count = (id, seen = new Set()) => {
+		if (seen.has(id)) return 0;
+		seen.add(id);
+		let total = (inFolder.get(id) || []).length;
+		for (const child of folders)
+			if (child.parentId === id) total += count(child.id, seen);
+		return total;
+	};
+	const draw = (folder, depth, seen) => {
+		if (seen.has(folder.id)) return;
+		seen.add(folder.id);
+		const total = count(folder.id);
+		if (!total) return;
+		const key = `city-folder:${city.key}:${folder.id}`;
+		const { header, collapsed } = groupHeader({
+			key,
+			label: folder.name,
+			count: total,
+			depth,
+			icon: {
+				name: collapsedFolders.has(key) ? "folder" : "folder-open",
+				className: "folder-icon",
+			},
+			className: "folder-row",
+		});
+		header.sig = JSON.stringify([renderContext, key, total, collapsed, depth]);
+		container.append(header);
+		if (collapsed) return;
+		for (const child of folders)
+			if (child.parentId === folder.id) draw(child, depth + 1, seen);
+		const rows = inFolder.get(folder.id) || [];
+		if (rows.length)
+			appendLimited(
+				container,
+				rows,
+				key,
+				(item) => makeSession(item, { now, depth: depth + 1 }),
+				10,
+			);
+	};
+	const seen = new Set();
+	for (const folder of folders)
+		if (!folder.parentId || !known.has(folder.parentId)) draw(folder, 1, seen);
+	return loose;
 }
 
 /** Fills `forkIndex` and returns the forks that now sit under their chat. */

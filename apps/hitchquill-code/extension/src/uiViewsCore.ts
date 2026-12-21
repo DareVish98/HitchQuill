@@ -26,6 +26,7 @@ export const UI_VIEW_KINDS = [
 	"dialog",
 	"launcher",
 	"pipeline",
+	"admin",
 ] as const;
 export type UiViewKind = (typeof UI_VIEW_KINDS)[number];
 

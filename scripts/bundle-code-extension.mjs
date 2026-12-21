@@ -112,6 +112,23 @@ await build({
 
 console.log("Bundled HitchQuill Code extension with shared client.");
 
+// The Admin screen: the admin website's pages, bundled for a webview, with
+// their server calls made by the extension (see adminScreen.ts).
+await build({
+	entryPoints: [path.join(root, "apps", "admin-web", "src", "app", "main.tsx")],
+	outfile: path.join(extension, "out", "admin", "admin.js"),
+	bundle: true,
+	platform: "browser",
+	format: "iife",
+	target: "es2022",
+	jsx: "automatic",
+	minify: true,
+	define: { "process.env.NODE_ENV": '"production"' },
+	loader: { ".woff2": "file", ".woff": "file", ".svg": "file", ".png": "file" },
+	legalComments: "linked",
+});
+console.log("Bundled the Admin screen.");
+
 // PDF.js loads its worker and standard font data at runtime, even when the
 // parser itself is bundled into extension.js.
 const pdfDistribution = path.dirname(

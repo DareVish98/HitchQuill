@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cityRows, waitingBySession } from "../extension/src/cityChats.ts";
+import {
+	cityFolders,
+	cityRows,
+	waitingBySession,
+} from "../extension/src/cityChats.ts";
 
 const at = (minutes) =>
 	new Date(Date.UTC(2026, 11, 1, 12, 0) - minutes * 60_000).toISOString();
@@ -78,4 +82,41 @@ test("a long list is cut, saying how many more there are", () => {
 	assert.equal(chats.length, 30);
 	assert.equal(more, 5);
 	assert.equal(chats[0].sessionId, "c0");
+});
+
+test("another city's chats keep the folders its own window filed them in", () => {
+	const { chats } = cityRows([
+		{
+			root: "/work/harbour",
+			chats: [
+				{ id: "a", title: "Filed", updatedAt: "2026-12-02T00:00:00Z" },
+				{ id: "b", title: "Loose", updatedAt: "2026-12-01T00:00:00Z" },
+			],
+			membership: { a: "f-reviews" },
+		},
+	]);
+	assert.equal(chats[0].folderId, "f-reviews");
+	assert.equal("folderId" in chats[1], false);
+	// Each folder once across the city's checkouts; orchestrations have a page
+	// of their own.
+	assert.deepEqual(
+		cityFolders([
+			{
+				folders: [
+					{ id: "f-reviews", name: "Reviews" },
+					{ id: "o", name: "Run", kind: "orchestration" },
+				],
+			},
+			{
+				folders: [
+					{ id: "f-reviews", name: "Reviews" },
+					{ id: "f-sub", name: "Old", parentId: "f-reviews" },
+				],
+			},
+		]),
+		[
+			{ id: "f-reviews", name: "Reviews" },
+			{ id: "f-sub", name: "Old", parentId: "f-reviews" },
+		],
+	);
 });

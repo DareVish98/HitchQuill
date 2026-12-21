@@ -8,8 +8,8 @@
 /** One island's size, and the (larger) spacing of the grid they sit on. */
 const TILE_W = 300;
 const TILE_H = 172;
-const GRID_W = 580;
-const GRID_H = 334;
+const GRID_W = 360;
+const GRID_H = 208;
 
 const esc = (value) =>
 	String(value ?? "").replace(
@@ -348,10 +348,17 @@ export function drawWorld(svg, world, options = {}) {
 	const xs = points.map((p) => p[0]);
 	const ys = points.map((p) => p[1]);
 	// Room around the islands: more above, where the towers rise.
-	const minX = Math.min(...xs) - 200;
-	const maxX = Math.max(...xs) + 200;
-	const minY = Math.min(...ys) - 300;
-	const maxY = Math.max(...ys) + 150;
+	let minX = Math.min(...xs) - 200;
+	let maxX = Math.max(...xs) + 200;
+	let minY = Math.min(...ys) - 300;
+	let maxY = Math.max(...ys) + 150;
+	// A few islands stay together in the middle, not stretched to the corners.
+	const padX = Math.max(0, 1400 - (maxX - minX)) / 2;
+	const padY = Math.max(0, 800 - (maxY - minY)) / 2;
+	minX -= padX;
+	maxX += padX;
+	minY -= padY;
+	maxY += padY;
 	const width = maxX - minX;
 	const height = maxY - minY;
 	const zoom = options.zoom ?? 1;

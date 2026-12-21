@@ -54,7 +54,7 @@ export type CityChats = {
 };
 
 /** Chats listed per city; the rest open from the city's own list. */
-export const CITY_CHAT_LIMIT = 200;
+export const CITY_CHAT_LIMIT = 5000;
 
 /**
  * One city's rows from the chats of each of its folders: orchestration steps

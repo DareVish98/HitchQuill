@@ -49,6 +49,10 @@ export const CLIENT_TOKEN_SCOPES = [
 	"tasks",
 ] as const;
 
+/** The extra scope an admin's or operator's client token carries: the
+ * app's Admin screen uses the same API as the web admin. */
+export const ADMIN_SCOPE = "admin";
+
 /** Whether a client token's scopes permit a non-artifact endpoint. */
 export function clientScopeAllows(
 	scopes: readonly string[],
@@ -56,6 +60,10 @@ export function clientScopeAllows(
 	url: string,
 ): boolean {
 	const path = url.split("?")[0] ?? url;
+	// The admin API, for admins and operators only (the token carries this
+	// scope only for them, and the role checks still apply).
+	if (scopes.includes(ADMIN_SCOPE) && (path.startsWith("/v1/") || path === "/auth/me"))
+		return true;
 	// Starting and following the user's own remote tasks. The handlers show
 	// a user only their own tasks.
 	if (
@@ -663,8 +671,9 @@ export class OidcAuth {
 				)
 			)
 				return reply.code(400).send({ error: "invalid_grant" });
+			let roles: readonly string[];
 			try {
-				this.context(code.claims, "bearer");
+				roles = this.context(code.claims, "bearer").roles;
 			} catch {
 				return reply.code(400).send({ error: "invalid_grant" });
 			}
@@ -683,7 +692,14 @@ export class OidcAuth {
 				8 * 60 * 60;
 			const token: ClientToken = {
 				claims: code.claims,
-				scopes: [...CLIENT_TOKEN_SCOPES],
+				// An admin's or operator's app reaches the admin API too; the
+				// role checks after the scope check still decide each request.
+				scopes: [
+					...CLIENT_TOKEN_SCOPES,
+					...(roles.includes("admin") || roles.includes("operator")
+						? [ADMIN_SCOPE]
+						: []),
+				],
 				issuedAt: this.now(),
 				expiresAt: this.now() + ttlSeconds * 1000,
 			};

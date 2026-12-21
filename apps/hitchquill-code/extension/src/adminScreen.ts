@@ -148,10 +148,22 @@ export class AdminScreen implements vscode.Disposable {
 				signal: AbortSignal.timeout(30_000),
 			},
 		);
+		const body = await response.text();
+		// A sign-in from before the app's token could reach the admin API: ask
+		// for a fresh sign-in (Admin shows its sign-in), not a raw error.
+		if (
+			response.status === 403 &&
+			body.includes("token scope does not permit this endpoint")
+		)
+			return {
+				status: 401,
+				contentType: "application/json",
+				body: JSON.stringify({ error: "Sign in again to use Admin" }),
+			};
 		return {
 			status: response.status,
 			contentType: response.headers.get("content-type") ?? undefined,
-			body: await response.text(),
+			body,
 		};
 	}
 

@@ -400,14 +400,12 @@ export class HeadquartersWorld {
 	): Promise<Map<string, { title: string; step: boolean }>> {
 		const cached = this.chatInfo.get(key);
 		if (cached && Date.now() - cached.at < CITIES_TTL) return cached.chats;
-		const list = await daemon
-			.listSessionSummaries({ limit: 200 })
-			.catch(() => []);
+		const list = await allSummaries(daemon).catch(() => []);
 		const chats = new Map(
 			list.map((chat) => [
 				chat.id,
 				{
-					title: chat.title,
+					title: chat.title ?? "",
 					step: Boolean(chat.parentSessionId) && chat.sideChat !== true,
 				},
 			]),
@@ -561,7 +559,7 @@ export class HeadquartersWorld {
 							try {
 								const daemon = await this.source.daemonFor(root);
 								const [chats, approvals] = await Promise.all([
-									daemon.listSessionSummaries({ limit: 200 }),
+									allSummaries(daemon),
 									daemon.listApprovals().catch(() => ({ items: [] })),
 								]);
 								return {
@@ -580,7 +578,7 @@ export class HeadquartersWorld {
 							try {
 								const daemon = await this.source.daemonFor(root);
 								const [chats, approvals] = await Promise.all([
-									daemon.listSessionSummaries({ limit: 200 }),
+									allSummaries(daemon),
 									daemon.listApprovals().catch(() => ({ items: [] })),
 								]);
 								return {
@@ -685,4 +683,20 @@ export function label(key: string): string {
 	if (key.startsWith("git:"))
 		return key.slice(4).split("/").slice(1).join("/") || key.slice(4);
 	return "Local folder";
+}
+
+/** Every chat a city's daemon keeps, a page at a time (folder counts and
+ * folder contents need them all, not the newest 200). Stops at 5,000. */
+async function allSummaries(
+	daemon: Pick<CityDaemon, "listSessionSummaries">,
+): Promise<ChatSummaryLike[]> {
+	const out: ChatSummaryLike[] = [];
+	for (;;) {
+		const page = await daemon.listSessionSummaries({
+			offset: out.length,
+			limit: 200,
+		});
+		out.push(...page);
+		if (page.length < 200 || out.length >= 5000) return out;
+	}
 }

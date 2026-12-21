@@ -384,7 +384,11 @@ export function chatLine(task) {
 	if (cloud && task.chatMode === "none")
 		return { text: "Results show here only. Edit to send them to a chat." };
 	if (task.chatMode !== "existing")
-		return { text: `${lead}: a new chat each time` };
+		return {
+			text: cloud
+				? `${lead}: each run keeps its own run log here, and posts its result to a new chat`
+				: `${lead}: each run starts its own chat, listed under Runs`,
+		};
 	// No chat yet, or its chat was deleted: the next run starts one and keeps it.
 	if (
 		task.chatTitle === "A chat that is gone" ||

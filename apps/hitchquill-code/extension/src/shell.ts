@@ -652,10 +652,14 @@ class ShellFooter implements vscode.Disposable {
 			this.terminal.hide();
 			return;
 		}
+		// Each chat picks its own project, so a window with no folder says
+		// nothing here rather than "No folder".
 		const folder = footerWorkspace(vscode.workspace.name);
-		this.workspace.text = `$(folder) ${folder.label}`;
-		this.workspace.tooltip = folder.tooltip;
-		this.workspace.show();
+		if (folder) {
+			this.workspace.text = `$(folder) ${folder.label}`;
+			this.workspace.tooltip = folder.tooltip;
+			this.workspace.show();
+		} else this.workspace.hide();
 		if (!isBusiness()) {
 			// The developer view: every tool, in the app's screens.
 			this.view.text = "Developer view";

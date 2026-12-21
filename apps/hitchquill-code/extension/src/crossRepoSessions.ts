@@ -100,7 +100,10 @@ export async function readSessionsFile(
 				!!value && typeof value === "object" && typeof value.id === "string",
 		);
 	} catch {
-		return undefined;
+		// No plain store, but chats kept another way (the per-chat index, or
+		// Tandem's not yet copied across): only the folder's daemon reads
+		// those, so say so as for a sealed store and the app starts it.
+		return hasSessionStore(repoRoot) ? "encrypted" : undefined;
 	}
 }
 
@@ -148,12 +151,8 @@ export async function discoverCandidateRepoRoots(): Promise<string[]> {
 	try {
 		// The same registry repoCities reads: a test or a second install that
 		// moves HitchQuill's state elsewhere never sees this machine's repos.
-		const registryDir = join(
-			process.env.HITCHQUILL_STATE_HOME ?? homedir(),
-			".hitchquill",
-			"daemon",
-		);
-		for (const name of await readdir(registryDir)) {
+		for (const registryDir of registryDirs()) {
+		for (const name of await readdir(registryDir).catch(() => [])) {
 			if (!name.endsWith(".json") || name.includes(".tmp")) continue;
 			try {
 				const value = JSON.parse(
@@ -174,15 +173,11 @@ export async function discoverCandidateRepoRoots(): Promise<string[]> {
 					unreadableRoots.add(repoRoot);
 					continue;
 				}
-				if (
-					existsSync(join(repoRoot, ".hitchquill", "sessions.json")) ||
-					existsSync(join(repoRoot, ".hitchquill", "sessions", "index.json"))
-				) {
-					roots.add(repoRoot);
-				}
+				if (hasSessionStore(repoRoot)) roots.add(repoRoot);
 			} catch {
 				// Ignore one partially-written or stale registry entry.
 			}
+		}
 		}
 	} catch {
 		// First run: recent workspaces and active folders still provide discovery.
@@ -193,9 +188,33 @@ export async function discoverCandidateRepoRoots(): Promise<string[]> {
 	return [...roots].filter(
 		(repoRoot) =>
 			activeRoots.has(repoRoot) ||
-			(!unreadableRoots.has(repoRoot) &&
-				(existsSync(join(repoRoot, ".hitchquill", "sessions.json")) ||
-					existsSync(join(repoRoot, ".hitchquill", "sessions", "index.json")))),
+			(!unreadableRoots.has(repoRoot) && hasSessionStore(repoRoot)),
+	);
+}
+
+/** The daemon registries that name repositories worked in: HitchQuill's, and
+ * Tandem's for people moving from it (its repos are cities too; a repo's
+ * daemon copies its Tandem chats across the first time it starts). A test or
+ * second install that moves HitchQuill's state elsewhere sees only that. */
+export function registryDirs(): string[] {
+	const own = join(
+		process.env.HITCHQUILL_STATE_HOME ?? homedir(),
+		".hitchquill",
+		"daemon",
+	);
+	const tandemHome =
+		process.env.TANDEM_STATE_HOME ??
+		(process.env.HITCHQUILL_STATE_HOME ? undefined : homedir());
+	return tandemHome ? [own, join(tandemHome, ".tandem", "daemon")] : [own];
+}
+
+/** Whether a folder keeps chats: HitchQuill's store, or Tandem's not yet
+ * copied across. */
+export function hasSessionStore(repoRoot: string): boolean {
+	return [".hitchquill", ".tandem"].some(
+		(folder) =>
+			existsSync(join(repoRoot, folder, "sessions.json")) ||
+			existsSync(join(repoRoot, folder, "sessions", "index.json")),
 	);
 }
 

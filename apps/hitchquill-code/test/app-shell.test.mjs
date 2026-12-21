@@ -126,8 +126,9 @@ test("the footer is taller in the shell and keeps HitchQuill's own entries", () 
 	assert.match(model, /entry\.name\.startsWith\('HitchQuill: footer'\)/);
 	const shell = extension("src/shell.ts");
 	assert.match(shell, /name = "HitchQuill: footer workspace"/);
-	assert.deepEqual(footerWorkspace("Acme site (Workspace)").label, "Acme site");
-	assert.equal(footerWorkspace(undefined).label, "No folder");
+	assert.deepEqual(footerWorkspace("Acme site (Workspace)")?.label, "Acme site");
+	// No folder open: the footer says nothing rather than "No folder".
+	assert.equal(footerWorkspace(undefined), null);
 	assert.match(shell, /name = "HitchQuill: footer view"/);
 	assert.match(shell, /name = "HitchQuill: footer usage"/);
 });
@@ -391,7 +392,7 @@ test("an orchestration and a scheduled task open as pages, as in the mocks", () 
 	assert.match(view, /act\("orchestrationRetry"/);
 	assert.match(view, /"Execution plan"/);
 	assert.match(view, /function scheduledDetail\(task, now\)/);
-	assert.match(view, /"Run history"/);
+	assert.match(view, /`Runs · \${runs.length}`/);
 	assert.match(view, /classList\.toggle\("lib-detail", pageDetail\)/);
 	const panel = extension("src/library.ts");
 	assert.match(panel, /case "orchestrationStop":[\s\S]*?this\.confirm\.ask/);

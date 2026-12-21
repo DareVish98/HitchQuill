@@ -15,12 +15,47 @@ sign-in, usage, published pages and long-running cloud tasks.
 
 It comes as:
 
-- **HitchQuill Code**, a desktop app built on Code OSS with the agent in the
-  sidebar. It has two editions: *developer* (the full editor) and *business*
-  (a chat-first window for people who never need an editor).
+- **HitchQuill Code**, a desktop app built on Code OSS. It opens on the app
+  layout: Headquarters, Workspace, Orchestrations, Scheduled and Library in
+  one top bar, for every project on your computer. It has two editions:
+  *developer* (files, git and the terminal too, and a switch back to the
+  classic editor layout) and *business* (for people who never need an editor).
 - **The `hqai` CLI** (also `hitchquill`, `hitchq` and `hquill`): the same agent
   in a terminal, for interactive chats and scripts.
 - **A JetBrains Rider plugin.**
+
+## A look around
+
+<p>
+  <img src="docs/images/headquarters.jpg" alt="Headquarters: a city map of your projects, with a badge over each place that needs you, a While you were away summary, and the approvals waiting on the right." width="880">
+</p>
+
+**Headquarters** shows what needs you and what is working. Each project is a
+city on the map, a badge marks where an approval is waiting, and you can
+approve or deny right there.
+
+<p>
+  <img src="docs/images/workspace.png" alt="Workspace: chats grouped by project on the left, a chat in the middle, and what the chat made on the right." width="880">
+</p>
+
+**Workspace** has every chat, grouped by project, with what is waiting for you
+on top. What a chat makes (pages, spreadsheets, presentations, changes to
+review) sits beside it.
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/images/orchestrations.png" alt="Orchestrations: multi-agent work with its status."></td>
+    <td width="33%"><img src="docs/images/scheduled.png" alt="Scheduled: recurring tasks with their schedules and status."></td>
+    <td width="33%"><img src="docs/images/library.png" alt="Library: chats, connectors, skills, canvases, memory, usage and more."></td>
+  </tr>
+  <tr>
+    <td><b>Orchestrations</b>: work split across several agents, and which steps need your input.</td>
+    <td><b>Scheduled</b>: recurring work that runs on its own. Missed runs catch up once.</td>
+    <td><b>Library</b>: chats, connectors, skills, canvases, memory, usage and notifications.</td>
+  </tr>
+</table>
+
+Screenshots use made-up data.
 
 ## Fast and cheap to run
 
@@ -90,7 +125,8 @@ lowest cost of the four and was within two seconds of Pi.
 3. Open it and pick a model provider. For a fully local setup, start
    [Ollama](https://ollama.com) with a coding model that supports tool calls
    and choose **Ollama**.
-4. Open a folder, click the HitchQuill icon, and ask for something.
+4. Go to **Workspace**, choose **New**, pick a project (or *No project*) and
+   ask for something.
 
 There is no sign-in and nothing is sent anywhere except to the model provider
 you chose. The `hqai` command is installed alongside the app.

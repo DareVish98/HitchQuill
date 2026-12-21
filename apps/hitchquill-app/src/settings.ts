@@ -21,13 +21,21 @@ export class Settings {
 		return this.values[key] as T | undefined;
 	}
 
+	private writing: Promise<void> = Promise.resolve();
+
+	/** Saves one value. Writes run one after another: two at once would
+	 * share the temporary file and one rename would fail. */
 	async set(key: string, value: unknown): Promise<void> {
 		this.values[key] = value;
-		await mkdir(dirname(this.path), { recursive: true });
-		const temporary = `${this.path}.${process.pid}.tmp`;
-		await writeFile(temporary, JSON.stringify(this.values, null, "\t"), {
-			mode: 0o600,
-		});
-		await rename(temporary, this.path);
+		const write = async () => {
+			await mkdir(dirname(this.path), { recursive: true });
+			const temporary = `${this.path}.${process.pid}.tmp`;
+			await writeFile(temporary, JSON.stringify(this.values, null, "\t"), {
+				mode: 0o600,
+			});
+			await rename(temporary, this.path);
+		};
+		this.writing = this.writing.then(write, write);
+		await this.writing;
 	}
 }

@@ -18,6 +18,8 @@ export class Folders {
 			daemonEntry: string;
 			execPath: string;
 			env: NodeJS.ProcessEnv;
+			extraEnv?: () => Promise<Record<string, string>>;
+			credentials?: () => Promise<Record<string, unknown> | undefined>;
 			/** Folders added in the app, kept in its settings. */
 			added: () => string[];
 			log: (message: string) => void;
@@ -41,9 +43,15 @@ export class Folders {
 		const home = this.home;
 		const seen = new Map<string, Folder>();
 		seen.set(home, { path: home, name: "Personal", home: true });
+		// A home folder of its own (tests, a second profile): the system home
+		// is not one of its folders.
+		const system =
+			this.options.env.HITCHQUILL_APP_FOLDER !== undefined
+				? resolve(homedir())
+				: undefined;
 		for (const city of await this.cityList())
 			for (const root of city.roots)
-				if (!seen.has(root))
+				if (!seen.has(root) && root !== system)
 					seen.set(root, {
 						path: root,
 						name: city.name || basename(root),
@@ -68,6 +76,10 @@ export class Folders {
 					daemonEntry: this.options.daemonEntry,
 					execPath: this.options.execPath,
 					env: this.options.env,
+					...(this.options.extraEnv ? { extraEnv: this.options.extraEnv } : {}),
+					...(this.options.credentials
+						? { credentials: this.options.credentials }
+						: {}),
 					onLog: this.options.log,
 				}),
 			);

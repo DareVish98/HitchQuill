@@ -23,6 +23,12 @@ export function supervisedTransport(options: {
 	workspace: string;
 	daemonEntry: string;
 	env: NodeJS.ProcessEnv;
+	/** Read again each time a daemon starts, on top of `env` (settings that
+	 * can change while the app runs, such as the model provider). */
+	extraEnv?: () => Promise<Record<string, string>> | Record<string, string>;
+	/** Secrets a starting daemon reads once from a private pipe (fd 3), never
+	 * from its environment or the command line. */
+	credentials?: () => Promise<Record<string, unknown> | undefined>;
 	/** The Node to run the daemon with; an Electron app passes its own binary
 	 * and ELECTRON_RUN_AS_NODE in env. */
 	execPath?: string;
@@ -81,18 +87,30 @@ export function supervisedTransport(options: {
 		await writeDaemonRegistry(registryPath, registry);
 		const logPath = resolve(stateRoot, `${key}.log`);
 		await rotateLog(logPath);
+		const extra = (await options.extraEnv?.()) ?? {};
+		const secrets = await options.credentials?.();
 		const log = await open(logPath, "a", 0o600);
 		const child = spawn(
 			options.execPath ?? process.execPath,
 			[options.daemonEntry, "--registry", registryPath],
 			{
 				cwd: workspace,
-				env: options.env,
+				env: {
+					...options.env,
+					...extra,
+					...(secrets ? { HITCHQUILL_CREDENTIAL_FD: "3" } : {}),
+				},
 				detached: true,
-				stdio: ["ignore", log.fd, log.fd],
+				stdio: secrets
+					? ["ignore", log.fd, log.fd, "pipe"]
+					: ["ignore", log.fd, log.fd],
 				windowsHide: true,
 			},
 		);
+		if (secrets) {
+			const pipe = child.stdio[3] as NodeJS.WritableStream | null;
+			pipe?.end(JSON.stringify(secrets));
+		}
 		child.unref();
 		await log.close();
 		options.onLog?.(`started supervised daemon pid=${child.pid ?? "unknown"}`);

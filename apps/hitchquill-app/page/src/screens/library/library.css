@@ -1,0 +1,21 @@
+/* The Library screen's own element: the shared page (media/library.css)
+ * assumes it is the whole window and scrolls the body; here it fills the
+ * screen and scrolls itself, with the section list kept to its height. */
+.hq-library {
+	height: 100%;
+	overflow: auto;
+	container-type: size;
+	background: var(--t-surface-0);
+	color: var(--t-fg);
+	font-family: var(--t-font);
+	font-size: 14px;
+	line-height: 1.45;
+}
+
+.hq-library .library {
+	min-height: 100cqh;
+}
+
+.hq-library .lib-nav {
+	height: 100cqh;
+}

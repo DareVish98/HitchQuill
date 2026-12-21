@@ -1,0 +1,648 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// vitest does not read tsconfig paths: point the shared modules at their files.
+vi.mock(
+	"@shell/scheduledTasks",
+	() => import("../../../hitchquill-code/extension/src/scheduledTasks"),
+);
+vi.mock(
+	"@shell/scheduledFiling",
+	() => import("../../../hitchquill-code/extension/src/scheduledFiling"),
+);
+vi.mock(
+	"@shell/chatFolders",
+	() => import("../../../hitchquill-code/extension/src/chatFolders"),
+);
+vi.mock(
+	"@shell/chatDirectory",
+	() => import("../../../hitchquill-code/extension/src/chatDirectory"),
+);
+vi.mock(
+	"@hitchquill/core/schedule",
+	() => import("../../../../packages/core/src/schedule"),
+);
+vi.mock(
+	"@hitchquill/core/pricing",
+	() => import("../../../../packages/core/src/pricing"),
+);
+
+import { dispatch } from "./dispatch.js";
+import {
+	CLOUD_ACT_KINDS,
+	catchUpPrompt,
+	checkAccess,
+	checkForm,
+	deliveryPrompt,
+	NO_CLOUD,
+	parseTemplate,
+	permissionFor,
+	projectOf,
+	runChatTitle,
+	type ScheduledCloud,
+	ScheduledService,
+	scheduledHandlers,
+	templateText,
+} from "./scheduled.js";
+import type { HostContext } from "./types.js";
+
+const SCHEDULE = { kind: "daily", time: "09:00", timezone: "UTC" };
+
+function form(extra: Record<string, unknown> = {}) {
+	return {
+		name: "Weekly digest",
+		prompt: "Summarise last week.",
+		folder: "",
+		place: "computer",
+		schedule: SCHEDULE,
+		permissions: "read-only",
+		chatMode: "new",
+		...extra,
+	};
+}
+
+function consent(
+	extra: Partial<{ allowChanges: boolean; allowPosting: boolean }> = {},
+) {
+	return { allowChanges: false, allowPosting: false, ...extra };
+}
+
+type Event = { type: string; message?: string; usage?: unknown };
+
+/** A daemon that answers each prompt with the events it was given. */
+function fakeClient() {
+	const prompts: Array<Record<string, unknown>> = [];
+	const renamed: Array<{ sessionId: string; title: string }> = [];
+	const interrupted: string[] = [];
+	const replies = new Map<string, string>();
+	let next: Event[] = [{ type: "done" }];
+	let release: () => void = () => {};
+	let hold = false;
+	return {
+		prompts,
+		renamed,
+		interrupted,
+		answerWith(events: Event[]) {
+			next = events;
+		},
+		holdRuns() {
+			hold = true;
+		},
+		release: () => release(),
+		async prompt(params: Record<string, unknown>) {
+			prompts.push(params);
+			const runId = `run-${prompts.length}`;
+			const events = next;
+			const gate = hold
+				? new Promise<void>((resolve) => {
+						release = resolve;
+					})
+				: Promise.resolve();
+			replies.set(params.sessionId as string, `Answer ${prompts.length}`);
+			return {
+				sessionId: params.sessionId,
+				runId,
+				queued: false,
+				cancel: async () => {},
+				events: (async function* () {
+					await gate;
+					for (const event of events) yield event;
+				})(),
+			};
+		},
+		async getSession(sessionId: string) {
+			const reply = replies.get(sessionId);
+			return reply
+				? {
+						id: sessionId,
+						messages: [
+							{
+								role: "assistant",
+								content: reply,
+								runId: `run-${prompts.length}`,
+							},
+						],
+					}
+				: undefined;
+		},
+		async listSessionSummaries() {
+			return [
+				{ id: "chat-1", title: "Pricing notes" },
+				{ id: "side-1", title: "Side", sideChat: true },
+			];
+		},
+		async renameSession(params: { sessionId: string; title: string }) {
+			renamed.push(params);
+			return {};
+		},
+		async getCommandPolicy() {
+			return { sandbox: { available: true } };
+		},
+		async sessionActivity() {
+			return { active: true };
+		},
+		async interruptNow(sessionId: string) {
+			interrupted.push(sessionId);
+			return { cancelled: true };
+		},
+	};
+}
+
+let dir: string;
+let client: ReturnType<typeof fakeClient>;
+let sent: Array<{ topic: string; payload?: Record<string, unknown> }>;
+let context: HostContext;
+let clientFolders: Array<string | undefined>;
+
+function service(cloud?: ScheduledCloud) {
+	return new ScheduledService(context, {
+		storePath: join(dir, "state", "scheduled-tasks.json"),
+		everyMs: 0,
+		cloud: () => cloud,
+	});
+}
+
+beforeEach(() => {
+	dir = mkdtempSync(join(tmpdir(), "hq-scheduled-"));
+	client = fakeClient();
+	sent = [];
+	clientFolders = [];
+	context = {
+		client: async (folder?: string) => {
+			clientFolders.push(folder);
+			return client as never;
+		},
+		folders: async () => [
+			{ path: join(dir, "home"), name: "Personal", home: true },
+			{ path: join(dir, "shop"), name: "shop", home: false },
+		],
+		send: (topic, payload) => sent.push({ topic, payload }),
+		settings: { get: () => undefined, set: async () => {} },
+		openExternal: async () => {},
+		appVersion: "0.0.0",
+	};
+});
+
+afterEach(() => {
+	rmSync(dir, { recursive: true, force: true });
+});
+
+describe("the form's checks", () => {
+	it("keeps a good form's fields and drops unknown ones", () => {
+		const checked = checkForm(
+			form({ spendCapUsd: "2.5", notify: "always", extra: "dropped" }),
+		);
+		expect(checked).toMatchObject({
+			name: "Weekly digest",
+			place: "computer",
+			permissions: "read-only",
+			notify: "always",
+			spendCapUsd: 2.5,
+			webhook: false,
+		});
+		expect("extra" in checked).toBe(false);
+	});
+
+	it("refuses fields of the wrong kind", () => {
+		expect(() => checkForm(form({ place: "moon" }))).toThrow(/place/);
+		expect(() => checkForm(form({ permissions: "root" }))).toThrow();
+		expect(() => checkForm(form({ schedule: "daily" }))).toThrow(/schedule/);
+		expect(() => checkForm(form({ chatId: "../etc" }))).toThrow(/chatId/);
+		expect(() => checkForm(form({ effort: "huge" }))).toThrow(/effort/);
+		expect(() => checkForm(form({ enabled: "yes" }))).toThrow();
+		expect(() => checkForm(form({ spendCapUsd: "lots" }))).toThrow();
+		expect(() => checkForm(form({ files: "everything" }))).toThrow();
+		expect(() => checkForm(form({ notify: 3 }))).toThrow();
+		expect(() => checkForm(form({ name: 7 }))).toThrow(/name/);
+		expect(() => checkForm("not a form")).toThrow();
+	});
+
+	it("checks secrets and sign-ins", () => {
+		expect(
+			checkAccess({
+				secrets: { SLACK_TOKEN: "abc" },
+				removeSecrets: ["OLD_ONE"],
+				connections: [{ id: "c1", default: true }],
+				connectionsConsent: true,
+			}),
+		).toEqual({
+			secrets: { SLACK_TOKEN: "abc" },
+			removeSecrets: ["OLD_ONE"],
+			connections: [{ id: "c1", default: true }],
+			connectionsConsent: true,
+		});
+		expect(() => checkAccess({ secrets: { "bad name": "x" } })).toThrow();
+		expect(() => checkAccess({ removeSecrets: ["lower"] })).toThrow();
+		expect(() => checkAccess({ connections: [{ id: "../x" }] })).toThrow();
+		expect(checkAccess(undefined)).toBeUndefined();
+	});
+
+	it("refuses bad requests through dispatch", async () => {
+		await expect(
+			dispatch(scheduledHandlers, { kind: "scheduled.runNow" }, context),
+		).rejects.toThrow(/id/);
+		await expect(
+			dispatch(
+				scheduledHandlers,
+				{ kind: "scheduled.openLink", url: "file:///etc/passwd" },
+				context,
+			),
+		).rejects.toThrow(/https/);
+		await expect(
+			dispatch(
+				scheduledHandlers,
+				{ kind: "scheduled.cloudLog", id: "t1", stream: "disk" },
+				context,
+			),
+		).rejects.toThrow(/stream/);
+		await expect(
+			dispatch(
+				scheduledHandlers,
+				{ kind: "scheduled.cloudLog", id: "t1", stream: "pod", limit: 9999 },
+				context,
+			),
+		).rejects.toThrow(/limit/);
+		await expect(
+			dispatch(
+				scheduledHandlers,
+				{ kind: "scheduled.createFolder", project: 5 },
+				context,
+			),
+		).rejects.toThrow(/project/);
+		// The action rides in "action": "kind" is the request's own name.
+		await expect(
+			dispatch(
+				scheduledHandlers,
+				{ kind: "scheduled.cloudAct", id: "t1", action: "rm -rf" },
+				context,
+			),
+		).rejects.toThrow(/action/);
+		expect(CLOUD_ACT_KINDS).toContain("approve");
+	});
+});
+
+describe("templates and words", () => {
+	it("copies a task as a template and pastes it back read-only", () => {
+		const copied = templateText({
+			id: "t1",
+			name: "Digest",
+			prompt: "Do it",
+			folder: "/private/project",
+			place: "computer",
+			schedule: SCHEDULE as never,
+			permissions: "trusted",
+			chatMode: "existing",
+			chatId: "secret-chat",
+			enabled: true,
+			createdAt: "",
+			updatedAt: "",
+			handledThrough: "",
+		});
+		expect(copied).not.toContain("/private/project");
+		expect(copied).not.toContain("secret-chat");
+		expect(parseTemplate(copied)).toMatchObject({
+			name: "Digest",
+			permissions: "read-only",
+		});
+		expect(parseTemplate("{}")).toBeUndefined();
+		expect(parseTemplate("not json")).toBeUndefined();
+	});
+
+	it("names a run's chat and its catch-up", () => {
+		expect(runChatTitle("Digest", "2026-01-02T09:00:00Z", 1.5)).toMatch(
+			/^Scheduled: Digest · .* · \$1\.50$/,
+		);
+		expect(permissionFor("read-only")).toBe("review");
+		expect(permissionFor("trusted", false)).toBe("unrestricted");
+		expect(projectOf(["/a/b"], "/a/b/c")).toBe("/a/b");
+		expect(projectOf(["/a/b"], "/a/bc")).toBeUndefined();
+		const run = {
+			id: "r1",
+			status: "completed" as const,
+			startedAt: "2026-01-01T00:00:00Z",
+			finishedAt: "2026-01-01T00:05:00Z",
+			costMicros: 2_000_000,
+			mergeRequestUrl: "https://example.invalid/mr/1",
+		};
+		expect(deliveryPrompt({ name: "Digest" }, run, "All fine")).toContain(
+			"What it reported:\n\nAll fine",
+		);
+		const twice = catchUpPrompt(
+			{ name: "Digest" },
+			[run, { ...run, id: "r2", status: "failed", reason: "Timed out" }],
+			new Map([["r2", undefined]]),
+		);
+		expect(twice).toContain("ran 2 times");
+		expect(twice).toContain("1 finished, 1 failed");
+		expect(twice).toContain("(An older run: its report is in its log.)");
+		expect(twice).toContain("Cloud runs: 2 · cost $4.00");
+	});
+});
+
+describe("the scheduled service", () => {
+	it("saves a task and lists it, with no cloud", async () => {
+		const tasks = service();
+		expect(await tasks.save(checkForm(form()), consent())).toHaveProperty("id");
+		const snapshot = await tasks.snapshot();
+		expect(snapshot.tasks).toHaveLength(1);
+		expect(snapshot.tasks[0]).toMatchObject({
+			name: "Weekly digest",
+			folderName: "No project",
+			enabled: true,
+			when: expect.any(String),
+		});
+		expect(snapshot.canCloud).toBe(false);
+		expect(snapshot.cloudUnavailable).toBe(NO_CLOUD);
+		expect(snapshot.folders).toEqual([
+			{ path: join(dir, "shop"), name: "shop" },
+		]);
+		expect(snapshot.chats).toEqual([{ id: "chat-1", title: "Pricing notes" }]);
+		expect(sent.some((entry) => entry.topic === "scheduled")).toBe(true);
+		tasks.shutdown();
+	});
+
+	it("asks before a task may change things or post", async () => {
+		const tasks = service();
+		expect(
+			await tasks.save(checkForm(form({ permissions: "trusted" })), consent()),
+		).toEqual({ ask: "changes" });
+		expect(
+			await tasks.save(checkForm(form({ postMessages: true })), consent()),
+		).toEqual({ ask: "posting" });
+		expect(
+			await tasks.save(
+				checkForm(form({ permissions: "trusted" })),
+				consent({ allowChanges: true }),
+			),
+		).toHaveProperty("id");
+		expect((await tasks.snapshot()).tasks[0]).toMatchObject({
+			permissions: "trusted",
+		});
+	});
+
+	it("refuses a project the app does not work in, and a cloud task", async () => {
+		const tasks = service();
+		expect(
+			await tasks.save(
+				checkForm(form({ folder: "/somewhere/else" })),
+				consent(),
+			),
+		).toEqual({ error: "That project is not one HitchQuill works in." });
+		expect(
+			await tasks.save(checkForm(form({ place: "cloud" })), consent()),
+		).toEqual({ error: NO_CLOUD });
+		expect((await tasks.snapshot()).error).toBe(NO_CLOUD);
+		expect(await tasks.cloudTaskRow("ct-1")).toEqual({
+			task: null,
+			models: [],
+			unavailable: NO_CLOUD,
+		});
+		await expect(tasks.cloudLog("ct-1", { stream: "pod" })).rejects.toThrow(
+			NO_CLOUD,
+		);
+		await expect(tasks.chooseFiles("new")).rejects.toThrow(NO_CLOUD);
+	});
+
+	it("runs a task now in its own chat and marks the run when it ends", async () => {
+		const tasks = service();
+		const { id } = await tasks.save(
+			checkForm(form({ folder: join(dir, "shop"), notify: "always" })),
+			consent(),
+		);
+		await tasks.runNow(id as string);
+		await Promise.all(tasks.following);
+		expect(client.prompts[0]).toMatchObject({
+			prompt: "Summarise last week.",
+			mode: "ask",
+			permissionMode: "review",
+			unattendedEligible: true,
+		});
+		expect(clientFolders).toContain(join(dir, "shop"));
+		expect(client.renamed[0]?.title).toMatch(/^Scheduled: Weekly digest/);
+		const [task] = (await tasks.snapshot()).tasks as Array<{
+			last: { status: string; result?: string; kind: string };
+		}>;
+		expect(task?.last).toMatchObject({
+			status: "completed",
+			kind: "manual",
+			result: "Answer 1",
+		});
+		expect(
+			sent.find((entry) => entry.topic === "scheduled.note")?.payload,
+		).toMatchObject({ message: '"Weekly digest" finished.', warn: false });
+	});
+
+	it("a task with no project works in a folder of its own", async () => {
+		const tasks = service();
+		const { id } = await tasks.save(checkForm(form()), consent());
+		await tasks.runNow(id as string);
+		await Promise.all(tasks.following);
+		const metadata = client.prompts[0]?.contextMetadata as {
+			workspaceRoot: string;
+		};
+		expect(metadata.workspaceRoot).toContain(
+			join(dir, "home", ".hitchquill", "scheduled", "weekly-digest-"),
+		);
+	});
+
+	it("tells about a failed run and keeps its reason", async () => {
+		const tasks = service();
+		client.answerWith([{ type: "error", message: "No model" }]);
+		const { id } = await tasks.save(checkForm(form()), consent());
+		await tasks.runNow(id as string);
+		await Promise.all(tasks.following);
+		const [task] = (await tasks.snapshot()).tasks as Array<{
+			last: { status: string; reason?: string };
+		}>;
+		expect(task?.last).toMatchObject({ status: "failed", reason: "No model" });
+		expect(
+			sent.find((entry) => entry.topic === "scheduled.note")?.payload,
+		).toMatchObject({
+			warn: true,
+			message: '"Weekly digest" failed: No model',
+		});
+	});
+
+	it("stops a run that is going", async () => {
+		const tasks = service();
+		client.holdRuns();
+		const { id } = await tasks.save(checkForm(form()), consent());
+		await tasks.runNow(id as string);
+		await tasks.stop(id as string);
+		expect(client.interrupted).toHaveLength(1);
+		client.release();
+		await Promise.all(tasks.following);
+		const [task] = (await tasks.snapshot()).tasks as Array<{
+			last: { status: string; reason?: string };
+		}>;
+		expect(task?.last).toMatchObject({ status: "failed", reason: "Stopped." });
+		await expect(tasks.stop(id as string)).rejects.toThrow(/Nothing/);
+	});
+
+	it("always one chat: the first run starts it, later runs go there", async () => {
+		const tasks = service();
+		const { id } = await tasks.save(
+			checkForm(form({ chatMode: "existing" })),
+			consent(),
+		);
+		await tasks.runNow(id as string);
+		await Promise.all(tasks.following);
+		const first = client.prompts[0]?.sessionId;
+		await tasks.runNow(id as string);
+		await Promise.all(tasks.following);
+		expect(client.prompts[1]).toMatchObject({
+			sessionId: first,
+			delivery: "after_run",
+		});
+	});
+
+	it("pauses, resumes, copies, pastes and deletes", async () => {
+		const tasks = service();
+		const { id } = await tasks.save(checkForm(form()), consent());
+		await tasks.setEnabled(id as string, false);
+		expect((await tasks.snapshot()).tasks[0]).toMatchObject({ enabled: false });
+		await tasks.setEnabled(id as string, true);
+		const { text, copied } = await tasks.copyTemplate(id as string);
+		expect(copied).toBe(false);
+		expect(await tasks.pasteTemplate(text)).toEqual({ ok: true });
+		expect((await tasks.snapshot()).template).toMatchObject({
+			name: "Weekly digest",
+		});
+		// The template is sent once.
+		expect((await tasks.snapshot()).template).toBeUndefined();
+		expect(await tasks.pasteTemplate("hello")).toEqual({ ok: false });
+		expect((await tasks.snapshot()).error).toMatch(
+			/no scheduled task template/,
+		);
+		await tasks.remove(id as string);
+		expect((await tasks.snapshot()).tasks).toHaveLength(0);
+		await expect(tasks.setEnabled(id as string, true)).rejects.toThrow();
+	});
+
+	it("runs what is due on its schedule", async () => {
+		let now = new Date("2026-03-02T08:59:00Z");
+		const tasks = new ScheduledService(context, {
+			storePath: join(dir, "state", "tasks.json"),
+			everyMs: 0,
+			now: () => now,
+		});
+		await tasks.save(checkForm(form()), consent());
+		expect(await tasks.tick()).toHaveLength(0);
+		now = new Date("2026-03-02T09:00:30Z");
+		const started = await tasks.tick();
+		expect(started).toHaveLength(1);
+		expect(started[0]?.kind).toBe("scheduled");
+		await Promise.all(tasks.following);
+	});
+});
+
+describe("cloud tasks, with a server", () => {
+	function cloud(): ScheduledCloud & { acted: unknown[] } {
+		const task = {
+			id: "cloud-1",
+			name: "Nightly review",
+			prompt: "Review",
+			folder: "",
+			place: "cloud" as const,
+			schedule: SCHEDULE as never,
+			permissions: "read-only" as const,
+			chatMode: "none" as const,
+			enabled: true,
+			createdAt: "",
+			updatedAt: "",
+			handledThrough: "",
+		};
+		const acted: unknown[] = [];
+		return {
+			acted,
+			availability: async () => ({ ok: true }),
+			list: async () => [
+				{
+					task,
+					runs: [
+						{
+							id: "cr-1",
+							taskId: "cloud-1",
+							slot: "2026-01-01T00:00:00Z",
+							startedAt: "2026-01-01T00:00:00Z",
+							finishedAt: "2099-01-01T00:05:00Z",
+							kind: "scheduled",
+							status: "completed",
+							cloudTaskId: "ct-1",
+						},
+					],
+				},
+			],
+			answer: async () => "It is all fine.",
+			save: async (base) => base,
+			setEnabled: async () => {},
+			remove: async () => {},
+			runNow: async () => {},
+			task: async () => ({
+				task: {
+					id: "ct-1",
+					title: "Nightly review",
+					live: true,
+					model: "a",
+					approval: { requestId: "ap-9", summary: "npm test" },
+				},
+				models: [
+					{ id: "a", label: "A" },
+					{ id: "b", label: "B" },
+				],
+			}),
+			readLog: async () => ({
+				chunks: [{ seq: 1, at: "", text: "hi\n" }],
+				next: 1,
+			}),
+			act: async (cloudTaskId, kind, extra) => {
+				acted.push({ id: cloudTaskId, kind, ...extra });
+				return undefined;
+			},
+		};
+	}
+
+	it("lists cloud tasks with their answer and answers the run page", async () => {
+		const server = cloud();
+		const tasks = service(server);
+		const snapshot = await tasks.snapshot();
+		expect(snapshot.canCloud).toBe(true);
+		expect(snapshot.tasks[0]).toMatchObject({
+			place: "cloud",
+			chatMode: "none",
+			last: { result: "It is all fine." },
+		});
+		expect(await tasks.cloudLog("ct-1", { stream: "activity" })).toMatchObject({
+			type: "logPage",
+			next: 1,
+		});
+		// The approval answered is the task's own, whatever the page sends.
+		await tasks.cloudAct("ct-1", "approve");
+		// Only a model the server offers.
+		await tasks.cloudAct("ct-1", "model", "zzz");
+		await tasks.cloudAct("ct-1", "model", "b");
+		expect(server.acted).toEqual([
+			{ id: "ct-1", kind: "approve", requestId: "ap-9" },
+			{ id: "ct-1", kind: "model", modelId: "b" },
+		]);
+	});
+
+	it("brings a finished run into a new chat once", async () => {
+		const tasks = service(cloud());
+		const store = await tasks.storeOf();
+		await store.setCloudChat("cloud-1", { chatMode: "new" });
+		await tasks.deliverCloudResults();
+		await tasks.deliverCloudResults();
+		const delivered = client.prompts.filter((prompt) =>
+			String(prompt.prompt).startsWith("[Scheduled task result]"),
+		);
+		expect(delivered).toHaveLength(1);
+		expect(delivered[0]).toMatchObject({
+			mode: "ask",
+			permissionMode: "review",
+		});
+		expect(String(delivered[0]?.prompt)).toContain("It is all fine.");
+	});
+});

@@ -1,8 +1,19 @@
 // The app's page: the top bar, one screen at a time, and the footer.
 import "./frame.css";
-import { accountItems, initials, searchItems } from "@shell/shellLogic";
+import { initials, searchItems } from "@shell/shellLogic";
+import {
+	account,
+	footerParts,
+	onAccountChange,
+	profileItems,
+	setProfileRunner,
+	startAccount,
+	toggleBell,
+	toggleProfile,
+	unread,
+} from "./account/index.js";
 import { COMMANDS, run, runnable } from "./commands.js";
-import { makeContext, openHitchQuillProfile } from "./context.js";
+import { makeContext } from "./context.js";
 import { button, element, toast } from "./dom.js";
 import { drawBar } from "./frame/bar.js";
 import { Router } from "./frame/router.js";
@@ -19,6 +30,19 @@ const state = {
 	/** @type {{ name?: string, email?: string } | undefined} */
 	account: undefined,
 };
+
+/** The account from src/host/account.ts: the button's initials, the bell's
+ * unread count, Admin for admins and the footer's connection line. */
+function accountChanged() {
+	const current = account();
+	state.account = current?.name
+		? { name: current.name, ...(current.email ? { email: current.email } : {}) }
+		: undefined;
+	state.admin = current?.admin === true;
+	state.unread = unread();
+	bar();
+	footer();
+}
 
 document.documentElement.dataset.theme = state.theme;
 document.body.classList.add(
@@ -47,6 +71,8 @@ function show(place) {
 		mounted?.cleanup();
 		const root = $("screen");
 		root.replaceChildren();
+		// One screen's classes never carry over into the next.
+		root.className = "screen";
 		root.dataset.route = place.route;
 		mounted = {
 			route: place.route,
@@ -75,7 +101,7 @@ function bar() {
 		forward: () => router.forward(),
 		search: openSearch,
 		toggleTheme,
-		notifications: () => router.go("library", { tab: "notifications" }),
+		notifications: (anchor) => toggleBell(anchor),
 		account: openAccount,
 	});
 }
@@ -128,41 +154,12 @@ async function openSearch() {
 	}
 }
 
-let closeProfile;
 function openAccount(anchor) {
-	if (closeProfile) {
-		closeProfile();
-		return;
-	}
-	const items = accountItems({
-		canSwitchView: false,
-		...(state.account?.name ? { name: state.account.name } : {}),
-	}).filter(runnable);
-	closeProfile = openHitchQuillProfile(
-		anchor,
-		{
-			name: state.account?.name,
-			email: state.account?.email,
-			initials: initials(state.account?.name),
-			status: state.account ? "Signed in" : "Not signed in",
-			view: "business",
-			version: info.version,
-			items: items.map(({ id, label, description, section, danger }) => ({
-				id,
-				label,
-				section,
-				...(description ? { description } : {}),
-				...(danger ? { danger } : {}),
-			})),
-		},
-		(id) => {
-			const item = items.find((entry) => entry.id === id);
-			if (item) void run(context, item);
-		},
-		() => {
-			closeProfile = undefined;
-		},
-	);
+	toggleProfile(anchor, {
+		version: info.version,
+		runnable,
+		run: (item) => void run(context, item),
+	});
 }
 
 function footer() {
@@ -173,6 +170,7 @@ function footer() {
 		where,
 		element("span", "grow"),
 		element("span", undefined, `v${info.version}`),
+		...footerParts((command) => void run(context, { command })),
 		button("Usage", () => router.go("library", { tab: "usage" })),
 	);
 }
@@ -207,10 +205,20 @@ addEventListener("unhandledrejection", (event) => {
 });
 
 footer();
+setProfileRunner((id) => {
+	const item = profileItems(runnable).find((entry) => entry.id === id);
+	if (item) void run(context, item);
+});
+onAccountChange(accountChanged);
+void startAccount(context);
 const start =
 	typeof info.preferences.route === "string"
 		? info.preferences.route
 		: "headquarters";
 router.go(start);
+// The top bar's count, whichever screen opens first.
+void request("headquarters.attention")
+	.then((answer) => context.setAttention(Number(answer?.waiting) || 0))
+	.catch(() => {});
 
 export { COMMANDS };

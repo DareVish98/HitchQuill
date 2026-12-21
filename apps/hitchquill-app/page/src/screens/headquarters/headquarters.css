@@ -1,0 +1,32 @@
+/* The app's own fit for HitchQuill Code's Headquarters styles (hq.css and
+   mini.css, kept to the screen by scope.js). */
+/* The screen scrolls as the shell's page does, and fills the screen area
+   whatever layout the last screen left on it. */
+div.hq-screen {
+	grid-column: 1 / -1;
+	width: 100%;
+	height: 100%;
+	overflow: auto;
+}
+
+/* Mini HQ floats over every screen, the size of the shell's own window. */
+section.hq-mini-float {
+	position: fixed;
+	right: 18px;
+	bottom: 40px;
+	z-index: 50;
+	width: 330px;
+	height: 275px;
+	border: 1px solid #393e45;
+	border-radius: 12px;
+	overflow: hidden;
+	box-shadow: 0 12px 32px #0007;
+}
+
+.hq-mini-float main#mini {
+	height: 100%;
+}
+
+.hq-mini-float main header {
+	cursor: grab;
+}

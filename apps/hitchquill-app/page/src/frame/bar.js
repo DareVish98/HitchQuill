@@ -142,7 +142,7 @@ export function drawBar(bar, state) {
 	theme.append(icon(dark ? "sun" : "moon"));
 	const bell = control(
 		`hq-shell-icon-button${state.unread ? " unread" : ""}`,
-		"Notifications",
+		state.unread ? `Notifications, ${state.unread} new` : "Notifications",
 		() => state.notifications(bell),
 	);
 	bell.append(icon("bell"));

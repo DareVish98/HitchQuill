@@ -2,6 +2,18 @@
 // commands (src/shellLogic.ts); this app runs its own action for each one it
 // has, and leaves out the editor-only ones.
 
+import {
+	checkForUpdates,
+	chooseThemeColours,
+	copySupportDetails,
+	gettingStarted,
+	openDashboard,
+	reconcileUsage,
+	setupProvider,
+	showShortcuts,
+} from "./account/dialogs.js";
+import { restartDaemons, signIn, signOut } from "./account/index.js";
+
 /** @typedef {import("./context.js").ScreenContext} ScreenContext */
 
 /** @type {Record<string, (context: ScreenContext, arg?: string) => void | Promise<void>>} */
@@ -14,8 +26,27 @@ export const COMMANDS = {
 		context.navigate("workspace", { sessionId: arg }),
 	"hitchquill.openLibrary": (context, arg) =>
 		context.navigate("library", { tab: arg }),
+	// Models, approvals and notifications: the Library's Notifications tab
+	// holds what the app has of them.
 	"hitchquill.openSettings": (context) =>
-		context.navigate("library", { tab: "settings" }),
+		context.navigate("library", { tab: "notifications" }),
+	// The profile menu and ⌘K's Settings group (src/host/account.ts).
+	"hitchquill.chooseThemeColours": (context) => chooseThemeColours(context),
+	"workbench.action.openGlobalKeybindings": (context) => showShortcuts(context),
+	"hitchquill.setupProvider": (context) => setupProvider(context),
+	"hitchquill.openDashboard": (context) => openDashboard(context),
+	"hitchquill.reconcileUsage": (context) => reconcileUsage(context),
+	"hitchquill.showWelcome": (context) => gettingStarted(context),
+	// As in HitchQuill Code: the Library's My feedback, with its Send button.
+	"hitchquill.sendFeedback": (context) =>
+		context.navigate("library", { tab: "feedback" }),
+	"hitchquill.copySupportDetails": (context) => copySupportDetails(context),
+	"hitchquill.checkForUpdates": (context) => checkForUpdates(context),
+	"hitchquill.signInArtifacts": () => {
+		void signIn();
+	},
+	"hitchquill.signOut": () => signOut(),
+	"hitchquill.restartDaemon": () => restartDaemons(),
 };
 
 /** @param {{ command: string }} item */

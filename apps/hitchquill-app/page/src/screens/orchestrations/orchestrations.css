@@ -1,0 +1,159 @@
+/* The Orchestrations screen's own styles, beside the shell's (styles.js):
+ * the screen's scrolling, the Map/Grid switch and the grid of tiles. */
+
+.screen.orch-screen {
+	overflow: auto;
+	background: var(--t-surface-0);
+}
+
+.orch-screen .library {
+	min-height: 100%;
+}
+
+.orch-screen .lib-panel {
+	outline: none;
+}
+
+.orch-search {
+	min-width: 220px;
+}
+
+/* Map or Grid, beside Stop and the coordination chat. */
+.orch-view-switch {
+	display: inline-flex;
+	gap: 2px;
+	padding: 2px;
+	border: 1px solid var(--t-line);
+	border-radius: 8px;
+	background: var(--t-surface-1);
+}
+
+.orch-screen .orch-view-switch .t-btn.t-btn {
+	min-height: 27px;
+	padding: 3px 9px;
+	border-color: transparent;
+}
+
+.orch-screen .orch-view-switch .t-btn.t-btn.is-on {
+	background: var(--t-hover);
+	border-color: var(--t-line);
+	color: var(--t-fg);
+}
+
+/* The grid: the orchestrator and every step side by side. */
+.orch-grid-box {
+	border: 1px solid var(--t-line);
+	border-radius: 12px;
+	background: var(--t-surface-1);
+	overflow: hidden;
+}
+
+.orch-grid-head {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 12px 14px;
+	border-bottom: 1px solid var(--t-line);
+}
+
+.orch-grid-head h2 {
+	margin: 0;
+	font-size: 17px;
+	font-weight: 670;
+	letter-spacing: -0.02em;
+}
+
+.orch-grid-summary {
+	flex: 1;
+	color: var(--t-muted);
+	font-size: 12px;
+}
+
+.orch-grid-summary .attention {
+	color: var(--t-attn);
+	font-weight: 650;
+}
+
+.orch-grid {
+	display: grid;
+	grid-template-columns: repeat(var(--columns, 2), minmax(0, 1fr));
+	gap: 6px;
+	padding: 6px;
+	background: var(--t-surface-0);
+}
+
+.orch-tile {
+	display: flex;
+	flex-direction: column;
+	min-height: 220px;
+	min-width: 0;
+	border: 1px solid var(--t-line);
+	border-radius: 9px;
+	background: var(--t-surface-1);
+	overflow: hidden;
+}
+
+.orch-tile.needs {
+	border-color: color-mix(in srgb, var(--t-attn) 55%, var(--t-line));
+}
+
+.orch-tile-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 8px 8px 11px;
+	border-bottom: 1px solid var(--t-line);
+}
+
+.orch-tile-title {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 650;
+}
+
+.orch-tile-body {
+	flex: 1;
+	display: grid;
+	align-content: start;
+	gap: 8px;
+	padding: 10px 11px;
+	overflow: auto;
+	font-size: 13px;
+}
+
+.orch-tile-body p {
+	margin: 0;
+}
+
+.orch-tile-attn {
+	color: var(--t-attn);
+}
+
+.orch-tile-said {
+	color: var(--t-fg);
+	overflow-wrap: anywhere;
+}
+
+.orch-tile-user {
+	padding: 6px 9px;
+	border-radius: 7px;
+	background: var(--t-surface-2);
+	color: var(--t-muted);
+}
+
+.orch-tile-said code {
+	font-family: var(--t-font-code);
+	font-size: var(--t-text-xs);
+}
+
+.orch-tile .orch-question-options {
+	padding: 0 11px 8px;
+}
+
+.orch-tile-foot {
+	padding: 8px 11px;
+	border-top: 1px solid var(--t-line);
+}

@@ -22,6 +22,18 @@ export type HostContext = {
 	};
 	/** Opens a link in the system browser (https only) or a path in Finder. */
 	openExternal(target: string): Promise<void>;
+	/** Opens a file with its default app; resolves to an error message, or "". */
+	openPath?(path: string): Promise<string>;
+	/** Moves a file to the Trash. */
+	trashItem?(path: string): Promise<void>;
+	/** Shows a file in Finder. */
+	showItemInFolder?(path: string): void;
+	/** Asks the person to pick a file; undefined when they cancel. */
+	pickFile?(options?: { title?: string }): Promise<string | undefined>;
+	/** The app's own data folder. */
+	dataDir?: string;
+	/** Reads the folder list again at once (after one is added or removed). */
+	forgetFolders?(): void;
 	appVersion: string;
 };
 

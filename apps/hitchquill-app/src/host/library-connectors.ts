@@ -1,0 +1,234 @@
+/**
+ * Library → Connectors: the team's catalog (from its server) with an on/off
+ * switch each, and the state of every MCP server the home folder's daemon
+ * has (connected, needs a sign-in, failed), with restart, reconnect, a
+ * bearer token, and removing one.
+ */
+import { readFile } from "node:fs/promises";
+import { flag, id, oneOf, optionalText, RequestError, text } from "./check.js";
+import {
+	errorText,
+	failed,
+	homeClient,
+	ok,
+	type Reply,
+	redraw,
+	serverUrl,
+} from "./library-common.js";
+import {
+	catalog,
+	mcpConfigPath,
+	setConnector,
+	startSignIn,
+} from "./library-server.js";
+import { type Handlers, type HostContext, handler } from "./types.js";
+
+type McpSummary = {
+	id: string;
+	enabled?: boolean;
+	connected?: boolean;
+	health?: { state?: string; tools?: Array<{ name?: unknown }> };
+	provenance?: { scope?: string; trust?: string; path?: string };
+	[key: string]: unknown;
+};
+
+/** A server's state in one word, as the shell's tree has it. */
+export function mcpState(server: McpSummary): string {
+	return server.enabled === false
+		? "disabled"
+		: (server.health?.state ??
+				(server.connected ? "connected" : "disconnected"));
+}
+
+/** The addresses of the HTTP servers in the person's MCP config, so the page
+ * can tell their own copy of a catalog service from the team's. */
+async function configUrls(paths: string[]): Promise<Map<string, string>> {
+	const urls = new Map<string, string>();
+	for (const path of new Set([mcpConfigPath(), ...paths])) {
+		try {
+			const config = JSON.parse(await readFile(path, "utf8")) as {
+				mcpServers?: Record<string, { url?: unknown }>;
+			};
+			for (const [name, server] of Object.entries(config.mcpServers ?? {}))
+				if (typeof server?.url === "string") urls.set(name, server.url);
+		} catch {
+			// A missing or broken file has no addresses.
+		}
+	}
+	return urls;
+}
+
+export function serverRows(servers: McpSummary[], urls: Map<string, string>) {
+	return servers
+		.slice()
+		.sort((a, b) => a.id.localeCompare(b.id))
+		.map((server) => {
+			const state = mcpState(server);
+			const healthy = state === "connected" || state === "healthy";
+			return {
+				...server,
+				state,
+				tools: (healthy ? (server.health?.tools ?? []) : [])
+					.map((tool) => tool.name)
+					.filter((name): name is string => typeof name === "string")
+					.sort((a, b) => a.localeCompare(b)),
+				...(urls.get(server.id) ? { url: urls.get(server.id) } : {}),
+			};
+		});
+}
+
+async function servers(context: HostContext): Promise<McpSummary[]> {
+	return (await (await homeClient(context)).listMcp()) as McpSummary[];
+}
+
+export async function connectorsData(context: HostContext) {
+	let list: McpSummary[] = [];
+	let daemonRunning = true;
+	try {
+		list = await servers(context);
+	} catch {
+		daemonRunning = false;
+	}
+	const team = (await serverUrl(context))
+		? await catalog(context)
+		: { signedIn: false, entries: [] };
+	const urls = await configUrls(
+		list.map((server) => server.provenance?.path).filter(Boolean) as string[],
+	);
+	return {
+		edition: "business",
+		...team,
+		servers: serverRows(list, urls),
+		daemonRunning,
+	};
+}
+
+/** What the connector's menu asks for (the shell's MCP actions). */
+const MCP_ACTIONS = [
+	"Inspect tools",
+	"Edit server",
+	"Open MCP JSON",
+	"Sign in with browser",
+	"Set bearer token",
+	"Enable",
+	"Disable",
+	"Restart",
+	"Reconnect",
+	"Remove server",
+] as const;
+
+async function manage(
+	context: HostContext,
+	serverId: string,
+	action: (typeof MCP_ACTIONS)[number] | undefined,
+): Promise<Reply> {
+	const client = await homeClient(context);
+	const server = (await servers(context)).find((item) => item.id === serverId);
+	if (!server) throw new RequestError("That server is gone");
+	switch (action) {
+		case "Enable":
+		case "Disable":
+			await client.setMcpState({
+				id: serverId,
+				action: action === "Enable" ? "enable" : "disable",
+			});
+			return redraw("connectors");
+		case "Restart":
+		case "Reconnect":
+			await client.setMcpState({
+				id: serverId,
+				action: action === "Restart" ? "restart" : "reconnect",
+			});
+			return redraw("connectors");
+		case "Inspect tools": {
+			const result = (await client.discoverMcp({ id: serverId })) as {
+				tools?: Array<{ name?: string }>;
+			};
+			const names = (result.tools ?? [])
+				.map((tool) => tool.name)
+				.filter(Boolean);
+			return ok(
+				names.length
+					? `${serverId} has ${names.length} tool${names.length === 1 ? "" : "s"}: ${names.join(", ")}.`
+					: `${serverId} lists no tools.`,
+				["connectors"],
+			);
+		}
+		case "Edit server":
+		case "Open MCP JSON": {
+			const path = server.provenance?.path;
+			if (!path)
+				return failed("This server has no configuration file to open.");
+			await context.openExternal(path);
+			return ok("Its MCP JSON file is open in Finder.");
+		}
+		case "Remove server":
+			await client.removeMcp({ id: serverId });
+			return ok(`Removed ${serverId}.`, ["connectors"]);
+		case "Sign in with browser":
+			return failed(
+				`Signing in to ${serverId} in the browser needs the app's sign-in, which this version does not have yet. Set a bearer token instead, or sign in from HitchQuill Code.`,
+			);
+		case "Set bearer token":
+		case undefined:
+			return {};
+	}
+}
+
+export const connectorHandlers: Handlers = {
+	"library.setConnector": handler(
+		(input) => ({
+			id: id(input.id, "id"),
+			enabled: flag(input.enabled, "enabled"),
+		}),
+		async ({ id: entry, enabled }, context): Promise<Reply> =>
+			(await setConnector(context, entry, enabled))
+				? redraw("connectors")
+				: failed("That connector is no longer in your team's list.", [
+						"connectors",
+					]),
+	),
+	"library.signIn": handler(
+		() => ({}),
+		async (_params, context): Promise<Reply> => {
+			if (!(await serverUrl(context)))
+				return failed("This app isn't connected to a team server.");
+			await startSignIn(context);
+			return ok("Finish signing in in your browser, then come back.");
+		},
+	),
+	"library.manageMcp": handler(
+		(input) => ({
+			id: id(input.id, "id"),
+			action:
+				input.mcpAction === undefined
+					? undefined
+					: oneOf(input.mcpAction, "mcpAction", MCP_ACTIONS),
+		}),
+		({ id: server, action }, context) => manage(context, server, action),
+	),
+	"library.setMcpToken": handler(
+		(input) => ({
+			id: id(input.id, "id"),
+			token: text(input.token, "token", { max: 8192 }).trim(),
+		}),
+		async ({ id: server, token }, context): Promise<Reply> => {
+			try {
+				await (await homeClient(context)).setMcpToken({ id: server, token });
+			} catch (error) {
+				return failed(
+					`${server} did not take that token: ${errorText(error)}`,
+					["connectors"],
+				);
+			}
+			return ok(`${server} has the token. It reconnects now.`, ["connectors"]);
+		},
+	),
+	"library.addMcp": handler(
+		(input) => ({ note: optionalText(input.note, "note", 10) }),
+		(): Reply =>
+			failed(
+				"Adding your own servers is for the developer view, in HitchQuill Code.",
+			),
+	),
+};

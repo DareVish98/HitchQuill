@@ -6,10 +6,12 @@
  */
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { accountService } from "./host/account.js";
 import { dispatch } from "./host/dispatch.js";
 import { Folders } from "./host/folders.js";
 import { allHandlers } from "./host/index.js";
+import { startScheduled } from "./host/scheduled.js";
 import type { HostContext } from "./host/types.js";
 import { Settings } from "./settings.js";
 
@@ -31,12 +33,32 @@ const folders = new Folders({
 				? "sandbox"
 				: "always-ask",
 	},
+	// The sign-in and model provider each daemon starts with: settings
+	// in its environment, secrets through its private pipe.
+	extraEnv: async () => (await accountService(context)).daemonEnv(),
+	credentials: async () =>
+		(await (await accountService(context)).daemonCredentials()) as
+			| Record<string, unknown>
+			| undefined,
 	added: () => settings.get<string[]>("folders") ?? [],
 	log: (message) => console.log(`[daemon] ${message}`),
 });
 
+const attaching = new Set<string>();
 const context: HostContext = {
-	client: (folder) => folders.client(folder),
+	async client(folder) {
+		const client = await folders.client(folder);
+		// Every daemon gets the sign-in, and its renewals from now on (once:
+		// attaching asks for the client again).
+		const key = folder ?? "";
+		if (!attaching.has(key)) {
+			attaching.add(key);
+			void accountService(context)
+				.then((account) => account.attach(folder))
+				.catch(() => attaching.delete(key));
+		}
+		return client;
+	},
 	folders: () => folders.list(),
 	send(topic, payload = {}) {
 		for (const window of BrowserWindow.getAllWindows())
@@ -48,6 +70,22 @@ const context: HostContext = {
 		if (/^https:\/\//.test(target)) await shell.openExternal(target);
 		else if (target.startsWith("/")) shell.showItemInFolder(target);
 	},
+	openPath: (path) => shell.openPath(path),
+	trashItem: (path) => shell.trashItem(path),
+	showItemInFolder: (path) => shell.showItemInFolder(path),
+	async pickFile(options = {}) {
+		const window = BrowserWindow.getFocusedWindow();
+		const pick = {
+			...(options.title ? { title: options.title } : {}),
+			properties: ["openFile" as const],
+		};
+		const result = window
+			? await dialog.showOpenDialog(window, pick)
+			: await dialog.showOpenDialog(pick);
+		return result.canceled ? undefined : result.filePaths[0];
+	},
+	dataDir: app.getPath("userData"),
+	forgetFolders: () => folders.forget(),
 	appVersion: app.getVersion(),
 };
 
@@ -86,6 +124,10 @@ ipcMain.handle("hq:request", async (event, input: unknown) => {
 app.whenReady().then(async () => {
 	await settings.load();
 	openWindow();
+	// Scheduled tasks run from launch, not from when the screen first opens.
+	void startScheduled(context).catch((error) =>
+		console.log(`[scheduled] not started: ${String(error)}`),
+	);
 	app.on("activate", () => {
 		if (!BrowserWindow.getAllWindows().length) openWindow();
 	});

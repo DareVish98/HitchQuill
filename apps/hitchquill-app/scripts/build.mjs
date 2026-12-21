@@ -122,9 +122,37 @@ export async function buildPage(target = resolve(out, "page"), extra = []) {
 	);
 }
 
+/** The build's settings beside the main bundle: HitchQuill Code's defaults
+ * with an organisation's distribution merged over them, as its build does
+ * (HITCHQUILL_DISTRIBUTION_DIR), and the keys updates are checked with. */
+function writeBuildConfig() {
+	const extension = resolve(repo, "apps/hitchquill-code/extension");
+	const read = (path) => {
+		try {
+			return JSON.parse(readFileSync(path, "utf8"));
+		} catch {
+			return {};
+		}
+	};
+	const distribution = process.env.HITCHQUILL_DISTRIBUTION_DIR
+		? read(resolve(process.env.HITCHQUILL_DISTRIBUTION_DIR, "config.json"))
+		: {};
+	writeFileSync(
+		resolve(out, "config.json"),
+		`${JSON.stringify({ ...read(resolve(extension, "config.json")), ...distribution }, null, "\t")}\n`,
+	);
+	const keys = resolve(extension, "update-trusted-keys.json");
+	try {
+		cpSync(keys, resolve(out, "update-trusted-keys.json"));
+	} catch {
+		// No trusted keys in this checkout: update checks stay off.
+	}
+}
+
 async function buildAll() {
 	rmSync(out, { recursive: true, force: true });
 	mkdirSync(out, { recursive: true });
+	writeBuildConfig();
 	await Promise.all([
 		build({
 			entryPoints: [resolve(root, "src/main.ts")],

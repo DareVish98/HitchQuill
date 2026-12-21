@@ -862,6 +862,10 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 		// project's window only; the app layout has one window for every
 		// project, so it shows them all.
 		windowOnly: () => !isBusiness() && !edition.appLayout,
+		// The app layout opens no project, so a project's task on this
+		// computer runs in that project's own HitchQuill rather than waiting
+		// for a window with it open.
+		projects: { on: () => edition.appLayout, daemon: cityDaemon },
 		cloud: createCloudScheduleClient({
 			token: () => daemon.storedArtifactToken(),
 			state: extensionContext.globalState,

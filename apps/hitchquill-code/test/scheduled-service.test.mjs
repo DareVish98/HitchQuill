@@ -1039,6 +1039,86 @@ test("a finished run's answer is read once, not on every redraw", async () => {
 	}
 });
 
+test("the app layout runs a task of a project that is not open in that project's own HitchQuill", async () => {
+	const f = await fixture();
+	const project = await mkdtemp(
+		join(tmpdir(), "hitchquill-scheduled-project-"),
+	);
+	try {
+		// Saved where the project was open.
+		const here = new service.ScheduledTasksService({
+			store: f.store,
+			daemon: f.daemon,
+			openFolders: () => [project],
+			now: () => new Date(f.clock.now),
+			scheduledHome: () => join(f.dir, "scheduled"),
+			fileChat: () => undefined,
+		});
+		await here.save(form({ folder: project }));
+		const [row] = (await here.snapshot()).tasks;
+		here.dispose();
+		// The app layout has no project open.
+		const projectPrompts = [];
+		const projectListeners = [];
+		const cancelled = [];
+		const projectDaemon = {
+			...f.daemon,
+			prompt: async (...args) => {
+				projectPrompts.push(args);
+				return { runId: "run-p", queued: false };
+			},
+			getSession: async () => undefined,
+			cancel: async (id) => {
+				cancelled.push(id);
+				return true;
+			},
+			onUpdate: (listener) => {
+				projectListeners.push(listener);
+				return { dispose() {} };
+			},
+		};
+		const asked = [];
+		const app = new service.ScheduledTasksService({
+			store: f.store,
+			daemon: f.daemon,
+			openFolders: () => [],
+			windowOnly: false,
+			projects: {
+				on: () => true,
+				daemon: async (folder) => {
+					asked.push(folder);
+					return projectDaemon;
+				},
+			},
+			now: () => new Date(f.clock.now),
+			scheduledHome: () => join(f.dir, "scheduled"),
+			fileChat: () => undefined,
+		});
+		await app.runNow(row.id);
+		// The project's daemon ran it, in the project (no folder of its own).
+		assert.deepEqual(asked, [project]);
+		assert.equal(f.prompts.length, 0);
+		assert.equal(projectPrompts.length, 1);
+		assert.equal(projectPrompts[0][15], undefined);
+		const sessionId = projectPrompts[0][0];
+		// Its chat finishing there marks the run.
+		for (const listener of projectListeners)
+			listener(sessionId, "run-p", { type: "done" });
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		const { runs } = await f.store.list();
+		assert.equal(runs.at(-1).status, "completed");
+		// A second run reuses the same daemon; stopping it goes there too.
+		await app.runNow(row.id);
+		assert.deepEqual(asked, [project]);
+		await app.stop(row.id);
+		assert.deepEqual(cancelled, [projectPrompts[1][0]]);
+		app.dispose();
+	} finally {
+		await rm(project, { recursive: true, force: true });
+		await f.cleanup();
+	}
+});
+
 test("the editor is told whether a project has a Scheduled tasks folder, and can make one", async () => {
 	const f = await resultFixture(() => []);
 	try {

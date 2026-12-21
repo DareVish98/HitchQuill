@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import { priceRun } from "@hitchquill/core/pricing";
 import {
 	isValidTimezone,
@@ -251,6 +251,11 @@ export type ScheduledServiceOptions = {
 	 * (business, and the app layout, which has no project window). Read on
 	 * every call, since the layout can change while the window is open. */
 	windowOnly?: boolean | (() => boolean);
+	/** The app layout has no project window, so a task of a project that is
+	 * not open runs in that project's own HitchQuill (its daemon) instead of
+	 * waiting for a window. `on` is read on every call; absent or off, only
+	 * the open projects' tasks run here. */
+	projects?: { on(): boolean; daemon(folder: string): Promise<Daemon> };
 };
 
 /** Cloud scheduled tasks, held by the server (see `scheduledCloud.ts`). */
@@ -377,7 +382,9 @@ export class ScheduledTasksService implements vscode.Disposable {
 			// A task with no project is for any window: the runs are claimed in
 			// the shared store, so only one window starts each.
 			handles: (task) =>
-				!task.folder || Boolean(projectOf(options.openFolders(), task.folder)),
+				!task.folder ||
+				Boolean(projectOf(options.openFolders(), task.folder)) ||
+				this.runsElsewhere(task),
 			launch: (task, run) => this.launch(task, run),
 			// Not signed in, or the agent still starting: wait, don't fail the run.
 			canRun: async () =>
@@ -386,7 +393,11 @@ export class ScheduledTasksService implements vscode.Disposable {
 			...(typeof options.daemon.sessionActivity === "function"
 				? {
 						active: async (sessionId: string) =>
-							(await options.daemon.sessionActivity(sessionId)).active,
+							(
+								await (
+									this.sessionDaemons.get(sessionId) ?? options.daemon
+								).sessionActivity(sessionId)
+							).active,
 					}
 				: {}),
 			onEnded: (task, run, then) => {
@@ -395,7 +406,45 @@ export class ScheduledTasksService implements vscode.Disposable {
 			},
 		});
 		// A chat the scheduler started ends: mark its run.
-		this.listener = options.daemon.onUpdate((sessionId, runId, event) => {
+		this.listener = this.watch(options.daemon);
+	}
+
+	/** The daemons a task of a project that is not open ran in, by folder. */
+	private readonly projectDaemons = new Map<string, Daemon>();
+	/** Which daemon holds each chat a run started in one of those. */
+	private readonly sessionDaemons = new Map<string, Daemon>();
+	private readonly watching = new Map<Daemon, vscode.Disposable>();
+
+	/** Whether a task runs in its project's own daemon from here: the app
+	 * layout, a project on this computer that no window here has open. */
+	private runsElsewhere(task: Pick<ScheduledTask, "folder">): boolean {
+		const folder = task.folder;
+		if (!folder || !this.options.projects?.on()) return false;
+		if (projectOf(this.options.openFolders(), folder)) return false;
+		return isAbsolute(folder) && existsSync(folder);
+	}
+
+	/** The daemon a task's chat lives in. `start` false: only one already in
+	 * use, so listing tasks never starts a project's HitchQuill. */
+	private async daemonFor(
+		task: Pick<ScheduledTask, "folder">,
+		start = true,
+	): Promise<Daemon> {
+		if (!this.runsElsewhere(task) || !task.folder) return this.options.daemon;
+		const key = resolve(task.folder);
+		const known = this.projectDaemons.get(key);
+		if (known || !start || !this.options.projects)
+			return known ?? this.options.daemon;
+		const daemon = await this.options.projects.daemon(key);
+		this.projectDaemons.set(key, daemon);
+		if (!this.watching.has(daemon))
+			this.watching.set(daemon, this.watch(daemon));
+		return daemon;
+	}
+
+	/** Marks the runs a daemon's chats finish. */
+	private watch(daemon: Daemon): vscode.Disposable {
+		return daemon.onUpdate((sessionId, runId, event) => {
 			if (event.type !== "done" && event.type !== "error") return;
 			const terminal = {
 				status:
@@ -409,7 +458,7 @@ export class ScheduledTasksService implements vscode.Disposable {
 					buffered = true;
 				}
 			if (buffered) return;
-			void options.store
+			void this.options.store
 				.finishBySession(sessionId, terminal.status, terminal.reason, runId)
 				.then((run) => {
 					if (!run) return;
@@ -432,7 +481,9 @@ export class ScheduledTasksService implements vscode.Disposable {
 				const task = tasks.find((entry) => entry.id === run.taskId);
 				if (!task || task.chatMode === "existing") return;
 				const cost = priceRun(usage, undefined, run.startedAt).usd;
-				return this.options.daemon.renameSession(
+				return (
+					this.sessionDaemons.get(sessionId) ?? this.options.daemon
+				).renameSession(
 					sessionId,
 					runChatTitle(task.name, run.startedAt, cost),
 				);
@@ -591,6 +642,7 @@ export class ScheduledTasksService implements vscode.Disposable {
 		this.wake?.dispose();
 		if (this.deliveryTimer) clearInterval(this.deliveryTimer);
 		this.listener.dispose();
+		for (const watch of this.watching.values()) watch.dispose();
 		this.changed.dispose();
 	}
 
@@ -727,12 +779,13 @@ export class ScheduledTasksService implements vscode.Disposable {
 	 */
 	private async chatFor(
 		task: ScheduledTask,
+		daemon: Daemon = this.options.daemon,
 	): Promise<{ sessionId: string; reuse: boolean; keep: boolean }> {
 		if (task.chatMode !== "existing")
 			return { sessionId: randomUUID(), reuse: false, keep: false };
 		if (
 			task.chatId &&
-			(await this.options.daemon.getSession(task.chatId).catch(() => undefined))
+			(await daemon.getSession(task.chatId).catch(() => undefined))
 		)
 			return { sessionId: task.chatId, reuse: true, keep: false };
 		return { sessionId: randomUUID(), reuse: false, keep: true };
@@ -817,7 +870,10 @@ export class ScheduledTasksService implements vscode.Disposable {
 		task: ScheduledTask,
 		run: ScheduledRun,
 	): Promise<{ sessionId: string; runId?: string }> {
-		const chat = await this.chatFor(task);
+		// A project no window has open: its own HitchQuill runs the chat, in
+		// the project, as a window with it open would.
+		const daemon = await this.daemonFor(task);
+		const chat = await this.chatFor(task, daemon);
 		const existing = chat.reuse;
 		const sessionId = chat.sessionId;
 		const sandbox = await this.sandboxAvailable();
@@ -835,9 +891,11 @@ export class ScheduledTasksService implements vscode.Disposable {
 			>(),
 		};
 		this.launching.add(pending);
+		if (daemon !== this.options.daemon)
+			this.sessionDaemons.set(sessionId, daemon);
 		let started: Awaited<ReturnType<Daemon["prompt"]>>;
 		try {
-			started = await this.options.daemon.prompt(
+			started = await daemon.prompt(
 				sessionId,
 				task.prompt,
 				[],
@@ -881,7 +939,7 @@ export class ScheduledTasksService implements vscode.Disposable {
 		}
 		if (!existing) {
 			// Name the chat for the task so it can be found in History, and file it.
-			void this.options.daemon
+			void daemon
 				.renameSession(
 					sessionId,
 					task.chatMode === "existing"
@@ -1117,6 +1175,7 @@ export class ScheduledTasksService implements vscode.Disposable {
 		if (task.place !== "computer" || !task.enabled || !task.folder)
 			return undefined;
 		if (projectOf(this.options.openFolders(), task.folder)) return undefined;
+		if (this.runsElsewhere(task)) return undefined;
 		// A run was due over two minutes ago and no window took it.
 		let due: Date | undefined;
 		try {
@@ -1193,7 +1252,10 @@ export class ScheduledTasksService implements vscode.Disposable {
 			return this.resultCache.get(key);
 		let text: string | undefined;
 		try {
-			const session = await this.options.daemon.getSession(run.sessionId);
+			const session = await (
+				this.sessionDaemons.get(run.sessionId) ??
+				(await this.daemonFor(task, false))
+			).getSession(run.sessionId);
 			const replies = (session?.messages ?? []).filter(
 				(message) =>
 					message.role === "assistant" &&
@@ -1477,8 +1539,17 @@ export class ScheduledTasksService implements vscode.Disposable {
 			const { runs } = await this.options.store.list();
 			const going = runsOf(runs, id).find((run) => run.status === "running");
 			if (!going) throw new ScheduledTaskError("Nothing of it is running.");
-			if (going.sessionId)
-				await this.options.daemon.cancel(going.sessionId).catch(() => false);
+			if (going.sessionId) {
+				const { tasks } = await this.options.store.list();
+				const task = tasks.find((entry) => entry.id === id);
+				const daemon =
+					this.sessionDaemons.get(going.sessionId) ??
+					(task
+						? await this.daemonFor(task).catch(() => undefined)
+						: undefined) ??
+					this.options.daemon;
+				await daemon.cancel(going.sessionId).catch(() => false);
+			}
 			await this.options.store.updateRun(going.id, {
 				status: "failed",
 				reason: "Stopped.",

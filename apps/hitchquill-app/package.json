@@ -1,6 +1,6 @@
 {
 	"name": "@hitchquill/app",
-	"version": "0.1.0",
+	"version": "2.0.0",
 	"private": true,
 	"type": "module",
 	"description": "The HitchQuill app: chats, cities and runs without an editor.",
@@ -20,6 +20,6 @@
 		"@hitchquill/client": "workspace:*",
 		"@hitchquill/protocol": "workspace:*",
 		"@vscode/codicons": "^0.0.46-21",
-		"electron": "42.6.0"
+		"electron": "42.11.16"
 	}
 }

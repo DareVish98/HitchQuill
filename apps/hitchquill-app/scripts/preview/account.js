@@ -127,7 +127,7 @@ export const accountHandlers = {
 	"account.connection": () => ({ status: state.connection }),
 	"account.copySupportDetails": () => {
 		copy(
-			"HitchQuill support details\nVersion: 0.1.0\nEdition: app (business view)\nSystem: darwin arm64\nState: ready\n\nRecent log (credentials removed):\n[daemon] ready",
+			"HitchQuill support details\nVersion: 2.0.0\nEdition: app (business view)\nSystem: darwin arm64\nState: ready\n\nRecent log (credentials removed):\n[daemon] ready",
 		);
 		return { ok: true };
 	},

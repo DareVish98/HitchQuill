@@ -233,7 +233,7 @@ test("a second restart request cannot delete the app the first one unpacked", ()
 	// A finished unpacking is reused, not deleted and redone.
 	assert.match(
 		update,
-		/macBundleComplete\(path\.join\(staging, name\)\)[\s\S]*?\.extracted[\s\S]*?return path\.join\(staging, name\);/,
+		/const ready = await unpackedMacApp\(staging, name\);[\s\S]*?\.extracted[\s\S]*?return ready;/,
 	);
 	// offerMacRestart no longer clears the folder itself.
 	const offer = update.slice(
@@ -245,9 +245,13 @@ test("a second restart request cannot delete the app the first one unpacked", ()
 });
 
 test("the install script never replaces the app with an incomplete one", () => {
-	assert.match(update, /export async function macBundleComplete\(/);
-	assert.match(update, /Contents\/MacOS\/\$\{name\}/);
-	assert.match(update, /Electron Framework\.framework/);
+	const bundleChecks = readFileSync(
+		join(here, "..", "extension", "src", "macBundle.ts"),
+		"utf8",
+	);
+	assert.match(bundleChecks, /export async function macBundleComplete\(/);
+	assert.match(bundleChecks, /Contents\/MacOS\/\$\{name\}/);
+	assert.match(bundleChecks, /Electron Framework\.framework/);
 	// It checks, unpacks again from the verified zip if needed, and otherwise
 	// leaves the installed app alone.
 	assert.match(update, /complete\(\) \{/);

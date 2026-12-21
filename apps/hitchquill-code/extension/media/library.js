@@ -926,8 +926,10 @@ function renderShell() {
 			{ class: "lib-nav", "aria-label": "Library" },
 			h(SHELL ? "h2" : "h1", { class: "lib-title" }, "Library"),
 			tabs,
-			// Not a section: it asks first, then signs out of HitchQuill.
-			signedIn
+			// Not a section: it asks first, then signs out of HitchQuill. The
+			// app's top bar has it in the profile menu, so only the classic
+			// layout shows it here.
+			signedIn && !SHELL
 				? h("button", {
 						type: "button",
 						class: "lib-tab lib-signout",
@@ -1676,7 +1678,11 @@ function renderOrchestrations(data) {
 						renderPanel();
 					},
 					sub: item.objective || undefined,
-					meta: [chip(label, CHIP_TONE[tone])],
+					// Another project's run says which project it belongs to.
+					meta: [
+						item.city ? chip(item.city) : null,
+						chip(label, CHIP_TONE[tone]),
+					],
 				});
 			return row({
 				key: `orchestration:${item.id}`,

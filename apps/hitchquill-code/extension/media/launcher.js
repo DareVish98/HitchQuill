@@ -113,8 +113,8 @@ const MENU = [
 	["refresh", "Refresh"],
 	[
 		"restartDaemon",
-		"Restart daemon",
-		"Restart the agent daemon and reconnect chats",
+		"Restart the agent",
+		"Restart HitchQuill's agent and reconnect chats",
 	],
 	["settings", "Settings & privacy"],
 ];
@@ -2451,7 +2451,9 @@ function cityHeader(city, count, { here = false } = {}) {
 	const dot = element("span", "city-dot");
 	dot.setAttribute("aria-hidden", "true");
 	header.querySelector(".chevron")?.after(dot);
-	if (here) trail.append(element("span", "city-tag", "This window"));
+	// A window with no project is named "This window" already: no second tag.
+	if (here && city.name !== "This window")
+		trail.append(element("span", "city-tag", "This window"));
 	else if (!city.live && count)
 		trail.append(element("span", "city-tag", "Not running"));
 	const add = element("button", "t-icon-btn city-new");

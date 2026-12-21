@@ -9540,7 +9540,7 @@ const schedPromptOpen = new Set();
 /** A task's instructions, clamped to a few lines with Show more. */
 function schedPromptBlock(task) {
 	const open = schedPromptOpen.has(task.id);
-	const long = task.prompt.length > 280;
+	const long = task.prompt.length > 420 || task.prompt.split("\n").length > 3;
 	return h(
 		"div",
 		{ class: "lib-panel-box lib-pad sched-prompt-box" },
@@ -9677,7 +9677,9 @@ function scheduledDetail(task, now) {
 					" ",
 					task.when,
 					task.enabled
-						? ` · next ${nextText(task, now).replace(/^Next: /, "")}`
+						? ` · next run ${nextText(task, now)
+								.replace(/^Next: /, "")
+								.replace(/^(Today|Tomorrow)/, (word) => word.toLowerCase())}`
 						: "",
 				]),
 			),

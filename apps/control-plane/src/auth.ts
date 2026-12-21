@@ -62,7 +62,10 @@ export function clientScopeAllows(
 	const path = url.split("?")[0] ?? url;
 	// The admin API, for admins and operators only (the token carries this
 	// scope only for them, and the role checks still apply).
-	if (scopes.includes(ADMIN_SCOPE) && (path.startsWith("/v1/") || path === "/auth/me"))
+	if (
+		scopes.includes(ADMIN_SCOPE) &&
+		(path.startsWith("/v1/") || path === "/auth/me")
+	)
 		return true;
 	// Starting and following the user's own remote tasks. The handlers show
 	// a user only their own tasks.

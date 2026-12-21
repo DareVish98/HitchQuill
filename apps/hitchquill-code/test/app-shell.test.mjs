@@ -126,7 +126,10 @@ test("the footer is taller in the shell and keeps HitchQuill's own entries", () 
 	assert.match(model, /entry\.name\.startsWith\('HitchQuill: footer'\)/);
 	const shell = extension("src/shell.ts");
 	assert.match(shell, /name = "HitchQuill: footer workspace"/);
-	assert.deepEqual(footerWorkspace("Acme site (Workspace)")?.label, "Acme site");
+	assert.deepEqual(
+		footerWorkspace("Acme site (Workspace)")?.label,
+		"Acme site",
+	);
 	// No folder open: the footer says nothing rather than "No folder".
 	assert.equal(footerWorkspace(undefined), null);
 	assert.match(shell, /name = "HitchQuill: footer view"/);

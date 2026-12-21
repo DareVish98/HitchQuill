@@ -152,32 +152,32 @@ export async function discoverCandidateRepoRoots(): Promise<string[]> {
 		// The same registry repoCities reads: a test or a second install that
 		// moves HitchQuill's state elsewhere never sees this machine's repos.
 		for (const registryDir of registryDirs()) {
-		for (const name of await readdir(registryDir).catch(() => [])) {
-			if (!name.endsWith(".json") || name.includes(".tmp")) continue;
-			try {
-				const value = JSON.parse(
-					await readFile(join(registryDir, name), "utf8"),
-				) as {
-					workspace?: unknown;
-					startupFailureCode?: unknown;
-					startupFailureKeyId?: unknown;
-				};
-				if (typeof value.workspace !== "string") continue;
-				const repoRoot = value.workspace;
-				// A marker without a key is from before keys were recorded and may
-				// be out of date: that folder is tried again, not written off.
-				if (
-					value.startupFailureCode === "SESSION_STORE_KEY_MISMATCH" &&
-					typeof value.startupFailureKeyId === "string"
-				) {
-					unreadableRoots.add(repoRoot);
-					continue;
+			for (const name of await readdir(registryDir).catch(() => [])) {
+				if (!name.endsWith(".json") || name.includes(".tmp")) continue;
+				try {
+					const value = JSON.parse(
+						await readFile(join(registryDir, name), "utf8"),
+					) as {
+						workspace?: unknown;
+						startupFailureCode?: unknown;
+						startupFailureKeyId?: unknown;
+					};
+					if (typeof value.workspace !== "string") continue;
+					const repoRoot = value.workspace;
+					// A marker without a key is from before keys were recorded and may
+					// be out of date: that folder is tried again, not written off.
+					if (
+						value.startupFailureCode === "SESSION_STORE_KEY_MISMATCH" &&
+						typeof value.startupFailureKeyId === "string"
+					) {
+						unreadableRoots.add(repoRoot);
+						continue;
+					}
+					if (hasSessionStore(repoRoot)) roots.add(repoRoot);
+				} catch {
+					// Ignore one partially-written or stale registry entry.
 				}
-				if (hasSessionStore(repoRoot)) roots.add(repoRoot);
-			} catch {
-				// Ignore one partially-written or stale registry entry.
 			}
-		}
 		}
 	} catch {
 		// First run: recent workspaces and active folders still provide discovery.

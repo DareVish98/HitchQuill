@@ -57,6 +57,10 @@ const setContext = (key: string, value: unknown) =>
  */
 type ChatSummary = Parameters<typeof searchItems>[0]["chats"][number];
 
+/** A chat's editor tab, and the Board (the orchestrations workspace). */
+const CHAT_PANEL_TYPE = "hitchquill.chatPanel";
+const BOARD_TYPE = "hitchquill.agentsWorkspace";
+
 export function registerShell(
 	context: vscode.ExtensionContext,
 	edition: EditionService,
@@ -65,7 +69,12 @@ export function registerShell(
 	connection?: ShellConnection,
 ): void {
 	let route: ShellRoute = "workspace";
+	// When the Workspace last gave way to another screen: closing a chat
+	// brings the next tab forward a moment before the close is reported.
+	let leftWorkspaceAt = 0;
 	const show = (next: ShellRoute) => {
+		if (route === "workspace" && next !== "workspace")
+			leftWorkspaceAt = Date.now();
 		route = next;
 		void setContext(CONTEXT.route, next);
 	};
@@ -190,12 +199,40 @@ export function registerShell(
 		);
 	};
 
+	// An open chat tab (any), for the Workspace to come back to.
+	const isChatTab = (tab: vscode.Tab) =>
+		tab.input instanceof vscode.TabInputWebview &&
+		tab.input.viewType.endsWith(CHAT_PANEL_TYPE);
+	const openChatIndex = () =>
+		vscode.window.tabGroups.activeTabGroup.tabs.findIndex(isChatTab);
+	// Closing a chat keeps the Workspace on screen: the editor brings forward
+	// whichever tab was used last (often another screen), which must not take
+	// over the top bar, and the closed chat must not open again by itself.
+	let keepWorkspaceUntil = 0;
+	let closedChats = false;
+	const noteClosed = (event: vscode.TabChangeEvent) => {
+		const chats = event.closed.filter(isChatTab);
+		if (
+			!chats.length ||
+			(route !== "workspace" && Date.now() - leftWorkspaceAt > 500)
+		)
+			return;
+		closedChats = true;
+		if (chats.some((tab) => tab.label === lastChat?.label))
+			lastChat = undefined;
+		keepWorkspaceUntil = Date.now() + 1500;
+		void vscode.commands.executeCommand("hitchquill.shell.workspace");
+	};
+
 	// The tab in front says which screen is showing.
 	const follow = () => {
 		const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
 		const next = routeForViewType(
 			input instanceof vscode.TabInputWebview ? input.viewType : undefined,
 		);
+		// A chat just closed: the screen the editor brought forward stays
+		// behind the Workspace, which shows the next chat or "Open a chat".
+		if (next && next !== "workspace" && Date.now() < keepWorkspaceUntil) return;
 		if (!next) {
 			// A file or settings page in front: Back returns to the screen.
 			navState();
@@ -209,8 +246,14 @@ export function registerShell(
 			!input.viewType.endsWith(WORKSPACE_EMPTY_VIEW)
 		)
 			closeWorkspaceEmpty();
-		// The Board opened from the Orchestrations page is still that screen.
-		if (next === "workspace" && route === "orchestrations") {
+		// The Board opened from the Orchestrations page is still that screen;
+		// a chat in front is the Workspace.
+		if (
+			next === "workspace" &&
+			route === "orchestrations" &&
+			input instanceof vscode.TabInputWebview &&
+			input.viewType.endsWith(BOARD_TYPE)
+		) {
 			visit(tab, route);
 			return;
 		}
@@ -295,12 +338,19 @@ export function registerShell(
 				return;
 			// Back to the chat that was in front, already open: no wait for the
 			// list of chats.
-			const index = lastChatIndex();
+			const last = lastChatIndex();
+			const index = last >= 0 ? last : openChatIndex();
 			if (index >= 0) {
 				await vscode.commands.executeCommand(
 					"workbench.action.openEditorAtIndex",
 					index,
 				);
+				return;
+			}
+			// Every chat closed by hand: the Workspace waits for the next one
+			// rather than opening a chat again by itself.
+			if (closedChats) {
+				showWorkspaceEmpty(context);
 				return;
 			}
 			const id = workspaceChat(await recentChats().catch(() => []));
@@ -475,7 +525,10 @@ export function registerShell(
 			go(history.forward()),
 		),
 		vscode.window.tabGroups.onDidChangeTabGroups(followSoon),
-		vscode.window.tabGroups.onDidChangeTabs(followSoon),
+		vscode.window.tabGroups.onDidChangeTabs((event) => {
+			noteClosed(event);
+			followSoon();
+		}),
 		edition.onDidChange(identity),
 		vscode.workspace.onDidChangeConfiguration((event) => {
 			if (event.affectsConfiguration("workbench.hitchquill.shell"))

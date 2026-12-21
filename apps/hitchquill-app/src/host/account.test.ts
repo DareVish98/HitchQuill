@@ -120,7 +120,7 @@ function setup(build: Record<string, unknown> = {}) {
 			},
 		},
 		openExternal: async () => undefined,
-		appVersion: "0.1.0",
+		appVersion: "2.0.0",
 	};
 	const store = new MemoryStore();
 	const requests: string[] = [];

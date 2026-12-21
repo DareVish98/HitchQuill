@@ -3,7 +3,7 @@ const preferences = { theme: "dark" };
 
 export const appHandlers = {
 	"app.info": () => ({
-		version: "0.1.0",
+		version: "2.0.0",
 		platform: "darwin",
 		folders: [
 			{ path: "/Users/you", name: "Personal", home: true },

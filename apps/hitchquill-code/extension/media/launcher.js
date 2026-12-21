@@ -113,8 +113,8 @@ const MENU = [
 	["refresh", "Refresh"],
 	[
 		"restartDaemon",
-		"Restart daemon",
-		"Restart the agent daemon and reconnect chats",
+		"Restart the agent",
+		"Restart HitchQuill's agent and reconnect chats",
 	],
 	["settings", "Settings & privacy"],
 ];

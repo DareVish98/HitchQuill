@@ -246,6 +246,17 @@ test("the screen showing follows the tab in front", () => {
 	assert.equal(routeForViewType(undefined), undefined);
 });
 
+test("the top bar never stays on Workspace over another screen", () => {
+	const shell = extension("src/shell.ts");
+	// After a closed chat's wait, the tab in front says the screen again.
+	assert.match(shell, /recheck = setTimeout\(follow, KEEP_WORKSPACE_MS/);
+	// A screen chosen while the Workspace read its chats is not covered by one.
+	assert.match(
+		shell,
+		/await recentChats\(\)[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*if \(route !== "workspace"\) return;/,
+	);
+});
+
 test("the Library is a screen of the main window while the shell is on", () => {
 	const windows = extension("src/windows.ts");
 	assert.match(windows, /if \(spec\.screen && shellOn\(\)\)/);

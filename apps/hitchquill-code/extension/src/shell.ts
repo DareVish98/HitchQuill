@@ -59,6 +59,8 @@ type ChatSummary = Parameters<typeof searchItems>[0]["chats"][number];
 
 /** A chat's editor tab, and the Board (the orchestrations workspace). */
 const CHAT_PANEL_TYPE = "hitchquill.chatPanel";
+/** How long a closed chat keeps the Workspace on screen. */
+const KEEP_WORKSPACE_MS = 1500;
 const BOARD_TYPE = "hitchquill.agentsWorkspace";
 
 export function registerShell(
@@ -209,6 +211,7 @@ export function registerShell(
 	// whichever tab was used last (often another screen), which must not take
 	// over the top bar, and the closed chat must not open again by itself.
 	let keepWorkspaceUntil = 0;
+	let recheck: ReturnType<typeof setTimeout> | undefined;
 	let closedChats = false;
 	const noteClosed = (event: vscode.TabChangeEvent) => {
 		const chats = event.closed.filter(isChatTab);
@@ -220,8 +223,13 @@ export function registerShell(
 		closedChats = true;
 		if (chats.some((tab) => tab.label === lastChat?.label))
 			lastChat = undefined;
-		keepWorkspaceUntil = Date.now() + 1500;
+		keepWorkspaceUntil = Date.now() + KEEP_WORKSPACE_MS;
 		void vscode.commands.executeCommand("hitchquill.shell.workspace");
+		// Once the wait is over, the tab in front says the screen again: a
+		// screen left in front (Headquarters opening as the app starts) must
+		// not keep "Workspace" and its tab strip over it.
+		clearTimeout(recheck);
+		recheck = setTimeout(follow, KEEP_WORKSPACE_MS + 50);
 	};
 
 	// The tab in front says which screen is showing.
@@ -293,6 +301,7 @@ export function registerShell(
 		});
 
 	context.subscriptions.push(
+		{ dispose: () => clearTimeout(recheck) },
 		footer,
 		vscode.commands.registerCommand(
 			"hitchquill.shell.navigate",
@@ -354,6 +363,9 @@ export function registerShell(
 				return;
 			}
 			const id = workspaceChat(await recentChats().catch(() => []));
+			// Another screen was chosen while the chats were read: no chat
+			// opens over it.
+			if (route !== "workspace") return;
 			if (id) {
 				closeWorkspaceEmpty();
 				await vscode.commands.executeCommand("hitchquill.openSession", id);

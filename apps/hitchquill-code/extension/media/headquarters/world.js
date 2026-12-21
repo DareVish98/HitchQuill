@@ -8,8 +8,8 @@
 /** One island's size, and the (larger) spacing of the grid they sit on. */
 const TILE_W = 300;
 const TILE_H = 172;
-const GRID_W = 360;
-const GRID_H = 208;
+const GRID_W = 600;
+const GRID_H = 345;
 
 const esc = (value) =>
 	String(value ?? "").replace(
@@ -32,22 +32,6 @@ export function unproject(px, py) {
 	return { x: Math.round((a + b) / 2), y: Math.round((b - a) / 2) };
 }
 
-function shade(hex, amount) {
-	const n = Number.parseInt(hex.slice(1), 16);
-	const mix = (c) =>
-		Math.max(
-			0,
-			Math.min(
-				255,
-				Math.round(amount < 0 ? c * (1 + amount) : c + (255 - c) * amount),
-			),
-		);
-	const r = mix((n >> 16) & 255);
-	const g = mix((n >> 8) & 255);
-	const b = mix(n & 255);
-	return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, "0")}`;
-}
-
 /** A small seeded random, so an island looks the same on every draw. */
 function seeded(text) {
 	let h = 2166136261;
@@ -61,162 +45,179 @@ function seeded(text) {
 	};
 }
 
-/** An isometric block standing on (x, y): its two faces, roof and windows. */
-function block(x, y, w, h, palette, options = {}) {
-	const d = w * 0.58;
-	const wall = options.glass ? shade(palette.wall, 0.35) : palette.wall;
-	const left = shade(wall, 0.12);
-	const right = shade(wall, -0.28);
-	const roof = options.glass ? shade(palette.glow, -0.35) : shade(wall, 0.42);
-	const top = y - h;
-	const parts = [
-		`<path d="M${x - w / 2} ${y - d / 2}L${x} ${y}L${x} ${top}L${x - w / 2} ${top - d / 2}Z" fill="${left}"/>`,
-		`<path d="M${x} ${y}L${x + w / 2} ${y - d / 2}L${x + w / 2} ${top - d / 2}L${x} ${top}Z" fill="${right}"/>`,
-		`<path d="M${x - w / 2} ${top - d / 2}L${x} ${top}L${x + w / 2} ${top - d / 2}L${x} ${top - d}Z" fill="${roof}"/>`,
-	];
-	// Window rows: lit ones in the city's glow, the rest dark.
-	const rows = Math.max(1, Math.floor(h / 9) - 1);
-	const lit = options.lit ?? 0.4;
-	const random = options.random ?? Math.random;
-	for (let row = 0; row < rows; row++) {
-		const wy = y - 8 - row * 9;
-		for (const side of [-1, 1]) {
-			for (let col = 0; col < 3; col++) {
-				const t = (col + 0.7) / 3.4;
-				const wx = x + side * (w / 2) * t;
-				const sy = wy - (side < 0 ? (d / 2) * t : (d / 2) * t);
-				const on = random() < lit;
-				parts.push(
-					`<rect x="${(wx - 2).toFixed(1)}" y="${(sy - 3).toFixed(1)}" width="4" height="4" fill="${on ? palette.glow : shade(wall, -0.5)}" opacity="${on ? 0.95 : 0.8}"/>`,
-				);
-			}
-		}
-	}
-	return { svg: parts.join(""), top: top - d / 2 };
+/** The island's scale: its art is drawn at the mocks' size, then grown to
+ * the grid's tile. */
+const ART = 1.55;
+
+/** A colour with an alpha, from "#rrggbb" and 0..255. */
+const alpha = (hex, a) =>
+	`${hex.slice(0, 7)}${Math.round(a).toString(16).padStart(2, "0")}`;
+
+const pt = ([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`;
+
+/** Where (x, y, z) on an island lands: a flat isometric, as in the mocks. */
+const iso = (x, y, z) => [x - y, (x + y) * 0.445 - z];
+
+/** An isometric box centred on (x, y): its two faces and its top. */
+function box(x, y, z, w, h, top, left, right) {
+	const a = iso(x - w, y - w, z + h);
+	const b = iso(x + w, y - w, z + h);
+	const d = iso(x + w, y + w, z + h);
+	const e = iso(x - w, y + w, z + h);
+	const down = ([u, v]) => [u, v + h];
+	const face = (points, fill) =>
+		`<polygon points="${points.map(pt).join(" ")}" fill="${fill}"/>`;
+	return (
+		face([e, d, down(d), down(e)], left) +
+		face([d, b, down(b), down(d)], right) +
+		face([a, b, d, e], top)
+	);
 }
 
-/** The extra the style adds: domes, tanks, dishes, chimneys, columns, trees. */
-function feature(style, x, y, palette, random) {
-	const accent = palette.accent;
-	switch (style) {
-		case "ai":
-			return `<path d="M${x - 14} ${y}a14 9 0 0 1 28 0Z" fill="${shade(palette.glow, -0.2)}" opacity="0.9"/><ellipse cx="${x}" cy="${y}" rx="14" ry="4" fill="${shade(palette.wall, -0.3)}"/><circle cx="${x}" cy="${y - 6}" r="2.5" fill="${palette.glow}"/>`;
-		case "data":
-			return [0, 1, 2]
-				.map((i) => {
-					const cx = x - 16 + i * 14;
-					return `<rect x="${cx - 6}" y="${y - 16}" width="12" height="16" fill="${shade(palette.wall, 0.2)}"/><ellipse cx="${cx}" cy="${y}" rx="6" ry="2.5" fill="${shade(palette.wall, -0.2)}"/><ellipse cx="${cx}" cy="${y - 16}" rx="6" ry="2.5" fill="${shade(accent, -0.1)}"/>`;
-				})
-				.join("");
-		case "infra":
-			return `<line x1="${x}" y1="${y}" x2="${x}" y2="${y - 26}" stroke="${shade(palette.wall, 0.4)}" stroke-width="2"/><path d="M${x - 9} ${y - 30}a10 6 0 0 0 18 0Z" fill="${shade(palette.wall, 0.5)}"/><circle cx="${x}" cy="${y - 34}" r="2" fill="${accent}"/>`;
-		case "backend":
-			return `<rect x="${x - 8}" y="${y - 26}" width="5" height="26" fill="${shade(palette.wall, 0.15)}"/><rect x="${x + 2}" y="${y - 20}" width="5" height="20" fill="${shade(palette.wall, 0.05)}"/><circle cx="${x - 5}" cy="${y - 31}" r="4" fill="#c9c4bd" opacity="${0.3 + random() * 0.3}"/>`;
-		case "docs":
-			return `<path d="M${x - 16} ${y - 4}h32l-16 -8Z" fill="${shade(palette.wall, 0.5)}"/>${[
-				0, 1, 2, 3,
-			]
-				.map(
-					(i) =>
-						`<rect x="${x - 13 + i * 8}" y="${y - 2}" width="3" height="12" fill="${shade(palette.wall, 0.55)}"/>`,
-				)
-				.join("")}`;
-		case "frontend":
-			return `<path d="M${x - 12} ${y}L${x} ${y - 22}L${x + 12} ${y}Z" fill="${shade(palette.glow, -0.15)}" opacity="0.85"/><path d="M${x} ${y - 22}L${x + 12} ${y}" stroke="${palette.glow}" stroke-width="1"/>`;
-		case "mobile":
-			return `<rect x="${x - 6}" y="${y - 18}" width="12" height="18" rx="3" fill="${shade(palette.wall, 0.25)}"/><rect x="${x - 4}" y="${y - 16}" width="8" height="12" rx="1" fill="${palette.glow}" opacity="0.8"/>`;
-		case "personal":
-			return "";
-		default:
-			return `<line x1="${x}" y1="${y}" x2="${x}" y2="${y - 18}" stroke="#ddd" stroke-width="1"/><path d="M${x} ${y - 18}h10l-2 3 2 3h-10Z" fill="${accent}"/>`;
-	}
+/** A pine on the island's ground. */
+function pine(x, y) {
+	const [u, v] = iso(x, y, 2);
+	return `<polygon points="${pt([u, v - 16])} ${pt([u - 5, v])} ${pt([u, v + 2])}" fill="#8cb199"/><polygon points="${pt([u, v - 16])} ${pt([u + 5, v])} ${pt([u, v + 2])}" fill="#376453"/>`;
 }
 
-function trees(cx, cy, count, random, green) {
+/** An office of `floors` storeys, its windows lit in the city's colour. */
+function office(x, y, floors, main, hue, lit, random) {
+	const w = main ? 14 : 8;
 	let svg = "";
-	for (let i = 0; i < count; i++) {
-		const a = random() * Math.PI * 2;
-		const r = 40 + random() * 50;
-		const x = cx + Math.cos(a) * r * 1.4;
-		const y = cy + Math.sin(a) * r * 0.55 + 6;
-		svg += `<path d="M${x} ${y - 13}L${x - 4} ${y}h8Z" fill="${green}"/>`;
+	for (let f = 0; f < floors; f++) {
+		svg += box(
+			x,
+			y,
+			2 + f * 6,
+			w,
+			5,
+			main ? "#d9d8cf" : "#86949d",
+			main ? "#595c61" : "#424d5d",
+			"#222d38",
+		);
+		for (let j = -w + 2; j < w; j += 4)
+			for (const [u, v] of [
+				iso(x + j, y + w, 6 + f * 6),
+				iso(x + w, y + j, 6 + f * 6),
+			])
+				svg += `<rect x="${u.toFixed(1)}" y="${v.toFixed(1)}" width="2" height="3" fill="${random() < lit ? hue : "#26303b"}"/>`;
+		svg += box(
+			x,
+			y,
+			7 + f * 6,
+			w + 1,
+			1,
+			main ? "#e3e3da" : "#a7b3b8",
+			main ? "#c5bdaf" : "#6e828e",
+			"#6c747a",
+		);
 	}
-	return svg;
+	const z = floors * 6 + 2;
+	svg += box(x, y, z, w - 2, 2, "#6a7884", "#415363", "#434a53");
+	let roof;
+	if (main) {
+		svg += box(x, y, z + 2, 6, 4, "#e5e6dd", "#a4adb1", "#747a77");
+		const [a, b] = iso(x, y, z + 5);
+		roof = [a, b - 14];
+		svg += `<rect x="${a.toFixed(1)}" y="${(b - 14).toFixed(1)}" width="1" height="15" fill="#e3e1d5"/><circle cx="${a.toFixed(1)}" cy="${(b - 14).toFixed(1)}" r="2" fill="${hue}"/><polygon class="flag" points="${pt([a + 1, b - 14])} ${pt([a + 10, b - 12])} ${pt([a + 10, b - 7])} ${pt([a + 1, b - 9])}" fill="${hue}"/>`;
+	}
+	return { svg, roof };
 }
 
-/** One city's island: ground, skyline, label and its counts. */
+/** The lots around the tower, back to front. */
+const LOTS = [
+	[-28, 0],
+	[0, -28],
+	[-28, 28],
+	[28, -28],
+	[28, 0],
+	[0, 28],
+	[28, 28],
+];
+
+/** One city's island, as in the mocks: a lit ring on the water, a layered
+ * base in the city's colour, a tower that grows with finished work and an
+ * office per site, its name below and the red count of what waits. */
 function island(city, selected, arranging) {
 	const [cx, cy] = project(city.plot);
 	const random = seeded(city.key);
-	const p = city.palette;
+	const hue = city.palette.accent;
+	const garden = city.purpose === "personal";
 	const style = city.purpose;
-	const w = TILE_W * 0.46;
-	const h = TILE_H * 0.46;
-	const ground = `<path d="M${cx - w} ${cy}L${cx} ${cy - h}L${cx + w} ${cy}L${cx} ${cy + h}Z" fill="${p.ground}" stroke="${city.current || selected ? p.accent : shade(p.ground, 0.25)}" stroke-width="${city.current || selected ? 2.5 : 1.2}"/><path d="M${cx - w} ${cy}L${cx} ${cy + h}L${cx} ${cy + h + 10}L${cx - w} ${cy + 10}Z" fill="${shade(p.ground, -0.4)}"/><path d="M${cx} ${cy + h}L${cx + w} ${cy}L${cx + w} ${cy + 10}L${cx} ${cy + h + 10}Z" fill="${shade(p.ground, -0.55)}"/>`;
-	const glow = `<ellipse cx="${cx}" cy="${cy + 8}" rx="${w * 1.15}" ry="${h * 1.25}" fill="${p.accent}" opacity="${city.current ? 0.14 : 0.06}"/>`;
-	// The skyline: the tower (taller with finished work), and a building per
-	// site it has (scheduled tasks, agents...), at most eight.
-	const floors = Math.max(1, Math.min(16, city.floors));
-	const lit = city.running ? Math.min(0.9, 0.35 + city.running * 0.12) : 0.18;
-	const slots = [
-		[-46, 4],
-		[44, 2],
-		[-20, 26],
-		[22, 28],
-		[-62, -12],
-		[62, -14],
-		[-2, 40],
-		[0, -30],
-	];
-	const satellites = Math.min(slots.length, city.sites);
-	const parts = [];
-	const order = slots
-		.slice(0, satellites)
-		.map((slot, index) => ({ slot, index }));
-	order.sort((a, b) => a.slot[1] - b.slot[1]);
-	const towerAt = [cx, cy + 6];
-	let drewTower = false;
-	const tower = () => {
-		const height = 22 + floors * 7;
-		const { svg, top } = block(towerAt[0], towerAt[1], 34, height, p, {
-			lit,
-			random,
-			glass: style === "frontend",
-		});
-		parts.push(svg);
-		// The antenna and, when something waits, the red count on it.
-		parts.push(
-			`<line x1="${towerAt[0]}" y1="${top + 4}" x2="${towerAt[0]}" y2="${top - 12}" stroke="#cfcac2" stroke-width="1.4"/><circle cx="${towerAt[0]}" cy="${top - 13}" r="2.6" fill="${city.waiting ? "#e5484d" : p.accent}"/>`,
-		);
-		if (city.waiting)
-			parts.push(
-				`<g class="badge" data-badge="${esc(city.key)}" role="button" tabindex="0" aria-label="${esc(`${city.waiting} waiting in ${city.name}`)}"><circle cx="${towerAt[0]}" cy="${top - 13}" r="9" fill="#e5484d" opacity="0.25"/><rect x="${towerAt[0] + 6}" y="${top - 26}" width="${city.waiting > 9 ? 26 : 20}" height="18" rx="6" fill="#d9363e"/><text x="${towerAt[0] + (city.waiting > 9 ? 19 : 16)}" y="${top - 13}" text-anchor="middle" class="count">${city.waiting > 99 ? "99+" : city.waiting}</text></g>`,
+	const bright = selected || city.current;
+	let art = `<ellipse cx="0" cy="13" rx="98" ry="38" fill="${alpha(hue, 0x18)}"/>`;
+	for (const w of [94, 100])
+		art += `<polygon class="ring" points="0,${(-w * 0.44).toFixed(1)} ${w},0 0,${(w * 0.44).toFixed(1)} ${-w},0" fill="none" stroke="${alpha(hue, bright ? 0xaa : 0x42)}" stroke-width="1"/>`;
+	art += box(0, 0, -12, 44, 10, "#45535b", "#283744", "#15212a");
+	art += box(0, 0, -4, 44, 2, hue, alpha(hue, 0xaa), alpha(hue, 0x66));
+	art += box(
+		0,
+		0,
+		-2,
+		44,
+		3,
+		garden ? "#467965" : "#53616c",
+		"#364451",
+		"#233140",
+	);
+	for (let x = -1; x < 2; x++)
+		for (let y = -1; y < 2; y++)
+			art += box(
+				x * 28,
+				y * 28,
+				1,
+				12,
+				1,
+				garden ? "#638d69" : "#34424e",
+				"#202a31",
+				"#263543",
 			);
-		drewTower = true;
-	};
-	for (const { slot } of order) {
-		if (!drewTower && slot[1] > 6) tower();
-		const [dx, dy] = slot;
-		const height = 14 + Math.floor(random() * 20);
-		parts.push(
-			block(cx + dx, cy + dy, 22 + random() * 6, height, p, {
-				lit: lit * 0.8,
+	const floors = Math.max(2, Math.min(11, city.floors + 1));
+	const lit = city.running ? Math.min(0.9, 0.45 + city.running * 0.1) : 0.32;
+	const buildings = Math.min(LOTS.length, Math.max(1, city.sites));
+	let roof = [0, -60];
+	LOTS.forEach(([x, y], n) => {
+		if (n === 4) {
+			const tower = office(0, 0, floors, true, hue, lit, random);
+			art += tower.svg;
+			roof = tower.roof ?? roof;
+		}
+		if (n >= buildings || (garden && n % 2)) {
+			art += pine(x, y) + pine(x + 8, y - 5);
+			return;
+		}
+		if (style === "data" && n === 2)
+			for (let v = -1; v <= 1; v++)
+				art += box(x + v * 7, y, 2, 3, 20, hue, "#91a7b4", "#48606e");
+		else if ((style === "backend" || style === "infra") && n === 3)
+			for (const v of [-5, 5])
+				art += box(x + v, y, 2, 4, 32, "#ffbf86", "#a87755", "#764435");
+		else if (style === "frontend" && n === 2)
+			for (let v = 0; v < 4; v++)
+				art += box(x, y, 2 + v * 4, 11 - v * 2, 4, hue, "#816495", "#534669");
+		else
+			art += office(
+				x,
+				y,
+				1 + Math.floor(random() * 4),
+				false,
+				hue,
+				lit,
 				random,
-				glass: style === "frontend",
-			}).svg,
-		);
-	}
-	if (!drewTower) tower();
-	const featureAt = [cx + 34, cy - 22];
-	const extra = feature(style, featureAt[0], featureAt[1], p, random);
-	const green = style === "personal" ? "#6fbf73" : "#3f5d46";
-	const treeCount = style === "personal" ? 12 : 4;
-	const label = `<g class="name"><rect x="${cx - 52}" y="${cy + h + 18}" width="104" height="22" rx="6" fill="#16171a" stroke="${shade(p.accent, -0.3)}"/><text x="${cx}" y="${cy + h + 33}" text-anchor="middle" fill="${p.accent}">${esc(city.name.length > 16 ? `${city.name.slice(0, 15)}…` : city.name)}</text></g>`;
+			).svg;
+	});
+	const name = city.name.length > 18 ? `${city.name.slice(0, 17)}…` : city.name;
+	const labelW = Math.max(64, name.length * 8.6 + 20);
+	const label = `<g class="name"><rect x="${(-labelW / 2).toFixed(1)}" y="44" width="${labelW.toFixed(1)}" height="24" rx="7" fill="${bright ? hue : "#111c26"}" fill-opacity="${bright ? 1 : 0.96}"/><text x="0" y="60.5" text-anchor="middle" fill="${bright ? "#131a22" : hue}">${esc(name)}</text></g>`;
+	const [rx, ry] = roof;
+	const badge = city.waiting
+		? `<g class="badge" data-badge="${esc(city.key)}" role="button" tabindex="0" aria-label="${esc(`${city.waiting} waiting in ${city.name}`)}"><circle cx="${(rx + 12).toFixed(1)}" cy="${(ry - 10).toFixed(1)}" r="11" fill="#e5484d" opacity="0.25"/><rect x="${(rx + 3).toFixed(1)}" y="${(ry - 19).toFixed(1)}" width="${city.waiting > 9 ? 24 : 18}" height="17" rx="6" fill="#d9363e"/><text x="${(rx + (city.waiting > 9 ? 15 : 12)).toFixed(1)}" y="${(ry - 6.5).toFixed(1)}" text-anchor="middle" class="count">${city.waiting > 99 ? "99+" : city.waiting}</text></g>`
+		: "";
 	const busy = city.running
-		? `<g class="running"><circle cx="${cx + w - 18}" cy="${cy - 4}" r="4" fill="${p.glow}"/><text x="${cx + w - 10}" y="${cy}" class="small" fill="#e8e4de">${city.running}</text></g>`
+		? `<g class="running"><circle cx="58" cy="-6" r="4" fill="${hue}"/><text x="66" y="-2" class="small" fill="#e8e4de">${city.running}</text></g>`
 		: "";
 	const sleep = city.live ? "" : ` opacity="0.92"`;
-	return `<g class="island${arranging ? " arranging" : ""}" data-city="${esc(city.key)}" role="button" tabindex="0" aria-label="${esc(`${city.name}: ${city.style}, ${city.running} running, ${city.waiting} waiting. Open its headquarters`)}"${sleep}>${glow}${ground}${trees(cx, cy, treeCount, random, green)}${extra}${parts.join("")}${busy}${label}</g>`;
+	return `<g class="island${arranging ? " arranging" : ""}${bright ? " on" : ""}" data-city="${esc(city.key)}" role="button" tabindex="0" aria-label="${esc(`${city.name}: ${city.style}, ${city.running} running, ${city.waiting} waiting. Open its headquarters`)}"${sleep}><g transform="translate(${cx.toFixed(1)} ${cy.toFixed(1)}) scale(${ART})">${art}${busy}${label}${badge}</g></g>`;
 }
 
 /** What each kind of lane says, for its label and the bridge's details. */
@@ -241,14 +242,6 @@ function bridges(world, cities, options) {
 	const at = new Map(cities.map((city) => [city.key, project(city.plot)]));
 	const names = new Map(cities.map((city) => [city.key, city.name]));
 	const colour = new Map(cities.map((city) => [city.key, city.palette.accent]));
-	// Where a line from the island's centre leaves its diamond.
-	const shore = (from, to) => {
-		const dx = to[0] - from[0];
-		const dy = to[1] - from[1];
-		const reach =
-			1 / (Math.abs(dx) / (TILE_W / 2) + Math.abs(dy) / (TILE_H / 2));
-		return [from[0] + dx * reach * 0.96, from[1] + dy * reach * 0.96];
-	};
 	const f = (n) => n.toFixed(1);
 	let n = 0;
 	return `<g class="bridges">${list
@@ -257,19 +250,19 @@ function bridges(world, cities, options) {
 			const a = at.get(bridge.a);
 			const b = at.get(bridge.b);
 			if (!a || !b || (a[0] === b[0] && a[1] === b[1])) return "";
-			const [x1, y1] = shore(a, b);
-			const [x2, y2] = shore(b, a);
+			// From island to island, under them: each city stands on its end.
+			const [x1, y1] = [a[0], a[1] + 4];
+			const [x2, y2] = [b[0], b[1] + 4];
 			const len = Math.hypot(x2 - x1, y2 - y1) || 1;
-			// Right-hand traffic: each direction keeps to its own side.
-			const nx = -(y2 - y1) / len;
-			const ny = (x2 - x1) / len;
+			const angle = (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI;
 			const id = `${bridge.a}|${bridge.b}`;
 			const near =
 				options.focus &&
 				(bridge.a === options.focus || bridge.b === options.focus);
+			const busy = bridge.lanes.length > 0;
 			const cls = [
 				"bridge",
-				bridge.lanes.length ? "busy" : "quiet",
+				busy ? "busy" : "quiet",
 				options.selected === id ? "on" : "",
 				options.focus && !near ? "far" : "",
 				bridge.temporary ? "temporary" : "",
@@ -277,57 +270,105 @@ function bridges(world, cities, options) {
 				.filter(Boolean)
 				.join(" ");
 			const label = `${names.get(bridge.a) ?? bridge.a} and ${names.get(bridge.b) ?? bridge.b}${
-				bridge.lanes.length
+				busy
 					? `: ${bridge.lanes.length} moving now`
 					: bridge.packages.length
 						? ": a shared package"
 						: ": they have worked together"
 			}. Show why`;
-			const bed = `M${f(x1)} ${f(y1)}L${f(x2)} ${f(y2)}`;
-			const lanes = bridge.lanes
-				.map((lane) => {
+			const width = Math.min(38, 18 + (bridge.width ?? 1) * 4);
+			const run = (y, w, stroke, extra = "") =>
+				`<path d="M0 ${f(y)}H${f(len)}" stroke="${stroke}" stroke-width="${f(w)}"${extra}/>`;
+			// An orchestration's delegation with nothing else behind it: a
+			// lit, dashed arc that goes when the orchestration ends.
+			if (
+				bridge.temporary &&
+				!bridge.packages.length &&
+				!bridge.worked.length
+			) {
+				// Bowed out to one side (the upper one), clear of the islands.
+				let nx = -(y2 - y1) / len;
+				let ny = (x2 - x1) / len;
+				if (ny > 0 || (ny === 0 && nx < 0)) {
+					nx = -nx;
+					ny = -ny;
+				}
+				const bow = Math.max(120, len * 0.4);
+				const mx = (x1 + x2) / 2 + nx * bow;
+				const my = (y1 + y2) / 2 + ny * bow;
+				const d = `M${f(x1)} ${f(y1)}Q${f(mx)} ${f(my)} ${f(x2)} ${f(y2)}`;
+				const pathId = `lane${n++}`;
+				const lane = bridge.lanes[0];
+				const hue = colour.get(lane?.from ?? bridge.a) ?? "#ffd676";
+				const drone = options.reduce
+					? ""
+					: `<g class="drone">${droneArt(hue)}<animateMotion dur="5s" repeatCount="indefinite"><mpath href="#${pathId}"/></animateMotion></g>`;
+				const lx = (x1 + 2 * mx + x2) / 4;
+				const ly = (y1 + 2 * my + y2) / 4;
+				return `<g class="${cls}" data-bridge="${esc(id)}" role="button" tabindex="0" aria-label="${esc(label)}"><path class="bed" d="${d}" stroke-width="22"/><path id="${pathId}" class="arc" d="${d}"/>${drone}<g class="tag"><rect x="${f(lx - 66)}" y="${f(ly - 46)}" width="132" height="32" rx="9"/><text x="${f(lx)}" y="${f(ly - 24)}" text-anchor="middle">Temporary</text></g></g>`;
+			}
+			let deck;
+			if (!busy) {
+				deck = `<path class="bed" d="M0 0H${f(len)}" stroke-width="${f(width + 10)}"/>${run(0, Math.max(2.4, width / 6), "#90a3ad", ' stroke-dasharray="4 8" stroke-linecap="round" class="quietline"')}`;
+			} else {
+				let ties = "";
+				for (let j = 10; j < len; j += 16)
+					ties += `<rect x="${f(j)}" y="${f(-width / 2)}" width="2.4" height="${f(width)}" fill="#132534"/>`;
+				deck = `<path class="bed" d="M0 0H${f(len)}" stroke-width="${f(width + 10)}"/>${run(4, width + 6, "#0c131c")}${run(0, width + 3, "#566679")}${run(0, width, "#263748")}${ties}${run(0, 1.2, "#8093a0", ' stroke-dasharray="5 6"')}`;
+				for (const lane of bridge.lanes) {
 					const forward = lane.from === bridge.a;
-					const side = forward ? 1 : -1;
-					const ox = nx * 7 * side;
-					const oy = ny * 7 * side;
-					const [sx, sy, ex, ey] = forward
-						? [x1 + ox, y1 + oy, x2 + ox, y2 + oy]
-						: [x2 + ox, y2 + oy, x1 + ox, y1 + oy];
 					const hue = colour.get(lane.from) ?? "#c9b98f";
+					const y = (forward ? -1 : 1) * width * 0.28;
+					const [sx, ex] = forward ? [0, len] : [len, 0];
 					const pathId = `lane${n++}`;
 					const words = `${names.get(lane.from) ?? lane.from} to ${names.get(lane.to) ?? lane.to}: ${LANE_WORDS[lane.kind] ?? "working in"} ${names.get(lane.to) ?? lane.to}`;
-					// An orchestration's delegation arcs above the bridge, lit.
-					const d =
-						lane.kind === "orchestrate"
-							? `M${f(sx)} ${f(sy)}Q${f((sx + ex) / 2 + nx * 60 * side)} ${f((sy + ey) / 2 - 90)} ${f(ex)} ${f(ey)}`
-							: `M${f(sx)} ${f(sy)}L${f(ex)} ${f(ey)}`;
-					// A chevron two thirds along, pointing the way the work goes.
-					const angle = (Math.atan2(ey - sy, ex - sx) * 180) / Math.PI;
-					const cx = sx + (ex - sx) * 0.66;
-					const cy = sy + (ey - sy) * 0.66;
-					const arrow =
-						lane.kind === "orchestrate"
-							? ""
-							: `<path class="arrow" d="M-6 -5L3 0L-6 5" stroke="${hue}" transform="translate(${f(cx)} ${f(cy)}) rotate(${f(angle)})"/>`;
-					const glyph =
+					const chevrons = [0.38, 0.62]
+						.map((frac) => {
+							const x = sx + (ex - sx) * frac;
+							const dir = forward ? 1 : -1;
+							return `<path class="arrow" d="M${f(x - 5 * dir)} ${f(y - 4)}L${f(x + 3 * dir)} ${f(y)}L${f(x - 5 * dir)} ${f(y + 4)}" stroke="${hue}"/>`;
+						})
+						.join("");
+					const mover =
 						lane.kind === "investigate"
-							? `<g class="drone" fill="${hue}"><rect x="-6" y="-4" width="12" height="8" rx="2.5"/><path d="M-12 -7h8M4 -7h8" stroke="${hue}" stroke-width="2"/><circle r="1.8" fill="#16171a"/></g>`
+							? droneArt(hue)
 							: lane.kind === "deliver"
-								? `<g class="van"><rect x="-10" y="-6" width="20" height="11" rx="2.5" fill="${hue}"/><rect x="3" y="-4.5" width="5" height="4" fill="#16171a" opacity="0.7"/><circle cx="-5" cy="5" r="2" fill="#16171a"/><circle cx="5" cy="5" r="2" fill="#16171a"/></g>`
-								: "";
-					const moving =
-						glyph && !options.reduce
-							? `<g>${glyph}<animateMotion dur="${lane.kind === "deliver" ? 4 : 5.5}s" repeatCount="indefinite" rotate="auto"><mpath href="#${pathId}"/></animateMotion></g>`
-							: glyph
-								? `<g transform="translate(${f((sx + ex) / 2)} ${f((sy + ey) / 2)}) rotate(${f(angle)})">${glyph}</g>`
-								: "";
-					return `<g class="lane ${esc(lane.kind)}"><title>${esc(words)}</title><path id="${pathId}" class="track" d="${d}" stroke="${hue}"/>${arrow}${moving}</g>`;
-				})
-				.join("");
-			const width = 16 + (bridge.width ?? 1) * 4;
-			return `<g class="${cls}" data-bridge="${esc(id)}" role="button" tabindex="0" aria-label="${esc(label)}" opacity="${bridge.freshness ?? 1}"><path class="bed" d="${bed}" stroke-width="${f(width)}"/>${bridge.lanes.length ? "" : `<path class="dots" d="${bed}"/>`}<circle class="end" cx="${f(x1)}" cy="${f(y1)}" r="7"/><circle class="end" cx="${f(x2)}" cy="${f(y2)}" r="7"/>${lanes}</g>`;
+								? vanArt(hue)
+								: `<circle r="5" fill="${hue}" opacity="0.35"/><circle r="3.6" fill="${hue}"/><circle r="1.6" fill="#fff"/>`;
+					const moving = options.reduce
+						? `<g transform="translate(${f((sx + ex) / 2)} ${f(y)})">${mover}</g>`
+						: [0, 1, 2]
+								.slice(
+									0,
+									lane.kind === "investigate" || lane.kind === "deliver"
+										? 1
+										: 3,
+								)
+								.map(
+									(k) =>
+										`<g>${mover}<animateMotion dur="${lane.kind === "deliver" ? 4 : 3.4}s" begin="${(-k * 1.13).toFixed(2)}s" repeatCount="indefinite"><mpath href="#${pathId}"/></animateMotion></g>`,
+								)
+								.join("");
+					deck += `<g class="lane ${esc(lane.kind)}"><title>${esc(words)}</title><path id="${pathId}" class="track" d="M${f(sx)} ${f(y)}H${f(ex)}" stroke="${alpha(hue, 0x9f)}"/>${chevrons}${moving}</g>`;
+				}
+			}
+			return `<g class="${cls}" data-bridge="${esc(id)}" role="button" tabindex="0" aria-label="${esc(label)}" opacity="${busy ? 1 : (bridge.freshness ?? 1).toFixed(2)}"><g transform="translate(${f(x1)} ${f(y1)}) rotate(${f(angle)})">${deck}</g></g>`;
 		})
 		.join("")}</g>`;
+}
+
+/** A drone, seen from above: four rotors round a lit body. */
+function droneArt(hue) {
+	let svg = "";
+	for (const x of [-8, 8])
+		for (const y of [-6, 6])
+			svg += `<line x1="0" y1="0" x2="${x}" y2="${y}" stroke="#adbbc9" stroke-width="2"/><circle cx="${x}" cy="${y}" r="4" fill="#162735"/><circle cx="${x}" cy="${y}" r="2.6" fill="${hue}"/>`;
+	return `<g transform="translate(0 -13)">${svg}<rect x="-5" y="-4" width="10" height="8" fill="#ebeff4"/><rect x="-3" y="-3" width="6" height="6" fill="${hue}"/></g>`;
+}
+
+/** A van bringing a result home. */
+function vanArt(hue) {
+	return `<rect x="-10" y="-6" width="20" height="12" fill="#101a24"/><rect x="-9" y="-5" width="12" height="10" fill="#ffd18c"/><rect x="-4" y="-5" width="2" height="10" fill="#fff0cb"/><rect x="4" y="-4" width="6" height="8" fill="${hue}"/><rect x="7" y="-3" width="2" height="6" fill="#192537"/>`;
 }
 
 /**
@@ -348,13 +389,13 @@ export function drawWorld(svg, world, options = {}) {
 	const xs = points.map((p) => p[0]);
 	const ys = points.map((p) => p[1]);
 	// Room around the islands: more above, where the towers rise.
-	let minX = Math.min(...xs) - 200;
-	let maxX = Math.max(...xs) + 200;
-	let minY = Math.min(...ys) - 300;
-	let maxY = Math.max(...ys) + 150;
+	let minX = Math.min(...xs) - 170;
+	let maxX = Math.max(...xs) + 170;
+	let minY = Math.min(...ys) - 230;
+	let maxY = Math.max(...ys) + 130;
 	// A few islands stay together in the middle, not stretched to the corners.
-	const padX = Math.max(0, 1400 - (maxX - minX)) / 2;
-	const padY = Math.max(0, 800 - (maxY - minY)) / 2;
+	const padX = Math.max(0, 1100 - (maxX - minX)) / 2;
+	const padY = Math.max(0, 640 - (maxY - minY)) / 2;
 	minX -= padX;
 	maxX += padX;
 	minY -= padY;
@@ -384,9 +425,22 @@ export function drawWorld(svg, world, options = {}) {
 	const ordered = [...cities].sort(
 		(a, b) => a.plot.x + a.plot.y - (b.plot.x + b.plot.y),
 	);
+	// The water: faint wave streaks and swell lines, as in the mocks.
+	let sea = "";
+	const seaRandom = seeded("sea");
+	for (let i = 0; i < 260; i++) {
+		const x = minX - 400 + seaRandom() * (width + 800);
+		const y = minY - 300 + seaRandom() * (height + 600);
+		sea += `<rect x="${x.toFixed(0)}" y="${y.toFixed(0)}" width="${(2 + seaRandom() * 9).toFixed(0)}" height="1.2" fill="#9fcce0" opacity="0.1"/>`;
+	}
+	for (let i = -24; i < 24; i++)
+		for (const k of [-1, 1]) {
+			const y0 = minY + i * 60;
+			sea += `<path d="M${(minX - 600).toFixed(0)} ${y0.toFixed(0)}l${(width + 1200).toFixed(0)} ${(k * (width + 1200) * 0.44).toFixed(0)}" stroke="#91bcd5" stroke-opacity="0.04" stroke-width="1"/>`;
+		}
 	// Bridges run over the water under the islands, so a city's name and
 	// buildings always show above them.
-	const html = `${grid}${bridges(world, cities, {
+	const html = `<g class="sea">${sea}</g>${grid}${bridges(world, cities, {
 		selected: options.bridge,
 		focus: options.focus,
 		activeOnly: options.activeOnly,

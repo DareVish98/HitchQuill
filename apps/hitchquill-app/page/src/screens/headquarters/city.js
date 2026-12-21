@@ -610,11 +610,60 @@ export function createCity(app, bridge) {
 				return `<div class="cityrow${item.key === ui.island ? " on" : ""}"><button type="button" class="city" data-a="city:${esc(item.key)}"><span class="dot" data-hue="${esc(item.palette.accent)}"></span><span class="text"><span class="top"><strong>${esc(item.name)}</strong>${item.current ? '<span class="here">On screen</span>' : ""}${item.waiting ? `<span class="badge">${item.waiting}</span>` : ""}</span><span class="sub">${esc(item.label)} · ${esc(item.style)}${item.worktrees ? ` · ${plural(item.worktrees, "worktree")}` : ""}</span><span class="sub">${esc(counts)}</span>${item.summary ? `<span class="sub summary">${esc(item.summary)}</span>` : ""}${uses.length ? `<span class="sub">Uses ${esc(uses.join(", "))}</span>` : ""}${now.length ? `<span class="sub live">Working in ${esc(now.join(", "))} now</span>` : ""}</span></button><button type="button" class="ghost" data-a="cityLookOpen:${esc(item.key)}" title="Change ${esc(item.name)}'s look" aria-label="Change ${esc(item.name)}'s look">${icon("sliders")}</button></div>`;
 			})
 			.join("");
-		return `<div class="row wrap"><h2>Your cities</h2>${B("create", "New chat", "plus", "outline", "Start a chat in this window's city")}</div>
+		return `${connections()}<div class="row wrap"><h2>Your cities</h2>${B("create", "New chat", "plus", "outline", "Start a chat in this window's city")}</div>
 		<p>Select an island to open its headquarters. Scroll over it to zoom in. Every repository you have worked in is a city; work outside one lives in Personal.</p>
 		${rows}
-		<article><h3>Map layout</h3><div class="col">${B("arrange", ui.arrange ? "Finish arranging" : "Arrange cities", "move", ui.arrange ? "on" : "")}${B("islandsAuto", "Automatic placement", "refresh")}${world.bridges?.length ? `${B("roads", world.hideRoutes ? "Show bridges" : "Hide bridges", "branch")}${world.hideRoutes ? "" : B("activeOnly", ui.activeOnly ? "Show every bridge" : "Only bridges in use", "pulse", ui.activeOnly ? "on" : "")}` : ""}${B("worldRefresh", "Look for repositories again", "pulse")}</div>
+		<article><h3>Map layout</h3><div class="col">${B("arrange", ui.arrange ? "Finish arranging" : "Arrange cities", "move", ui.arrange ? "on" : "")}${B("islandsAuto", "Automatic placement", "refresh")}${world.bridges?.length ? `${B("roads", world.hideRoutes ? "Show bridges" : "Hide bridges", "branch")}` : ""}${B("worldRefresh", "Look for repositories again", "pulse")}</div>
 		<p class="sub">Each city's counts come from its own HitchQuill. A city whose HitchQuill is not running shows as idle until you open it.</p></article>`;
+	}
+
+	/** What a bridge is, in a few words: why it stands. */
+	function bridgeKind(bridge) {
+		if (bridge.temporary && !bridge.packages.length && !bridge.worked.length)
+			return "Orchestration";
+		if (bridge.packages.length) return "Shared package";
+		return "Worked across";
+	}
+
+	/** Which way work moves on a bridge now. */
+	function bridgeWay(bridge) {
+		const out = bridge.lanes.some((lane) => lane.from === bridge.a);
+		const back = bridge.lanes.some((lane) => lane.from === bridge.b);
+		return out && back
+			? "Two-way"
+			: out
+				? "Outbound"
+				: back
+					? "Return"
+					: "Idle";
+	}
+
+	/** The bridges, busiest first: each opens its details. */
+	function connections() {
+		const list = (world.bridges ?? []).filter(
+			(bridge) => !ui.activeOnly || bridge.lanes.length,
+		);
+		if (!(world.bridges ?? []).length || world.hideRoutes) return "";
+		const name = (key) =>
+			world.cities.find((city) => city.key === key)?.name ?? key;
+		const hue = (key) =>
+			world.cities.find((city) => city.key === key)?.palette.accent ??
+			"#657483";
+		const active = (world.bridges ?? []).filter(
+			(bridge) => bridge.lanes.length,
+		).length;
+		const rows = [...list]
+			.sort(
+				(a, b) =>
+					b.lanes.length - a.lanes.length || (b.width ?? 0) - (a.width ?? 0),
+			)
+			.map((bridge) => {
+				const way = bridgeWay(bridge);
+				const from = bridge.lanes[0]?.from;
+				return `<button type="button" class="item conn" data-a="bridge:${esc(`${bridge.a}|${bridge.b}`)}"><span class="dot" data-hue="${esc(from ? hue(from) : "#657483")}"></span><span>${esc(name(bridge.a))} ↔ ${esc(name(bridge.b))}<span class="sub">${esc(bridgeKind(bridge))}</span></span><em class="way-chip${way === "Idle" ? "" : " live"}">${esc(way)}</em></button>`;
+			})
+			.join("");
+		return `<article class="connections"><h3>Connections · ${active} active</h3><div class="list">${rows || `<p>No bridge has work moving now. ${B("bridgesAll", "Show every bridge", "", "outline")}</p>`}</div><p class="sub">Each lane takes the colour of the city sending work.</p></article>`;
 	}
 
 	function pickBridge(id) {
@@ -749,12 +798,14 @@ export function createCity(app, bridge) {
 
 	function toolbar() {
 		if (ui.mode === "World") {
-			app.querySelector("#tabs").innerHTML = B(
-				"mode:World",
-				"World",
-				"globe",
-				"on",
-			);
+			// Every bridge, or only those with work moving now, as in the mocks.
+			const switcher =
+				world.bridges?.length && !world.hideRoutes
+					? B("bridgesAll", "All bridges", "", ui.activeOnly ? "" : "on") +
+						B("bridgesActive", "Active only", "", ui.activeOnly ? "on" : "")
+					: "";
+			app.querySelector("#tabs").innerHTML =
+				B("mode:World", "World", "globe", "on") + switcher;
 			app.querySelector("#controls").innerHTML = document.fullscreenEnabled
 				? B("full", "", "maximize", "", "Fullscreen")
 				: "";
@@ -1916,6 +1967,14 @@ export function createCity(app, bridge) {
 			case "activeOnly":
 				ui.activeOnly = !ui.activeOnly;
 				render();
+				return;
+			case "bridgesAll":
+			case "bridgesActive":
+				ui.activeOnly = verb === "bridgesActive";
+				render();
+				return;
+			case "bridge":
+				pickBridge(arg);
 				return;
 			case "bridgeBack":
 				ui.bridge = "";

@@ -19,7 +19,16 @@ export const COLORS = {
 export const WINDOWS =
 	'.pane:nth-of-type(3n){fill:#634c42}.pane[data-k="3"],.pane[data-k="8"],.pane[data-k="20"]{fill:#ffe2b1}.pane:nth-of-type(4n+1),.pane:nth-of-type(5n){fill:#ff8051}';
 
-export const TYPE = { tower: 0, schedule: 1, agent: 2, crew: 3, cloud: 4 };
+export const TYPE = {
+	tower: 0,
+	schedule: 1,
+	agent: 2,
+	crew: 3,
+	cloud: 4,
+	folder: 5,
+};
+/** The work beside a folder's building, by kind: its kiosk's walls. */
+const ANNEX = { schedule: "#cac6b9", cloud: "#8194ab", agent: "#d3dbe4" };
 const CONSTRUCTION_MS = 10_000;
 
 export const active = (site) => site.state === "Working";
@@ -181,7 +190,7 @@ export function createMap(canvas, live) {
 		const lit = moving || s.state === "Waiting";
 		const accent = COLORS[s.state] ?? COLORS.Idle;
 		let h = s.floors;
-		const w = [0, 41, 36, 36, 45, 32, 39][s.type] ?? 36;
+		const w = [0, 41, 36, 36, 45, 44, 39][s.type] ?? 36;
 		const fresh = live.fresh(s) && !scene.reduce;
 		if (fresh)
 			h = Math.max(
@@ -355,6 +364,27 @@ export function createMap(canvas, live) {
 			slab(k + 16, y, 80, 54, 3, 3, "#ffd874", "#e5983c", "#a36c2c");
 			path([k + 33, y, 80], [k + 33, y, 46 + Math.sin(t * 3) * 12], "#ddd");
 		}
+		// A folder's scheduled tasks, cloud tasks and agents: kiosks beside it,
+		// each capped in its own state's colour.
+		const annex = s.attached ?? [];
+		annex.slice(0, 4).forEach((work, j) => {
+			const ax = x + 34;
+			const ay = y - 27 + j * 13;
+			const cap = COLORS[work.state] ?? COLORS.Idle;
+			const wall = ANNEX[work.kind] ?? ANNEX.agent;
+			slab(ax, ay, 1, 10, 10, 9, wall, "#59646f", "#3a444e");
+			slab(ax, ay, 10, 10, 10, 2, cap, cap, cap);
+			if (active(work) && !scene.reduce)
+				dot(...P(ax, ay, 15 + Math.sin(t * 4 + j)), 1.8, cap, 8);
+		});
+		if (annex.length > 4)
+			label(
+				...P(x + 34, y + 27, 6),
+				`+${annex.length - 4}`,
+				"#fff",
+				"#35414e",
+				10,
+			);
 		if (s.state === "Waiting") ping(...P(x, y, top + 15), s.waiting || 1);
 		if (s.state === "Failed")
 			dot(...P(x, y, top + 12), 4 + 2 * Math.sin(t * 5), accent, 14);
@@ -400,11 +430,13 @@ export function createMap(canvas, live) {
 						"#00000055",
 					);
 		}
+		// A folder's name is always on its building: the city reads as folders.
 		if (
 			scene.chosen === s ||
 			scene.hover === s ||
 			scene.campus ||
-			scene.zoom > 1.4
+			scene.zoom > 1.4 ||
+			s.type === TYPE.folder
 		)
 			label(u, v + 31 * scale, s.name.slice(0, 24), accent);
 		if (scene.campus) label(u, v - (top + 22) * scale, s.state, accent);

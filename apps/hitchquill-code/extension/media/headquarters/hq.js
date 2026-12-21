@@ -54,6 +54,9 @@ const ui = {
 };
 /** Every repository as a city, from the extension (headquartersWorld.ts). */
 let world;
+/** The city the page asked for last: models and maps of any other city
+ * (a refresh that began before the click) are dropped. None at first. */
+let wanted;
 /** The city on screen, and whether it is this window's own. */
 const city = () => world?.cities.find((item) => item.current);
 const away = () => Boolean(city() && !city().here);
@@ -106,6 +109,7 @@ const chip = (text) =>
 	`<em class="state ${STATE_CLASS[text] ?? "idle"}">${esc(text)}</em>`;
 const plural = (n, noun, many = `${noun}s`) => `${n} ${n === 1 ? noun : many}`;
 const KIND_ICON = {
+	folder: "folder",
 	schedule: "clock",
 	agent: "agent",
 	crew: "orchestration",
@@ -182,6 +186,17 @@ const find = (key) =>
 			: key.startsWith("step:")
 				? objects.get(key)
 				: undefined;
+
+/** Scheduled tasks, cloud tasks and agents: each stands beside a folder. */
+const workOf = (model) => model?.work ?? [];
+const workItem = (id) => workOf(state?.model).find((item) => item.id === id);
+/** Orchestrations and the work beside the folders: everything that runs. */
+const runners = (model) => [
+	...model.sites.filter((site) => site.kind !== "folder"),
+	...workOf(model),
+];
+/** The building a piece of work stands beside, or the work's own building. */
+const buildingOf = (id) => workItem(id)?.building ?? id;
 
 /* ---------- the page ---------- */
 
@@ -661,13 +676,51 @@ function bridgePanel(bridge) {
 	return `<div class="row">${B("bridgeBack", "Back", "arrow")}</div><small>BRIDGE</small><h2>${esc(name(bridge.a))} ↔ ${esc(name(bridge.b))}</h2><div class="ways">${directions}</div><h3>Why it is here</h3><ul class="evidence">${evidence || "<li>No evidence left: it will go on the next look.</li>"}</ul>${chats}<p class="sub">Drawn from repository files and HitchQuill's own runs only. A chain of bridges never makes a shortcut.</p>`;
 }
 
+/** The city the person clicked shows at once: its name now, an empty plot
+ * until its own model arrives (never the old city's buildings meanwhile). */
 function enterCity(key) {
 	ui.island = "";
 	ui.arrange = false;
 	home();
 	reset();
+	const target = world?.cities.find((item) => item.key === key);
+	if (target && !target.current) {
+		wanted = key;
+		for (const item of world.cities) item.current = item.key === key;
+		world.viewing = key;
+		if (state) {
+			state = {
+				...state,
+				city: key,
+				opening: true,
+				model: openingModel(state.model, target),
+				extras: { look: state.extras?.look, personas: state.extras?.personas },
+			};
+			syncScene();
+			render();
+			paint();
+		}
+	} else if (target) wanted = key;
 	vscode.postMessage({ type: "enterCity", key });
 	arrive();
+}
+
+/** A city being opened: nothing of the city before it, only its name. */
+function openingModel(model, target) {
+	return {
+		...model,
+		floors: target.floors || 1,
+		sites: [],
+		work: [],
+		rooms: [],
+		needs: [],
+		working: [],
+		upNext: [],
+		recent: [],
+		activity: [],
+		away: undefined,
+		line: `Opening ${target.name}…`,
+	};
 }
 
 function awayBar(model) {
@@ -871,7 +924,62 @@ function liveLine(site) {
 	);
 }
 
+/** A folder's building: its chats, and the work that stands beside it. */
+function folderFacts(site) {
+	const desks = site.desks ?? [];
+	const attached = site.attached ?? [];
+	const actions = [
+		site.latest
+			? B(
+					`building:${site.id}`,
+					"Open in Workspace",
+					"arrow",
+					"approve",
+					"Open this folder's newest chat in the Workspace",
+				)
+			: B("workspace", "Open Workspace", "arrow", "approve"),
+		B("create:chat", "New chat", "plus"),
+	].join("");
+	return `${B("back", "Back", "undo")}<div class="row wrap"><small>${esc(site.label.toUpperCase())}</small>${chip(site.state)}</div><h2>${esc(persona(site).name)}</h2><p>${esc(site.job)}</p><div class="row wrap">${replay ? "" : actions}</div>
+	${section(
+		`Chats at a desk · ${desks.length}`,
+		desks
+			.map((desk) =>
+				item(
+					`open:${desk.sessionId}`,
+					"chat",
+					desk.title,
+					desk.age,
+					chip(desk.state),
+				),
+			)
+			.join(""),
+		site.chats
+			? "No chat is running or waiting here. Its history is in the Workspace."
+			: "No chats in this folder yet.",
+	)}
+	${
+		attached.length
+			? section(
+					`Beside it · ${attached.length}`,
+					attached
+						.map((work) =>
+							item(
+								`work:${work.id}`,
+								KIND_ICON[work.kind] ?? "cloud",
+								work.name,
+								`${work.status} · ${work.job}`,
+								chip(work.state),
+							),
+						)
+						.join(""),
+				)
+			: ""
+	}`;
+}
+
 function siteFacts(site) {
+	if (site.kind === "folder") return folderFacts(site);
 	const actions = [
 		site.kind === "crew"
 			? B(`campus:${site.id}`, "Enter campus", "orchestration", "approve")
@@ -991,6 +1099,20 @@ function directory(model) {
 			),
 		)
 		.join("");
+	const name = (id) =>
+		model.sites.find((site) => site.id === id)?.name ?? "Unfiled";
+	const beside = workOf(model)
+		.filter((work) => match(work.name, work.label, work.job))
+		.map((work) =>
+			item(
+				`work:${work.id}`,
+				KIND_ICON[work.kind] ?? "cloud",
+				work.name,
+				`${work.label} · beside ${name(work.building)}`,
+				chip(work.state),
+			),
+		)
+		.join("");
 	const rooms = model.rooms
 		.map((room, i) => [room, i])
 		.filter(([room]) =>
@@ -1007,7 +1129,8 @@ function directory(model) {
 		)
 		.join("");
 	return `${B("back", "Back", "undo")}<h2>Directory</h2><input id="find" type="search" placeholder="Find a building or office" value="${esc(ui.query)}" aria-label="Find a building or office">
-	${section("Buildings", buildings, model.sites.length ? "No matches." : "Set up a scheduled task, an agent or an orchestration and it gets a building.")}
+	${section("Buildings", buildings, model.sites.length ? "No matches." : "Each chat folder gets a building, and each orchestration a campus.")}
+	${workOf(model).length ? section("Scheduled and background work", beside, "No matches.") : ""}
 	${section("Offices", rooms, "No matches.")}`;
 }
 
@@ -1028,6 +1151,10 @@ function panel(model) {
 	}
 	if (ui.chosen.startsWith("room:"))
 		return roomPanel(model, Number(ui.chosen.slice(5)));
+	if (ui.chosen.startsWith("work:")) {
+		const work = workItem(ui.chosen.slice(5));
+		if (work) return siteFacts(work);
+	}
 	const site = find(ui.chosen);
 	if (site && site !== root) return siteFacts(site);
 	return overview(model);
@@ -1103,7 +1230,7 @@ function strip() {
 
 function siteRow(site, sub = site.job) {
 	return item(
-		`site:${site.id}`,
+		`${site.building ? "work" : "site"}:${site.id}`,
 		KIND_ICON[site.kind] ?? "cloud",
 		persona(site).name,
 		sub,
@@ -1131,7 +1258,7 @@ function lensPanel(model) {
 			}`;
 		}
 		case "agents": {
-			const sites = model.sites;
+			const sites = runners(model);
 			const chats = model.working.filter((run) => !run.step);
 			return `${back}<h2>Meet your agents</h2><p>Follow one to watch its run, step by step, from its own tool calls.</p>${
 				sites
@@ -1155,7 +1282,7 @@ function lensPanel(model) {
 			)}`;
 		}
 		case "persona": {
-			const site = model.sites.find((s) => s.id === arg);
+			const site = [...model.sites, ...workOf(model)].find((s) => s.id === arg);
 			if (!site) return "";
 			const look = persona(site);
 			const options = (list, current) =>
@@ -1190,7 +1317,8 @@ function lensPanel(model) {
 												: "lens:memories",
 										kind === "veteran"
 											? (KIND_ICON[
-													model.sites.find((s) => s.id === memory.siteId)?.kind
+													runners(model).find((s) => s.id === memory.siteId)
+														?.kind
 												] ?? "agent")
 											: kind === "plaque"
 												? "branch"
@@ -1270,7 +1398,9 @@ function lensPanel(model) {
 						.join(""),
 			)}`;
 		case "schedules": {
-			const schedules = model.sites.filter((site) => site.kind === "schedule");
+			const schedules = workOf(model).filter(
+				(site) => site.kind === "schedule",
+			);
 			return `${back}${section(
 				`Schedules · ${schedules.length}`,
 				schedules
@@ -1283,7 +1413,7 @@ function lensPanel(model) {
 			)}`;
 		}
 		case "cloud": {
-			const cloud = model.sites.filter((site) => site.kind === "cloud");
+			const cloud = workOf(model).filter((site) => site.kind === "cloud");
 			return `${back}${section(
 				`Cloud jobs · ${cloud.length}`,
 				cloud.map((site) => siteRow(site)).join(""),
@@ -1337,7 +1467,7 @@ function commandCentre(model) {
 	const spend = ex.spend;
 	const incidents = ex.incidents ?? [];
 	const at = clock(new Date().toISOString());
-	const schedules = model.sites.filter((site) => site.kind === "schedule");
+	const schedules = workOf(model).filter((site) => site.kind === "schedule");
 	const series = history.slice(-18).map((day) => day.finished);
 	const peak = Math.max(1, ...series);
 	const bars = (values) =>
@@ -1352,7 +1482,8 @@ function commandCentre(model) {
 		"Active agents",
 		String(
 			model.working.length +
-				model.sites.filter((s) => s.state === "Working" && !s.sessionId).length,
+				runners(model).filter((s) => s.state === "Working" && !s.sessionId)
+					.length,
 		),
 		`Finished per day, last ${series.length} days · ${at}`,
 		"coral",
@@ -1626,7 +1757,14 @@ function paint() {
 				: sites,
 		floors: campusView ? 2 : day ? day.floors : state.model.floors,
 		waiting: day ? 0 : state.model.needs.length,
-		incidents: campusView || day ? [] : (ex.incidents ?? []),
+		incidents:
+			campusView || day
+				? []
+				: (ex.incidents ?? []).map((incident) =>
+						incident.siteId
+							? { ...incident, siteId: buildingOf(incident.siteId) }
+							: incident,
+					),
 		hue: (site) => persona(site).hue,
 		theme: ex.look?.theme ?? "Graphite",
 		// The repository's own colours, unless this city chose a theme.
@@ -1641,7 +1779,9 @@ function paint() {
 			? { site: followed, pos: journey.pos, carrying: journey.done }
 			: undefined,
 		history: Boolean(day),
-		chosen: find(ui.chosen),
+		chosen: ui.chosen.startsWith("work:")
+			? objects.get(buildingOf(ui.chosen.slice(5)))
+			: find(ui.chosen),
 		hover: find(ui.hover),
 		zoom: ui.zoom,
 		pan: ui.pan,
@@ -1900,11 +2040,26 @@ function act(a, x = 0, y = 0) {
 			if (ui.view) ui.view = "";
 			else if (ui.mode === "Campus" && ui.chosen) ui.chosen = "";
 			else if (ui.mode === "Campus") home();
+			else if (ui.chosen.startsWith("work:"))
+				ui.chosen = `site:${buildingOf(ui.chosen.slice(5))}`;
 			else ui.chosen = "";
 			break;
 		case "site":
 			if (ui.mode !== "Outside") home();
+			// Work beside a folder: its own details, its building picked on the map.
+			if (!objects.has(arg) && workItem(arg)) {
+				ui.chosen = `work:${arg}`;
+				ui.view = "";
+				ui.lens = "";
+				break;
+			}
 			return select(objects.get(arg));
+		case "work":
+			if (ui.mode !== "Outside") home();
+			ui.chosen = `work:${arg}`;
+			ui.view = "";
+			ui.lens = "";
+			break;
 		case "step":
 			ui.chosen = `step:${arg}`;
 			break;
@@ -2110,6 +2265,7 @@ function bindCanvas() {
 	cv.addEventListener("dblclick", (event) => {
 		const s = pickAt(event);
 		if (s?.kind === "crew") act(`campus:${s.id}`);
+		else if (s?.kind === "folder") act(`building:${s.id}`);
 		else if (s?.sessionId) act(`open:${s.sessionId}`);
 	});
 	cv.addEventListener("contextmenu", (event) => {
@@ -2346,7 +2502,13 @@ window.addEventListener("message", ({ data }) => {
 		}
 		return;
 	}
+	if (data?.type === "city") {
+		// The extension changed city on its own (signed out): take what comes.
+		wanted = data.key || undefined;
+		return;
+	}
 	if (data?.type === "world") {
+		if (wanted && data.city && data.city !== wanted) return;
 		world = data.world;
 		if (state) render();
 		return;
@@ -2360,6 +2522,8 @@ window.addEventListener("message", ({ data }) => {
 		return;
 	}
 	if (data?.type !== "model") return;
+	// A model of the city the page left: a refresh that began before the click.
+	if (wanted && data.city && data.city !== wanted) return;
 	state = data;
 	// The extension sends a fresh model after every decision, done or not.
 	pending = new Set();

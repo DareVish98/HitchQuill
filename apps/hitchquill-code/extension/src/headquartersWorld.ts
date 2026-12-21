@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import type * as vscode from "vscode";
+import { readChatFolders } from "./chatFolders";
 import {
 	type Bridge,
 	bridgesFor,
@@ -13,6 +14,7 @@ import {
 import {
 	type ChatSummaryLike,
 	type CityChats,
+	cityFolders,
 	cityRows,
 	waitingBySession,
 } from "./cityChats";
@@ -263,8 +265,10 @@ export class HeadquartersWorld {
 			);
 			let changed = false;
 			const now = Date.now();
-			for (const city of cities) {
-				if (city.key === PERSONAL_CITY) continue;
+			// Cities are read side by side; a city's own folders one by one, as
+			// each one's stopped runs are judged against what it lists.
+			const scanCity = async (city: RepoCity): Promise<void> => {
+				if (city.key === PERSONAL_CITY) return;
 				const roots =
 					city.key === viewing && !city.live.includes(city.primary)
 						? [city.primary, ...city.live]
@@ -284,7 +288,9 @@ export class HeadquartersWorld {
 						daemon.listRuns({ status: "waiting", limit: 50 }).catch(() => []),
 					]);
 					const live = new Set<string>();
-					for (const run of [...running, ...waiting].slice(0, MAX_RUNS)) {
+					const readRun = async (
+						run: (typeof running)[number],
+					): Promise<void> => {
 						const id = `${city.key}:${run.identity.runId}`;
 						live.add(id);
 						const chat = chats.get(run.identity.threadId);
@@ -330,7 +336,10 @@ export class HeadquartersWorld {
 						} catch {
 							// The next look reads from the same place.
 						}
-					}
+					};
+					await Promise.all(
+						[...running, ...waiting].slice(0, MAX_RUNS).map(readRun),
+					);
 					// A watched run that stopped: a completed one takes its result home.
 					for (const [id, track] of this.tracks) {
 						if (
@@ -358,7 +367,8 @@ export class HeadquartersWorld {
 						}
 					}
 				}
-			}
+			};
+			await Promise.all(cities.map(scanCity));
 			for (const [id, track] of this.tracks)
 				if (
 					track.ended ||
@@ -435,25 +445,27 @@ export class HeadquartersWorld {
 				if (!city.live.length) return { running: 0, waiting: 0, live: false };
 				let running = 0;
 				let waiting = 0;
-				for (const root of city.live) {
-					try {
-						const daemon = await this.source.daemonFor(root);
-						const [approvals, runs] = await Promise.all([
-							daemon.listApprovals(),
-							daemon.listRuns({ status: "running", limit: 200 }),
-						]);
-						waiting += approvals.items.length;
-						running += runs.length;
-						// Personal learns from its chats even while another city is on screen.
-						if (city.key === PERSONAL_CITY)
-							await daemon
-								.listSessionSummaries({ limit: 300 })
-								.then((chats) => this.learn(chats.map((chat) => chat.title)))
-								.catch(() => undefined);
-					} catch {
-						// A daemon that stopped since the registry was read: nothing live.
-					}
-				}
+				await Promise.all(
+					city.live.map(async (root) => {
+						try {
+							const daemon = await this.source.daemonFor(root);
+							const [approvals, runs] = await Promise.all([
+								daemon.listApprovals(),
+								daemon.listRuns({ status: "running", limit: 200 }),
+							]);
+							waiting += approvals.items.length;
+							running += runs.length;
+							// Personal learns from its chats even while another city is on screen.
+							if (city.key === PERSONAL_CITY)
+								void daemon
+									.listSessionSummaries({ limit: 300 })
+									.then((chats) => this.learn(chats.map((chat) => chat.title)))
+									.catch(() => undefined);
+						} catch {
+							// A daemon that stopped since the registry was read: nothing live.
+						}
+					}),
+				);
 				return { running, waiting, live: true };
 			}),
 		);
@@ -531,19 +543,28 @@ export class HeadquartersWorld {
 		const groups = await Promise.all(
 			cities.map(async (city): Promise<CityChats> => {
 				let locked = false;
+				const layouts = city.roots.slice(0, 8).map((root) => {
+					try {
+						return readChatFolders(root);
+					} catch {
+						return { version: 1 as const, folders: [], membership: {} };
+					}
+				});
 				const folders = await Promise.all(
-					city.roots.slice(0, 8).map(async (root) => {
+					city.roots.slice(0, 8).map(async (root, index) => {
+						const membership = layouts[index]?.membership ?? {};
 						if (city.live.includes(root))
 							try {
 								const daemon = await this.source.daemonFor(root);
 								const [chats, approvals] = await Promise.all([
-									daemon.listSessionSummaries({ limit: 60 }),
+									daemon.listSessionSummaries({ limit: 200 }),
 									daemon.listApprovals().catch(() => ({ items: [] })),
 								]);
 								return {
 									root,
 									chats,
 									waitingBySession: waitingBySession(approvals.items),
+									membership,
 								};
 							} catch {
 								// Stopped since the registry was read: read its file instead.
@@ -555,12 +576,15 @@ export class HeadquartersWorld {
 						return {
 							root,
 							chats: Array.isArray(saved) ? saved : [],
+							membership,
 						};
 					}),
 				);
 				const rows = cityRows(folders);
+				const own = cityFolders(layouts);
 				return {
 					...this.choice(city),
+					...(own.length ? { folders: own } : {}),
 					live: city.live.length > 0,
 					...rows,
 					...(locked && !rows.chats.length ? { locked: true } : {}),

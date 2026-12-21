@@ -141,11 +141,13 @@ export function siteState(
 	return "Idle";
 }
 
-/** A building in the city: something set up to work on its own. */
+/** A building in the city (a chat folder, or an orchestration's campus), or
+ * a piece of work set up to run on its own (a scheduled task, cloud task or
+ * background agent), which stands beside its folder's building. */
 export type SiteInput = {
 	id: string;
-	kind: "schedule" | "agent" | "crew" | "cloud";
-	/** What it is: "Scheduled task", "Orchestration", "Cloud task", "Background agent". */
+	kind: "folder" | "schedule" | "agent" | "crew" | "cloud";
+	/** What it is: "Folder", "Orchestration", "Scheduled task", "Cloud task", "Background agent". */
 	label: string;
 	name: string;
 	/** Running, Active, Needs you, Paused, Complete, Ready… */
@@ -169,7 +171,161 @@ export type SiteInput = {
 	}>;
 	/** When the city first saw it (ms), for its construction. */
 	born?: number;
+	/** A folder's building: the folder ("" for chats in no folder). */
+	folderId?: string;
+	/** A folder's chats: every one, and those running or waiting on you. */
+	chats?: number;
+	running?: number;
+	waiting?: number;
+	/** A folder's newest chat, which its building opens. */
+	latest?: string;
+	/** A folder's chats at a desk (running, waiting, or just stopped). */
+	desks?: Room["desks"];
+	/** The work beside a folder's building: its schedules, cloud tasks and
+	 * background agents. */
+	attached?: Array<
+		Pick<SiteInput, "id" | "kind" | "name" | "status" | "state" | "job">
+	>;
 };
+
+/** Work set up to run on its own, and the building it stands beside. */
+export type WorkSite = SiteInput & { building: string };
+
+const STATE_RANK: Partial<Record<SiteState, number>> = {
+	Waiting: 0,
+	Failed: 1,
+	Working: 2,
+};
+
+/**
+ * The city's buildings are the person's chat folders, one each, with a
+ * building for chats in no folder when there are any; an orchestration keeps
+ * its campus. Scheduled tasks, cloud tasks and background agents are not
+ * buildings of their own: each stands beside the folder of the chat it works
+ * in (no chat, or a chat in no folder: beside Unfiled).
+ */
+export function cityBuildings(input: {
+	/** Everything listed for the city: orchestrations and running work. */
+	sites: SiteInput[];
+	chats: ChatInput[];
+	folders: FolderInput[];
+	membership: Readonly<Record<string, string>>;
+	waiting: ReadonlySet<string>;
+	now: number;
+}): { buildings: SiteInput[]; work: WorkSite[] } {
+	const rooms = roomsFor({
+		chats: input.chats,
+		folders: input.folders,
+		membership: input.membership,
+		waiting: input.waiting,
+		now: input.now,
+	});
+	const parents = new Map(
+		input.chats.map((chat) => [chat.id, chat.parentSessionId]),
+	);
+	const named = new Set(rooms.map((room) => room.id).filter(Boolean));
+	const folderOf = (sessionId: string | undefined): string => {
+		let id = sessionId;
+		for (let hop = 0; id && hop < 4 && parents.get(id); hop++)
+			id = parents.get(id);
+		const folder = id ? input.membership[id] : undefined;
+		return folder && named.has(folder) ? folder : "";
+	};
+	const buildingId = (folder: string) => `folder:${folder || "unfiled"}`;
+	const work: WorkSite[] = input.sites
+		.filter((site) => site.kind !== "crew" && site.kind !== "folder")
+		.map((site) => ({
+			...site,
+			building: buildingId(folderOf(site.sessionId)),
+		}));
+	// The newest chat of each folder, which its building opens.
+	const latest = new Map<string, { id: string; at: string }>();
+	for (const chat of input.chats) {
+		if (chat.sideChat || chat.parentSessionId) continue;
+		const key = buildingId(folderOf(chat.id));
+		const before = latest.get(key);
+		if (!before || chat.updatedAt > before.at)
+			latest.set(key, { id: chat.id, at: chat.updatedAt });
+	}
+	const ofRoom = new Map(rooms.map((room) => [buildingId(room.id), room]));
+	// Work in no folder brings the Unfiled building even with no chat there.
+	if (work.some((item) => item.building === "folder:unfiled"))
+		if (!ofRoom.has("folder:unfiled"))
+			ofRoom.set("folder:unfiled", {
+				id: "",
+				name: "Unfiled",
+				total: 0,
+				desks: [],
+				working: 0,
+				waiting: 0,
+			});
+	const folders: SiteInput[] = [...ofRoom].map(([id, room]) => {
+		const attached = work.filter((item) => item.building === id);
+		const worst = attached
+			.map((item) => item.state)
+			.sort((a, b) => (STATE_RANK[a] ?? 9) - (STATE_RANK[b] ?? 9))[0];
+		const state: SiteState =
+			room.waiting || worst === "Waiting"
+				? "Waiting"
+				: worst === "Failed"
+					? "Failed"
+					: room.working || worst === "Working"
+						? "Working"
+						: "Idle";
+		const next = attached
+			.filter((item) => item.kind === "schedule" && item.next)
+			.map((item) => item.next as string)
+			.sort()[0];
+		const newest = latest.get(id);
+		return {
+			id,
+			kind: "folder",
+			label: room.id ? "Folder" : "Chats in no folder",
+			name: room.name,
+			status:
+				{
+					Waiting: "Needs you",
+					Failed: "Needs a look",
+					Working: "Running",
+				}[state as "Waiting"] ?? (room.total ? "Quiet" : "Empty"),
+			state,
+			job: [
+				plural(room.total, "chat", "chats"),
+				room.working ? `${room.working} running` : "",
+				room.waiting ? `${room.waiting} waiting` : "",
+				attached.length
+					? plural(attached.length, "task beside it", "tasks beside it")
+					: "",
+			]
+				.filter(Boolean)
+				.join(" · "),
+			// A busier folder stands taller.
+			successes: room.total,
+			...(next ? { next } : {}),
+			folderId: room.id,
+			chats: room.total,
+			running: room.working,
+			waiting: room.waiting,
+			...(newest ? { latest: newest.id } : {}),
+			desks: room.desks,
+			attached: attached.map(({ id, kind, name, status, state, job }) => ({
+				id,
+				kind,
+				name,
+				status,
+				state,
+				job,
+			})),
+		};
+	});
+	return {
+		buildings: [
+			...folders,
+			...input.sites.filter((site) => site.kind === "crew"),
+		],
+		work,
+	};
+}
 
 /** One office in the tower: a chat folder, its desks and its history. */
 export type Room = {
@@ -327,6 +483,8 @@ export type HeadquartersModel = {
 	line: string;
 	/** Each facility, with its plot and its floors from its own successes. */
 	sites: Array<SiteInput & { plot: number; floors: number }>;
+	/** Scheduled tasks, cloud tasks and agents, each beside its folder. */
+	work: WorkSite[];
 	rooms: Room[];
 	needs: Array<{
 		requestId: string;
@@ -401,6 +559,8 @@ export function headquartersModel(input: {
 	now: number;
 	name?: string;
 	sites?: Array<SiteInput & { plot: number }>;
+	/** Scheduled tasks, cloud tasks and agents beside the buildings. */
+	work?: WorkSite[];
 	folders?: FolderInput[];
 	membership?: Readonly<Record<string, string>>;
 	/** Runs that failed, for the away summary. */
@@ -527,10 +687,11 @@ export function headquartersModel(input: {
 			...site,
 			floors: siteFloors(site.successes),
 		})),
+		work: input.work ?? [],
 		rooms,
 		needs,
 		working,
-		upNext: sites
+		upNext: [...sites, ...(input.work ?? [])]
 			.filter(
 				(site) =>
 					site.kind === "schedule" && site.next && site.state !== "Paused",
@@ -967,13 +1128,19 @@ export function swapPlots(
 	return next;
 }
 
-/** Buildings of a kind side by side: schedules, then orchestrations, cloud
- * tasks and agents, each kind in its current order. */
+/** Buildings of a kind side by side: folders, then orchestrations (and any
+ * other kind), each kind in its current order. */
 export function groupPlots(
 	sites: ReadonlyArray<{ id: string; kind: SiteInput["kind"] }>,
 	plots: Readonly<Record<string, number>>,
 ): Record<string, number> {
-	const order: SiteInput["kind"][] = ["schedule", "crew", "cloud", "agent"];
+	const order: SiteInput["kind"][] = [
+		"folder",
+		"schedule",
+		"crew",
+		"cloud",
+		"agent",
+	];
 	const sorted = [...sites].sort(
 		(a, b) =>
 			order.indexOf(a.kind) - order.indexOf(b.kind) ||

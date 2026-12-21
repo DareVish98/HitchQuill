@@ -4,6 +4,7 @@ import test from "node:test";
 import {
 	ago,
 	bornTimes,
+	cityBuildings,
 	findApproval,
 	GROWTH,
 	greeting,
@@ -357,4 +358,128 @@ test("the city keeps every plot, offices are folders, and buildings open through
 	);
 	assert.match(host, /site\.open\.command/);
 	assert.match(host, /bornTimes\(/);
+});
+
+test("buildings are chat folders; scheduled, cloud and agent work stands beside its folder", () => {
+	const chats = [
+		{ id: "a", title: "Fix login", updatedAt: at(5), isRunning: true },
+		{ id: "b", title: "Docs", updatedAt: at(50), isRunning: false },
+		{ id: "c", title: "Loose chat", updatedAt: at(3), isRunning: false },
+		{
+			id: "a-step",
+			title: "Step",
+			updatedAt: at(2),
+			isRunning: true,
+			parentSessionId: "a",
+		},
+	];
+	const folders = [
+		{ id: "f1", name: "Auth" },
+		{ id: "f2", name: "Empty folder" },
+		{ id: "o1", name: "Plan", kind: "orchestration" },
+	];
+	const membership = { a: "f1", b: "f1", c: "" };
+	const work = (id, kind, sessionId, state = "Idle") => ({
+		id,
+		kind,
+		label: kind,
+		name: id,
+		status: state,
+		state,
+		job: "",
+		successes: 0,
+		...(sessionId ? { sessionId } : {}),
+	});
+	const { buildings, work: beside } = cityBuildings({
+		sites: [
+			work("task:1", "schedule", "a-step", "Failed"),
+			work("cloud:1", "cloud", "b", "Working"),
+			work("agent:1", "agent", undefined, "Working"),
+			{ ...work("crew:1", "crew", "a"), children: [] },
+		],
+		chats,
+		folders,
+		membership,
+		waiting: new Set(["b"]),
+		now: NOW,
+	});
+	const ids = buildings.map((site) => site.id).sort();
+	// One building per (non-orchestration) folder, Unfiled for chats in no
+	// folder, and the orchestration keeps its campus. No chat is a building.
+	assert.deepEqual(ids, ["crew:1", "folder:f1", "folder:f2", "folder:unfiled"]);
+	const auth = buildings.find((site) => site.id === "folder:f1");
+	assert.equal(auth.kind, "folder");
+	assert.equal(auth.name, "Auth");
+	assert.equal(auth.chats, 2);
+	assert.equal(auth.running, 1);
+	assert.equal(auth.waiting, 1);
+	assert.equal(auth.state, "Waiting");
+	assert.equal(auth.latest, "a");
+	assert.match(auth.job, /^2 chats · 1 running · 1 waiting/);
+	// A step's work goes to its parent's folder; work with no chat to Unfiled.
+	assert.deepEqual(auth.attached.map((item) => item.id).sort(), [
+		"cloud:1",
+		"task:1",
+	]);
+	assert.deepEqual(
+		Object.fromEntries(beside.map((item) => [item.id, item.building])),
+		{
+			"task:1": "folder:f1",
+			"cloud:1": "folder:f1",
+			"agent:1": "folder:unfiled",
+		},
+	);
+	const unfiled = buildings.find((site) => site.id === "folder:unfiled");
+	assert.equal(unfiled.name, "Unfiled");
+	assert.equal(unfiled.state, "Working");
+	assert.equal(unfiled.latest, "c");
+	const empty = buildings.find((site) => site.id === "folder:f2");
+	assert.equal(empty.chats, 0);
+	assert.equal(empty.state, "Idle");
+	assert.equal(empty.latest, undefined);
+	// No chats and no work in no folder: no Unfiled building.
+	const tidy = cityBuildings({
+		sites: [],
+		chats: chats.filter((chat) => chat.id !== "c"),
+		folders,
+		membership,
+		waiting: new Set(),
+		now: NOW,
+	});
+	assert.deepEqual(tidy.buildings.map((site) => site.id).sort(), [
+		"folder:f1",
+		"folder:f2",
+	]);
+	// Buildings keep their plots by id, and schedules still list Up next.
+	const placed = placeSites(buildings, { "folder:f1": 3 });
+	assert.equal(placed.sites.find((site) => site.id === "folder:f1").plot, 3);
+	const model = headquartersModel({
+		approvals: [],
+		chats,
+		runs: [],
+		now: NOW,
+		sites: placed.sites,
+		work: [
+			{
+				...work("task:2", "schedule", "a"),
+				next: at(-30),
+				building: "folder:f1",
+			},
+		],
+	});
+	assert.deepEqual(
+		model.upNext.map((up) => up.id),
+		["task:2"],
+	);
+	assert.equal(model.work.length, 1);
+});
+
+test("switching cities never shows the old one: tagged posts, a stale refresh stops", () => {
+	const host = extension("src/headquarters.ts");
+	assert.match(host, /city: scope\?\.key \?\? viewing\?\.key/);
+	assert.match(host, /const stale = \(\) => generation !== this\.generation/);
+	assert.match(host, /this\.lastModels\.get\(key\)/);
+	const page = extension("media/headquarters/hq.js");
+	assert.match(page, /data\.city !== wanted\) return/);
+	assert.match(page, /openingModel\(state\.model, target\)/);
 });

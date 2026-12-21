@@ -10,6 +10,7 @@ import {
 	type McpFileServer,
 } from "@hitchquill/sdk";
 import * as vscode from "vscode";
+import { AdminScreen } from "./adminScreen";
 import { AgentNode, type AgentRun, AgentsTree } from "./agents";
 import { answerAppDataRequests, appDataSources } from "./appDataHost";
 import { ApprovalInbox } from "./approvalInbox";
@@ -73,6 +74,7 @@ import {
 	onEditionChanged,
 } from "./edition";
 import { EditionService, registerEditionCommands } from "./editionService";
+import { EveryCityOrchestrations } from "./everyCityOrchestrations";
 import { HeadquartersScreen, type HeadquartersSite } from "./headquarters";
 import type { McpHealthInput } from "./headquartersLogic";
 import { siteState } from "./headquartersLogic";
@@ -464,9 +466,11 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 		await client.start();
 		return client;
 	};
-	// One city's buildings: this window's own, or another repository's when
-	// Headquarters shows that city. Scheduled and cloud tasks belong to the
-	// city whose folder or remote they name; the rest live in Personal.
+	// One city's orchestrations and running work: this window's own, or
+	// another repository's when Headquarters shows that city. Scheduled and
+	// cloud tasks belong to the city whose folder or remote they name; the
+	// rest live in Personal. Headquarters stands each beside the building of
+	// its chat's folder (headquartersLogic cityBuildings).
 	const headquartersSites = async (
 		scope?: CityScope,
 	): Promise<HeadquartersSite[]> => {
@@ -581,6 +585,8 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 					state: siteState(task.state),
 					job: "Runs in the cloud",
 					successes: task.state === "done" ? 1 : 0,
+					// Its chat puts it beside that chat's folder in the city.
+					...(task.fromChat ? { sessionId: task.fromChat } : {}),
 					open: {
 						command: "hitchquill.headquarters.openCloud",
 						args: [task.id, task.title],
@@ -852,8 +858,10 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 			(vscode.workspace.workspaceFolders ?? []).map(
 				(folder) => folder.uri.fsPath,
 			),
-		// Developers see a project's tasks in that project's window only.
-		windowOnly: !isBusiness(),
+		// In the classic layout a developer sees a project's tasks in that
+		// project's window only; the app layout has one window for every
+		// project, so it shows them all.
+		windowOnly: () => !isBusiness() && !edition.appLayout,
 		cloud: createCloudScheduleClient({
 			token: () => daemon.storedArtifactToken(),
 			state: extensionContext.globalState,
@@ -957,6 +965,23 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 		dispose: () => clearTimeout(offerWaiting),
 	});
 	extensionContext.subscriptions.push(scheduledTasks);
+	const everyCity = () => !isBusiness() && edition.appLayout;
+	const orchestrationsChanged = new vscode.EventEmitter<void>();
+	const allOrchestrations = new EveryCityOrchestrations({
+		local: chat,
+		open: () =>
+			(vscode.workspace.workspaceFolders ?? []).map(
+				(folder) => folder.uri.fsPath,
+			),
+		cities: async () => (await headquarters.world?.cities()) ?? [],
+		source: cityChat,
+		changed: () => orchestrationsChanged.fire(),
+	});
+	extensionContext.subscriptions.push(
+		orchestrationsChanged,
+		allOrchestrations,
+		chat.onDidChangeOrchestrations(() => orchestrationsChanged.fire()),
+	);
 	const libraryDeps: LibraryDependencies = {
 		edition,
 		cloud: cloudTasks,
@@ -973,15 +998,30 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 		sessions,
 		approvals,
 		repoWorkspaces: () => repoWorkspaces,
+		// The app layout's one window lists every project's orchestrations;
+		// a classic developer window, its own projects' only.
 		orchestrations: {
-			list: () => chat.orchestrationList(),
-			open: (id) => chat.openOrchestration(id),
-			stop: (id) => chat.stopOrchestrationFromPage(id),
-			retry: (id, childId) => chat.retryOrchestrationStep(id, childId),
-			message: (id, message) => chat.orchestrationPageMessage(id, message),
-			onDidChange: chat.onDidChangeOrchestrations,
+			list: () =>
+				everyCity() ? allOrchestrations.list() : chat.orchestrationList(),
+			open: (id) => allOrchestrations.open(id),
+			stop: (id) => allOrchestrations.stop(id),
+			retry: (id, childId) => allOrchestrations.retry(id, childId),
+			message: (id, message) => allOrchestrations.message(id, message),
+			onDidChange: orchestrationsChanged.event,
 		},
 	};
+	// Admin as a screen of the app: the admin pages, signed in as the person.
+	const adminScreen = new AdminScreen({
+		extensionUri: extensionContext.extensionUri,
+		token: () => daemon.storedArtifactToken(),
+		signIn: () => vscode.commands.executeCommand("hitchquill.signInArtifacts"),
+	});
+	extensionContext.subscriptions.push(
+		adminScreen,
+		vscode.commands.registerCommand("hitchquill.openAdmin", () =>
+			adminScreen.open(),
+		),
+	);
 	const library = new LibraryPanel(extensionContext, libraryDeps);
 	// The shell's Orchestrations and Scheduled screens: one Library section
 	// each, as a page of its own.

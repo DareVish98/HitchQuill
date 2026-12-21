@@ -848,6 +848,13 @@ test("a developer's window never shows or brings in another project's cloud task
 		assert.equal((await vss.snapshot()).tasks.length, 0);
 		// A business window sees everything.
 		assert.equal((await open(["/work/vss"], false).snapshot()).tasks.length, 1);
+		// So does the app layout's one window, even with no folder open, and
+		// it reads the switch on every call.
+		let classic = true;
+		const app = open([], () => classic);
+		assert.equal((await app.snapshot()).tasks.length, 0);
+		classic = false;
+		assert.equal((await app.snapshot()).tasks.length, 1);
 		// The window with the project has it.
 		const home = open(["/work/beacon"], true);
 		assert.equal((await home.snapshot()).tasks.length, 1);

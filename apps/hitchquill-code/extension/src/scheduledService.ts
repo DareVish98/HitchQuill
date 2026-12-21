@@ -247,8 +247,10 @@ export type ScheduledServiceOptions = {
 	};
 	now?: () => Date;
 	/** A window shows, and brings results in for, only the tasks of its own
-	 * projects (developers). Off, it sees every task (business). */
-	windowOnly?: boolean;
+	 * projects (developers in the classic layout). Off, it sees every task
+	 * (business, and the app layout, which has no project window). Read on
+	 * every call, since the layout can change while the window is open. */
+	windowOnly?: boolean | (() => boolean);
 };
 
 /** Cloud scheduled tasks, held by the server (see `scheduledCloud.ts`). */
@@ -654,7 +656,7 @@ export class ScheduledTasksService implements vscode.Disposable {
 				// when that project is open nowhere.
 				const here = this.inThisWindow(row.task);
 				// A developer's window never brings in another project's results.
-				if (!here && this.options.windowOnly) continue;
+				if (!here && this.windowOnly()) continue;
 				const at = (this.options.now ?? (() => new Date()))().getTime();
 				const finished = row.runs
 					.filter(
@@ -930,6 +932,12 @@ export class ScheduledTasksService implements vscode.Disposable {
 		}
 	}
 
+	/** Whether this window keeps to its own projects' tasks. */
+	private windowOnly(): boolean {
+		const value = this.options.windowOnly;
+		return typeof value === "function" ? value() : value === true;
+	}
+
 	/** Whether a task belongs here: it has no project, or its project is open. */
 	private inThisWindow(task: Pick<ScheduledTask, "folder">): boolean {
 		return (
@@ -980,7 +988,7 @@ export class ScheduledTasksService implements vscode.Disposable {
 			...(await this.withCloudChats(cloudRows)),
 		].filter(
 			({ task }) =>
-				!this.options.windowOnly ||
+				!this.windowOnly() ||
 				options.everyWindow === true ||
 				this.inThisWindow(task),
 		);

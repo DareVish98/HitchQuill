@@ -1085,6 +1085,9 @@ export class AgentServer {
 	private readonly projectId: string;
 	private readonly runIdentities = new Map<string, RunIdentity>();
 	private readonly startingSessions = new Set<string>();
+	/** What happened to a chat's worktree that had gone (deleted after its
+	 * branch merged, or by hand): told in the chat when its next run starts. */
+	private readonly workLocationNotes = new Map<string, string>();
 	private readonly workLocationPending = new Map<
 		string,
 		Promise<WorkLocation | undefined>
@@ -3565,6 +3568,7 @@ export class AgentServer {
 							this.startingSessions.delete(params.sessionId);
 							throw error;
 						}
+						this.tellWorkLocationNote(params.sessionId, runId);
 						this.respond(request.id, {
 							accepted: true,
 							sessionId: params.sessionId,
@@ -11055,8 +11059,16 @@ export class AgentServer {
 				if (!next) return;
 				try {
 					const session = await this.sessions.get(sessionId);
-					const location = session?.workLocation;
-					const queuedRoot = next.contextMetadata?.workspaceRoot;
+					const location = session?.workLocation
+						? ((await this.recoverMissingWorktree(
+								sessionId,
+								session.workLocation,
+							)) ?? session.workLocation)
+						: undefined;
+					const queuedRoot =
+						location && location.path !== session?.workLocation?.path
+							? location.path
+							: next.contextMetadata?.workspaceRoot;
 					workspaceRootOverride =
 						typeof queuedRoot === "string" && queuedRoot !== location?.path
 							? await this.validateMultitaskWorktree(queuedRoot)
@@ -11082,6 +11094,7 @@ export class AgentServer {
 				type: "message_started",
 				messageId: message.id,
 			});
+			this.tellWorkLocationNote(sessionId, message.runId);
 			void this.runPrompt({
 				sessionId,
 				runId: message.runId,
@@ -11123,6 +11136,91 @@ export class AgentServer {
 		}
 	}
 
+	/** Says in the chat what became of a worktree that had gone. */
+	private tellWorkLocationNote(sessionId: string, runId: string): void {
+		const message = this.workLocationNotes.get(sessionId);
+		if (!message) return;
+		this.workLocationNotes.delete(sessionId);
+		this.emit(sessionId, runId, { type: "notice", level: "info", message });
+	}
+
+	/**
+	 * A chat whose worktree folder is gone (removed once its branch merged, or
+	 * by hand) carries on instead of stopping. When its branch still holds work
+	 * the default branch does not have, the worktree is made again from that
+	 * branch at the same place. Otherwise there is nothing to keep, so the chat
+	 * moves to the repository's own checkout. Returns the location to use, or
+	 * undefined when the worktree is there (or this is not a repository).
+	 */
+	private async recoverMissingWorktree(
+		sessionId: string,
+		location: WorkLocation,
+	): Promise<WorkLocation | undefined> {
+		if (location.mode === "shared") return undefined;
+		const mainRoot = await gitRoot(this.workspaceRoot);
+		if (!mainRoot || location.path === mainRoot) return undefined;
+		if (await realpath(location.path).catch(() => undefined)) return undefined;
+		const git = (args: string[]) =>
+			execGit("git", args, { cwd: mainRoot }).then(
+				({ stdout }) => stdout.trim(),
+				() => undefined,
+			);
+		// Forget the registration of the folder that went, so it can be reused.
+		await git(["worktree", "prune"]);
+		const branch = location.branch;
+		const tip = branch
+			? await git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])
+			: undefined;
+		const base =
+			(await git([
+				"symbolic-ref",
+				"--quiet",
+				"--short",
+				"refs/remotes/origin/HEAD",
+			])) ??
+			(await git(["rev-parse", "--abbrev-ref", "HEAD"])) ??
+			"HEAD";
+		const merged =
+			!tip ||
+			(await execGit("git", ["merge-base", "--is-ancestor", tip, base], {
+				cwd: mainRoot,
+			}).then(
+				() => true,
+				() => false,
+			));
+		if (!merged) {
+			const made = await git(["worktree", "add", location.path, branch]);
+			if (
+				made !== undefined &&
+				(await realpath(location.path).catch(() => undefined))
+			) {
+				this.workLocationNotes.set(
+					sessionId,
+					`This chat's worktree was gone, so it was made again from ${branch}, which still has work that is not in ${base}.`,
+				);
+				return location;
+			}
+		}
+		const current = (await git(["rev-parse", "--abbrev-ref", "HEAD"])) ?? base;
+		const commit = (await git(["rev-parse", "HEAD"])) ?? location.baseCommit;
+		const shared: WorkLocation = {
+			mode: "shared",
+			path: mainRoot,
+			branch: current,
+			baseRef: current,
+			baseCommit: commit,
+			nameSource: "auto",
+		};
+		await this.sessions.setWorkLocation(sessionId, shared);
+		this.workLocationNotes.set(
+			sessionId,
+			tip
+				? `This chat's worktree was gone and ${branch} is already in ${base}, so the chat carries on in the repository's checkout (${current}).`
+				: `This chat's worktree was gone and so is its branch ${branch}, so the chat carries on in the repository's checkout (${current}).`,
+		);
+		return shared;
+	}
+
 	private async ensureWorkLocation(
 		sessionId: string,
 		prompt: string,
@@ -11158,6 +11256,11 @@ export class AgentServer {
 					session.workLocation,
 					options.takeover,
 				);
+				const recovered = await this.recoverMissingWorktree(
+					sessionId,
+					session.workLocation,
+				);
+				if (recovered) return recovered;
 				if (
 					session.workLocation.mode !== "shared" ||
 					session.workLocation.path !== (await gitRoot(this.workspaceRoot))

@@ -1089,6 +1089,92 @@ describe("per-chat Git work locations", () => {
 		expect(listed.result.locations).toHaveLength(2);
 	});
 
+	it("carries on in the checkout when a merged chat's worktree was deleted", async () => {
+		const app = await fixture();
+		const first = await app.call("session/prompt", {
+			sessionId: "merged",
+			runId: "run-1",
+			prompt: "implement gamma change",
+		});
+		expect(first.error).toBeUndefined();
+		const path = first.result.worktreePath as string;
+		await waitFor(
+			async () =>
+				(await app.sessions.get("merged"))?.runs.at(-1)?.status === "completed",
+		);
+		// Its branch holds nothing beyond the default branch: merged, then removed.
+		await rm(path, { recursive: true, force: true });
+		const next = await app.call("session/prompt", {
+			sessionId: "merged",
+			runId: "run-2",
+			prompt: "is something broken?",
+			workLocationMode: undefined,
+		});
+		expect(next.error).toBeUndefined();
+		const root = await realpath(app.root);
+		expect(next.result.worktreePath ?? root).toBe(root);
+		const location = (await app.sessions.get("merged"))?.workLocation;
+		expect(location?.mode).toBe("shared");
+		expect(location?.path).toBe(root);
+		await waitFor(() =>
+			JSON.stringify(app.messages).includes(
+				"carries on in the repository's checkout",
+			),
+		);
+		await waitFor(
+			async () =>
+				(await app.sessions.get("merged"))?.runs.at(-1)?.status === "completed",
+		);
+	});
+
+	it("makes a deleted worktree again when its branch has unmerged work", async () => {
+		const app = await fixture();
+		const first = await app.call("session/prompt", {
+			sessionId: "unmerged",
+			runId: "run-1",
+			prompt: "implement delta change",
+		});
+		expect(first.error).toBeUndefined();
+		const path = first.result.worktreePath as string;
+		await waitFor(
+			async () =>
+				(await app.sessions.get("unmerged"))?.runs.at(-1)?.status ===
+				"completed",
+		);
+		await writeFile(join(path, "work.txt"), "kept\n");
+		execFileSync("git", ["-C", path, "add", "work.txt"]);
+		execFileSync("git", [
+			"-C",
+			path,
+			"-c",
+			"user.name=Test",
+			"-c",
+			"user.email=test@example.com",
+			"commit",
+			"-q",
+			"-m",
+			"work",
+		]);
+		await rm(path, { recursive: true, force: true });
+		const next = await app.call("session/prompt", {
+			sessionId: "unmerged",
+			runId: "run-2",
+			prompt: "carry on",
+			workLocationMode: undefined,
+		});
+		expect(next.error).toBeUndefined();
+		expect((await app.sessions.get("unmerged"))?.workLocation?.path).toBe(path);
+		expect(await readFile(join(path, "work.txt"), "utf8")).toBe("kept\n");
+		await waitFor(() =>
+			JSON.stringify(app.messages).includes("was made again from"),
+		);
+		await waitFor(
+			async () =>
+				(await app.sessions.get("unmerged"))?.runs.at(-1)?.status ===
+				"completed",
+		);
+	});
+
 	it("rejects sharing an active worktree without takeover", async () => {
 		const app = await fixture();
 		await app.sessions.create({ id: "first" });

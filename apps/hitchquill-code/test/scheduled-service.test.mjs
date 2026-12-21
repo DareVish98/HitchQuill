@@ -563,7 +563,7 @@ async function deliveryFixture(runs, over = {}) {
 		id: "cloud-1",
 		name: "MR sweep",
 		prompt: "Review the MRs",
-		folder: "",
+		folder: over.folder ?? "",
 		place: "cloud",
 		schedule: weekdays9,
 		permissions: "read-only",
@@ -587,9 +587,10 @@ async function deliveryFixture(runs, over = {}) {
 		daemon: f.daemon,
 		openFolders: () => [],
 		cloud,
+		...(over.projects ? { projects: over.projects, windowOnly: false } : {}),
 		now: () => new Date(f.clock.now),
 		scheduledHome: () => join(f.dir, "scheduled"),
-		fileChat: () => undefined,
+		fileChat: over.fileChat ?? (() => undefined),
 	});
 	return { ...f, svc, task, answers };
 }
@@ -645,6 +646,59 @@ test("a finished cloud run comes into a new chat once, with what it did", async 
 		);
 	} finally {
 		await f.cleanup();
+	}
+});
+
+test("a cloud run of a project no window has open comes into that project's chat", async () => {
+	const project = await mkdtemp(
+		join(tmpdir(), "hitchquill-scheduled-project-"),
+	);
+	const projectPrompts = [];
+	const projectRenamed = [];
+	const filed = [];
+	const asked = [];
+	const f = await deliveryFixture(() => [finishedRun()], {
+		folder: project,
+		fileChat: (task, sessionId) => filed.push([task.folder, sessionId]),
+		projects: {
+			on: () => true,
+			daemon: async (folder) => {
+				asked.push(folder);
+				return {
+					prompt: async (...args) => {
+						projectPrompts.push(args);
+						return { runId: "run-p", queued: false };
+					},
+					renameSession: async (...args) => {
+						projectRenamed.push(args);
+					},
+					getSession: async () => undefined,
+					onUpdate: () => ({ dispose() {} }),
+				};
+			},
+		},
+	});
+	try {
+		await f.store.setCloudChat(f.task.id, {
+			chatMode: "new",
+			since: "2026-11-10T00:00:00Z",
+		});
+		// Long after it finished: another project's results wait a while first.
+		f.clock.now = new Date("2026-11-21T09:05:00Z");
+		await f.svc.deliverCloudResults();
+		await new Promise((resolve) => setImmediate(resolve));
+		// The project's HitchQuill keeps it, not the window's (Personal).
+		assert.deepEqual(asked, [project]);
+		assert.equal(f.prompts.length, 0);
+		assert.equal(f.renamed.length, 0);
+		assert.equal(projectPrompts.length, 1);
+		const sessionId = projectPrompts[0][0];
+		assert.match(projectRenamed[0][1], /^Scheduled: MR sweep/);
+		// And it is filed in the project's Scheduled tasks folder.
+		assert.deepEqual(filed, [[project, sessionId]]);
+	} finally {
+		await f.cleanup();
+		await rm(project, { recursive: true, force: true });
 	}
 });
 

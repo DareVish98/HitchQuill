@@ -39,29 +39,11 @@ import {
 	showModalWarning,
 	showQuickPick,
 } from "./dialogs";
+import { unpackedMacApp } from "./macBundle";
 import { downloadInOtherWindow, SharedUpdateState } from "./updateState";
 import { runningTerminalCommands } from "./updateTerminals";
 
 const execFileAsync = promisify(execFile);
-
-/** Whether an unpacked Mac app has what it needs to start: its executable,
- * Info.plist and the Electron framework. A bundle missing any of them must
- * never replace the installed app. */
-export async function macBundleComplete(bundlePath: string): Promise<boolean> {
-	const name = path.basename(bundlePath, ".app");
-	for (const [relative, directory] of [
-		[`Contents/MacOS/${name}`, false],
-		["Contents/Info.plist", false],
-		["Contents/Frameworks/Electron Framework.framework", true],
-	] as const) {
-		const info = await stat(path.join(bundlePath, relative)).catch(
-			() => undefined,
-		);
-		if (!info || (directory ? !info.isDirectory() : !info.isFile()))
-			return false;
-	}
-	return true;
-}
 
 type Channel = "stable" | "beta" | "nightly";
 type Manifest = SignedUpdateManifest;
@@ -581,12 +563,14 @@ export class HitchQuillUpdateService implements vscode.Disposable {
 		if (pending) return pending;
 		const run = (async () => {
 			let staging = path.join(path.dirname(zip), "app");
+			// The zip's app, whatever the running copy is called.
 			const name = path.basename(bundle);
+			const ready = await unpackedMacApp(staging, name);
 			if (
-				(await macBundleComplete(path.join(staging, name))) &&
+				ready &&
 				(await stat(path.join(staging, ".extracted")).catch(() => undefined))
 			)
-				return path.join(staging, name);
+				return ready;
 			// Say so while it unpacks: the card and status bar show a spinner, not a
 			// restart that cannot work yet.
 			this.preparing = version;
@@ -610,8 +594,8 @@ export class HitchQuillUpdateService implements vscode.Disposable {
 					staging = path.join(path.dirname(zip), `app-${Date.now()}`);
 				}
 				await execFileAsync("ditto", ["-x", "-k", zip, staging]);
-				const fresh = path.join(staging, name);
-				if (!(await macBundleComplete(fresh))) return undefined;
+				const fresh = await unpackedMacApp(staging, name);
+				if (!fresh) return undefined;
 				await writeFile(
 					path.join(staging, ".extracted"),
 					new Date().toISOString(),
@@ -674,7 +658,8 @@ APP=${JSON.stringify(bundle)}
 FRESH=${JSON.stringify(fresh)}
 STAGING=${JSON.stringify(staging)}
 ZIP=${JSON.stringify(zip)}
-NAME=${JSON.stringify(path.basename(bundle, ".app"))}
+# The new app's own name, which can differ from the running copy's.
+FRESH_NAME=${JSON.stringify(path.basename(fresh, ".app"))}
 # Everything this script does is written next to it, so a restart that does not
 # come back can be explained afterwards instead of guessed at.
 exec >> ${JSON.stringify(path.join(path.dirname(zip), "install.log"))} 2>&1
@@ -724,7 +709,7 @@ pkill -f "$APP/Contents/.*chrome_crashpad_handler" 2>/dev/null
 # (something else deleted part of it while this waited), unpack it again from
 # the verified download, and if that fails too keep the installed app.
 complete() {
-  [ -x "$FRESH/Contents/MacOS/$NAME" ] && [ -f "$FRESH/Contents/Info.plist" ] && [ -d "$FRESH/Contents/Frameworks/Electron Framework.framework" ]
+  [ -x "$FRESH/Contents/MacOS/$FRESH_NAME" ] && [ -f "$FRESH/Contents/Info.plist" ] && [ -d "$FRESH/Contents/Frameworks/Electron Framework.framework" ]
 }
 if ! complete; then
   say "the new app is incomplete; unpacking it again from the download"

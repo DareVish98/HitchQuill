@@ -1,0 +1,91 @@
+/* The app's own rules for the review pane: what HitchQuill Code's editor
+ * gave its Review panel and its tabs, here inside the pane's shadow root. */
+:host {
+	display: block;
+	min-height: 100%;
+	background: var(--t-surface-1);
+}
+
+#review {
+	min-height: 100%;
+}
+
+.rv-empty {
+	margin: 0;
+	padding: 24px 16px;
+	color: var(--t-muted);
+}
+
+.rv-stale {
+	margin: 4px 12px;
+	font-size: var(--t-text-sm);
+}
+
+.rv-proc-output {
+	max-height: 320px;
+	overflow: auto;
+}
+
+/* The views the shell opens as editor tabs open here over the window. */
+.rv-sheet-scrim {
+	position: fixed;
+	inset: 0;
+	z-index: 50;
+	display: flex;
+	align-items: stretch;
+	justify-content: center;
+	padding: 28px 32px;
+	background: rgba(0, 0, 0, 0.45);
+}
+
+.rv-sheet {
+	display: flex;
+	flex-direction: column;
+	width: min(1400px, 100%);
+	min-height: 0;
+	overflow: hidden;
+	background: var(--t-surface-0);
+	border: 1px solid var(--t-border);
+	border-radius: var(--t-radius-lg, 8px);
+	box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+}
+
+.rv-sheet-bar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: none;
+	height: 36px;
+	padding: 0 8px 0 14px;
+	border-bottom: 1px solid var(--t-border);
+	background: var(--t-surface-1);
+}
+
+.rv-sheet-title {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 600;
+}
+
+.rv-sheet-body {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+}
+
+/* The full views were written to fill a window: here they fill the sheet. */
+.rv-sheet-body > #changes,
+.rv-sheet-body > #jira,
+.rv-sheet-body > #pipeline,
+.rv-sheet-body#changes,
+.rv-sheet-body#jira,
+.rv-sheet-body#pipeline {
+	min-height: 100%;
+}
+
+.rv-sheet-changes .ch-side {
+	max-height: calc(100vh - 56px - 36px - var(--ch-top-h, 48px));
+}

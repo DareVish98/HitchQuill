@@ -1,0 +1,85 @@
+/* What the app adds to HitchQuill Code's chat stylesheet: the chat fills its
+   column (the shell's chat is a page of its own), and the panel that shows a
+   sub-agent's output (the shell opens it in an editor tab). */
+
+:host {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+	position: relative;
+	background: var(--t-surface-0);
+}
+
+.hq-chat-doc-scrim {
+	position: absolute;
+	inset: 0;
+	z-index: 50;
+	display: grid;
+	place-items: center;
+	padding: 32px;
+	background: color-mix(in srgb, var(--t-surface-0) 60%, transparent);
+}
+
+.hq-chat-doc {
+	display: flex;
+	flex-direction: column;
+	width: min(760px, 100%);
+	max-height: 100%;
+	border: 1px solid var(--t-line);
+	border-radius: var(--chat-radius-box, 8px);
+	background: var(--t-surface-1);
+	box-shadow: 0 12px 40px rgb(0 0 0 / 30%);
+}
+
+.hq-chat-doc-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 10px 12px 10px 16px;
+	border-bottom: 1px solid var(--t-line);
+	font-size: var(--chat-text-header, 14px);
+}
+
+.hq-chat-doc-body {
+	overflow: auto;
+	padding: 12px 16px 16px;
+	font-size: var(--chat-text, 13.5px);
+}
+
+.artifact-card {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin: 6px 0;
+	padding: 8px 12px;
+	border: 1px solid var(--t-line);
+	border-radius: var(--chat-radius-box, 8px);
+}
+
+.artifact-card-text {
+	display: grid;
+	flex: 1;
+	min-width: 0;
+}
+
+.artifact-card-detail {
+	color: var(--t-muted);
+	font-size: var(--chat-text-meta, 11.5px);
+}
+
+.ctx-list {
+	display: grid;
+	grid-template-columns: 1fr auto;
+	gap: 2px 16px;
+	margin: 8px 0;
+}
+
+.ctx-list dd {
+	margin: 0;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}

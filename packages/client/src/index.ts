@@ -3015,3 +3015,5 @@ export class HitchQuillClient {
 		await this.rpc.stop();
 	}
 }
+
+export { supervisedTransport } from "./supervised.js";

@@ -1,0 +1,57 @@
+/* The screen's own box: the shell's page rules fill it, its dialog and
+ * notes stay inside it (a transformed host holds position: fixed). */
+:host {
+	display: block;
+	height: 100%;
+	overflow: hidden;
+	transform: translateZ(0);
+	background: var(--t-surface-0);
+}
+
+.sc-scroll {
+	height: 100%;
+	overflow-y: auto;
+}
+
+/* A cloud run's page under the app's top bar. */
+.sc-scroll.is-run {
+	overflow: hidden;
+}
+
+.ct-app {
+	height: 100%;
+}
+
+.ct-back {
+	align-self: flex-start;
+	margin: 0 0 6px -6px;
+}
+
+/* The latest run on a task's own page: its answer and what it left. */
+.sc-latest {
+	padding: 12px 14px;
+	display: grid;
+	gap: 8px;
+}
+
+.sc-latest .lib-sched-buttons {
+	margin: 0;
+}
+
+.sc-notes {
+	display: grid;
+	gap: 4px;
+	margin: 0 0 12px;
+}
+
+.sc-notes p {
+	margin: 0;
+}
+
+.sc-latest p {
+	margin: 0;
+}
+
+.lib-back {
+	justify-self: start;
+}

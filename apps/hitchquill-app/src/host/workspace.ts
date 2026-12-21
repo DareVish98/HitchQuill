@@ -1,0 +1,831 @@
+/**
+ * The workspace screen's requests: the chat list of every city (a city is a
+ * repository; Personal holds the chats that belong to no project), the chat
+ * folders each city keeps, pins, renames, deletes, forks, exports and the
+ * folders the app works in. A chat's own transcript and runs are chat.ts's.
+ *
+ * Listing never starts a daemon for a city that is not running: its saved
+ * chats are read from its session file instead, as HitchQuill Code does. The
+ * home folder's daemon is the app's own and always asked.
+ */
+import { readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import {
+	type ChatFolder,
+	createChatFolder,
+	deleteChatFolder,
+	moveChatFolder,
+	moveChatSession,
+	readChatFolders,
+	renameChatFolder,
+} from "@shell/chatFolders";
+import { cityLook, PERSONAL_CITY } from "@shell/cityIdentity";
+import { listCities, type RepoCity } from "@shell/repoCities";
+import { flag, id, list, optionalId, RequestError, text } from "./check.js";
+import { type Handlers, type HostContext, handler } from "./types.js";
+
+const PINNED = "workspace.pinned";
+const DISMISSED = "workspace.dismissed";
+const ADDED = "folders";
+/** Chats read per folder; past this the city says there are more. */
+const PER_FOLDER = 200;
+/** Folders of one city read for chats (a repository's worktrees). */
+const ROOTS_PER_CITY = 8;
+const CITIES_TTL = 10_000;
+
+/** A city as the page sees it. `folder` is where its new chats start. */
+export type WorkspaceCity = {
+	key: string;
+	name: string;
+	accent: string;
+	personal: boolean;
+	folder: string;
+	/** Its HitchQuill runs now (otherwise its chats come from the last save). */
+	live: boolean;
+	/** Its chats are encrypted at rest and its HitchQuill is not running. */
+	locked?: boolean;
+	/** Folders of it that hold more chats than were listed. */
+	more: number;
+	/** Added in the app (so it can be removed again). */
+	added?: boolean;
+};
+
+export type WorkspaceChat = {
+	id: string;
+	sessionId: string;
+	title: string;
+	city: string;
+	/** The folder whose daemon holds it. */
+	folder: string;
+	status: string;
+	ask?: string;
+	error?: string;
+	needsAction?: boolean;
+	activityAt: string;
+	updatedAt: string;
+	createdAt: string;
+	parentSessionId?: string;
+	sideChat?: boolean;
+	folderId?: string;
+	preview?: string;
+	pendingApprovals?: number;
+};
+
+export type WorkspaceFolder = {
+	id: string;
+	name: string;
+	parentId?: string;
+	city: string;
+};
+
+export type WorkspaceList = {
+	cities: WorkspaceCity[];
+	chats: WorkspaceChat[];
+	folders: WorkspaceFolder[];
+	pinned: string[];
+	connection: "connected" | "disconnected";
+	detail?: string;
+};
+
+/** A city with the folders the app may use in it. */
+export type CityPlace = {
+	key: string;
+	name: string;
+	accent: string;
+	personal: boolean;
+	/** Where its chat folders are kept and its new chats start. */
+	primary: string;
+	roots: string[];
+	live: string[];
+};
+
+/** A summary as a daemon or a session file gives it. */
+export type SummaryLike = {
+	id: string;
+	title?: string;
+	createdAt?: string;
+	updatedAt?: string;
+	isRunning?: boolean;
+	parentSessionId?: string;
+	sideChat?: boolean;
+};
+
+export type RunLike = {
+	identity: { threadId: string; legacySessionId?: string; kind: string };
+	status: string;
+	updatedAt: string;
+	error?: string;
+};
+
+export type ApprovalLike = {
+	sessionId: string;
+	reason: string;
+	command?: string;
+	args?: string[];
+};
+
+let cachedCities: { at: number; list: CityPlace[] } | undefined;
+
+/** Forgets the cities, so the next list reads the folders again. */
+export function forgetCities(): void {
+	cachedCities = undefined;
+}
+
+/**
+ * The app's folders grouped into cities: the home folder is Personal, every
+ * other folder joins its repository's city. Only folders the app may use
+ * (context.folders()) are kept.
+ */
+export function placeCities(
+	folders: ReadonlyArray<{ path: string; name: string; home: boolean }>,
+	repo: readonly RepoCity[],
+): CityPlace[] {
+	const home = folders.find((folder) => folder.home);
+	const allowed = new Set(folders.map((folder) => folder.path));
+	const personal = repo.find((city) => city.key === PERSONAL_CITY);
+	const homePath = home?.path ?? "";
+	const out: CityPlace[] = [
+		{
+			key: PERSONAL_CITY,
+			name: "Personal",
+			accent:
+				personal?.look.palette.accent ??
+				cityLook(PERSONAL_CITY, undefined).palette.accent,
+			personal: true,
+			primary: homePath,
+			roots: homePath ? [homePath] : [],
+			live: homePath ? [homePath] : [],
+		},
+	];
+	// The repository cities' own Personal (the system's home) folds into the
+	// app's Personal: the app has one place for chats with no project.
+	const placed = new Set([homePath, ...(personal?.roots ?? [])]);
+	for (const city of repo) {
+		if (city.key === PERSONAL_CITY) continue;
+		const roots = city.roots.filter(
+			(root) => allowed.has(root) && !placed.has(root),
+		);
+		if (!roots.length) continue;
+		for (const root of roots) placed.add(root);
+		out.push({
+			key: city.key,
+			name: city.name,
+			accent: city.look.palette.accent,
+			personal: false,
+			primary: roots.includes(city.primary) ? city.primary : roots[0],
+			roots,
+			live: city.live.filter((root) => roots.includes(root)),
+		});
+	}
+	// A folder the cities did not cover (added a moment ago) is a city of its own.
+	for (const folder of folders)
+		if (!placed.has(folder.path)) {
+			placed.add(folder.path);
+			out.push({
+				key: `folder:${folder.path}`,
+				name: folder.name,
+				accent: cityLook(`folder:${folder.path}`, undefined).palette.accent,
+				personal: false,
+				primary: folder.path,
+				roots: [folder.path],
+				live: [],
+			});
+		}
+	return out;
+}
+
+async function cities(
+	context: HostContext,
+	fresh = false,
+): Promise<CityPlace[]> {
+	if (!fresh && cachedCities && Date.now() - cachedCities.at < CITIES_TTL)
+		return cachedCities.list;
+	const folders = await context.folders();
+	const repo = await listCities({
+		roots: folders.map((folder) => folder.path),
+	}).catch(() => [] as RepoCity[]);
+	const list = placeCities(folders, repo);
+	cachedCities = { at: Date.now(), list };
+	return list;
+}
+
+async function cityByKey(context: HostContext, key: string) {
+	const city = (await cities(context)).find((item) => item.key === key);
+	if (!city) throw new RequestError("That project is not one of the app's");
+	return city;
+}
+
+/** The chats a folder's session file holds, when its daemon is not running. */
+export async function readSavedChats(
+	root: string,
+): Promise<SummaryLike[] | "encrypted" | undefined> {
+	try {
+		const parsed = JSON.parse(
+			await readFile(join(root, ".hitchquill", "sessions.json"), "utf8"),
+		) as Record<string, unknown>;
+		if (!parsed || typeof parsed !== "object") return undefined;
+		if (
+			/^(hitchquill|tandem)-encrypted-session-store$/.test(
+				String((parsed as { format?: unknown }).format),
+			)
+		)
+			return "encrypted";
+		return Object.values(parsed)
+			.filter(
+				(value): value is Record<string, unknown> =>
+					!!value &&
+					typeof value === "object" &&
+					typeof (value as { id?: unknown }).id === "string",
+			)
+			.map((value) => ({
+				id: String(value.id),
+				...(typeof value.title === "string" ? { title: value.title } : {}),
+				...(typeof value.createdAt === "string"
+					? { createdAt: value.createdAt }
+					: {}),
+				...(typeof value.updatedAt === "string"
+					? { updatedAt: value.updatedAt }
+					: {}),
+				...(typeof value.parentSessionId === "string"
+					? { parentSessionId: value.parentSessionId }
+					: {}),
+				...(value.sideChat === true ? { sideChat: true } : {}),
+			}));
+	} catch {
+		return undefined;
+	}
+}
+
+/** "Approve: pnpm test" for an approval, as the chat list shows it. */
+export function approvalAsk(approval: ApprovalLike): string {
+	const command = [approval.command, ...(approval.args ?? [])]
+		.filter(Boolean)
+		.join(" ");
+	return command ? `Approve: ${command}` : approval.reason;
+}
+
+/**
+ * What one chat is doing, from the approvals its daemon waits on and its
+ * newest run: waiting on you, running, failed (until dismissed), done or idle.
+ */
+export function chatStatus(
+	summary: SummaryLike,
+	approvals: readonly ApprovalLike[],
+	latest: RunLike | undefined,
+	dismissedAt: string | undefined,
+): Pick<WorkspaceChat, "status" | "ask" | "error" | "needsAction"> {
+	const waiting = approvals.filter((item) => item.sessionId === summary.id);
+	if (waiting.length)
+		return { status: "waiting_approval", ask: approvalAsk(waiting[0]) };
+	const status = latest?.status;
+	if (status === "waiting")
+		return { status: "needs_input", ask: "Asked you a question" };
+	if (status === "running" || status === "queued" || status === "recovering")
+		return { status: "running" };
+	if (summary.isRunning) return { status: "running" };
+	if (status === "failed") {
+		const dismissed =
+			dismissedAt !== undefined &&
+			Date.parse(dismissedAt) >= Date.parse(latest?.updatedAt ?? "");
+		return {
+			status: "failed",
+			...(latest?.error ? { error: latest.error } : {}),
+			...(dismissed ? {} : { needsAction: true }),
+		};
+	}
+	if (status === "completed") return { status: "completed" };
+	return { status: "idle" };
+}
+
+/** Each chat's newest primary run. */
+export function latestRuns(runs: readonly RunLike[]): Map<string, RunLike> {
+	const out = new Map<string, RunLike>();
+	for (const run of runs) {
+		if (run.identity.kind !== "primary") continue;
+		const key = run.identity.legacySessionId ?? run.identity.threadId;
+		const seen = out.get(key);
+		if (!seen || Date.parse(run.updatedAt) > Date.parse(seen.updatedAt))
+			out.set(key, run);
+	}
+	return out;
+}
+
+/**
+ * The ids an orchestration owns (its parent and every step under it): they
+ * live on the Orchestrations screen, not in the chat list.
+ */
+export function orchestrationIds(
+	folders: readonly ChatFolder[],
+	membership: Readonly<Record<string, string>>,
+	summaries: readonly SummaryLike[],
+): Set<string> {
+	const orchestrationFolders = new Set(
+		folders
+			.filter((folder) => folder.kind === "orchestration")
+			.map((folder) => folder.id),
+	);
+	const owned = new Set<string>();
+	for (const folder of folders)
+		if (folder.kind === "orchestration" && folder.parentSessionId)
+			owned.add(folder.parentSessionId);
+	for (const [sessionId, folderId] of Object.entries(membership))
+		if (orchestrationFolders.has(folderId)) owned.add(sessionId);
+	for (let size = -1; size !== owned.size; ) {
+		size = owned.size;
+		for (const summary of summaries)
+			if (
+				summary.parentSessionId &&
+				!summary.sideChat &&
+				owned.has(summary.parentSessionId)
+			)
+				owned.add(summary.id);
+	}
+	return owned;
+}
+
+/** Same rule as HitchQuill Code's: sibling folders need distinct names. */
+export function folderNameClash(
+	folders: ReadonlyArray<{ id: string; name: string; parentId?: string }>,
+	name: string,
+	parentId?: string,
+	exceptId?: string,
+): string | undefined {
+	const wanted = name.trim();
+	if (!wanted) return "A folder name is required.";
+	if (wanted.length > 120) return "Folder names can be up to 120 characters.";
+	const lower = wanted.toLocaleLowerCase();
+	const clash = folders.some(
+		(folder) =>
+			folder.id !== exceptId &&
+			(folder.parentId || undefined) === (parentId || undefined) &&
+			folder.name.trim().toLocaleLowerCase() === lower,
+	);
+	return clash ? `A folder named “${wanted}” is already here.` : undefined;
+}
+
+/** A message as one line for the row's preview. */
+export function previewOf(content: unknown): string | undefined {
+	if (typeof content !== "string") return undefined;
+	const line = content
+		.replace(/[`*_#>]+/g, "")
+		.replace(/\s+/g, " ")
+		.trim()
+		.slice(0, 160);
+	return line || undefined;
+}
+
+type FolderChats = {
+	root: string;
+	chats: SummaryLike[];
+	approvals: ApprovalLike[];
+	runs: Map<string, RunLike>;
+	previews: Map<string, string>;
+	locked?: boolean;
+	error?: string;
+};
+
+async function readFolder(
+	context: HostContext,
+	city: CityPlace,
+	root: string,
+): Promise<FolderChats> {
+	const none = () => ({
+		approvals: [],
+		runs: new Map<string, RunLike>(),
+		previews: new Map<string, string>(),
+	});
+	if (city.live.includes(root))
+		try {
+			const client = await context.client(root);
+			const [chats, approvals, runs, sessions] = await Promise.all([
+				client.listSessionSummaries({ limit: PER_FOLDER }),
+				client
+					.listApprovals()
+					.then((result) => result.items as ApprovalLike[])
+					.catch(() => [] as ApprovalLike[]),
+				client.listRuns({ limit: 300 }).catch(() => []),
+				client
+					.listSessions({ limit: 60, messageTail: 1 })
+					.catch(() => [] as Array<{ id: string; messages: unknown[] }>),
+			]);
+			const previews = new Map<string, string>();
+			for (const session of sessions) {
+				const last = session.messages.at(-1) as
+					| { content?: unknown }
+					| undefined;
+				const preview = previewOf(last?.content);
+				if (preview) previews.set(session.id, preview);
+			}
+			return {
+				root,
+				chats,
+				approvals,
+				runs: latestRuns(runs as RunLike[]),
+				previews,
+			};
+		} catch (error) {
+			// The home daemon must answer; another city's may have just stopped.
+			if (city.personal)
+				return {
+					root,
+					chats: [],
+					...none(),
+					error: (error as Error).message,
+				};
+		}
+	const saved = await readSavedChats(root);
+	return {
+		root,
+		chats: Array.isArray(saved) ? saved : [],
+		...none(),
+		...(saved === "encrypted" ? { locked: true } : {}),
+	};
+}
+
+async function listWorkspace(
+	context: HostContext,
+	fresh: boolean,
+): Promise<WorkspaceList> {
+	const places = await cities(context, fresh);
+	const dismissed =
+		context.settings.get<Record<string, string>>(DISMISSED) ?? {};
+	const added = new Set(context.settings.get<string[]>(ADDED) ?? []);
+	const out: WorkspaceList = {
+		cities: [],
+		chats: [],
+		folders: [],
+		pinned: context.settings.get<string[]>(PINNED) ?? [],
+		connection: "connected",
+	};
+	const seen = new Set<string>();
+	const perCity = await Promise.all(
+		places.map(async (city) => ({
+			city,
+			layout: city.primary
+				? readChatFolders(city.primary)
+				: { folders: [] as ChatFolder[], membership: {} },
+			folders: await Promise.all(
+				city.roots
+					.slice(0, ROOTS_PER_CITY)
+					.map((root) => readFolder(context, city, root)),
+			),
+		})),
+	);
+	for (const { city, layout, folders } of perCity) {
+		const owned = orchestrationIds(
+			layout.folders,
+			layout.membership,
+			folders.flatMap((folder) => folder.chats),
+		);
+		let more = 0;
+		let locked = false;
+		for (const folder of folders) {
+			if (folder.error) {
+				out.connection = "disconnected";
+				out.detail = folder.error;
+			}
+			if (folder.locked) locked = true;
+			if (folder.chats.length >= PER_FOLDER) more += 1;
+			for (const summary of folder.chats) {
+				if (!summary.id || seen.has(summary.id) || owned.has(summary.id))
+					continue;
+				seen.add(summary.id);
+				const at = summary.updatedAt ?? summary.createdAt ?? "";
+				const folderId = (layout.membership as Record<string, string>)[
+					summary.id
+				];
+				const preview = folder.previews.get(summary.id);
+				const waiting = folder.approvals.filter(
+					(item) => item.sessionId === summary.id,
+				).length;
+				out.chats.push({
+					id: summary.id,
+					sessionId: summary.id,
+					title: summary.title?.trim() || "New chat",
+					city: city.key,
+					folder: folder.root,
+					...chatStatus(
+						summary,
+						folder.approvals,
+						folder.runs.get(summary.id),
+						dismissed[summary.id],
+					),
+					activityAt: at,
+					updatedAt: at,
+					createdAt: summary.createdAt ?? at,
+					...(summary.parentSessionId
+						? { parentSessionId: summary.parentSessionId }
+						: {}),
+					...(summary.sideChat ? { sideChat: true } : {}),
+					...(folderId ? { folderId } : {}),
+					...(preview ? { preview } : {}),
+					...(waiting ? { pendingApprovals: waiting } : {}),
+				});
+			}
+		}
+		for (const folder of layout.folders)
+			if (folder.kind !== "orchestration")
+				out.folders.push({
+					id: folder.id,
+					name: folder.name,
+					...(folder.parentId ? { parentId: folder.parentId } : {}),
+					city: city.key,
+				});
+		const live = city.live.length > 0;
+		out.cities.push({
+			key: city.key,
+			name: city.name,
+			accent: city.accent,
+			personal: city.personal,
+			folder: city.primary,
+			live,
+			more,
+			...(locked && !live ? { locked: true } : {}),
+			...(city.roots.some((root) => added.has(root)) ? { added: true } : {}),
+		});
+	}
+	return out;
+}
+
+/** The ids of a city's chats, read fresh. */
+async function chatsOfCity(context: HostContext, city: CityPlace) {
+	const folders = await Promise.all(
+		city.roots
+			.slice(0, ROOTS_PER_CITY)
+			.map((root) => readFolder(context, city, root)),
+	);
+	return new Set(
+		folders.flatMap((folder) => folder.chats.map((chat) => chat.id)),
+	);
+}
+
+function folderPath(input: Record<string, unknown>): string | undefined {
+	return input.folder === undefined || input.folder === null
+		? undefined
+		: text(input.folder, "folder", { max: 4096 });
+}
+
+function cityKey(value: unknown): string {
+	return text(value, "city", { max: 4200 });
+}
+
+function folderName(value: unknown): string {
+	return text(value, "name", { max: 120 }).trim();
+}
+
+function ids(value: unknown): string[] {
+	return list(value, "sessionIds", (entry, name) => id(entry, name), 500);
+}
+
+export const workspaceHandlers: Handlers = {
+	"workspace.list": handler(
+		(input) => ({ fresh: flag(input.fresh, "fresh") }),
+		(params, context) => listWorkspace(context, params.fresh),
+	),
+	"workspace.rename": handler(
+		(input) => ({
+			folder: folderPath(input),
+			sessionId: id(input.sessionId, "sessionId"),
+			title: text(input.title, "title", { max: 200 }).trim(),
+		}),
+		async ({ folder, sessionId, title }, context) => {
+			const session = await (await context.client(folder)).renameSession({
+				sessionId,
+				title,
+			});
+			return { title: session.title };
+		},
+	),
+	"workspace.delete": handler(
+		(input) => ({
+			folder: folderPath(input),
+			sessionId: id(input.sessionId, "sessionId"),
+		}),
+		async ({ folder, sessionId }, context) => {
+			const result = await (await context.client(folder)).deleteSession({
+				sessionId,
+				includeChildren: true,
+			});
+			const pinned = context.settings.get<string[]>(PINNED) ?? [];
+			if (pinned.includes(sessionId))
+				await context.settings.set(
+					PINNED,
+					pinned.filter((item) => item !== sessionId),
+				);
+			return result;
+		},
+	),
+	"workspace.fork": handler(
+		(input) => ({
+			folder: folderPath(input),
+			sessionId: id(input.sessionId, "sessionId"),
+		}),
+		async ({ folder, sessionId }, context) => {
+			const session = await (await context.client(folder)).forkSession({
+				sessionId,
+				sideChat: false,
+			});
+			return { sessionId: session.id, title: session.title };
+		},
+	),
+	"workspace.export": handler(
+		(input) => ({
+			folder: folderPath(input),
+			sessionId: id(input.sessionId, "sessionId"),
+		}),
+		async ({ folder, sessionId }, context) => {
+			const result = await (await context.client(folder)).exportSession({
+				sessionId,
+				format: "markdown",
+				shareSafe: true,
+			});
+			return { content: result.content };
+		},
+	),
+	"workspace.summary": handler(
+		(input) => ({
+			folder: folderPath(input),
+			sessionId: id(input.sessionId, "sessionId"),
+		}),
+		async ({ folder, sessionId }, context) => {
+			const session = await (await context.client(folder)).getSession(
+				sessionId,
+			);
+			return {
+				title: session?.title ?? "",
+				summary: session?.chatSummary?.text ?? "",
+				...(session?.chatSummary?.updatedAt
+					? { updatedAt: session.chatSummary.updatedAt }
+					: {}),
+			};
+		},
+	),
+	"workspace.pin": handler(
+		(input) => ({
+			sessionId: id(input.sessionId, "sessionId"),
+			pinned: flag(input.pinned, "pinned"),
+		}),
+		async ({ sessionId, pinned }, context) => {
+			const rest = (context.settings.get<string[]>(PINNED) ?? []).filter(
+				(item) => item !== sessionId,
+			);
+			const next = (pinned ? [sessionId, ...rest] : rest).slice(0, 200);
+			await context.settings.set(PINNED, next);
+			return { pinned: next };
+		},
+	),
+	"workspace.dismissFailure": handler(
+		(input) => ({ sessionIds: ids(input.sessionIds) }),
+		async ({ sessionIds }, context) => {
+			const dismissed = {
+				...(context.settings.get<Record<string, string>>(DISMISSED) ?? {}),
+			};
+			const now = new Date().toISOString();
+			for (const sessionId of sessionIds) dismissed[sessionId] = now;
+			const kept = Object.entries(dismissed)
+				.sort(([, a], [, b]) => b.localeCompare(a))
+				.slice(0, 500);
+			await context.settings.set(DISMISSED, Object.fromEntries(kept));
+			return { ok: true };
+		},
+	),
+	"workspace.createFolder": handler(
+		(input) => ({
+			city: cityKey(input.city),
+			name: folderName(input.name),
+			parentId: optionalId(input.parentId, "parentId"),
+		}),
+		async ({ city, name, parentId }, context) => {
+			const place = await cityByKey(context, city);
+			const layout = readChatFolders(place.primary, true);
+			if (parentId && !layout.folders.some((item) => item.id === parentId))
+				return { error: "That folder is gone." };
+			const clash = folderNameClash(layout.folders, name, parentId);
+			if (clash) return { error: clash };
+			const folder = createChatFolder(place.primary, name, parentId);
+			return { folder: { id: folder.id, name: folder.name, city } };
+		},
+	),
+	"workspace.renameFolder": handler(
+		(input) => ({
+			city: cityKey(input.city),
+			folderId: id(input.folderId, "folderId"),
+			name: folderName(input.name),
+		}),
+		async ({ city, folderId, name }, context) => {
+			const place = await cityByKey(context, city);
+			const layout = readChatFolders(place.primary, true);
+			const folder = layout.folders.find((item) => item.id === folderId);
+			if (!folder) return { error: "That folder is gone." };
+			const clash = folderNameClash(
+				layout.folders,
+				name,
+				folder.parentId,
+				folder.id,
+			);
+			if (clash) return { error: clash };
+			renameChatFolder(place.primary, folderId, name);
+			return { ok: true };
+		},
+	),
+	"workspace.deleteFolder": handler(
+		(input) => ({
+			city: cityKey(input.city),
+			folderId: id(input.folderId, "folderId"),
+		}),
+		async ({ city, folderId }, context) => {
+			const place = await cityByKey(context, city);
+			deleteChatFolder(place.primary, folderId);
+			return { ok: true };
+		},
+	),
+	"workspace.moveFolder": handler(
+		(input) => ({
+			city: cityKey(input.city),
+			folderId: id(input.folderId, "folderId"),
+			parentId: optionalId(input.parentId, "parentId"),
+		}),
+		async ({ city, folderId, parentId }, context) => {
+			const place = await cityByKey(context, city);
+			try {
+				moveChatFolder(place.primary, folderId, parentId);
+			} catch (error) {
+				return { error: (error as Error).message };
+			}
+			return { ok: true };
+		},
+	),
+	"workspace.moveChats": handler(
+		(input) => ({
+			city: cityKey(input.city),
+			sessionIds: ids(input.sessionIds),
+			folderId: optionalId(input.folderId, "folderId"),
+		}),
+		async ({ city, sessionIds, folderId }, context) => {
+			const place = await cityByKey(context, city);
+			const layout = readChatFolders(place.primary, true);
+			if (folderId && !layout.folders.some((item) => item.id === folderId))
+				return { error: "That folder is gone.", moved: 0 };
+			// Only the city's own chats file into its folders.
+			const known = await chatsOfCity(context, place);
+			let moved = 0;
+			for (const sessionId of sessionIds) {
+				if (!known.has(sessionId)) continue;
+				moveChatSession(place.primary, sessionId, folderId);
+				moved++;
+			}
+			return { moved, skipped: sessionIds.length - moved };
+		},
+	),
+	"workspace.restartDaemon": handler(
+		(input) => ({ folder: folderPath(input) }),
+		async ({ folder }, context) => {
+			await (await context.client(folder)).restart();
+			return { ok: true };
+		},
+	),
+	"workspace.addFolder": handler(
+		() => ({}),
+		async (_params, context) => {
+			// Picked in the system's own dialog: the page never names a path.
+			const { dialog } = await import("electron");
+			const picked = await dialog.showOpenDialog({
+				title: "Add a project folder",
+				buttonLabel: "Add",
+				properties: ["openDirectory", "createDirectory"],
+			});
+			const path = picked.canceled ? undefined : picked.filePaths[0];
+			if (!path) return { added: false };
+			const folder = resolve(path);
+			const added = context.settings.get<string[]>(ADDED) ?? [];
+			if (!added.includes(folder))
+				await context.settings.set(ADDED, [...added, folder]);
+			forgetCities();
+			return { added: true };
+		},
+	),
+	"workspace.removeFolder": handler(
+		(input) => ({ city: cityKey(input.city) }),
+		async ({ city }, context) => {
+			const place = await cityByKey(context, city);
+			const added = context.settings.get<string[]>(ADDED) ?? [];
+			const next = added.filter((root) => !place.roots.includes(root));
+			if (next.length === added.length)
+				return {
+					removed: false,
+					reason: "HitchQuill found this project on its own, so it stays.",
+				};
+			await context.settings.set(ADDED, next);
+			forgetCities();
+			return { removed: true };
+		},
+	),
+	"workspace.reveal": handler(
+		(input) => ({ city: cityKey(input.city) }),
+		async ({ city }, context) => {
+			const place = await cityByKey(context, city);
+			await context.openExternal(place.primary);
+			return { ok: true };
+		},
+	),
+};

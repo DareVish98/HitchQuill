@@ -1,0 +1,107 @@
+/* The Admin screen, in the shell's tokens (media/tokens.css). */
+.hq-admin {
+	height: 100%;
+	overflow: auto;
+	background: var(--t-surface-0);
+	color: var(--t-fg);
+	font-family: var(--t-font);
+	font-size: 14px;
+	line-height: 1.45;
+}
+
+.hq-admin-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 16px;
+	max-width: 1160px;
+	margin: 0 auto;
+	padding: 36px clamp(20px, 4vw, 62px) 12px;
+}
+
+.hq-admin-head h1 {
+	margin: 0;
+	font-size: 26px;
+	font-weight: 650;
+	letter-spacing: -0.01em;
+}
+
+.hq-admin-head p {
+	margin: 4px 0 0;
+	color: var(--t-muted);
+}
+
+.hq-admin-body {
+	max-width: 1160px;
+	margin: 0 auto;
+	padding: 8px clamp(20px, 4vw, 62px) 52px;
+}
+
+.hq-admin-loading,
+.hq-admin-lead {
+	color: var(--t-muted);
+	margin: 0 0 16px;
+}
+
+.hq-admin-note {
+	max-width: 560px;
+	padding: 20px 22px;
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-lg, 10px);
+	background: var(--t-surface-1);
+}
+
+.hq-admin-note h2 {
+	margin: 0 0 6px;
+	font-size: 16px;
+	font-weight: 600;
+}
+
+.hq-admin-note p {
+	margin: 0;
+	color: var(--t-muted);
+}
+
+.hq-admin-actions {
+	display: flex;
+	gap: 8px;
+	margin-top: 16px;
+}
+
+.hq-admin-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+	gap: 12px;
+}
+
+.hq-admin-card {
+	display: grid;
+	gap: 4px;
+	padding: 16px 18px;
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-lg, 10px);
+	background: var(--t-surface-1);
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.hq-admin-card:hover {
+	border-color: var(--t-accent);
+	background: var(--t-surface-2, var(--t-surface-1));
+}
+
+.hq-admin-card:focus-visible {
+	outline: 2px solid var(--t-focus, var(--t-accent));
+	outline-offset: 2px;
+}
+
+.hq-admin-card-title {
+	font-weight: 600;
+}
+
+.hq-admin-card-about {
+	color: var(--t-muted);
+	font-size: 13px;
+}

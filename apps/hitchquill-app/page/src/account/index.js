@@ -1,0 +1,430 @@
+// The account side of the page: who is signed in (the profile menu and the
+// account button's initials), the sign-in gate and sign-in flow, sign out,
+// the footer's connection line, and what the bell shows. Everything secret
+// stays in the app (src/host/account.ts); the page sees names and yes/no.
+import "./account.css";
+import { accountItems, footerConnection, initials } from "@shell/shellLogic";
+import { openHitchQuillProfile } from "../context.js";
+import { element } from "../dom.js";
+import { applyThemeColours } from "./dialogs.js";
+import {
+	addNotice,
+	followRuns,
+	onNotices,
+	removeNotice,
+	toggleNotifications,
+	unreadCount,
+} from "./notifications.js";
+
+/** @typedef {import("../context.js").ScreenContext} ScreenContext */
+
+/**
+ * @typedef {{
+ *   workAccount: boolean, server: boolean, signedIn: boolean, signingIn: boolean,
+ *   name?: string, email?: string, admin: boolean, edition: string, status: string,
+ *   provider: Record<string, any>, notifications: unknown,
+ *   themeColours: { accent?: string, grey?: string }, updates: boolean,
+ * }} AccountStatus
+ */
+
+/** @type {AccountStatus | undefined} */
+let status;
+/** @type {ScreenContext | undefined} */
+let ctx;
+let connection = /** @type {"connected" | "disconnected" | "reconnecting"} */ (
+	"connected"
+);
+/** @type {Set<() => void>} */
+const watchers = new Set();
+let statusLine = "";
+let statusTimer = 0;
+
+function changed() {
+	for (const watcher of watchers) watcher();
+}
+
+/** @returns {ScreenContext} */
+function context() {
+	if (!ctx) throw new Error("The account is not ready yet");
+	return ctx;
+}
+
+/** The account as last read; undefined until `startAccount` has. */
+export function account() {
+	return status;
+}
+
+/** Calls `listener` when the account, connection or notifications change. */
+export function onAccountChange(listener) {
+	watchers.add(listener);
+	return () => watchers.delete(listener);
+}
+
+export async function refreshAccount(fresh = false) {
+	status = await context().request("account.status", fresh ? { fresh } : {});
+	changed();
+	return status;
+}
+
+/** A short line in the footer, like the editor's status bar message. */
+function showStatusLine(text) {
+	statusLine = text;
+	clearTimeout(statusTimer);
+	statusTimer = window.setTimeout(() => {
+		statusLine = "";
+		changed();
+	}, 12_000);
+	changed();
+}
+
+/** A message for the person: kept under the bell, and shown as a note. */
+export function tell(message, options = {}) {
+	addNotice(message, options);
+	if (!options.popup) context().toast(message);
+}
+
+async function pollConnection() {
+	try {
+		const reply = await context().request("account.connection");
+		const next = reply?.status === "connected" ? "connected" : "disconnected";
+		if (next !== connection) {
+			connection = next;
+			changed();
+		}
+	} catch {
+		// The app itself is gone; nothing to say.
+	}
+}
+
+/**
+ * Reads the account, follows its events and the chats' run events, and asks
+ * for the work-account sign-in when the build needs one.
+ * @param {ScreenContext} screenContext
+ */
+export async function startAccount(screenContext) {
+	ctx = screenContext;
+	onNotices(changed);
+	await refreshAccount().catch(() => undefined);
+	applyThemeColours(status?.themeColours);
+	ctx.on("account", (message) => {
+		if (message.change === "status") void refreshAccount();
+		if (message.change === "connection") void pollConnection();
+		if (message.signIn === "done") {
+			removeNotice(signingNotice);
+			signingNotice = undefined;
+			tell("Signed in to HitchQuill.");
+		} else if (message.signIn === "ended") {
+			removeNotice(signingNotice);
+			signingNotice = undefined;
+		}
+		if (message.open?.sessionId)
+			context().navigate("workspace", {
+				sessionId: message.open.sessionId,
+				...(message.open.folder ? { folder: message.open.folder } : {}),
+			});
+		if (message.databricksNeeded) databricksNeeded(message.databricksNeeded);
+	});
+	followRuns(ctx, {
+		settings: () => status?.notifications,
+		status: showStatusLine,
+	});
+	void pollConnection();
+	setInterval(pollConnection, 15_000);
+	// As HitchQuill Code's login gate: anyone with a sign-in has signed in
+	// before, so a later sign-out asks them back rather than welcoming them.
+	if (status?.signedIn) localStorage.setItem("hq.signedInBefore", "1");
+	if (status?.workAccount && !status.signedIn) void signInGate();
+}
+
+let askedDatabricks = false;
+function databricksNeeded(reason) {
+	if (askedDatabricks) return;
+	askedDatabricks = true;
+	const text =
+		reason === "expired"
+			? "Your Databricks sign-in has expired. Sign in again to keep using your models."
+			: reason === "cli"
+				? "The Databricks command-line profile did not work. Sign in with Databricks instead."
+				: "Sign in to Databricks to use your models.";
+	addNotice(text, {
+		tone: "warning",
+		source: "Databricks",
+		popup: true,
+		sticky: true,
+		actions: [
+			{ label: "Sign in with Databricks", run: () => signInToDatabricks() },
+			{ label: "Model provider", run: () => runAccountCommand("provider") },
+		],
+	});
+}
+
+export async function signInToDatabricks() {
+	askedDatabricks = false;
+	tell("Finish signing in to Databricks in your browser.", {
+		source: "Databricks",
+	});
+	try {
+		await context().request("account.databricksSignIn");
+		tell("Signed in to Databricks.", { source: "Databricks" });
+	} catch (error) {
+		tell(`Databricks sign-in did not finish. ${error.message}`, {
+			tone: "warning",
+			source: "Databricks",
+			actions: [{ label: "Try again", run: () => signInToDatabricks() }],
+		});
+	}
+}
+
+/** @type {number | undefined} */
+let signingNotice;
+
+/** Opens the browser sign-in. Resolves true once it has arrived. */
+export async function signIn() {
+	const ctxNow = context();
+	if (!status?.server) {
+		tell("This build has no team server to sign in to.");
+		return false;
+	}
+	const arrived = new Promise((resolve) => {
+		const stop = ctxNow.on("account", (message) => {
+			if (message.signIn) {
+				stop();
+				resolve(message.signIn === "done");
+			}
+		});
+	});
+	let url;
+	try {
+		({ url } = await ctxNow.request("account.signIn"));
+	} catch (error) {
+		tell(`Couldn't start the sign-in. ${error.message}`, { tone: "error" });
+		return false;
+	}
+	removeNotice(signingNotice);
+	signingNotice = addNotice(
+		"Finish signing in to HitchQuill in your browser. HitchQuill picks it up by itself.",
+		{
+			source: "Sign-in",
+			sticky: true,
+			popup: true,
+			actions: [
+				{
+					label: "Copy the link",
+					run: async () => {
+						await navigator.clipboard.writeText(url).catch(() => undefined);
+						ctxNow.toast("Copied the sign-in link.");
+					},
+				},
+				{
+					label: "Cancel",
+					run: () => ctxNow.request("account.cancelSignIn"),
+				},
+			],
+		},
+	);
+	const done = await arrived;
+	removeNotice(signingNotice);
+	signingNotice = undefined;
+	return done;
+}
+
+/** HitchQuill is not for use without the work sign-in when the build needs
+ * it: asked at launch and after a sign-out, as HitchQuill Code's login gate. */
+export async function signInGate() {
+	const ctxNow = context();
+	const returning = Boolean(localStorage.getItem("hq.signedInBefore"));
+	const first = returning
+		? "You are signed out. Sign in to keep using HitchQuill."
+		: "Sign in to start using HitchQuill.";
+	let message = first;
+	for (;;) {
+		const choice = await ctxNow.prompt({
+			kind: "choice",
+			title: returning ? "Sign in to HitchQuill" : "Welcome to HitchQuill",
+			prompt: `${message}\n\nYou sign in with your work account. HitchQuill uses it to know who you are and to show your team's usage.`,
+			buttons: ["Sign in with Azure AD"],
+			tone: "info",
+		});
+		if (choice && "index" in choice) {
+			if (await signIn()) {
+				localStorage.setItem("hq.signedInBefore", "1");
+				return;
+			}
+			message = "Sign-in did not finish. No sign-in arrived in the browser.";
+			continue;
+		}
+		const sure = await ctxNow.prompt({
+			kind: "choice",
+			title: "Login is required to use HitchQuill",
+			prompt: "HitchQuill will close if you cancel.",
+			buttons: ["Sign in with Azure AD"],
+			tone: "warning",
+		});
+		if (sure && "index" in sure) {
+			message = first;
+			if (await signIn()) {
+				localStorage.setItem("hq.signedInBefore", "1");
+				return;
+			}
+			message = "Sign-in did not finish. No sign-in arrived in the browser.";
+			continue;
+		}
+		await ctxNow.request("account.quit");
+		return;
+	}
+}
+
+export async function signOut() {
+	const ctxNow = context();
+	const { count } = await ctxNow
+		.request("account.workingRuns")
+		.catch(() => ({ count: 0 }));
+	const choice = await ctxNow.prompt({
+		kind: "choice",
+		title: "Sign out of HitchQuill?",
+		prompt: `Your chats and files stay on this computer. This signs you out of HitchQuill and of Databricks on this computer, so the next person to open HitchQuill here has no access to your models. You will need to sign in again to use HitchQuill's models, usage and connectors.${count > 0 ? ` ${count} chat ${count === 1 ? "run is" : "runs are"} working and will stop; each chat offers Resume afterwards.` : ""}`,
+		buttons: ["Sign out"],
+		tone: "warning",
+	});
+	if (!choice || !("index" in choice)) return;
+	await ctxNow.request("account.signOut");
+	await refreshAccount();
+	tell("Signed out of HitchQuill and Databricks.");
+	if (status?.workAccount) void signInGate();
+}
+
+export async function restartDaemons() {
+	const ctxNow = context();
+	const { count } = await ctxNow
+		.request("account.workingRuns")
+		.catch(() => ({ count: 0 }));
+	if (count > 0) {
+		const choice = await ctxNow.prompt({
+			kind: "choice",
+			title: "Restart the agent?",
+			prompt: `${count} chat ${count === 1 ? "run is" : "runs are"} working. Restarting the agent daemons stops ${count === 1 ? "it" : "them"}; each chat offers Resume afterwards.`,
+			buttons: ["Restart anyway"],
+			tone: "warning",
+		});
+		if (!choice || !("index" in choice)) return;
+	}
+	connection = "reconnecting";
+	changed();
+	ctxNow.toast("Restarting HitchQuill agent daemons…");
+	const result = await ctxNow.request("account.restartDaemons");
+	await pollConnection();
+	if (connection !== "connected") changed();
+	tell(
+		result.failed?.length
+			? `Restarted ${result.restarted} of ${result.restarted + result.failed.length} agent daemons. ${result.failed.join("; ")}`
+			: `Restarted ${result.restarted} agent daemon${result.restarted === 1 ? "" : "s"}.`,
+		{ tone: result.failed?.length ? "warning" : "info" },
+	);
+}
+
+/** The profile menu's rows: HitchQuill Code's list (src/shellLogic.ts), less
+ * what this app does not have. */
+export function profileItems(runnable) {
+	return accountItems({
+		canSwitchView: false,
+		workAccount: Boolean(status?.workAccount),
+		signedIn: Boolean(status?.signedIn),
+		...(status?.name ? { name: status.name } : {}),
+	}).filter(
+		(item) =>
+			runnable(item) && (item.id !== "dashboard" || Boolean(status?.server)),
+	);
+}
+
+let closeProfile;
+/** The dropdown under the account button.
+ * @param {HTMLElement} anchor @param {{ version: string, runnable: (item: any) => boolean, run: (item: any) => void }} options */
+export function toggleProfile(anchor, options) {
+	if (closeProfile) {
+		closeProfile();
+		return;
+	}
+	void refreshAccount(true).catch(() => undefined);
+	const items = profileItems(options.runnable);
+	anchor.classList.add("open");
+	closeProfile = openHitchQuillProfile(
+		anchor,
+		{
+			...(status?.name ? { name: status.name } : {}),
+			...(status?.email ? { email: status.email } : {}),
+			initials: initials(status?.name),
+			status: status?.status ?? "Working on this computer",
+			view: "business",
+			version: options.version,
+			items: items.map(({ id, label, description, section, danger }) => ({
+				id,
+				label,
+				section,
+				...(description ? { description } : {}),
+				...(danger ? { danger } : {}),
+			})),
+		},
+		(id) => {
+			const item = items.find((entry) => entry.id === id);
+			if (item) options.run(item);
+		},
+		() => {
+			closeProfile = undefined;
+			anchor.classList.remove("open");
+		},
+	);
+}
+
+/** The bell: the list of notifications. @param {HTMLElement} anchor */
+export function toggleBell(anchor) {
+	toggleNotifications(anchor, changed);
+}
+
+export function unread() {
+	return unreadCount();
+}
+
+/** Runs a profile row by its id, through the app's commands (for buttons in
+ * notices). Set by main.js. */
+let runById = (_id) => {};
+export function setProfileRunner(run) {
+	runById = run;
+}
+function runAccountCommand(id) {
+	runById(id);
+}
+
+/** The footer's part: a short status line, and the connection or sign-in
+ * when something is wrong (HitchQuill Code's footerConnection). */
+export function footerParts(runCommand) {
+	const parts = [];
+	if (statusLine) parts.push(element("span", "hq-footer-status", statusLine));
+	const line = footerConnection({
+		status: connection,
+		workAccount: Boolean(status?.workAccount),
+		signedIn: Boolean(status?.signedIn),
+	});
+	if (line) {
+		const node = element(
+			line.command ? "button" : "span",
+			`hq-footer-connection${line.warning ? " warning" : ""}`,
+		);
+		if (node instanceof HTMLButtonElement) {
+			node.type = "button";
+			node.addEventListener("click", () => runCommand(line.command));
+		}
+		node.title = line.tooltip;
+		const match = /^\$\(([\w~-]+)\)\s*(.*)$/.exec(line.text);
+		if (match) {
+			const [name, spin] = match[1].split("~");
+			const icon = element(
+				"span",
+				`codicon codicon-${name}${spin ? " codicon-modifier-spin" : ""}`,
+			);
+			icon.setAttribute("aria-hidden", "true");
+			node.append(icon, element("span", undefined, match[2]));
+		} else node.textContent = line.text;
+		parts.push(node);
+	}
+	return parts;
+}

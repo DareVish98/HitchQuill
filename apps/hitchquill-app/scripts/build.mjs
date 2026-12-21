@@ -9,6 +9,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -21,9 +22,8 @@ const titlebar = resolve(
 	repo,
 	"vendor/code-oss/src/vs/workbench/browser/parts/titlebar",
 );
-const codicons = resolve(
-	repo,
-	"vendor/code-oss/node_modules/@vscode/codicons/dist",
+const codicons = dirname(
+	createRequire(import.meta.url).resolve("@vscode/codicons/dist/codicon.css"),
 );
 const requireBanner =
 	"import { createRequire as __hqRequire } from 'node:module'; const require = __hqRequire(import.meta.url);";

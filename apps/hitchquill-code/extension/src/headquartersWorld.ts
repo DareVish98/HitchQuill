@@ -82,6 +82,10 @@ export type WorldSource = {
 	readChats?(
 		root: string,
 	): Promise<readonly ChatSummaryLike[] | "encrypted" | undefined>;
+	/** Whether a folder whose saved chats are encrypted has its HitchQuill
+	 * started to read them (the app layout: its one window lists every
+	 * project's chats). Off, the city shows its chats once it runs. */
+	startForEncrypted?(): boolean;
 };
 
 /** A city a new chat can go to, for the composer's picker. */
@@ -572,6 +576,22 @@ export class HeadquartersWorld {
 						const saved = await this.source
 							.readChats?.(root)
 							.catch(() => undefined);
+						if (saved === "encrypted" && this.source.startForEncrypted?.())
+							try {
+								const daemon = await this.source.daemonFor(root);
+								const [chats, approvals] = await Promise.all([
+									daemon.listSessionSummaries({ limit: 200 }),
+									daemon.listApprovals().catch(() => ({ items: [] })),
+								]);
+								return {
+									root,
+									chats,
+									waitingBySession: waitingBySession(approvals.items),
+									membership,
+								};
+							} catch {
+								// It would not start: say so, as when it is off.
+							}
 						if (saved === "encrypted") locked = true;
 						return {
 							root,

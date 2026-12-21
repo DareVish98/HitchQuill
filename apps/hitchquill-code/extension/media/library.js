@@ -9534,6 +9534,102 @@ const RUN_CHIP = {
 	waiting: ["Waiting", "warm"],
 };
 
+/** Scheduled prompts whose full text is showing (the rest show three lines). */
+const schedPromptOpen = new Set();
+
+/** A task's instructions, clamped to a few lines with Show more. */
+function schedPromptBlock(task) {
+	const open = schedPromptOpen.has(task.id);
+	const long = task.prompt.length > 420 || task.prompt.split("\n").length > 3;
+	return h(
+		"div",
+		{ class: "lib-panel-box lib-pad sched-prompt-box" },
+		h("div", { class: "lib-eyebrow", text: "WHAT IT DOES" }),
+		h("p", {
+			class: `sched-prompt${long && !open ? " is-clamped" : ""}`,
+			text: task.prompt,
+		}),
+		long
+			? button(
+					open ? "Show less" : "Show more",
+					() => {
+						if (open) schedPromptOpen.delete(task.id);
+						else schedPromptOpen.add(task.id);
+						renderPanel();
+					},
+					{ kind: "t-ghost", key: `sched-prompt:${task.id}` },
+				)
+			: null,
+	);
+}
+
+/** How long a run took, as "4m 12s", or "" while it runs or when unknown. */
+function runDuration(run) {
+	const start = Date.parse(run.startedAt ?? "");
+	const end = Date.parse(run.finishedAt ?? "");
+	if (!Number.isFinite(start) || !Number.isFinite(end) || end < start)
+		return "";
+	const seconds = Math.round((end - start) / 1000);
+	if (seconds < 60) return `${seconds}s`;
+	const minutes = Math.floor(seconds / 60);
+	if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+	return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+/** Every run of a task: when, how it went, how long, what it cost, and Open. */
+function schedRunsBox(task, runs, now) {
+	if (!runs.length)
+		return h(
+			"div",
+			{ class: "lib-panel-box" },
+			h(
+				"div",
+				{ class: "lib-empty" },
+				h("p", { text: "No runs yet. Run now starts its first one." }),
+			),
+		);
+	return h(
+		"div",
+		{ class: "lib-panel-box" },
+		h(
+			"div",
+			{ class: "lib-list" },
+			runs.map((run, i) => {
+				const line = runLine(run, now);
+				const [word, tone] = RUN_CHIP[line.tone] ?? [line.status, ""];
+				const openRun = run.cloudTaskId
+					? () =>
+							act("scheduledOpenRun", {
+								runId: run.cloudTaskId,
+								name: task.name,
+							})
+					: line.sessionId
+						? () => act("scheduledOpenChat", { sessionId: line.sessionId })
+						: undefined;
+				const took = runDuration(run);
+				return row({
+					key: `sched-history:${task.id}:${i}`,
+					lead: icon("clock", { size: "sm" }),
+					title: line.when || "A run",
+					titleAction: openRun,
+					sub: [line.status, took && `took ${took}`, line.kind]
+						.filter(Boolean)
+						.join(" · "),
+					meta: [
+						chip(word, tone),
+						openRun
+							? button(run.cloudTaskId ? "Open run" : "Open chat", openRun, {
+									kind: "t-ghost",
+									key: `sched-open:${task.id}:${i}`,
+								})
+							: null,
+					],
+				});
+			}),
+		),
+	);
+}
+
 /** One scheduled task on the app's page, as in the mocks: what it does, its
  * settings as facts, and every run. */
 function scheduledDetail(task, now) {
@@ -9576,7 +9672,16 @@ function scheduledDetail(task, now) {
 				{ class: "lib-page-heading" },
 				h("div", { class: "lib-eyebrow", text: "SCHEDULED TASK" }),
 				h("h1", { class: "lib-page-title" }, task.name),
-				task.prompt ? h("p", { class: "lib-page-about" }, task.prompt) : null,
+				h("p", { class: "lib-page-about" }, [
+					chip(stateWord, stateTone),
+					" ",
+					task.when,
+					task.enabled
+						? ` · next run ${nextText(task, now)
+								.replace(/^Next: /, "")
+								.replace(/^(Today|Tomorrow)/, (word) => word.toLowerCase())}`
+						: "",
+				]),
 			),
 			h(
 				"div",
@@ -9633,6 +9738,10 @@ function scheduledDetail(task, now) {
 				),
 			),
 		),
+		task.prompt ? schedPromptBlock(task) : null,
+		h("h2", { class: "lib-detail-subhead", text: `Runs · ${runs.length}` }),
+		schedRunsBox(task, runs, now),
+		h("h2", { class: "lib-detail-subhead", text: "Settings" }),
 		h(
 			"div",
 			{ class: "lib-panel-box lib-pad" },
@@ -9666,44 +9775,6 @@ function scheduledDetail(task, now) {
 					}),
 				),
 			),
-		),
-		h("h2", { class: "lib-detail-subhead", text: "Run history" }),
-		h(
-			"div",
-			{ class: "lib-panel-box" },
-			runs.length
-				? h(
-						"div",
-						{ class: "lib-list" },
-						runs.map((run, i) => {
-							const line = runLine(run, now);
-							const [word, tone] = RUN_CHIP[line.tone] ?? [line.status, ""];
-							const openRun = line.sessionId
-								? () => act("scheduledOpenChat", { sessionId: line.sessionId })
-								: run.cloudTaskId
-									? () =>
-											act("scheduledOpenRun", {
-												runId: run.cloudTaskId,
-												name: task.name,
-											})
-									: undefined;
-							return row({
-								key: `sched-history:${task.id}:${i}`,
-								lead: icon("clock", { size: "sm" }),
-								title: line.when || "A run",
-								titleAction: openRun,
-								sub: [line.status, line.kind].filter(Boolean).join(" · "),
-								meta: [chip(word, tone)],
-							});
-						}),
-					)
-				: h(
-						"div",
-						{ class: "lib-empty" },
-						h("p", {
-							text: "No runs yet. Run now starts its first one.",
-						}),
-					),
 		),
 	];
 }

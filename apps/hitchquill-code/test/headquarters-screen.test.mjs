@@ -405,8 +405,9 @@ test("buildings are chat folders; scheduled, cloud and agent work stands beside 
 	});
 	const ids = buildings.map((site) => site.id).sort();
 	// One building per (non-orchestration) folder, Unfiled for chats in no
-	// folder, and the orchestration keeps its campus. No chat is a building.
-	assert.deepEqual(ids, ["crew:1", "folder:f1", "folder:f2", "folder:unfiled"]);
+	// folder. No chat and no orchestration is a building: an orchestration is
+	// work in its chat's folder.
+	assert.deepEqual(ids, ["folder:f1", "folder:f2", "folder:unfiled"]);
 	const auth = buildings.find((site) => site.id === "folder:f1");
 	assert.equal(auth.kind, "folder");
 	assert.equal(auth.name, "Auth");
@@ -419,11 +420,13 @@ test("buildings are chat folders; scheduled, cloud and agent work stands beside 
 	// A step's work goes to its parent's folder; work with no chat to Unfiled.
 	assert.deepEqual(auth.attached.map((item) => item.id).sort(), [
 		"cloud:1",
+		"crew:1",
 		"task:1",
 	]);
 	assert.deepEqual(
 		Object.fromEntries(beside.map((item) => [item.id, item.building])),
 		{
+			"crew:1": "folder:f1",
 			"task:1": "folder:f1",
 			"cloud:1": "folder:f1",
 			"agent:1": "folder:unfiled",

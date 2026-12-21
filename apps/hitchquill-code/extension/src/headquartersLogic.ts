@@ -233,7 +233,8 @@ export function cityBuildings(input: {
 	};
 	const buildingId = (folder: string) => `folder:${folder || "unfiled"}`;
 	const work: WorkSite[] = input.sites
-		.filter((site) => site.kind !== "crew" && site.kind !== "folder")
+		// An orchestration is work in its chat's folder, not a building of its own.
+		.filter((site) => site.kind !== "folder")
 		.map((site) => ({
 			...site,
 			building: buildingId(folderOf(site.sessionId)),
@@ -319,10 +320,7 @@ export function cityBuildings(input: {
 		};
 	});
 	return {
-		buildings: [
-			...folders,
-			...input.sites.filter((site) => site.kind === "crew"),
-		],
+		buildings: folders,
 		work,
 	};
 }
@@ -625,11 +623,24 @@ export function headquartersModel(input: {
 				a.completedAt ?? a.updatedAt,
 			),
 		);
-	const activity = finished.slice(0, 4).map((run) => ({
-		sessionId: run.threadId,
-		text: `${title(run.threadId)} finished`,
-		age: ago(run.completedAt ?? run.updatedAt, now),
-	}));
+	// A scheduled task's runs are one line, its newest: each run is its own
+	// chat ("Scheduled: Sweep · Dec 18, 1:15 PM"), which would fill the list.
+	const seenTask = new Set<string>();
+	const activity = finished
+		.filter((run) => {
+			const name = title(run.threadId);
+			if (!name.startsWith("Scheduled:")) return true;
+			const task = name.split(" · ")[0].replace(/\s*\(\d+ runs?\)$/, "");
+			if (seenTask.has(task)) return false;
+			seenTask.add(task);
+			return true;
+		})
+		.slice(0, 4)
+		.map((run) => ({
+			sessionId: run.threadId,
+			text: `${title(run.threadId)} finished`,
+			age: ago(run.completedAt ?? run.updatedAt, now),
+		}));
 	const today = new Date(now).toDateString();
 	const finishedToday = finished.filter(
 		(run) =>

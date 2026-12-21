@@ -533,7 +533,7 @@ test("chat options keep the chosen chat; card wording", () => {
 		label: "Old",
 	});
 	assert.deepEqual(chatLine({ place: "computer", chatMode: "new" }), {
-		text: "Runs in: a new chat each time",
+		text: "Runs in: each run starts its own chat, listed under Runs",
 	});
 	assert.deepEqual(
 		chatLine({ place: "computer", chatMode: "existing", chatTitle: "Notes" }),
@@ -552,7 +552,7 @@ test("chat options keep the chosen chat; card wording", () => {
 		text: "Results go to: one chat, which its next run starts",
 	});
 	assert.deepEqual(chatLine({ place: "cloud", chatMode: "new" }), {
-		text: "Results go to: a new chat each time",
+		text: "Results go to: each run keeps its own run log here, and posts its result to a new chat",
 	});
 	assert.deepEqual(
 		chatLine({ place: "cloud", chatMode: "existing", chatTitle: "Reviews" }),

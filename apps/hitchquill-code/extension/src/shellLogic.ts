@@ -589,20 +589,16 @@ function relativeTime(iso: string, now: number): string {
 }
 
 /** The footer's workspace entry: the window's folder (or workspace) name. */
-export function footerWorkspace(name: string | undefined): {
-	label: string;
-	tooltip: string;
-} {
+export function footerWorkspace(
+	name: string | undefined,
+): { label: string; tooltip: string } | null {
 	const clean = name?.replace(/\s*\(Workspace\)$/, "").trim();
 	return clean
 		? {
 				label: clean,
-				tooltip: `This window works in ${clean}. Click to open another folder.`,
+				tooltip: `Files and the terminal open in ${clean}. Each chat keeps its own project. Click to open another folder.`,
 			}
-		: {
-				label: "No folder",
-				tooltip: "No folder is open. Click to open one.",
-			};
+		: null;
 }
 
 /** A chat's actions in the app layout, which has no editor title bar: the same

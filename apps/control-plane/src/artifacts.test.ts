@@ -73,11 +73,14 @@ function bearer(sub: string, extra: Record<string, unknown> = {}): string {
 }
 
 /** Builds a browser session cookie exactly as /auth/callback would. */
-function sessionCookie(sub: string): string {
+function sessionCookie(
+	sub: string,
+	extra: Record<string, unknown> = {},
+): string {
 	const sealer = new OidcAuth(authOptions);
 	const session = sealer.sealValue(
 		{
-			claims: claims(sub),
+			claims: claims(sub, extra),
 			csrf: "csrf",
 			sessionId: "session-1",
 			issuedAt: Date.now(),
@@ -886,6 +889,59 @@ describe("HitchQuill Artifacts", () => {
 			headers: { authorization: `Bearer ${flipped}` },
 		});
 		expect(tampered.statusCode).toBe(401);
+	});
+});
+
+describe("an admin's app token", () => {
+	const tokenFor = async (sub: string, extra: Record<string, unknown> = {}) => {
+		const verifier = randomBytes(32).toString("base64url");
+		const challenge = createHash("sha256").update(verifier).digest("base64url");
+		const redirectUri = "http://127.0.0.1:51234/callback";
+		const authorizeUrl = `/auth/cli/authorize?redirect_uri=${encodeURIComponent(redirectUri)}&state=s1&code_challenge=${challenge}&code_challenge_method=S256`;
+		const cookie = sessionCookie(sub, extra);
+		const consent = await app.inject({
+			method: "GET",
+			url: authorizeUrl,
+			headers: { cookie },
+		});
+		const approved = await app.inject({
+			method: "GET",
+			url: consent.headers.location as string,
+			headers: { cookie },
+		});
+		const code = new URL(String(approved.headers.location)).searchParams.get(
+			"code",
+		) as string;
+		const token = await app.inject({
+			method: "POST",
+			url: "/auth/cli/token",
+			payload: {
+				grant_type: "authorization_code",
+				code,
+				code_verifier: verifier,
+				redirect_uri: redirectUri,
+			},
+		});
+		return token.json() as { access_token: string; scope: string };
+	};
+
+	it("reaches the admin API for an admin, and only for an admin", async () => {
+		const admin = await tokenFor("adele", { roles: ["HitchQuill.Admin"] });
+		expect(admin.scope).toBe("artifacts catalog usage tasks admin");
+		const workers = await app.inject({
+			method: "GET",
+			url: "/v1/workers",
+			headers: { authorization: `Bearer ${admin.access_token}` },
+		});
+		expect(workers.statusCode).not.toBe(403);
+		const user = await tokenFor("alice");
+		expect(user.scope).toBe("artifacts catalog usage tasks");
+		const refused = await app.inject({
+			method: "GET",
+			url: "/v1/workers",
+			headers: { authorization: `Bearer ${user.access_token}` },
+		});
+		expect(refused.statusCode).toBe(403);
 	});
 });
 

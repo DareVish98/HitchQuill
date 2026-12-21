@@ -3883,3 +3883,19 @@ body.vscode-light .crew-layout {
 .station-inspector .orch-sel-name {
 	font-size: 17px;
 }
+
+/* A scheduled task's instructions: three lines until Show more. */
+.sched-prompt-box {
+	margin-bottom: 16px;
+}
+.sched-prompt {
+	margin: 6px 0 4px;
+	white-space: pre-wrap;
+	line-height: 1.5;
+}
+.sched-prompt.is-clamped {
+	display: -webkit-box;
+	-webkit-line-clamp: 3;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}

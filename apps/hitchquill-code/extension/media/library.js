@@ -1676,7 +1676,11 @@ function renderOrchestrations(data) {
 						renderPanel();
 					},
 					sub: item.objective || undefined,
-					meta: [chip(label, CHIP_TONE[tone])],
+					// Another project's run says which project it belongs to.
+					meta: [
+						item.city ? chip(item.city) : null,
+						chip(label, CHIP_TONE[tone]),
+					],
 				});
 			return row({
 				key: `orchestration:${item.id}`,

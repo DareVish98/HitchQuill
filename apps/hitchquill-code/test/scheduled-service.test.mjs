@@ -1629,6 +1629,9 @@ test("a server that cannot be reached shows a message and leaves the local tasks
 		const data = await f.svc.snapshot();
 		assert.equal(data.tasks.length, 1);
 		assert.match(data.error, /Cloud tasks could not be loaded/);
+		// It says what happened, not the network library's words.
+		assert.match(data.error, /could not reach the server/);
+		assert.doesNotMatch(data.error, /ECONNREFUSED/);
 	} finally {
 		await f.cleanup();
 	}

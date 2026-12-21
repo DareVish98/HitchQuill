@@ -1030,8 +1030,14 @@ export class ScheduledTasksService implements vscode.Disposable {
 			} catch (cause) {
 				canCloud = false;
 				cloudUnavailable = "HitchQuill could not reach the server.";
+				const reason = cause instanceof Error ? cause.message : String(cause);
+				// A network failure says what it means, not "fetch failed".
 				error ??= `Cloud tasks could not be loaded: ${
-					cause instanceof Error ? cause.message : String(cause)
+					/fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|network|socket/i.test(
+						reason,
+					)
+						? "HitchQuill could not reach the server. Tasks on this computer still run."
+						: reason
 				}`;
 			}
 		}

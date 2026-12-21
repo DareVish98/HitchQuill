@@ -797,7 +797,10 @@ export class ScheduledTasksService implements vscode.Disposable {
 		task: ScheduledTask,
 		runs: ScheduledRun[],
 	): Promise<string> {
-		const chat = await this.chatFor(task);
+		// The task's own project HitchQuill keeps its chats, as a run on this
+		// computer does: never the window's, which with no folder is Personal.
+		const daemon = await this.daemonFor(task);
+		const chat = await this.chatFor(task, daemon);
 		const existing = chat.reuse;
 		const sessionId = chat.sessionId;
 		const first = runs[0] as ScheduledRun;
@@ -815,7 +818,9 @@ export class ScheduledTasksService implements vscode.Disposable {
 				: catchUpPrompt(task, runs, answers);
 		const project = projectOf(this.options.openFolders(), task.folder);
 		const open = Boolean(project);
-		await this.options.daemon.prompt(
+		if (daemon !== this.options.daemon)
+			this.sessionDaemons.set(sessionId, daemon);
+		await daemon.prompt(
 			sessionId,
 			text,
 			[],
@@ -839,7 +844,7 @@ export class ScheduledTasksService implements vscode.Disposable {
 			!existing && !open ? this.scheduledFolder(task) : undefined,
 		);
 		if (!existing) {
-			void this.options.daemon
+			void daemon
 				.renameSession(
 					sessionId,
 					runs.length === 1
@@ -854,12 +859,11 @@ export class ScheduledTasksService implements vscode.Disposable {
 				)
 				.catch(() => undefined);
 			// Filed in the project the chat lives in (a worktree's chats are its
-			// project's).
-			if (project)
-				(this.options.fileChat ?? defaultFileChat)(
-					{ ...task, folder: project },
-					sessionId,
-				);
+			// project's), or the task's own folder when no window has it open.
+			(this.options.fileChat ?? defaultFileChat)(
+				project ? { ...task, folder: project } : task,
+				sessionId,
+			);
 		}
 		if (chat.keep) await this.options.store.setChatFor(task.id, sessionId);
 		return sessionId;

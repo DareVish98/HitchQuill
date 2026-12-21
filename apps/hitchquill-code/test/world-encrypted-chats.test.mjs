@@ -105,3 +105,111 @@ test("an encrypted city's chats are read by starting its HitchQuill in the app l
 		rmSync(folder, { recursive: true, force: true });
 	}
 });
+
+test("work that finished before the map watched still builds its bridge, once", async () => {
+	const harbourDir = mkdtempSync(path.join(tmpdir(), "hitchquill-harbour-"));
+	const labDir = mkdtempSync(path.join(tmpdir(), "hitchquill-lab-"));
+	try {
+		const state = new Map();
+		const kept = {
+			globalState: {
+				get: (key) => state.get(key),
+				update: async (key, value) => {
+					state.set(key, value);
+				},
+			},
+		};
+		const finishedAt = new Date(Date.now() - 3_600_000).toISOString();
+		const daemonOf = (dir) => ({
+			listSessionSummaries: async () =>
+				dir === harbourDir
+					? [
+							{
+								id: "t1",
+								title: "Read the lab's client",
+								updatedAt: finishedAt,
+							},
+						]
+					: Array.from({ length: 60 }, (_, n) => ({
+							id: `l${n}`,
+							title: `Lab chat ${n}`,
+							updatedAt: finishedAt,
+						})),
+			listApprovals: async () => ({ items: [] }),
+			listRuns: async ({ status }) =>
+				status === "completed" && dir === harbourDir
+					? [
+							{
+								identity: { runId: "r1", threadId: "t1" },
+								createdAt: finishedAt,
+								updatedAt: finishedAt,
+								completedAt: finishedAt,
+							},
+						]
+					: [],
+			getRunEvents: async ({ cursor }) => ({
+				events:
+					cursor === 0
+						? [
+								{
+									kind: "run.output",
+									recordedAt: finishedAt,
+									payload: {
+										agentEvent: {
+											type: "tool_request",
+											request: {
+												tool: "readFile",
+												path: path.join(labDir, "src", "client.ts"),
+											},
+										},
+									},
+								},
+							]
+						: [],
+				nextCursor: 1,
+			}),
+		});
+		const source = {
+			roots: async () => [harbourDir, labDir],
+			current: () => undefined,
+			readChats: async () => [],
+			daemonFor: async (dir) => daemonOf(dir),
+			openChat: async () => {},
+			newChat: async () => {},
+		};
+		const city = (key, dir) => ({
+			key,
+			name: key,
+			roots: [dir],
+			primary: dir,
+			live: [dir],
+			personal: false,
+			look: { palette: { accent: "#3a7" }, style: "Office", purpose: "x" },
+			traits: [],
+			provides: [],
+			uses: [],
+		});
+		const map = new world.HeadquartersWorld(kept, source);
+		map.cached = [city("harbour", harbourDir), city("lab", labDir)];
+		map.cachedAt = Date.now();
+		map.cityOf = async () => undefined;
+		const view = await map.view({ key: "harbour", running: 0, waiting: 0 });
+		const bridge = view.bridges.find((item) => item.a === "harbour");
+		assert.ok(bridge, "a bridge from past work");
+		assert.equal(bridge.b, "lab");
+		assert.equal(bridge.worked[0].count, 1);
+		// A city never opened here still stands as tall as its chats.
+		const lab = view.cities.find((item) => item.key === "lab");
+		assert.ok(lab.floors > 1);
+		// Looking again counts nothing twice.
+		map.scannedAt = 0;
+		const again = await map.view({ key: "harbour", running: 0, waiting: 0 });
+		assert.equal(
+			again.bridges.find((item) => item.a === "harbour").worked[0].count,
+			1,
+		);
+	} finally {
+		rmSync(harbourDir, { recursive: true, force: true });
+		rmSync(labDir, { recursive: true, force: true });
+	}
+});

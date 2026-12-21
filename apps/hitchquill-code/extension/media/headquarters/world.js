@@ -8,8 +8,8 @@
 /** One island's size, and the (larger) spacing of the grid they sit on. */
 const TILE_W = 300;
 const TILE_H = 172;
-const GRID_W = 600;
-const GRID_H = 345;
+const GRID_W = 780;
+const GRID_H = 445;
 
 const esc = (value) =>
 	String(value ?? "").replace(
@@ -47,7 +47,7 @@ function seeded(text) {
 
 /** The island's scale: its art is drawn at the mocks' size, then grown to
  * the grid's tile. */
-const ART = 1.55;
+const ART = 2;
 
 /** A colour with an alpha, from "#rrggbb" and 0..255. */
 const alpha = (hex, a) =>
@@ -389,13 +389,13 @@ export function drawWorld(svg, world, options = {}) {
 	const xs = points.map((p) => p[0]);
 	const ys = points.map((p) => p[1]);
 	// Room around the islands: more above, where the towers rise.
-	let minX = Math.min(...xs) - 170;
-	let maxX = Math.max(...xs) + 170;
-	let minY = Math.min(...ys) - 230;
-	let maxY = Math.max(...ys) + 130;
+	let minX = Math.min(...xs) - 200;
+	let maxX = Math.max(...xs) + 200;
+	let minY = Math.min(...ys) - 270;
+	let maxY = Math.max(...ys) + 160;
 	// A few islands stay together in the middle, not stretched to the corners.
-	const padX = Math.max(0, 1100 - (maxX - minX)) / 2;
-	const padY = Math.max(0, 640 - (maxY - minY)) / 2;
+	const padX = Math.max(0, 1300 - (maxX - minX)) / 2;
+	const padY = Math.max(0, 760 - (maxY - minY)) / 2;
 	minX -= padX;
 	maxX += padX;
 	minY -= padY;

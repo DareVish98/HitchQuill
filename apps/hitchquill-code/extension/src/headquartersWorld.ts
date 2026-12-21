@@ -30,6 +30,7 @@ import {
 	routesBetween,
 	STYLE,
 } from "./cityIdentity";
+import { towerFloors } from "./headquartersLogic";
 import { listCities, type RepoCity } from "./repoCities";
 import type { DaemonClient } from "./rpc";
 
@@ -47,6 +48,12 @@ const HIDE_ROUTES_KEY = "hitchquill.headquarters.hideRoutes";
 const LEARNED_KEY = "hitchquill.headquarters.personalLearned";
 const LOG_KEY = "hitchquill.headquarters.collaborations";
 const COUNTED_KEY = "hitchquill.headquarters.collaborationRuns";
+/** When each folder's finished runs were last looked back over. */
+const LOOKED_BACK_KEY = "hitchquill.headquarters.lookedBack";
+/** How often finished runs are looked over, and how many each time. */
+const LOOK_BACK_GAP = 6 * 3_600_000;
+const LOOK_BACK_RUNS = 60;
+const LOOK_BACK_PAGES = 4;
 /** Activity is read at most this often, however often the map is drawn. */
 const SCAN_GAP = 5_000;
 /** Runs watched per city at once, and events read per run each time. */
@@ -145,6 +152,19 @@ export type WorldView = {
 	waiting: number;
 	running: number;
 };
+
+/** A city's tower and offices: as last seen in its Headquarters, and never
+ * lower than its chats alone would build. */
+export function skyline(
+	kept: { floors: number; sites: number } | undefined,
+	chats: number | undefined,
+): { floors: number; sites: number } {
+	const count = chats ?? 0;
+	return {
+		floors: Math.max(kept?.floors ?? 1, towerFloors(count)),
+		sites: Math.max(kept?.sites ?? 0, Math.min(7, Math.ceil(count / 20))),
+	};
+}
 
 export class HeadquartersWorld {
 	private cached: RepoCity[] | undefined;
@@ -269,6 +289,12 @@ export class HeadquartersWorld {
 			);
 			let changed = false;
 			const now = Date.now();
+			const lookedBack = {
+				...(this.context.globalState.get<Record<string, number>>(
+					LOOKED_BACK_KEY,
+				) ?? {}),
+			};
+			let lookedChanged = false;
 			// Cities are read side by side; a city's own folders one by one, as
 			// each one's stopped runs are judged against what it lists.
 			const scanCity = async (city: RepoCity): Promise<void> => {
@@ -344,6 +370,56 @@ export class HeadquartersWorld {
 					await Promise.all(
 						[...running, ...waiting].slice(0, MAX_RUNS).map(readRun),
 					);
+					// Runs that finished while nothing watched them (before this
+					// map existed, or with the app closed) still made bridges: look
+					// back over the latest ones, then only those finished since.
+					const since = lookedBack[root] ?? 0;
+					if (now - since > LOOK_BACK_GAP) {
+						lookedBack[root] = now;
+						lookedChanged = true;
+						const done = await daemon
+							.listRuns({ status: "completed", limit: LOOK_BACK_RUNS })
+							.catch(() => []);
+						for (const run of done) {
+							const at = Date.parse(run.completedAt ?? run.updatedAt);
+							if (since && !(at > since)) break;
+							if (chats.get(run.identity.threadId)?.step) continue;
+							const reached = new Map<string, number>();
+							let cursor = 0;
+							for (let page = 0; page < LOOK_BACK_PAGES; page++) {
+								const read = await events({
+									runId: run.identity.runId,
+									cursor,
+									limit: EVENTS_PAGE,
+								}).catch(() => undefined);
+								if (!read) break;
+								for (const touch of touchesFrom(read.events, city.key, owner))
+									reached.set(
+										touch.to,
+										Math.max(reached.get(touch.to) ?? 0, touch.at),
+									);
+								if (!read.events.length || read.nextCursor <= cursor) break;
+								cursor = read.nextCursor;
+							}
+							for (const [to, touchedAt] of reached) {
+								const mark = `${city.key}>${to}:${run.identity.runId}`;
+								if (counted.has(mark)) continue;
+								counted.add(mark);
+								const chat = chats.get(run.identity.threadId);
+								log = remember(
+									log,
+									city.key,
+									to,
+									{
+										threadId: run.identity.threadId,
+										...(chat?.title ? { title: chat.title } : {}),
+									},
+									touchedAt,
+								);
+								changed = true;
+							}
+						}
+					}
 					// A watched run that stopped: a completed one takes its result home.
 					for (const [id, track] of this.tracks) {
 						if (
@@ -380,6 +456,8 @@ export class HeadquartersWorld {
 						now - track.deliveredAt > DELIVER_MS)
 				)
 					this.tracks.delete(id);
+			if (lookedChanged)
+				await this.context.globalState.update(LOOKED_BACK_KEY, lookedBack);
 			if (changed) {
 				await this.context.globalState.update(LOG_KEY, log);
 				await this.context.globalState.update(
@@ -490,8 +568,9 @@ export class HeadquartersWorld {
 				label: label(city.key),
 				worktrees: city.roots.length - 1,
 				...counted[index],
-				floors: stats[city.key]?.floors ?? 1,
-				sites: stats[city.key]?.sites ?? 0,
+				// A city never opened here has no skyline kept yet: its chats
+				// still show how much has happened there.
+				...skyline(stats[city.key], this.chatInfo.get(city.key)?.chats.size),
 				plot: plots[city.key] ?? { x: index, y: 0 },
 				current: city.key === viewing.key,
 				here: city.key === here,

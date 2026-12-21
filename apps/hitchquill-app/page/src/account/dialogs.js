@@ -583,17 +583,24 @@ export async function checkForUpdates(context) {
 			popup: true,
 			sticky: true,
 			actions: [
-				...(result.download
+				...(result.install
 					? [
 							{
-								label: "Download",
-								run: () =>
-									context.request("account.updates.open", {
-										which: "download",
-									}),
+								label: "Install",
+								run: () => installUpdate(context, result.version),
 							},
 						]
-					: []),
+					: result.download
+						? [
+								{
+									label: "Download",
+									run: () =>
+										context.request("account.updates.open", {
+											which: "download",
+										}),
+								},
+							]
+						: []),
 				...(result.notes
 					? [
 							{
@@ -611,6 +618,37 @@ export async function checkForUpdates(context) {
 			source: "Updates",
 			actions: [{ label: "Try again", run: () => checkForUpdates(context) }],
 		});
+}
+
+/** Downloads the new version in the background; the footer then offers
+ * "Restart to update", and so does this notice. */
+async function installUpdate(context, version) {
+	context.toast(`Downloading HitchQuill ${version}…`);
+	try {
+		await context.request("app.update.install");
+		tell(`HitchQuill ${version} is ready.`, {
+			source: "Updates",
+			popup: true,
+			actions: [
+				{
+					label: "Restart now",
+					run: () => context.request("app.update.restart"),
+				},
+			],
+		});
+	} catch (error) {
+		tell(`Couldn't install the update: ${error.message}`, {
+			tone: "warning",
+			source: "Updates",
+			actions: [
+				{
+					label: "Download instead",
+					run: () =>
+						context.request("account.updates.open", { which: "download" }),
+				},
+			],
+		});
+	}
 }
 
 export async function openDashboard(context) {

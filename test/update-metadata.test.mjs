@@ -389,3 +389,48 @@ test("the GitHub registry keeps the files as assets of the channels release", as
 	});
 	assert.deepEqual(await again.get("stable.json"), { version: "1.0.1" });
 });
+
+test("the HitchQuill app keeps its own list and archive, and is signed again too", async () => {
+	const registry = memoryRegistry();
+	const app = release("2.0.0", 300, "2026-12-21T10:00:00.000Z", {
+		artifacts: [
+			{
+				name: "hitchquill-app-macos-arm64.zip",
+				component: "hitchquill-app",
+				platform: "darwin",
+				architecture: "arm64",
+				url: "https://hitchquill.example.test/v1/updates/assets/2.0.0/hitchquill-app-macos-arm64.zip",
+				sha256: "b".repeat(64),
+				size: 12,
+			},
+		],
+	});
+	const now = new Date("2026-12-21T11:00:00.000Z");
+	await archiveRelease({
+		registry,
+		manifest: app,
+		summary: "The HitchQuill app",
+		privateKey,
+		keyId,
+		now,
+		product: "app",
+	});
+	assert.deepEqual([...registry.files.keys()].sort(), [
+		"app-archive-2.0.0.json",
+		"app-index-stable.json",
+	]);
+	const index = registry.files.get("app-index-stable.json");
+	assert.deepEqual(index.versions[0].platforms, ["darwin-arm64"]);
+	// The app's channel manifest expires like HitchQuill Code's: the scheduled
+	// refresh signs it again.
+	registry.files.set("app-stable.json", app);
+	const refreshed = await refreshChannels({
+		registry,
+		privateKey,
+		keyId,
+		now: new Date("2027-01-01T00:00:00.000Z"),
+		log: () => {},
+	});
+	assert.ok(refreshed.includes("app-stable.json"));
+	assert.ok(refreshed.includes("app-index-stable.json"));
+});

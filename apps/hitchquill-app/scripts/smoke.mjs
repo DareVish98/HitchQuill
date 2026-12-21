@@ -1,0 +1,163 @@
+// Opens a packaged HitchQuill.app and checks that it works before it is
+// released: the window draws its five screens, the version is the one being
+// released, and the daemon starts on the app's own Electron and answers.
+//   node scripts/smoke.mjs <HitchQuill.app> <version>
+// Run it with HOME set to an empty folder (scripts/release-mac-app.sh does),
+// so it never touches the person's own chats or daemons.
+import { spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { join } from "node:path";
+
+const [app, version] = process.argv.slice(2);
+if (!app || !version) {
+	console.error("usage: node scripts/smoke.mjs <HitchQuill.app> <version>");
+	process.exit(2);
+}
+
+const freePort = () =>
+	new Promise((resolve, reject) => {
+		const server = createServer();
+		server.once("error", reject);
+		server.listen(0, "127.0.0.1", () => {
+			const { port } = server.address();
+			server.close(() => resolve(port));
+		});
+	});
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function until(what, check, ms = 60_000) {
+	const end = Date.now() + ms;
+	let last;
+	while (Date.now() < end) {
+		try {
+			const value = await check();
+			if (value) return value;
+		} catch (error) {
+			last = error;
+		}
+		await delay(500);
+	}
+	throw new Error(
+		`${what} did not happen in ${ms / 1000} s${last ? `: ${last.message}` : ""}`,
+	);
+}
+
+const port = await freePort();
+const log = [];
+const child = spawn(
+	join(app, "Contents/MacOS/HitchQuill"),
+	[`--remote-debugging-port=${port}`],
+	{
+		env: { ...process.env, HITCHQUILL_SKIP_LOGIN: "1" },
+		stdio: ["ignore", "pipe", "pipe"],
+	},
+);
+child.stdout.on("data", (chunk) => log.push(String(chunk)));
+child.stderr.on("data", (chunk) => log.push(String(chunk)));
+
+let socket;
+try {
+	const page = await until("The window", async () => {
+		const list = await (
+			await fetch(`http://127.0.0.1:${port}/json/list`)
+		).json();
+		return list.find(
+			(target) => target.type === "page" && target.url.startsWith("file:"),
+		);
+	});
+	socket = new WebSocket(page.webSocketDebuggerUrl);
+	await new Promise((resolve, reject) => {
+		socket.addEventListener("open", resolve, { once: true });
+		socket.addEventListener("error", reject, { once: true });
+	});
+	let id = 0;
+	const waiting = new Map();
+	socket.addEventListener("message", ({ data }) => {
+		const message = JSON.parse(String(data));
+		waiting.get(message.id)?.(message);
+	});
+	const evaluate = (expression) =>
+		new Promise((resolve, reject) => {
+			const next = ++id;
+			waiting.set(next, (message) => {
+				const result = message.result;
+				if (result?.exceptionDetails)
+					reject(
+						new Error(
+							result.exceptionDetails.exception?.description ?? "failed",
+						),
+					);
+				else resolve(result?.result?.value);
+			});
+			socket.send(
+				JSON.stringify({
+					id: next,
+					method: "Runtime.evaluate",
+					params: { expression, awaitPromise: true, returnByValue: true },
+				}),
+			);
+		});
+
+	await until(
+		"The top bar",
+		async () =>
+			(await evaluate(`document.querySelectorAll(".hq-shell-tab").length`)) >=
+			5,
+	);
+	const info = await evaluate(`window.hq.request({ kind: "app.info" })`);
+	if (info?.version !== version)
+		throw new Error(`The app says it is ${info?.version}, not ${version}`);
+	// A request that the Personal daemon answers: it started on this app's
+	// own Electron, with no Node on the machine needed.
+	await until(
+		"The daemon's answer",
+		async () => {
+			const chats = await evaluate(
+				`window.hq.request({ kind: "workspace.list" })`,
+			);
+			return chats !== undefined;
+		},
+		90_000,
+	);
+	for (const name of [
+		"Workspace",
+		"Orchestrations",
+		"Scheduled",
+		"Library",
+		"Headquarters",
+	]) {
+		await evaluate(
+			`[...document.querySelectorAll(".hq-shell-tab")].find((tab) => tab.textContent.trim() === ${JSON.stringify(name)}).click()`,
+		);
+		await until(`${name} on screen`, async () =>
+			evaluate(
+				`document.querySelector(".hq-shell-tab.active")?.textContent.trim() === ${JSON.stringify(name)}`,
+			),
+		);
+	}
+	const errors = await evaluate(
+		`[...document.querySelectorAll(".toast")].map((toast) => toast.textContent).filter((text) => /error|failed|couldn't/i.test(text))`,
+	);
+	if (errors?.length) throw new Error(`The app showed: ${errors.join(" | ")}`);
+	console.log(
+		`HitchQuill ${version} opened, drew every screen and its daemon answered.`,
+	);
+} catch (error) {
+	console.error(`Smoke test failed: ${error.message}`);
+	console.error(log.join("").slice(-4000));
+	process.exitCode = 1;
+} finally {
+	socket?.close();
+	child.kill("SIGTERM");
+	await delay(1500);
+	if (child.exitCode === null) child.kill("SIGKILL");
+	// Daemons outlive the window on purpose; the test's own do not.
+	spawn(
+		"pkill",
+		["-f", join(app, "Contents/Resources/app/dist/hitchquill-agent.js")],
+		{
+			stdio: "ignore",
+		},
+	);
+}

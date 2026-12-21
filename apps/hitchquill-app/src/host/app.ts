@@ -47,6 +47,26 @@ export const appHandlers: Handlers = {
 			return { ok: true };
 		},
 	),
+	"app.update.state": handler(
+		() => ({}),
+		(_params, context) => context.updates?.state() ?? { status: "idle" },
+	),
+	"app.update.install": handler(
+		() => ({}),
+		async (_params, context) => {
+			if (!context.updates) throw new Error("This copy can't update itself");
+			await context.updates.install();
+			return context.updates.state();
+		},
+	),
+	"app.update.restart": handler(
+		() => ({}),
+		async (_params, context) => {
+			if (!context.updates) throw new Error("This copy can't update itself");
+			await context.updates.restart();
+			return { ok: true };
+		},
+	),
 	"app.openLink": handler(
 		(input) => {
 			const url = text(input.url, "url", { max: 4096 });

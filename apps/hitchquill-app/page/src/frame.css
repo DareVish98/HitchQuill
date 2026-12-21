@@ -85,3 +85,14 @@ body {
 	font-size: var(--t-text-xl);
 	color: var(--vscode-foreground);
 }
+
+/* An update waiting for a restart: the one footer entry in the accent. */
+.footer button.hq-footer-update {
+	color: var(--vscode-button-foreground, #fff);
+	background: var(--vscode-button-background, #ff643e);
+	border-radius: 4px;
+	padding: 0 8px;
+}
+.footer button.hq-footer-update:hover {
+	background: var(--vscode-button-hoverBackground, #ff7a59);
+}

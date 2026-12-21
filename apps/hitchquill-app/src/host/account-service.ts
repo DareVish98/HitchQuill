@@ -17,6 +17,7 @@ import {
 	type SignedUpdateManifest,
 	selectUpdateDecision,
 	type TrustedUpdateKey,
+	type UpdateArtifact,
 	verifyUpdateManifest,
 } from "@hitchquill/core/update";
 import { supportDetails, tailLogFile } from "@shell/crashRecovery";
@@ -637,6 +638,8 @@ export class AccountService {
 				version: string;
 				notes: boolean;
 				download: boolean;
+				/** This build can be downloaded and installed in place. */
+				install: boolean;
 		  }
 		| { status: "failed"; message: string }
 	> {
@@ -673,21 +676,30 @@ export class AccountService {
 				installationId,
 			});
 			if (decision.kind === "none") return { status: "up-to-date" };
+			const arch = this.deps.arch ?? process.arch;
 			const artifact = manifest.artifacts.find(
 				(item) =>
-					(item.component as string) === "hitchquill-app" &&
+					item.component === "hitchquill-app" &&
 					(item.platform === (this.deps.platform ?? process.platform) ||
-						item.platform === "any"),
+						item.platform === "any") &&
+					(item.architecture === arch || item.architecture === "any"),
 			);
 			this.latestUpdate = {
 				notes: manifest.releaseNotesUrl,
 				...(artifact ? { download: artifact.url } : {}),
 			};
+			const download = Boolean(artifact && /^https:\/\//.test(artifact.url));
+			this.candidate =
+				artifact && download
+					? { version: decision.version, sequence: manifest.sequence, artifact }
+					: undefined;
 			return {
 				status: "available",
 				version: decision.version,
 				notes: /^https:\/\//.test(manifest.releaseNotesUrl),
-				download: Boolean(artifact && /^https:\/\//.test(artifact.url)),
+				download,
+				install:
+					Boolean(this.candidate) && artifact?.name.endsWith(".zip") === true,
 			};
 		} catch (error) {
 			return {
@@ -698,6 +710,14 @@ export class AccountService {
 	}
 
 	private latestUpdate: { notes: string; download?: string } | undefined;
+	private candidate:
+		| { version: string; sequence: number; artifact: UpdateArtifact }
+		| undefined;
+
+	/** What the last check found to install, if anything. */
+	updateCandidate() {
+		return this.candidate;
+	}
 
 	async openUpdate(which: "notes" | "download"): Promise<void> {
 		const url =

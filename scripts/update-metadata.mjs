@@ -34,6 +34,20 @@ export const REFRESH_WITHIN_DAYS = 10;
  * and a revoked version is refused from the channel manifest, not by expiry. */
 export const ARCHIVE_YEARS = 5;
 export const CHANNELS = ["stable", "beta", "nightly"];
+/** What each product's files are called next to the others: HitchQuill Code's
+ * have no prefix (as before there was a second), the HitchQuill app's start
+ * with `app-`, and each lists the builds of its own component. */
+export const PRODUCTS = {
+	code: { prefix: "", component: "hitchquill-code" },
+	app: { prefix: "app-", component: "hitchquill-app" },
+};
+
+export function productOf(name = "code") {
+	const product = PRODUCTS[name];
+	if (!product)
+		throw new Error(`--product must be ${Object.keys(PRODUCTS).join(" or ")}`);
+	return product;
+}
 
 export function signDocument(unsigned, privateKey) {
 	const signature = sign(
@@ -69,14 +83,18 @@ export function archiveManifest(manifest, { privateKey, keyId }) {
 	);
 }
 
-export function versionEntry(manifest, summary) {
+export function versionEntry(
+	manifest,
+	summary,
+	component = PRODUCTS.code.component,
+) {
 	return {
 		version: manifest.version,
 		sequence: manifest.sequence,
 		publishedAt: manifest.publishedAt,
 		summary: (summary ?? "").replace(/\s+/g, " ").trim().slice(0, 140),
 		platforms: manifest.artifacts
-			.filter((artifact) => artifact.component === "hitchquill-code")
+			.filter((artifact) => artifact.component === component)
 			.map((artifact) => `${artifact.platform}-${artifact.architecture}`)
 			.sort(),
 	};
@@ -310,20 +328,23 @@ export async function archiveRelease({
 	privateKey,
 	keyId,
 	now = new Date(),
+	product = "code",
 }) {
+	const { prefix, component } = productOf(product);
 	const archived = archiveManifest(manifest, { privateKey, keyId });
-	const name = `archive-${manifest.version}.json`;
+	const name = `${prefix}archive-${manifest.version}.json`;
 	// A release does not change once it is out: keep what is there.
 	if (!(await registry.get(name))) await registry.put(name, archived);
+	const indexName = `${prefix}index-${manifest.channel}.json`;
 	const index = buildVersionIndex({
 		channel: manifest.channel,
-		existing: await registry.get(`index-${manifest.channel}.json`),
-		entries: [versionEntry(manifest, summary)],
+		existing: await registry.get(indexName),
+		entries: [versionEntry(manifest, summary, component)],
 		keyId: keyId ?? manifest.keyId,
 		privateKey,
 		now,
 	});
-	await registry.put(`index-${manifest.channel}.json`, index);
+	await registry.put(indexName, index);
 	return { archived, index };
 }
 
@@ -336,29 +357,33 @@ export async function refreshChannels({
 	log = console.log,
 }) {
 	const refreshed = [];
-	for (const channel of CHANNELS) {
-		for (const name of [`${channel}.json`, `index-${channel}.json`]) {
-			const document = await registry.get(name);
-			if (!document) continue;
-			if (!force && !needsRefresh(document, now)) {
-				log(`${name}: valid until ${document.expiresAt}; left alone`);
-				continue;
-			}
-			const next = name.startsWith("index-")
-				? signDocument(
-						{
-							...withoutSignature(document),
-							generatedAt: now.toISOString(),
-							expiresAt: isoPlus(now, CURRENT_TTL_DAYS * DAY),
-							keyId: keyId ?? document.keyId,
-						},
-						privateKey,
-					)
-				: refreshManifest(document, { now, privateKey, keyId });
-			await registry.put(name, next);
-			refreshed.push(name);
-			log(`${name}: signed again, valid until ${next.expiresAt}`);
+	const names = Object.values(PRODUCTS).flatMap(({ prefix }) =>
+		CHANNELS.flatMap((channel) => [
+			`${prefix}${channel}.json`,
+			`${prefix}index-${channel}.json`,
+		]),
+	);
+	for (const name of names) {
+		const document = await registry.get(name);
+		if (!document) continue;
+		if (!force && !needsRefresh(document, now)) {
+			log(`${name}: valid until ${document.expiresAt}; left alone`);
+			continue;
 		}
+		const next = /^(app-)?index-/.test(name)
+			? signDocument(
+					{
+						...withoutSignature(document),
+						generatedAt: now.toISOString(),
+						expiresAt: isoPlus(now, CURRENT_TTL_DAYS * DAY),
+						keyId: keyId ?? document.keyId,
+					},
+					privateKey,
+				)
+			: refreshManifest(document, { now, privateKey, keyId });
+		await registry.put(name, next);
+		refreshed.push(name);
+		log(`${name}: signed again, valid until ${next.expiresAt}`);
 	}
 	return refreshed;
 }
@@ -536,6 +561,7 @@ if (
 			summary: argument("summary", ""),
 			privateKey: ciPrivateKey(),
 			keyId,
+			product: argument("product", "code"),
 		});
 		await writeFile(
 			"release/metadata/archive.json",
@@ -555,8 +581,9 @@ if (
 		const target = argument("to");
 		if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(target ?? ""))
 			throw new Error("--to must be a version, like 1.1.2");
-		const current = await registry.get(`${channel}.json`);
-		const archived = await registry.get(`archive-${target}.json`);
+		const { prefix } = productOf(argument("product", "code"));
+		const current = await registry.get(`${prefix}${channel}.json`);
+		const archived = await registry.get(`${prefix}archive-${target}.json`);
 		if (!current) throw new Error(`the ${channel} channel has no manifest`);
 		if (!archived)
 			throw new Error(
@@ -576,7 +603,7 @@ if (
 			privateKey: ciPrivateKey(),
 			keyId,
 		});
-		await registry.put(`${channel}.json`, next);
+		await registry.put(`${prefix}${channel}.json`, next);
 		console.log(
 			`${channel} now points at ${target}: installs at sequence ${current.sequence} (${current.version}) are offered it.`,
 		);

@@ -161,17 +161,19 @@ function classifyArtifact(name) {
 	const component =
 		/(?:sbom|provenance|release\.json|checksums|license|notice)/.test(lower)
 			? "metadata"
-			: lower.includes("rider")
-				? "rider-plugin"
-				: lower.includes("helm")
-					? "helm"
-					: lower.includes("sdk")
-						? "sdk"
-						: lower.includes("cli")
-							? "cli"
-							: lower.includes("container")
-								? "container"
-								: "hitchquill-code";
+			: lower.startsWith("hitchquill-app")
+				? "hitchquill-app"
+				: lower.includes("rider")
+					? "rider-plugin"
+					: lower.includes("helm")
+						? "helm"
+						: lower.includes("sdk")
+							? "sdk"
+							: lower.includes("cli")
+								? "cli"
+								: lower.includes("container")
+									? "container"
+									: "hitchquill-code";
 	const platform =
 		lower.includes("macos") || lower.includes("darwin")
 			? "darwin"

@@ -157,11 +157,14 @@ export function updateEndpoint(configured: string, serverUrl: string): string {
 	return (value || serverUrl).replace(/\/+$/, "");
 }
 
+/** The HitchQuill app's own channel manifest: the \`app-\` files beside
+ * HitchQuill Code's (scripts/update-metadata.mjs), so it is never offered
+ * HitchQuill Code's builds. */
 export function updateUrl(endpoint: string, channel: string): string {
 	const github = /^github:(.+)$/.exec(endpoint);
 	if (github)
-		return `https://github.com/${github[1]}/releases/download/channels/${channel}.json`;
-	return `${endpoint}/v1/updates/${channel}`;
+		return `https://github.com/${github[1]}/releases/download/channels/app-${channel}.json`;
+	return `${endpoint}/v1/updates/app/${channel}`;
 }
 
 export function accountConfig(

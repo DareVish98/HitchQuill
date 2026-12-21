@@ -17,7 +17,7 @@ import { makeContext } from "./context.js";
 import { button, element, toast } from "./dom.js";
 import { drawBar } from "./frame/bar.js";
 import { Router } from "./frame/router.js";
-import { request } from "./host.js";
+import { on, request } from "./host.js";
 import { SCREENS } from "./screens/index.js";
 
 const info = await request("app.info");
@@ -29,6 +29,8 @@ const state = {
 	admin: false,
 	/** @type {{ name?: string, email?: string } | undefined} */
 	account: undefined,
+	/** The app's own update: downloading, or ready for a restart. */
+	update: /** @type {any} */ ({ status: "idle" }),
 };
 
 /** The account from src/host/account.ts: the button's initials, the bell's
@@ -170,6 +172,7 @@ function footer() {
 		where,
 		element("span", "grow"),
 		element("span", undefined, `v${info.version}`),
+		...updatePart(),
 		...footerParts((command) => void run(context, { command })),
 		button("Usage", () => router.go("library", { tab: "usage" })),
 	);
@@ -203,6 +206,37 @@ addEventListener("keydown", (event) => {
 addEventListener("unhandledrejection", (event) => {
 	toast(String(event.reason?.message ?? event.reason));
 });
+
+/** The footer's update entry: a quiet download, then "Restart to update". */
+function updatePart() {
+	const update = state.update;
+	if (update.status === "downloading")
+		return [
+			element(
+				"span",
+				"hq-footer-status",
+				`Downloading ${update.version}… ${update.percent}%`,
+			),
+		];
+	if (update.status !== "ready") return [];
+	const restart = button(`Restart to update to ${update.version}`, () => {
+		void request("app.update.restart").catch((error) =>
+			toast(`Couldn't restart: ${error.message}`),
+		);
+	});
+	restart.classList.add("hq-footer-update");
+	return [restart];
+}
+on("update", (message) => {
+	state.update = message.state ?? { status: "idle" };
+	footer();
+});
+void request("app.update.state")
+	.then((update) => {
+		state.update = update;
+		footer();
+	})
+	.catch(() => {});
 
 footer();
 setProfileRunner((id) => {

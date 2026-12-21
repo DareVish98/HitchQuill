@@ -694,6 +694,65 @@ describe("control plane", () => {
 		expect(seen).toEqual(["bytes=6-", null]);
 	});
 
+	it("serves the HitchQuill app's own channel, download and installer", async () => {
+		await app.close();
+		const calls: string[] = [];
+		const appManifest = {
+			version: "2.0.0",
+			artifacts: [
+				{
+					name: "hitchquill-app-macos-arm64.zip",
+					component: "hitchquill-app",
+					platform: "darwin",
+					architecture: "arm64",
+					url: "https://github.com/acme/hitchquill/releases/download/app-v2.0.0/hitchquill-app-macos-arm64.zip",
+				},
+			],
+		};
+		app = createApp({
+			authOptions: { allowDevelopmentBypass: true },
+			updateConfig: {
+				gitlabApiUrl: "",
+				projectId: "",
+				githubRepo: "acme/hitchquill",
+				publicBaseUrl: "https://updates.example.test",
+			},
+			updateFetch: (async (input) => {
+				calls.push(String(input));
+				return String(input).endsWith("/app-stable.json")
+					? new Response(JSON.stringify(appManifest))
+					: new Response("not found", { status: 404 });
+			}) as typeof fetch,
+		});
+		const feed = await app.inject({
+			method: "GET",
+			url: "/v1/updates/app/stable",
+		});
+		expect(feed.statusCode).toBe(200);
+		expect(feed.json().version).toBe("2.0.0");
+		const download = await app.inject({
+			method: "GET",
+			url: "/download/macos-app?arch=arm64",
+		});
+		expect(download.statusCode).toBe(302);
+		expect(download.headers.location).toBe(appManifest.artifacts[0]?.url);
+		// HitchQuill Code's channel is a file of its own: never the app's.
+		expect(
+			(await app.inject({ method: "GET", url: "/v1/updates/stable" }))
+				.statusCode,
+		).toBe(404);
+		expect(calls).toContain(
+			"https://github.com/acme/hitchquill/releases/download/channels/app-stable.json",
+		);
+		const script = (await app.inject({ method: "GET", url: "/install-app" }))
+			.body;
+		expect(spawnSync("bash", ["-n"], { input: script }).status).toBe(0);
+		expect(script).toContain('APP_NAME="HitchQuill.app"');
+		expect(script).toContain("/download/macos-app?arch=$ARCH");
+		expect(script).toContain("CHUNK=8388608");
+		expect(script).not.toContain("HitchQuill Code");
+	});
+
 	it("serves an installer that is valid shell and resumes a dropped download", async () => {
 		const script = (await app.inject({ method: "GET", url: "/install" })).body;
 		expect(spawnSync("bash", ["-n"], { input: script }).status).toBe(0);

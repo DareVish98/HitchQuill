@@ -35,6 +35,14 @@ export type HostContext = {
 	/** Reads the folder list again at once (after one is added or removed). */
 	forgetFolders?(): void;
 	appVersion: string;
+	/** Installing a newer version of the app, where this copy can. */
+	updates?: {
+		state(): import("./updater.js").UpdateState;
+		/** Downloads and unpacks the newest version (checking first if needed). */
+		install(): Promise<void>;
+		/** Quits and opens the new version. */
+		restart(): Promise<void>;
+	};
 };
 
 /** One request the page may send: `check` turns its raw fields into the

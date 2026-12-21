@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Session } from "@hitchquill/protocol";
 import * as vscode from "vscode";
@@ -185,10 +185,40 @@ export async function discoverCandidateRepoRoots(): Promise<string[]> {
 	// Do not repeatedly start daemons for historical stores that the current
 	// key cannot decrypt. Keep an actively open folder visible so its recovery
 	// error is still actionable; explicit daemon recovery clears the marker.
+	// A folder under the system's temporary folders (a test or a scratch run)
+	// is not a project: it is listed only while a window has it open.
 	return [...roots].filter(
 		(repoRoot) =>
 			activeRoots.has(repoRoot) ||
-			(!unreadableRoots.has(repoRoot) && hasSessionStore(repoRoot)),
+			(!isTemporaryFolder(repoRoot) &&
+				!unreadableRoots.has(repoRoot) &&
+				hasSessionStore(repoRoot)),
+	);
+}
+
+/** Whether a folder is under the system's temporary folders. */
+export function isTemporaryFolder(
+	folder: string,
+	temp: string = tmpdir(),
+): boolean {
+	const bases = new Set(
+		[temp, "/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"].flatMap(
+			(base) => {
+				const trimmed = base.replace(/[\\/]+$/, "");
+				// macOS: /var/folders/... is /private/var/folders/...
+				return trimmed.startsWith("/var/")
+					? [trimmed, `/private${trimmed}`]
+					: [trimmed];
+			},
+		),
+	);
+	const path = folder.replace(/[\\/]+$/, "");
+	return [...bases].some(
+		(base) =>
+			base &&
+			(path === base ||
+				path.startsWith(`${base}/`) ||
+				path.startsWith(`${base}\\`)),
 	);
 }
 

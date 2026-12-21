@@ -8,6 +8,7 @@ export type UpdateArtifact = {
 	name: string;
 	component:
 		| "hitchquill-code"
+		| "hitchquill-app"
 		| "rider-plugin"
 		| "cli"
 		| "sdk"

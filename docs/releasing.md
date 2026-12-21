@@ -99,3 +99,39 @@ Release evidence scripts are available for a fuller signed pipeline:
 `node scripts/verify-release-evidence.mjs <dir>`, which fails unless every
 artifact has a SHA-256 entry and detached signature and the set includes
 `LICENSE`, `NOTICE`, an SPDX SBOM and provenance.
+
+## The HitchQuill app
+
+The HitchQuill app (`apps/hitchquill-app`, installed as `HitchQuill.app`) is
+released apart from HitchQuill Code and installs beside it. Its tags start with
+`app-v`:
+
+```bash
+git tag -a app-v2.0.0 -m "HitchQuill app 2.0.0" && git push origin app-v2.0.0
+```
+
+- On GitHub, `release-hitchquill-app.yml` builds it for both Mac CPUs, opens
+  each packaged build with `apps/hitchquill-app/scripts/smoke.mjs`, attaches the
+  zips to the `app-v…` release (never marked Latest), and signs
+  `app-<channel>.json` onto the `channels` release.
+- With a control plane, `scripts/release-mac-app.sh <version>` does the same on
+  a Mac runner. It signs the build with the release identity, uploads it, and
+  publishes `app-<channel>.json` next to HitchQuill Code's channel files. People
+  install it with `curl -fsSL <control-plane>/install-app | bash`.
+
+The app checks `/v1/updates/app/<channel>` (or `app-<channel>.json` on
+GitHub). It downloads the build in the background, checks it against the signed
+size and SHA-256 and its code signature, and the footer then offers "Restart
+to update". Its kept versions and list are `app-archive-<version>.json` and
+`app-index-<channel>.json`. The scheduled refresh signs them again with HitchQuill
+Code's, and `update-metadata.mjs rollback --product app` rolls its channel back.
+
+To package one on your own Mac:
+
+```bash
+cd apps/hitchquill-app
+node scripts/build.mjs
+node node_modules/electron/install.js   # once
+node scripts/package-mac.mjs --out out  # prints out/HitchQuill.app
+codesign --force --deep --sign - out/HitchQuill.app
+```

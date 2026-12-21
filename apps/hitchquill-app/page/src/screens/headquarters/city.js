@@ -24,6 +24,16 @@ import {
  */
 export function createCity(app, bridge) {
 	let disposed = false;
+	// Whether the city is on screen at all: another screen in front keeps this
+	// one in the page, hidden, and it must not draw there.
+	let onScreen = true;
+	const seen =
+		typeof IntersectionObserver === "function"
+			? new IntersectionObserver((entries) => {
+					onScreen = entries.at(-1)?.isIntersecting ?? true;
+				})
+			: undefined;
+	seen?.observe(app);
 	const vscode = bridge;
 	const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -1667,8 +1677,8 @@ export function createCity(app, bridge) {
 	function frame(now) {
 		if (disposed) return;
 		requestAnimationFrame(frame);
-		// Nothing moves while the screen is hidden.
-		if (!state || !map || document.hidden) return;
+		// Nothing moves while the window or this screen is hidden.
+		if (!state || !map || document.hidden || !onScreen) return;
 		const slow = ui.prefs.low || ui.prefs.reduce;
 		if (now - last < (slow ? 100 : 32)) return;
 		const dt = Math.min(0.2, (now - last) / 1000);
@@ -1745,8 +1755,11 @@ export function createCity(app, bridge) {
 		const box = map.size();
 		const hero = app.querySelector("#hero");
 		const cut = app.querySelector("#cut");
-		hero.hidden = ui.mode !== "HQ detail";
-		cut.hidden = ui.mode !== "Inside";
+		// Only when it changes: setting it every frame is a change every frame.
+		if (hero.hidden !== (ui.mode !== "HQ detail"))
+			hero.hidden = ui.mode !== "HQ detail";
+		if (cut.hidden !== (ui.mode !== "Inside"))
+			cut.hidden = ui.mode !== "Inside";
 		if (ui.mode === "HQ detail") closeup(box);
 		else if (ui.mode === "Inside") cutaway(box);
 	}
@@ -2487,6 +2500,7 @@ export function createCity(app, bridge) {
 		receive,
 		dispose() {
 			disposed = true;
+			seen?.disconnect();
 			reducedMotion.removeEventListener("change", render);
 			if (document.fullscreenElement)
 				document.exitFullscreen?.().catch(() => {});

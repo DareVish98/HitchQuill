@@ -6033,6 +6033,74 @@ export function createApp(
 			.send(macInstallScript(publicHost(request))),
 	);
 
+	// The HitchQuill app's channel, its list of versions and one kept version:
+	// the same signed files as HitchQuill Code's, named with an \`app-\` prefix
+	// (scripts/update-metadata.mjs), so neither app is offered the other.
+	app.get("/v1/updates/app/:channel", async (request, reply) => {
+		const { channel } = z.object({ channel: channelOf }).parse(request.params);
+		return sendPublished(request, reply, `app-${channel}.json`, "manifest");
+	});
+	app.get("/v1/updates/app/:channel/versions", async (request, reply) => {
+		const { channel } = z.object({ channel: channelOf }).parse(request.params);
+		return sendPublished(request, reply, `app-index-${channel}.json`, "list");
+	});
+	app.get(
+		"/v1/updates/app/:channel/versions/:version",
+		async (request, reply) => {
+			const { version } = z
+				.object({
+					channel: channelOf,
+					version: z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/),
+				})
+				.parse(request.params);
+			return sendPublished(
+				request,
+				reply,
+				`app-archive-${version}.json`,
+				"manifest",
+			);
+		},
+	);
+	// \`curl -fsSL <host>/install-app | bash\`: the HitchQuill app.
+	app.get("/install-app", async (request, reply) =>
+		reply
+			.header("cache-control", "no-cache")
+			.type("text/x-shellscript; charset=utf-8")
+			.send(macAppInstallScript(publicHost(request))),
+	);
+	// The HitchQuill app's latest stable Mac build for this CPU.
+	app.get("/download/macos-app", async (request, reply) => {
+		const { arch } = z
+			.object({ arch: z.enum(["arm64", "x64"]).default("arm64") })
+			.parse(request.query);
+		const result = await publishedFile(
+			"app-stable.json",
+			publicHost(request),
+			"manifest",
+		);
+		if ("error" in result)
+			return reply.code(result.status).send({ error: result.error });
+		const manifest = JSON.parse(result.body) as {
+			artifacts?: Array<{
+				component?: string;
+				platform?: string;
+				architecture?: string;
+				url?: string;
+			}>;
+		};
+		const build = manifest.artifacts?.find(
+			(artifact) =>
+				artifact.component === "hitchquill-app" &&
+				artifact.platform === "darwin" &&
+				artifact.architecture === arch,
+		);
+		if (!build?.url)
+			return reply
+				.code(404)
+				.send({ error: `no HitchQuill app build for a Mac ${arch} yet` });
+		return reply.redirect(build.url, 302);
+	});
+
 	// The latest stable Mac build for this CPU (?arch=arm64|x64).
 	app.get("/download/macos", async (request, reply) => {
 		const { arch } = z
@@ -6425,6 +6493,8 @@ function isPublicDownloadPath(url: string): boolean {
 	return (
 		path === "/install" ||
 		path === "/download/macos" ||
+		path === "/install-app" ||
+		path === "/download/macos-app" ||
 		path.startsWith("/v1/updates/")
 	);
 }
@@ -6583,6 +6653,111 @@ if [ -x "$CLI" ]; then
   fi
 fi
 echo "Installed HitchQuill Code in $DEST. Opening it..."
+open "$DEST/$APP_NAME"
+`;
+}
+
+/** The Mac installer \`/install-app\` serves: the HitchQuill app (HitchQuill.app),
+ * which installs beside HitchQuill Code and updates itself from its own channel.
+ * Same download rules as \`macInstallScript\`. */
+export function macAppInstallScript(host: string): string {
+	return `#!/bin/bash
+# Installs or updates the HitchQuill app. Usage: curl -fsSL ${host}/install-app | bash
+set -euo pipefail
+if [ "$(uname -s)" != "Darwin" ]; then
+  echo "The HitchQuill app installs on macOS only for now." >&2
+  exit 1
+fi
+case "$(uname -m)" in
+  arm64) ARCH=arm64 ;;
+  x86_64) ARCH=x64 ;;
+  *) echo "Unsupported Mac CPU: $(uname -m)" >&2; exit 1 ;;
+esac
+APP_NAME="HitchQuill.app"
+DEST=/Applications
+if [ ! -w "$DEST" ]; then DEST="$HOME/Applications"; mkdir -p "$DEST"; fi
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+echo "Downloading HitchQuill for $ARCH..."
+URL="${host}/download/macos-app?arch=$ARCH"
+STATUS="$(curl -sS -o /dev/null -w '%{http_code}' "$URL" || true)"
+case "$STATUS" in
+  2??|3??) ;;
+  404)
+    echo "No HitchQuill app build is published for this Mac yet. Ask the HitchQuill team to publish one, then run this again." >&2
+    exit 1 ;;
+  *)
+    echo "Couldn't download HitchQuill (HTTP \${STATUS:-no response}). Check your connection and run this again." >&2
+    exit 1 ;;
+esac
+# The build is large, and the service in front of this server ends any single
+# response after about 16 seconds, so a whole-file request is always cut short
+# (curl: HTTP/2 stream was not closed cleanly) and has to be resumed. Fetch it
+# in small pieces instead: each finishes inside that on a slow connection too.
+# A piece that fails is fetched again at half the size (down to 1 MB), so a
+# connection that cannot move 8 MB in 16 seconds still gets through.
+fail_download() {
+  echo "Couldn't finish downloading HitchQuill. Check your connection and run this again." >&2
+  exit 1
+}
+SIZE="$(curl -sSL -r 0-0 -D - -o /dev/null "$URL" | tr -d '\\r' | awk -F/ 'tolower($0) ~ /^content-range:/ {print $2}' | tail -1 || true)"
+if [[ "$SIZE" =~ ^[0-9]+$ ]] && [ "$SIZE" -gt 0 ]; then
+  CHUNK=8388608
+  MIN_CHUNK=1048576
+  OFFSET=0
+  : > "$WORK/hitchquill.zip"
+  while [ "$OFFSET" -lt "$SIZE" ]; do
+    OK=""
+    for TRY in 1 2 3 4 5 6 7 8 9 10; do
+      END=$((OFFSET + CHUNK - 1))
+      if [ "$END" -ge "$SIZE" ]; then END=$((SIZE - 1)); fi
+      WANT=$((END - OFFSET + 1))
+      if curl -sSL -r "$OFFSET-$END" "$URL" -o "$WORK/part" 2>/dev/null && [ "$(stat -f %z "$WORK/part")" -eq "$WANT" ]; then OK=yes; break; fi
+      if [ "$CHUNK" -gt "$MIN_CHUNK" ]; then CHUNK=$((CHUNK / 2)); fi
+      sleep 2
+    done
+    [ -n "$OK" ] || fail_download
+    cat "$WORK/part" >> "$WORK/hitchquill.zip"
+    OFFSET=$((END + 1))
+    printf '\\rDownloading... %d%%' $((OFFSET * 100 / SIZE))
+  done
+  echo
+else
+  # A server that does not answer ranges: one request, resumed when it drops.
+  DONE=""
+  for ATTEMPT in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    if curl -sSL -C - --progress-bar "$URL" -o "$WORK/hitchquill.zip"; then DONE=yes; break; fi
+    echo "The download was interrupted; resuming ($ATTEMPT)..." >&2
+    sleep 2
+  done
+  [ -n "$DONE" ] || fail_download
+fi
+ditto -x -k "$WORK/hitchquill.zip" "$WORK/app"
+if [ ! -d "$WORK/app/$APP_NAME" ]; then
+  echo "The download didn't contain $APP_NAME." >&2
+  exit 1
+fi
+if pgrep -f "$DEST/$APP_NAME/Contents/MacOS/" >/dev/null 2>&1; then
+  echo "Quitting HitchQuill to update it..."
+  osascript -e 'quit app id "dev.hitchquill.app"' >/dev/null 2>&1 || true
+  for _ in $(seq 1 60); do
+    pgrep -f "$DEST/$APP_NAME/Contents/MacOS/" >/dev/null 2>&1 || break
+    sleep 0.5
+  done
+  if pgrep -f "$DEST/$APP_NAME/Contents/MacOS/" >/dev/null 2>&1; then
+    echo "HitchQuill is still running. Quit it, then run this command again." >&2
+    exit 1
+  fi
+fi
+# Keep the installed app until the new one is in place.
+if [ -d "$DEST/$APP_NAME" ]; then mv "$DEST/$APP_NAME" "$WORK/previous.app"; fi
+if ! mv "$WORK/app/$APP_NAME" "$DEST/"; then
+  if [ -d "$WORK/previous.app" ]; then mv "$WORK/previous.app" "$DEST/$APP_NAME"; fi
+  echo "Couldn't put HitchQuill in $DEST; your existing copy was kept." >&2
+  exit 1
+fi
+xattr -dr com.apple.quarantine "$DEST/$APP_NAME" 2>/dev/null || true
+echo "Installed HitchQuill in $DEST. Opening it..."
 open "$DEST/$APP_NAME"
 `;
 }

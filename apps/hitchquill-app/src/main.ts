@@ -4,6 +4,7 @@
  * daemons of the folders the app works in. The page never talks to a daemon
  * itself and never sees credentials.
  */
+import { execFile, spawn } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
@@ -13,6 +14,7 @@ import { Folders } from "./host/folders.js";
 import { allHandlers } from "./host/index.js";
 import { startScheduled } from "./host/scheduled.js";
 import type { HostContext } from "./host/types.js";
+import { bundleOf, UpdateInstaller } from "./host/updater.js";
 import { Settings } from "./settings.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -21,13 +23,18 @@ const settings = new Settings(
 	resolve(app.getPath("userData"), "settings.json"),
 );
 
-/** The daemon uses node-pty, built for Node rather than Electron, so it runs
- * with Node: HITCHQUILL_NODE when set, else the `node` on PATH. */
+/** The daemon runs as Node. The installed app runs it on its own Electron
+ * (node-pty is an N-API module, so one binary serves both), and needs no Node
+ * on the Mac; a checkout runs it with the `node` on PATH. HITCHQUILL_NODE
+ * picks another. */
+const ownNode = !process.env.HITCHQUILL_NODE && app.isPackaged;
 const folders = new Folders({
 	daemonEntry: resolve(here, "hitchquill-agent.js"),
-	execPath: process.env.HITCHQUILL_NODE ?? "node",
+	execPath:
+		process.env.HITCHQUILL_NODE ?? (ownNode ? process.execPath : "node"),
 	env: {
 		...process.env,
+		...(ownNode ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
 		HITCHQUILL_COMMAND_POLICY:
 			process.env.HITCHQUILL_COMMAND_POLICY === "sandbox"
 				? "sandbox"
@@ -89,6 +96,84 @@ const context: HostContext = {
 	appVersion: app.getVersion(),
 };
 
+/** Updates: the installed app replaces itself; a checkout never does. */
+const installer = new UpdateInstaller({
+	fetch: globalThis.fetch,
+	dir: resolve(app.getPath("userData"), "updates"),
+	appBundle:
+		app.isPackaged && process.platform === "darwin"
+			? bundleOf(process.execPath)
+			: undefined,
+	run: (command, args) =>
+		new Promise((done, fail) =>
+			execFile(command, args, (error) => (error ? fail(error) : done())),
+		),
+	spawnDetached(script) {
+		const child = spawn("/bin/bash", ["-c", script], {
+			detached: true,
+			stdio: "ignore",
+		});
+		child.unref();
+	},
+	pid: process.pid,
+	quit: () => app.quit(),
+	changed: (state) => context.send("update", { state }),
+});
+
+async function installNewest(): Promise<void> {
+	const account = await accountService(context);
+	let candidate = account.updateCandidate();
+	if (!candidate) {
+		await account.checkForUpdates();
+		candidate = account.updateCandidate();
+	}
+	if (!candidate) throw new Error("HitchQuill is up to date");
+	await installer.prepare(candidate);
+}
+
+context.updates = {
+	state: () => installer.current(),
+	install: installNewest,
+	async restart() {
+		const ready = installer.ready();
+		// Remembered until the new version runs: then its channel sequence is
+		// the one checked against, so an older manifest is never accepted again.
+		if (ready) await settings.set("updatePending", ready);
+		installer.restart();
+	},
+};
+
+/** In the background: at launch and every six hours, the newest version is
+ * downloaded and waits for a restart (the footer offers it). */
+function watchForUpdates(): void {
+	if (!bundleOf(process.execPath) || !app.isPackaged) return;
+	const look = async () => {
+		if (installer.current().status === "ready") return;
+		try {
+			const account = await accountService(context);
+			const result = await account.checkForUpdates();
+			if (result.status === "available" && account.updateCandidate())
+				await installNewest();
+		} catch (error) {
+			console.log(`[updates] ${String(error)}`);
+		}
+	};
+	setTimeout(() => void look(), 45_000).unref();
+	setInterval(() => void look(), 6 * 3_600_000).unref();
+}
+
+/** The version an update was restarted into: its sequence is now the one
+ * this install has seen. */
+async function settleUpdate(): Promise<void> {
+	const pending = settings.get<{ version: string; sequence: number }>(
+		"updatePending",
+	);
+	if (!pending) return;
+	if (pending.version === app.getVersion())
+		await settings.set("updateSequence", pending.sequence);
+	await settings.set("updatePending", undefined);
+}
+
 function openWindow() {
 	const window = new BrowserWindow({
 		width: 1360,
@@ -123,7 +208,9 @@ ipcMain.handle("hq:request", async (event, input: unknown) => {
 
 app.whenReady().then(async () => {
 	await settings.load();
+	await settleUpdate();
 	openWindow();
+	watchForUpdates();
 	// Scheduled tasks run from launch, not from when the screen first opens.
 	void startScheduled(context).catch((error) =>
 		console.log(`[scheduled] not started: ${String(error)}`),

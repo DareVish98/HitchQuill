@@ -650,6 +650,7 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 				roots: () => discoverCandidateRepoRoots(),
 				current: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
 				daemonFor: cityDaemon,
+				startForEncrypted: () => edition.appLayout,
 				openChat: async (root, sessionId) => {
 					if (!repoWorkspaces) return;
 					const bundle = await repoWorkspaces.getOrCreate(root, {

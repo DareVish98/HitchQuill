@@ -225,6 +225,8 @@ let PAGE;
 // Whether this install has a HitchQuill server. Without one, Sign-ins and Feedback
 // are left out and nothing asks the person to sign in.
 let SERVER = true;
+// Whether this window has terminals (HitchQuill Code does; the app does not).
+let TERMINALS = true;
 const SERVER_ONLY_TABS = new Set(["signins", "feedback"]);
 const DEVELOPER_TABS = TABS.filter((tab) => tab.id !== "connectors");
 const ALL_TABS = [...TABS];
@@ -804,15 +806,19 @@ function tabActions() {
 			EDITION === "business"
 				? []
 				: [
-						button("Share terminal…", () => act("shareTerminal"), {
-							kind: "t-ghost",
-							key: "share",
-						}),
-						button("New process", () => act("createProcess"), {
-							kind: "t-ghost",
-							iconName: "plus",
-							key: "process",
-						}),
+						...(TERMINALS
+							? [
+									button("Share terminal…", () => act("shareTerminal"), {
+										kind: "t-ghost",
+										key: "share",
+									}),
+									button("New process", () => act("createProcess"), {
+										kind: "t-ghost",
+										iconName: "plus",
+										key: "process",
+									}),
+								]
+							: []),
 						button(
 							state.busy === "restartDaemon"
 								? "Restarting…"
@@ -5966,7 +5972,7 @@ function renderActivity(data) {
 			"Agent tasks",
 			tasks.length,
 			[
-				EDITION === "business"
+				EDITION === "business" || !TERMINALS
 					? null
 					: button("Plan affected checks", () => act("verifyAffected"), {
 							kind: "t-ghost",
@@ -5990,7 +5996,7 @@ function renderActivity(data) {
 		section(
 			"Agent processes",
 			processes.length,
-			EDITION === "business"
+			EDITION === "business" || !TERMINALS
 				? []
 				: [
 						button("Open terminal", () => act("openTerminal"), {
@@ -6064,7 +6070,7 @@ function renderActivity(data) {
 					)
 				: empty(
 						"No agent processes. Agents start dev servers and long commands here.",
-						EDITION === "business"
+						EDITION === "business" || !TERMINALS
 							? null
 							: button("New process", () => act("createProcess"), {
 									kind: "t-ghost",
@@ -9811,6 +9817,7 @@ window.addEventListener("message", (event) => {
 		const next = message.edition === "business" ? "business" : "developer";
 		const server = message.server !== false;
 		const shell = message.shell === true;
+		TERMINALS = message.terminals !== false;
 		document.body.dataset.shell = shell ? "on" : "off";
 		const page = typeof message.page === "string" ? message.page : undefined;
 		if (page !== PAGE) {

@@ -41,12 +41,16 @@ code {
 	gap: 1px;
 	padding: 8px 10px 4px;
 	min-width: 0;
-	/* Narrow panel: the tabs wrap onto a second row, so every one stays in
-	   reach (a hidden scroll strip left Files, Terminal and Details unfindable). */
-	flex-wrap: wrap;
+	/* One row. In a narrow panel each tab gives up width (its word cut short,
+	   the full name on hover) so every one stays in sight: a second row
+	   pushed the panel down and a scroll strip hid Files, Terminal and Details. */
+	flex-wrap: nowrap;
 }
 .rv-tab {
-	flex: none;
+	flex: 0 1 auto;
+	min-width: 3.2em;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 .rv-tab {
 	border: 0;

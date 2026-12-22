@@ -428,7 +428,7 @@ describe("orchestration requests", () => {
 			business: boolean;
 			items: Array<Record<string, unknown>>;
 		};
-		expect(list.business).toBe(true);
+		expect(list.business).toBe(false);
 		expect(list.items).toHaveLength(1);
 		expect(list.items[0]).toMatchObject({
 			title: "Launch",
@@ -541,7 +541,7 @@ describe("orchestration requests", () => {
 		expect(created[0].contextMetadata).toMatchObject({
 			orchestrationParent: true,
 			orchestrationPermissionMode: "acceptEdits",
-			orchestrationChildModels: { mode: "same" },
+			orchestrationChildModels: { mode: "parent-picks" },
 		});
 		const filed = readChatFolders(join(home, "HitchQuill")).folders;
 		expect(filed.map((item) => item.parentSessionId)).toEqual(["new-parent"]);

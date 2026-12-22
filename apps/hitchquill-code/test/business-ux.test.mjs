@@ -414,11 +414,11 @@ test("business Activity: plain status words, no daemon restart, memory figures, 
 	);
 	assert.match(
 		script,
-		/EDITION === "business"\s*\? null\s*: button\("Plan affected checks"/,
+		/EDITION === "business" \|\| !TERMINALS\s*\? null\s*: button\("Plan affected checks"/,
 	);
 	assert.match(
 		script,
-		/EDITION === "business"\s*\? \[\]\s*: \[\s*button\("Open terminal"/,
+		/EDITION === "business" \|\| !TERMINALS\s*\? \[\]\s*: \[\s*button\("Open terminal"/,
 	);
 });
 

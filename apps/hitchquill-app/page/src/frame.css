@@ -17,11 +17,16 @@ body {
 .app {
 	display: grid;
 	grid-template-rows: 64px minmax(0, 1fr) 30px;
+	/* One column the width of the window: a wide top bar or screen never
+	 * pushes the whole app past the window's right edge. */
+	grid-template-columns: minmax(0, 1fr);
 	height: 100vh;
 }
 
 .app > .titlebar {
 	display: flex;
+	min-width: 0;
+	overflow: hidden;
 	background: var(--vscode-titleBar-activeBackground);
 	border-bottom: 1px solid var(--vscode-panel-border, transparent);
 }

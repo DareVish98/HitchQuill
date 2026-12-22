@@ -20,7 +20,7 @@ import {
  * has none, so it is left out, as the shell does without one). */
 export function tabsFor(hasPlan) {
 	return [
-		["made", "Made for you"],
+		["made", "Made"],
 		["changes", "Changes"],
 		...(hasPlan ? [["plan", "Plan"]] : []),
 		["files", "Files"],
@@ -40,6 +40,7 @@ export function renderTabs(/** @type {Pane} */ pane, hasPlan) {
 	for (const [id, label] of list) {
 		const button = el("button", "rv-tab", label);
 		button.type = "button";
+		button.title = id === "made" ? "Made for you" : label;
 		if (id === "plan") {
 			button.append(el("span", "rv-tab-count", "1"));
 			button.setAttribute("aria-label", "Plan, waiting for you");

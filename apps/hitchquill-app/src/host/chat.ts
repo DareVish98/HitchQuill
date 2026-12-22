@@ -905,10 +905,9 @@ export const chatHandlers: Handlers = {
 	"chat.settings": handler(
 		() => ({}),
 		(_params, context) => ({
-			edition:
-				process.env.HITCHQUILL_EDITION === "developer"
-					? "developer"
-					: "business",
+			// One view for everyone for now: the developer chat (model picker,
+			// every command, the full context breakdown).
+			edition: "developer",
 			grantMinutes: context.settings.get<number>("chat.grantMinutes") ?? 30,
 		}),
 	),

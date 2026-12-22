@@ -264,6 +264,20 @@
 	.hq-shell-tab-label { display: none; }
 }
 
+/* Signed in as an admin there is a sixth tab (Admin): the bar tightens and
+ * drops the tab words sooner, so it never grows past the window. */
+@media (max-width: 1440px) {
+	.hq-shell:has(.hq-shell-tab:nth-child(6)) { gap: 9px; }
+	.hq-shell-tabs:has(> .hq-shell-tab:nth-child(6)) { gap: 2px; }
+	.hq-shell-tabs:has(> .hq-shell-tab:nth-child(6)) .hq-shell-tab { padding: 0 7px !important; }
+	.hq-shell:has(.hq-shell-tab:nth-child(6)) .hq-shell-search { min-width: 0; }
+	.hq-shell:has(.hq-shell-tab:nth-child(6)) .hq-shell-search kbd { display: none; }
+}
+
+@media (max-width: 1320px) {
+	.hq-shell-tabs:has(> .hq-shell-tab:nth-child(6)) .hq-shell-tab-label { display: none; }
+}
+
 @media (max-width: 860px) {
 	.hq-shell-search-label { display: none; }
 }

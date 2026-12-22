@@ -25,6 +25,9 @@ import * as chatUi from "../../../hitchquill-code/extension/media/chat-ui.mjs";
 import {
 	type Deliverable,
 	DeliverableList,
+	deliverablePathsInCommand,
+	filesWrittenSince,
+	isNotMadeForPerson,
 	kindOfPath,
 	setDeveloperView,
 } from "../../../hitchquill-code/extension/src/deliverables";
@@ -182,7 +185,25 @@ export type TranscriptReview = {
 	written: Array<{ path: string; action: "created" | "updated"; at: number }>;
 	/** Pages published, for Made for you. */
 	published: Array<{ url: string; path?: string; title?: string; at: number }>;
+	/** Commands run, with when: the files they name and wrote count as made. */
+	commands: Array<{ label: string; at: number }>;
+	/** Files the replies link to or name (a canvas link, `deck.pptx`). */
+	mentioned: Array<{ path: string; at: number }>;
 };
+
+/** Paths a reply points at: canvas and file links, and code spans that name a
+ * file with an extension. */
+export function pathsInReply(text: string): string[] {
+	const found = new Set<string>();
+	for (const match of text.matchAll(
+		/\]\((?:(?:hitchquill|tandem):\/\/canvas\/)?([^\s)]+)\)/g,
+	))
+		if (!/^[a-z][a-z0-9+.-]*:/i.test(match[1]) || match[1].startsWith("file:"))
+			found.add(match[1]);
+	for (const match of text.matchAll(/`([^`\s]+\.[a-z0-9]{2,5})`/gi))
+		found.add(match[1]);
+	return [...found];
+}
 
 /** Reads the review out of a saved transcript: what each turn changed, the
  * files it read or wrote, its commands and the servers they started. `live`
@@ -201,6 +222,8 @@ export function reviewTranscript(
 	const servers = new Map<string, ReviewServer>();
 	const written: TranscriptReview["written"] = [];
 	const published: TranscriptReview["published"] = [];
+	const commands: TranscriptReview["commands"] = [];
+	const mentioned: TranscriptReview["mentioned"] = [];
 	const touch = (path: unknown, reason: TouchedFile["reason"]) => {
 		const value = str(path);
 		if (!value) return;
@@ -212,7 +235,15 @@ export function reviewTranscript(
 	};
 	for (const message of messages) {
 		const request = message.toolRequest;
-		if (!request) continue;
+		if (!request) {
+			if (message.role === "assistant" && typeof message.content === "string")
+				for (const path of pathsInReply(message.content))
+					mentioned.push({
+						path,
+						at: Date.parse(message.createdAt ?? "") || 0,
+					});
+			continue;
+		}
 		const args = (request.arguments ?? {}) as Record<string, unknown>;
 		const result = results.get(request.id);
 		const at = Date.parse(message.createdAt ?? "") || 0;
@@ -240,6 +271,7 @@ export function reviewTranscript(
 					.join(" ")
 					.trim();
 				if (!label) break;
+				if (!failed(result)) commands.push({ label, at });
 				const running =
 					result === undefined &&
 					Boolean(message.runId && live.has(message.runId));
@@ -321,6 +353,8 @@ export function reviewTranscript(
 		servers: [...servers.values()].reverse().slice(0, 8),
 		written,
 		published,
+		commands: commands.slice(-300),
+		mentioned: mentioned.slice(-300),
 	};
 }
 
@@ -821,6 +855,33 @@ function deliverablesOf(
 		if (!kindOfPath(path) || trashed.has(path)) continue;
 		list.addFile(path, item.action, item.at || Date.now());
 	}
+	// What commands made: files a command names that exist and changed after
+	// it ran, and files the replies point at ("Both files are rebuilt in
+	// canvases/…"), which a script wrote with no file-write step to show.
+	const home = homedir();
+	for (const command of transcript.commands)
+		for (const file of filesWrittenSince(
+			deliverablePathsInCommand(command.label, root, home),
+			command.at - 2000,
+		)) {
+			if (trashed.has(file.path) || isNotMadeForPerson(file.path, file.action))
+				continue;
+			list.addFile(file.path, file.action, file.at);
+		}
+	for (const item of transcript.mentioned) {
+		const value = item.path.replace(/^file:\/\//, "");
+		const path = value.startsWith("~/")
+			? resolve(home, value.slice(2))
+			: absolute(value);
+		if (!isAbsolute(path) || !kindOfPath(path) || trashed.has(path)) continue;
+		if (isNotMadeForPerson(path, "created")) continue;
+		try {
+			const info = statSync(path);
+			if (info.isFile()) list.addFile(path, "created", info.mtimeMs);
+		} catch {
+			// Named but not there: an example, or since removed.
+		}
+	}
 	for (const page of transcript.published) {
 		if (trashed.has(page.url)) continue;
 		// A file moved to the Trash whose page was kept stays as the page.
@@ -1200,6 +1261,45 @@ export const reviewHandlers: Handlers = {
 			return {
 				unified: await fileDiff(loaded.root, inside.split(sep).join("/")),
 			};
+		},
+	),
+
+	/** A file or canvas a reply links to: a path relative to the chat's own
+	 * folder (its worktree when it has one), under the home folder or absolute.
+	 * Things made for the person (pages, documents, images) open in their app;
+	 * anything else is shown in Finder rather than run. */
+	"review.openLinked": handler(
+		(input) => ({
+			...chatOf(input),
+			path: text(input.path, "path", { max: 4096 }),
+		}),
+		async ({ path, ...chat }, context) => {
+			const { root } = await load(context, chat);
+			const bare = path.replace(/^file:\/\//, "");
+			const clean = (() => {
+				try {
+					return decodeURI(bare);
+				} catch {
+					return bare;
+				}
+			})();
+			const candidates = clean.startsWith("~/")
+				? [resolve(homedir(), clean.slice(2))]
+				: isAbsolute(clean)
+					? [clean]
+					: [root, chat.folder]
+							.filter((base): base is string => Boolean(base))
+							.map((base) => resolve(base, clean));
+			const target = candidates.find((candidate) => existsSync(candidate));
+			if (!target) throw new RequestError(`${clean} isn't on this computer`);
+			const shell = await desktop();
+			if (statSync(target).isDirectory() || !kindOfPath(target))
+				shell.showItemInFolder(target);
+			else {
+				const failure = await shell.openPath(target);
+				if (failure) throw new RequestError(failure);
+			}
+			return { ok: true };
 		},
 	),
 

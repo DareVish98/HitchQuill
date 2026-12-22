@@ -110,6 +110,17 @@
 	--t-z-toast: 80;
 }
 
+/* Scrollbars and form controls follow the theme chosen here, not the
+ * computer's: a light page on a dark Mac drew dark scrollbar tracks. */
+body.vscode-light,
+body.vscode-high-contrast-light {
+	color-scheme: light;
+}
+body.vscode-dark,
+body.vscode-high-contrast {
+	color-scheme: dark;
+}
+
 @media (prefers-reduced-motion: reduce) {
 	:root {
 		--t-fast: 0ms;

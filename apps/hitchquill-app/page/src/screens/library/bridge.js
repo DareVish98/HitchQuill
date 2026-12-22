@@ -237,6 +237,8 @@ export class LibraryBridge {
 			edition: info.edition,
 			server: info.server,
 			shell: true,
+			// The app has no terminals: no buttons for them.
+			terminals: false,
 		});
 		this.deliver({ type: "signedIn", value: info.signedIn === true });
 		this.deliver({ type: "memoryCount", count: info.memoryCount ?? 0 });
@@ -373,9 +375,13 @@ export class LibraryBridge {
 			case "subagentRuns":
 				return this.showTab("agents");
 			case "openOrchestration":
+				return context.navigate(
+					"orchestrations",
+					fields.id ? { id: fields.id, folder: fields.folder } : { list: true },
+				);
 			case "newOrchestration":
 			case "newOrchestrationFromTemplate":
-				return context.navigate("orchestrations");
+				return context.navigate("orchestrations", { newOrchestration: true });
 			case "usageSettings":
 				return this.deliver({
 					type: "notice",

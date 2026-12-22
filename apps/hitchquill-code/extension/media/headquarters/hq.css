@@ -1490,3 +1490,8 @@ body.vscode-light .hq-city .approve {
 body.vscode-light #experiences button.warn {
 	color: #b45309;
 }
+
+/* The mint "complete" green is for dark backgrounds; on light it fades out. */
+body.vscode-light * {
+	--ok: #13804a;
+}

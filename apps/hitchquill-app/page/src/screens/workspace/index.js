@@ -40,6 +40,7 @@ class Workspace {
 		this.empty = this.emptyPane();
 		const review = element("aside", "ws-review");
 		root.append(side, this.chatColumn, this.empty, review);
+		this.sashes(root);
 		/** A new chat to file into a folder once it has an id. @type {{ city: string, folderId: string } | undefined} */
 		this.fileNext = undefined;
 		this.showingEmpty = false;
@@ -73,6 +74,84 @@ class Workspace {
 			onChange: () => void this.chatChanged(),
 		});
 		this.review = new ReviewPane(review, context);
+	}
+
+	/** Drag handles on the chat list's and the review pane's inner edges: the
+	 * widths are kept for next time; a double-click puts one back. */
+	sashes(/** @type {HTMLElement} */ root) {
+		const columns = [
+			{
+				key: "list",
+				name: "--ws-list",
+				fallback: 300,
+				min: 220,
+				max: 520,
+				edge: 1,
+			},
+			{
+				key: "review",
+				name: "--ws-review",
+				fallback: 380,
+				min: 280,
+				max: 720,
+				edge: -1,
+			},
+		];
+		for (const column of columns) {
+			const saved = Number(
+				localStorage.getItem(`hq.workspace.${column.key}Width`),
+			);
+			const set = (/** @type {number} */ width) => {
+				const room = root.clientWidth - 360 - (column.key === "list" ? 0 : 220);
+				const clamped = Math.round(
+					Math.max(
+						column.min,
+						Math.min(
+							column.max,
+							room > column.min ? Math.min(width, room) : width,
+						),
+					),
+				);
+				root.style.setProperty(column.name, `${clamped}px`);
+				return clamped;
+			};
+			if (saved) set(saved);
+			const sash = element("div", `ws-sash ws-sash-${column.key}`);
+			sash.setAttribute("role", "separator");
+			sash.setAttribute("aria-orientation", "vertical");
+			sash.title = "Drag to resize. Double-click to reset.";
+			sash.addEventListener("dblclick", () => {
+				root.style.removeProperty(column.name);
+				localStorage.removeItem(`hq.workspace.${column.key}Width`);
+			});
+			sash.addEventListener("pointerdown", (event) => {
+				if (event.button !== 0) return;
+				event.preventDefault();
+				sash.setPointerCapture(event.pointerId);
+				const startX = event.clientX;
+				const start =
+					Number.parseFloat(
+						getComputedStyle(root).getPropertyValue(column.name),
+					) || column.fallback;
+				root.classList.add("ws-resizing");
+				let width = start;
+				const move = (/** @type {PointerEvent} */ next) => {
+					width = set(start + (next.clientX - startX) * column.edge);
+				};
+				const end = () => {
+					sash.removeEventListener("pointermove", move);
+					root.classList.remove("ws-resizing");
+					localStorage.setItem(
+						`hq.workspace.${column.key}Width`,
+						String(width),
+					);
+				};
+				sash.addEventListener("pointermove", move);
+				sash.addEventListener("pointerup", end, { once: true });
+				sash.addEventListener("pointercancel", end, { once: true });
+			});
+			root.append(sash);
+		}
 	}
 
 	/** The chat on show; empty before a new chat has an id. @returns {{ sessionId?: string, folder?: string }} */

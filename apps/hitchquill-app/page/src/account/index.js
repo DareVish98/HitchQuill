@@ -354,7 +354,8 @@ export function toggleProfile(anchor, options) {
 			...(status?.email ? { email: status.email } : {}),
 			initials: initials(status?.name),
 			status: status?.status ?? "Working on this computer",
-			view: "business",
+			// One view for everyone: the developer view.
+			view: "developer",
 			version: options.version,
 			items: items.map(({ id, label, description, section, danger }) => ({
 				id,

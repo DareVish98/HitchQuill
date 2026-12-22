@@ -29,6 +29,8 @@ const DISMISSED = "workspace.dismissed";
 const ADDED = "folders";
 /** Chats read per folder; past this the city says there are more. */
 const PER_FOLDER = 2000;
+/** The most chats the daemon lists in one request. */
+const PAGE = 1000;
 /** Folders of one city read for chats (a repository's worktrees). */
 const ROOTS_PER_CITY = 8;
 const CITIES_TTL = 10_000;
@@ -213,6 +215,23 @@ async function cityByKey(context: HostContext, key: string) {
 	const city = (await cities(context)).find((item) => item.key === key);
 	if (!city) throw new RequestError("That project is not one of the app's");
 	return city;
+}
+
+/** Up to PER_FOLDER of a folder's chats, a page at a time: the daemon lists
+ * at most PAGE in one request and refuses a larger limit. */
+export async function allSummaries<T>(client: {
+	listSessionSummaries(params: { limit: number; offset: number }): Promise<T[]>;
+}): Promise<T[]> {
+	const out: T[] = [];
+	for (let offset = 0; offset < PER_FOLDER; offset += PAGE) {
+		const page = await client.listSessionSummaries({
+			limit: Math.min(PAGE, PER_FOLDER - offset),
+			offset,
+		});
+		out.push(...page);
+		if (page.length < PAGE) break;
+	}
+	return out;
 }
 
 /** The chats a folder's session file holds, when its daemon is not running. */
@@ -403,7 +422,7 @@ async function readFolder(
 		try {
 			const client = await context.client(root);
 			const [chats, approvals, runs, sessions] = await Promise.all([
-				client.listSessionSummaries({ limit: PER_FOLDER }),
+				allSummaries(client),
 				client
 					.listApprovals()
 					.then((result) => result.items as ApprovalLike[])

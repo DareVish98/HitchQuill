@@ -23,6 +23,7 @@ vi.mock("@shell/repoCities", () => ({
 import { dispatch } from "./dispatch.js";
 import type { HostContext } from "./types.js";
 import {
+	allSummaries,
 	approvalAsk,
 	chatStatus,
 	folderNameClash,
@@ -543,5 +544,32 @@ describe("workspace requests", () => {
 		expect(settings.get("folders")).toEqual([]);
 		await run(context, "workspace.reveal", { city: "git:x/shop" });
 		expect(calls.at(-1)).toEqual([shop, "open", undefined]);
+	});
+});
+
+describe("allSummaries", () => {
+	it("reads a big folder a page at a time, never past the daemon's limit", async () => {
+		const chats = Array.from({ length: 2500 }, (_, i) => ({ id: `c${i}` }));
+		const asked: Array<{ limit: number; offset: number }> = [];
+		const client = {
+			listSessionSummaries: async (params: {
+				limit: number;
+				offset: number;
+			}) => {
+				asked.push(params);
+				if (params.limit > 1000) throw new Error("Too big");
+				return chats.slice(params.offset, params.offset + params.limit);
+			},
+		};
+		const got = await allSummaries(client);
+		expect(got).toHaveLength(2000);
+		expect(asked).toEqual([
+			{ limit: 1000, offset: 0 },
+			{ limit: 1000, offset: 1000 },
+		]);
+		chats.length = 30;
+		asked.length = 0;
+		expect(await allSummaries(client)).toHaveLength(30);
+		expect(asked).toHaveLength(1);
 	});
 });

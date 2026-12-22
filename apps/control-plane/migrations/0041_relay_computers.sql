@@ -14,6 +14,9 @@ CREATE TABLE IF NOT EXISTS relay_computers (
   online boolean NOT NULL DEFAULT false,
   connected_at timestamptz NOT NULL DEFAULT now(),
   seen_at timestamptz NOT NULL DEFAULT now(),
+  -- The hash of a secret only that computer holds: another device with the
+  -- same sign-in can't take over its line.
+  secret_hash text CHECK (secret_hash ~ '^[0-9a-f]{64}$'),
   PRIMARY KEY (tenant_id, user_id, computer_id)
 );
 

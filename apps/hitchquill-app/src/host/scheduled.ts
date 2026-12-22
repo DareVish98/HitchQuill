@@ -1436,6 +1436,7 @@ export class ScheduledService {
 			const cloudExisting =
 				form.id && !existing ? await this.cloudTask(form.id) : undefined;
 			const before = existing ?? cloudExisting;
+			if (cloudExisting) refuseOnComputer("Changing a cloud task");
 			if (form.id && !before)
 				throw new ScheduledTaskError(
 					"That task no longer exists. It may have been deleted elsewhere.",
@@ -2008,7 +2009,12 @@ export const scheduledHandlers: Handlers = {
 			allowPosting: flag(input.allowPosting, "allowPosting"),
 		}),
 		({ form, ...consent }, context) =>
-			scheduledService(context).save(form, consent),
+			scheduledService(context).save(
+				// From a browser tab a new task is saved paused: only the person
+				// at the computer turns it on (scheduled.setEnabled).
+				isRemote() && !form.id ? { ...form, enabled: false } : form,
+				consent,
+			),
 	),
 	"scheduled.runNow": handler(taskId, async ({ id: task }, context) => {
 		// The run goes on after the request: not as the browser's (remote.ts).

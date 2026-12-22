@@ -22,6 +22,7 @@ import { MemoryStore } from "./host/account-secrets.js";
 import { setConnectorDeps } from "./host/connector-auth.js";
 import { Folders } from "./host/folders.js";
 import { allHandlers } from "./host/index.js";
+import { remoteOpen } from "./host/remote.js";
 import { computerName, remoteControlService } from "./host/remote-service.js";
 import type { HostContext } from "./host/types.js";
 import { Settings } from "./settings.js";
@@ -138,9 +139,10 @@ export async function startHeadless(options: HeadlessOptions) {
 			remote.event({ topic, ...payload });
 		},
 		settings,
-		async openExternal() {
+		async openExternal(target) {
 			// A browser tab's links go back to it (remote.ts); nothing else
-			// opens here.
+			// opens here: nobody is sitting at this computer.
+			remoteOpen(target);
 		},
 		dataDir,
 		forgetFolders: () => folders.forget(),

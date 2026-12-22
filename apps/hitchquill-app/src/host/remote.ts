@@ -335,6 +335,14 @@ export function remoteProblem(
 			form.postMessages === true
 		)
 			return `Scheduled tasks that make changes or post messages ${ON_COMPUTER}`;
+		// A cloud task can hold secrets, post through the person's
+		// connections and take a webhook: all standing power.
+		if (
+			form.place === "cloud" ||
+			form.webhook === true ||
+			(form.access !== undefined && form.access !== null)
+		)
+			return `Cloud tasks, webhooks and task access ${ON_COMPUTER}`;
 	}
 	return undefined;
 }

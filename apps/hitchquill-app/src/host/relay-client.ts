@@ -43,6 +43,12 @@ export type RelayClientOptions = {
 	/** The team server and the person's HitchQuill sign-in, or why not. */
 	server(): Promise<{ serverUrl: string; token: string } | { problem: string }>;
 	computerId: string;
+	/** Made on this computer; the server keeps only its hash and refuses a
+	 * line for this computer id without it. */
+	secret: string;
+	/** The server says another device holds this computer id: a new id and
+	 * secret to use from now on. */
+	idTaken?(): Promise<{ computerId: string; secret: string }>;
 	name: string;
 	answer(request: unknown, from: BrowserSession): Promise<RelayAnswer>;
 	changed(state: RelayState): void;
@@ -77,8 +83,13 @@ export class RelayClient {
 	/** The line being replaced by a fresh one (renewing). */
 	private retiring: SocketLike | undefined;
 	private state: RelayState = { connected: false, browsers: 0 };
+	private computerId: string;
+	private secret: string;
 
-	constructor(private readonly options: RelayClientOptions) {}
+	constructor(private readonly options: RelayClientOptions) {
+		this.computerId = options.computerId;
+		this.secret = options.secret;
+	}
 
 	current(): RelayState {
 		return { ...this.state };
@@ -132,9 +143,11 @@ export class RelayClient {
 		this.set({ ...this.state, browsers: 0 });
 	}
 
-	/** An event for the tabs (`{ topic, ...payload }`), as the window gets. */
-	event(message: Record<string, unknown>): void {
-		if (this.sessions.size) this.sendFrame({ type: "event", message });
+	/** An event (`{ topic, ...payload }`, as the window gets) for the tabs
+	 * named; the server sends it to no other. */
+	event(message: Record<string, unknown>, sessions: string[]): void {
+		const to = sessions.filter((session) => this.sessions.has(session));
+		if (to.length) this.sendFrame({ type: "event", sessions: to, message });
 	}
 
 	private set(state: RelayState): void {
@@ -151,10 +164,15 @@ export class RelayClient {
 			this.socket.send(JSON.stringify(frame));
 	}
 
-	private later(problem?: string): void {
-		this.socket = undefined;
+	private forgetTabs(): void {
 		for (const session of this.sessions.keys()) this.options.closed?.(session);
 		this.sessions.clear();
+		this.set({ ...this.state, browsers: 0 });
+	}
+
+	private later(problem?: string): void {
+		this.socket = undefined;
+		this.forgetTabs();
 		this.set({
 			connected: false,
 			browsers: 0,
@@ -189,13 +207,24 @@ export class RelayClient {
 						accept: "application/json",
 					},
 					body: JSON.stringify({
-						computerId: this.options.computerId,
+						computerId: this.computerId,
 						name: this.options.name,
+						secret: this.secret,
 					}),
 					redirect: "manual",
 					signal: AbortSignal.timeout(15_000),
 				},
 			);
+			if (response.status === 409 && this.options.idTaken) {
+				// Someone else claimed this computer's id: carry on under a new
+				// one rather than fight over it.
+				const fresh = await this.options.idTaken();
+				this.computerId = fresh.computerId;
+				this.secret = fresh.secret;
+				this.options.log?.("this computer's id was taken; using a new one");
+				this.failures = 0;
+				return fail("Reconnecting…");
+			}
 			if (!response.ok)
 				return fail(
 					response.status === 503
@@ -228,8 +257,10 @@ export class RelayClient {
 		// this one and moves the tabs over.
 		if (renewing) this.retiring = this.socket;
 		this.socket = socket;
+		let opened = false;
 		socket.addEventListener("open", () => {
 			if (this.socket !== socket) return;
+			opened = true;
 			this.retiring = undefined;
 			this.failures = 0;
 			this.set({ connected: true, browsers: this.sessions.size });
@@ -249,7 +280,22 @@ export class RelayClient {
 			void this.received(frame, socket);
 		});
 		socket.addEventListener("close", (event) => {
+			if (this.retiring === socket) {
+				// The old line of a renewal. Replaced (4000) is the server moving
+				// the tabs to the fresh line; anything else took them with it.
+				this.retiring = undefined;
+				if (event.code !== REPLACED) this.forgetTabs();
+				return;
+			}
 			if (this.socket !== socket) return;
+			if (!opened && this.retiring?.readyState === OPEN) {
+				// The fresh line of a renewal failed: the old one still carries
+				// the tabs, until the server ends it and this dials again.
+				this.options.log?.(`renewal failed (${event.code})`);
+				this.socket = this.retiring;
+				this.retiring = undefined;
+				return;
+			}
 			this.options.log?.(`line closed (${event.code})`);
 			// Replaced by another line of this same computer (another copy of
 			// the app): that one serves, and this one stops trying.
@@ -302,9 +348,23 @@ export class RelayClient {
 			return;
 		}
 		if (frame.type !== "request" || !session) return;
-		// A tab the person disconnected here gets nothing more.
+		// A tab the person disconnected here gets nothing more, but the server
+		// hears the request is over (it holds a slot for each).
 		const from = this.sessions.get(session);
-		if (!from) return;
+		if (!from) {
+			const out = via.readyState === OPEN ? via : this.socket;
+			if (out?.readyState === OPEN)
+				out.send(
+					JSON.stringify({
+						type: "response",
+						session,
+						id: frame.id,
+						ok: false,
+						error: "This browser is no longer connected to the computer",
+					}),
+				);
+			return;
+		}
 		const answer = await this.options.answer(frame.request, from).catch(
 			(error): RelayAnswer => ({
 				ok: false,

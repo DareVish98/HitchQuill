@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type pg from "pg";
@@ -36,7 +36,7 @@ import WebSocket, { type RawData, WebSocketServer } from "ws";
  *                      "browser":{"id":"...","agent":"...","address":"..."}}
  *                     {"type":"renew"}
  * Computer -> server: {"type":"response","session":"s1","id":1,"ok":true,"result":...}
- *                     {"type":"event","message":{...}}
+ *                     {"type":"event","sessions":["s1"],"message":{...}}
  *                     {"type":"disconnect","session":"s1"}
  *                     {"type":"audit","session":"s1","action":"approved a tool call"}
  *
@@ -133,7 +133,19 @@ export interface ComputerRegistry {
 	list(tenantId: string, userId: string, at: Date): Promise<ComputerRow[]>;
 	find(key: Key, at: Date): Promise<ComputerRow | undefined>;
 	forget(key: Key): Promise<boolean>;
+	/** Binds a computer id to the hash of a secret only that computer holds:
+	 * true for the first claim and for the same secret again, false for any
+	 * other (someone else with the person's sign-in taking its line). */
+	claim(key: Key & { name: string }, secretHash: string): Promise<boolean>;
 }
+
+/** A computer's secret as the server keeps it. */
+export function hashSecret(secret: string): string {
+	return createHash("sha256").update(secret, "utf8").digest("hex");
+}
+
+const sameHash = (a: string, b: string) =>
+	a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 /** Tickets already used, so one opens one socket on whichever replica it
  * reaches first. */
@@ -165,9 +177,8 @@ export class PostgresTicketLedger implements TicketLedger {
 		if (at - this.pruned > 60_000) {
 			this.pruned = at;
 			await this.pool
-				.query("DELETE FROM relay_tickets WHERE expires_at < $1", [
-					new Date(at),
-				])
+				// The database's clock, so replicas with skewed clocks agree.
+				.query("DELETE FROM relay_tickets WHERE expires_at < now()")
 				.catch(() => undefined);
 		}
 		const result = await this.pool.query(
@@ -185,6 +196,7 @@ type Row = {
 	connectedAt: Date;
 	seenAt: Date;
 	online: boolean;
+	secretHash?: string;
 };
 
 const keyOf = (key: Key) =>
@@ -208,12 +220,30 @@ export class InMemoryComputerRegistry implements ComputerRegistry {
 		key: Key & { name: string; replicaUrl?: string },
 		at: Date,
 	): Promise<void> {
+		const before = this.rows.get(keyOf(key));
 		this.rows.set(keyOf(key), {
 			...key,
 			connectedAt: at,
 			seenAt: at,
 			online: true,
+			...(before?.secretHash ? { secretHash: before.secretHash } : {}),
 		});
+	}
+	async claim(key: Key & { name: string }, secretHash: string) {
+		const row = this.rows.get(keyOf(key));
+		if (!row) {
+			const at = new Date(0);
+			this.rows.set(keyOf(key), {
+				...key,
+				connectedAt: at,
+				seenAt: at,
+				online: false,
+				secretHash,
+			});
+			return true;
+		}
+		row.secretHash ??= secretHash;
+		return sameHash(row.secretHash, secretHash);
 	}
 	async seen(key: Key, at: Date): Promise<void> {
 		const row = this.rows.get(keyOf(key));
@@ -264,6 +294,23 @@ export class PostgresComputerRegistry implements ComputerRegistry {
 				at,
 			],
 		);
+	}
+	async claim(key: Key & { name: string }, secretHash: string) {
+		await this.pool.query(
+			`INSERT INTO tenants(id,name) VALUES($1,$1) ON CONFLICT DO NOTHING`,
+			[key.tenantId],
+		);
+		const result = await this.pool.query(
+			`INSERT INTO relay_computers
+			 (tenant_id,user_id,computer_id,name,online,secret_hash)
+			 VALUES($1,$2,$3,$4,false,$5)
+			 ON CONFLICT (tenant_id,user_id,computer_id) DO UPDATE SET
+			   secret_hash=COALESCE(relay_computers.secret_hash,EXCLUDED.secret_hash)
+			 RETURNING secret_hash`,
+			[key.tenantId, key.userId, key.computerId, key.name, secretHash],
+		);
+		const kept = result.rows[0]?.secret_hash;
+		return typeof kept === "string" && sameHash(kept, secretHash);
 	}
 	async seen(key: Key, at: Date): Promise<void> {
 		await this.pool.query(
@@ -713,9 +760,16 @@ export class RelayServer {
 
 	private fromDevice(device: Device, frame: Record<string, unknown>): void {
 		if (frame.type === "event") {
+			// Only to the tabs the computer names (those it has let in): an
+			// event without them goes nowhere.
 			if (!frame.message || typeof frame.message !== "object") return;
+			if (!Array.isArray(frame.sessions)) return;
 			const out = JSON.stringify({ type: "event", message: frame.message });
-			for (const session of device.sessions.values()) session.send(out);
+			for (const id of new Set(frame.sessions)) {
+				const session =
+					typeof id === "string" ? device.sessions.get(id) : undefined;
+				session?.send(out);
+			}
 			return;
 		}
 		const session =

@@ -177,7 +177,13 @@ Each is one PR, tests passing and the full lint clean.
 - **Server** (`apps/control-plane/src/web-relay.ts`):
   - `POST /v1/relay/device-ticket` and the `/v1/relay/device` WebSocket: a
     computer's line, signed in with its client token; one line per computer,
-    a newer one replaces the older; pinged every 30 s.
+    a newer one replaces the older; pinged every 30 s. The computer proves
+    it is itself with a secret it made when its owner turned this on: the
+    first ticket binds the computer id to the secret's hash, and another
+    device with the same sign-in but not the secret gets 409 and cannot take
+    the line (the app then carries on under a new id). Events from the
+    computer go only to the tabs it names in the frame (those it has let
+    in); an event naming none goes nowhere.
   - `GET /v1/web/computers`, `DELETE /v1/web/computers/:id`,
     `POST /v1/web/ticket` and the `/v1/web/socket` WebSocket: the browser's
     side, signed in through the gateway. A ticket names one computer of the
@@ -211,7 +217,12 @@ Each is one PR, tests passing and the full lint clean.
   - **Pairing.** A browser the computer does not know first types a
     six-digit code the computer shows (in the app's window, or the headless
     host's log), valid for 5 minutes and 5 tries; nothing else is answered
-    until then. A stolen web session elsewhere cannot see the code. Paired
+    until then, and an unpaired tab hears none of the computer's events.
+    The code is in nothing sent to a browser, so a stolen web session
+    elsewhere cannot see it. Ten wrong codes from any browsers lock pairing
+    on the computer for a minute, doubling each time up to an hour; at most
+    three browsers wait for a code at once; a browser refused or sent away
+    (and its address) waits 5 minutes before asking again. Paired
     browsers are remembered per person. The footer shows "Used from a
     browser" with **Disconnect**, which sends every tab away and forgets
     every paired browser (each needs a new code), and **Turn off**.
@@ -223,7 +234,9 @@ Each is one PR, tests passing and the full lint clean.
     anything that opens a dialog on the computer are refused by name as well.
     Nothing from a browser may make a chat or orchestration unrestricted,
     approve for longer than once, or set up or edit a scheduled task that
-    makes changes or posts messages, or a webhook, or turn a task on: those
+    makes changes or posts messages, or a webhook, or turn a task on (a new
+    task from a browser is saved paused), or save or move a cloud task
+    (secrets, posting through connections, webhooks): those
     outlive the browser session, so they are decided at the computer.
     Opening files, folders, Finder and file pickers refuse with "works only
     in HitchQuill on the computer"; https links open in the browser tab
@@ -242,13 +255,16 @@ Each is one PR, tests passing and the full lint clean.
   out of URLs, origin, the ingress refused on the peer path, a broken frame
   during the registry lookup, renewal, pings, offline, reconnect, limits, two
   replicas, audit),
-  `web-relay.integration.test.ts` (Postgres registry),
+  `web-relay.integration.test.ts` (Postgres registry, computer secrets,
+  tickets across replicas and pruned by the database's clock),
   `remote.test.ts` (the allow-list, refused arguments, dialogs, the app's
-  browser, pairing, per-person opt-in, Disconnect), `relay-client.test.ts`
-  (renewal, being replaced, reconnects), `account.test.ts` (sign-out stops
-  the line), and
-  `web-app.e2e.test.ts`: a real control plane, the page's own transport and
-  the headless host end to end.
+  browser, pairing, lockout, cooldown, events only to paired tabs,
+  per-person opt-in, Disconnect), `relay-client.test.ts` (renewal and a
+  failed renewal, being replaced, a taken computer id, reconnects),
+  `scheduled.test.ts` (tasks from a browser), `account.test.ts` (sign-out
+  stops the line), and `web-app.e2e.test.ts`: a real control plane, the
+  page's own transport and the headless host end to end (an unpaired tab
+  hears nothing and cannot pair without the code).
 
 ## How to use it
 

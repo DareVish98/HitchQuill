@@ -109,7 +109,11 @@ const context: HostContext = {
 		throw new Error("no daemon here");
 	},
 	folders: async () => [{ path: "/home/me", name: "Personal", home: true }],
-	send: (topic, payload = {}) => relay.event({ topic, ...payload }),
+	send: (topic, payload = {}) =>
+		relay.event(
+			{ topic, ...payload },
+			relay.connected().map((from) => from.session),
+		),
 	settings: {
 		get: <T>(key: string) => settingsValues.get(key) as T | undefined,
 		set: async (key, value) => {
@@ -159,6 +163,7 @@ beforeAll(async () => {
 	relay = new RelayClient({
 		server: async () => ({ serverUrl: `http://${base}`, token: jwt("alice") }),
 		computerId: COMPUTER,
+		secret: "s".repeat(43),
 		name: "Studio Mac",
 		answer: (request) =>
 			dispatchRemote(
@@ -342,7 +347,16 @@ describe("HitchQuill in the browser, end to end", () => {
 				const box = computers.find((computer) => computer.name === "Build box");
 				expect(box).toMatchObject({ online: true });
 				const hq = deferredBridge();
-				const line = new Line(box, { socket: gatewaySocket });
+				const tabOpened: string[] = [];
+				const line = new Line(box, {
+					socket: gatewaySocket,
+					opened: (url: string) => {
+						tabOpened.push(url);
+						return {};
+					},
+				});
+				const heard: any[] = [];
+				line.events.add((message: unknown) => heard.push(message));
 				void line.open();
 				// A browser the box does not know gets nothing but pairing...
 				const pairing = await line.request({ kind: "remote.pairing" });
@@ -350,14 +364,33 @@ describe("HitchQuill in the browser, end to end", () => {
 				await expect(line.request({ kind: "app.info" })).rejects.toThrow(
 					/Pair this browser first/,
 				);
-				// ...until it types the code the box shows (its log, headless).
 				const code = /(\d{6})$/.exec(
 					logged.find((message) => message.includes("type this code")) ?? "",
 				)?.[1];
 				expect(code).toMatch(/^\d{6}$/);
+				// ...and hears nothing from it: not the box's own "remote"
+				// event (which holds the code, for the box's window), not a chat.
+				host.context.send("run", { id: "r9", text: "secret work" });
+				await new Promise((done) => setTimeout(done, 100));
+				expect(heard).toEqual([]);
+				// Guessing fails, and the code is in nothing the tab got.
+				const wrong = code === "000000" ? "000001" : "000000";
+				await expect(
+					line.request({ kind: "remote.pair", code: wrong }),
+				).rejects.toThrow(/not the code/);
+				// ...until it types the code the box shows (its log, headless).
 				expect(await line.request({ kind: "remote.pair", code })).toMatchObject(
 					{ paired: true },
 				);
+				// Paired, it hears the box: the "remote" state, without codes.
+				host.context.send("run", { id: "r10", text: "now you see it" });
+				for (let i = 0; i < 100 && !heard.some((m) => m.id === "r10"); i++)
+					await new Promise((done) => setTimeout(done, 10));
+				expect(heard).toContainEqual(
+					expect.objectContaining({ topic: "run", id: "r10" }),
+				);
+				expect(JSON.stringify(heard)).not.toContain(code);
+				expect(JSON.stringify(heard)).not.toContain("secret work");
 				hq.attach(line);
 				// The real host's own handlers, answering from the box.
 				const info = await hq.request({ kind: "app.info" });
@@ -365,9 +398,15 @@ describe("HitchQuill in the browser, end to end", () => {
 					remote: true,
 					folders: [expect.objectContaining({ home: true, path: dir })],
 				});
-				expect(
-					await hq.request({ kind: "account.remote.state" }),
-				).toMatchObject({ enabled: true, browsers: 1 });
+				// A link the box would open goes back to the tab.
+				await hq.request({
+					kind: "app.openLink",
+					url: "https://example.test/from-box",
+				});
+				expect(tabOpened).toContain("https://example.test/from-box");
+				const state = await hq.request({ kind: "account.remote.state" });
+				expect(state).toMatchObject({ enabled: true, browsers: 1 });
+				expect(state.pairing).toBeUndefined();
 				await expect(
 					hq.request({ kind: "account.remote.set", enabled: false }),
 				).rejects.toThrow(/only in HitchQuill on the computer/);

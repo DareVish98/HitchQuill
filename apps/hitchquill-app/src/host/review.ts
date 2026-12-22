@@ -2178,28 +2178,31 @@ export const reviewHandlers: Handlers = {
 				new Set(kept.trashed ?? []),
 			).find((entry) => entry.id === itemId);
 			if (!item) throw new RequestError("That is not on this chat's list");
-			const shell = await desktop();
 			const shared = item.shared ?? item.url;
 			// Only a web page's link goes to the browser.
 			const link = shared && /^https:\/\//.test(shared) ? shared : undefined;
+			// A browser tab opens a page itself (remoteOpen); the desktop only
+			// for the person at the computer.
+			const openLink = async (url: string) => {
+				if (!remoteOpen(url)) await (await desktop()).openExternal(url);
+			};
 			if (op === "open") {
 				// A changed file opens as it is now; its published page is older.
-				if (link && !(item.path && item.changed))
-					await shell.openExternal(link);
+				if (link && !(item.path && item.changed)) await openLink(link);
 				else if (item.path) {
-					const failure = await shell.openPath(item.path);
+					const failure = await (await desktop()).openPath(item.path);
 					if (failure) throw new RequestError(failure);
 				}
 				return { ok: true };
 			}
 			if (op === "openLink") {
 				if (!link) throw new RequestError("It is not published");
-				await shell.openExternal(link);
+				await openLink(link);
 				return { ok: true };
 			}
 			if (op === "reveal") {
 				if (!item.path) throw new RequestError("It has no file");
-				shell.showItemInFolder(item.path);
+				(await desktop()).showItemInFolder(item.path);
 				return { ok: true };
 			}
 			if (op === "publish") {
@@ -2212,8 +2215,10 @@ export const reviewHandlers: Handlers = {
 				return { ok: true, url: result.url };
 			}
 			// The file first: moving it can be undone, taking a page down cannot.
+			// Moving to the Trash shows nothing on the computer, so a browser
+			// tab may do it too.
 			if (item.path && existsSync(item.path) && item.kind !== "canvas")
-				await shell.trashItem(item.path);
+				await (await import("electron")).shell.trashItem(item.path);
 			if (link && (page === "takedown" || !item.path)) {
 				const listed = await client.listArtifacts({ limit: 100 });
 				const found = listed.items.find((entry) => entry.url === link);

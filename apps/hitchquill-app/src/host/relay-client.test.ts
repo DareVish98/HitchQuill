@@ -54,7 +54,7 @@ function harness(
 		server?: () => Promise<
 			{ serverUrl: string; token: string } | { problem: string }
 		>;
-		status?: number;
+		status?: number | (() => number);
 		answer?: (request: any, from: any) => Promise<RelayAnswer>;
 	} = {},
 ) {
@@ -69,6 +69,11 @@ function harness(
 				token: "client-token",
 			})),
 		computerId: "0b9f6c2e-5d1a-4c3b-9e8f-7a6b5c4d3e2f",
+		secret: "first-secret",
+		idTaken: async () => ({
+			computerId: "11111111-2222-4333-8444-555555555555",
+			secret: "second-secret",
+		}),
 		name: "Studio Mac",
 		answer:
 			options.answer ??
@@ -76,7 +81,10 @@ function harness(
 		changed: (state) => states.push(state),
 		fetch: (async (url: string, init: RequestInit) => {
 			tickets.push({ url, init });
-			const status = options.status ?? 200;
+			const status =
+				typeof options.status === "function"
+					? options.status()
+					: (options.status ?? 200);
 			return new Response(
 				JSON.stringify({ path: "/v1/relay/device", ticket: "t/1+2" }),
 				{ status, headers: { "content-type": "application/json" } },
@@ -106,6 +114,7 @@ describe("the computer's line to the team server", () => {
 		expect(JSON.parse(String(ticket.init.body))).toEqual({
 			computerId: "0b9f6c2e-5d1a-4c3b-9e8f-7a6b5c4d3e2f",
 			name: "Studio Mac",
+			secret: "first-secret",
 		});
 		// The ticket travels as a subprotocol, never in the URL.
 		expect(sockets[0]?.url).toBe("wss://hq.example.test/v1/relay/device");
@@ -132,8 +141,15 @@ describe("the computer's line to the team server", () => {
 			id: 1,
 			request: { kind: "x" },
 		});
-		await settle();
-		expect(socket.sent).toEqual([]);
+		// Not answered, but the server hears it is over (it holds a slot).
+		await until(() => socket.sent.length === 1);
+		expect(socket.sent[0]).toMatchObject({
+			type: "response",
+			session: "s1",
+			id: 1,
+			ok: false,
+		});
+		socket.sent = [];
 		socket.frame({ type: "browser", session: "s1", state: "open" });
 		expect(states.at(-1)).toEqual({ connected: true, browsers: 1 });
 		socket.frame({
@@ -150,15 +166,18 @@ describe("the computer's line to the team server", () => {
 			ok: true,
 			result: { echo: { kind: "chat.list" } },
 		});
-		// Events go to the tabs while there are any.
-		client.event({ topic: "run", id: "r1" });
+		// Events go to the tabs named, and only those still connected.
+		client.event({ topic: "run", id: "r1" }, ["s1", "gone"]);
 		expect(socket.sent[1]).toEqual({
 			type: "event",
+			sessions: ["s1"],
 			message: { topic: "run", id: "r1" },
 		});
+		client.event({ topic: "run" }, []);
+		expect(socket.sent).toHaveLength(2);
 		socket.frame({ type: "browser", session: "s1", state: "closed" });
 		expect(states.at(-1)?.browsers).toBe(0);
-		client.event({ topic: "run" });
+		client.event({ topic: "run" }, ["s1"]);
 		expect(socket.sent).toHaveLength(2);
 		client.stop();
 	});
@@ -177,10 +196,11 @@ describe("the computer's line to the team server", () => {
 			{ type: "disconnect", session: "b" },
 		]);
 		expect(states.at(-1)?.browsers).toBe(0);
-		// Their requests in flight get nothing more.
+		// Their requests in flight get only a refusal (which frees the
+		// server's slot).
 		socket.frame({ type: "request", session: "a", id: 1, request: {} });
-		await settle();
-		expect(socket.sent).toHaveLength(2);
+		await until(() => socket.sent.length === 3);
+		expect(socket.sent[2]).toMatchObject({ ok: false, session: "a", id: 1 });
 		client.stop();
 	});
 
@@ -236,6 +256,60 @@ describe("the computer's line to the team server", () => {
 		});
 		await until(() => fresh.sent.length === 1);
 		expect(client.current()).toEqual({ connected: true, browsers: 1 });
+		client.stop();
+	});
+
+	it("keeps its tabs on the old line when a renewal's fresh line fails", async () => {
+		const closed: string[] = [];
+		const { client, sockets } = harness();
+		(client as any).options.closed = (session: string) => closed.push(session);
+		client.start();
+		await until(() => sockets.length === 1);
+		const old = sockets[0] as FakeSocket;
+		old.open();
+		old.frame({ type: "browser", session: "s1", state: "open" });
+		old.frame({ type: "renew" });
+		await until(() => sockets.length === 2);
+		// The fresh line never opens.
+		(sockets[1] as FakeSocket).drop(1006);
+		expect(closed).toEqual([]);
+		expect(client.current()).toEqual({ connected: true, browsers: 1 });
+		// The old line still answers.
+		old.frame({ type: "request", session: "s1", id: 7, request: {} });
+		await until(() => old.sent.length === 1);
+		expect(old.sent[0]).toMatchObject({ id: 7, ok: true });
+		// When the server ends it, the line dials again as usual.
+		old.drop(4010);
+		await until(() => sockets.length === 3);
+		expect(closed).toEqual(["s1"]);
+		client.stop();
+	});
+
+	it("drops its tabs when a renewing line's old socket closes for good", async () => {
+		const { client, sockets } = harness();
+		client.start();
+		await until(() => sockets.length === 1);
+		const old = sockets[0] as FakeSocket;
+		old.open();
+		old.frame({ type: "browser", session: "s1", state: "open" });
+		old.frame({ type: "renew" });
+		await until(() => sockets.length === 2);
+		old.drop(1006);
+		expect(client.current().browsers).toBe(0);
+		client.stop();
+	});
+
+	it("takes a new computer id when another device holds this one", async () => {
+		let calls = 0;
+		const { client, sockets, tickets } = harness({
+			status: () => (++calls === 1 ? 409 : 200),
+		});
+		client.start();
+		await until(() => sockets.length === 1);
+		expect(JSON.parse(String(tickets[1]?.init.body))).toMatchObject({
+			computerId: "11111111-2222-4333-8444-555555555555",
+			secret: "second-secret",
+		});
 		client.stop();
 	});
 

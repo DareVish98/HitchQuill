@@ -30,6 +30,7 @@ vi.mock(
 );
 
 import { dispatch } from "./dispatch.js";
+import { dispatchRemote, ON_COMPUTER } from "./remote.js";
 import {
 	CLOUD_ACT_KINDS,
 	catchUpPrompt,
@@ -46,7 +47,7 @@ import {
 	scheduledHandlers,
 	templateText,
 } from "./scheduled.js";
-import type { HostContext } from "./types.js";
+import { type HostContext, handler } from "./types.js";
 
 const SCHEDULE = { kind: "daily", time: "09:00", timezone: "UTC" };
 
@@ -187,6 +188,41 @@ beforeEach(() => {
 
 afterEach(() => {
 	rmSync(dir, { recursive: true, force: true });
+});
+
+describe("scheduled tasks from a browser tab", () => {
+	it("saves a new task paused, and leaves an edited task's state alone", async () => {
+		const saved: Array<Record<string, unknown>> = [];
+		const spy = vi
+			.spyOn(ScheduledService.prototype, "save")
+			.mockImplementation(async (task) => {
+				saved.push(task as never);
+				return { id: "t1" };
+			});
+		try {
+			const save = (task: Record<string, unknown>) =>
+				dispatchRemote(
+					scheduledHandlers,
+					{ kind: "scheduled.save", form: task },
+					context,
+					undefined,
+					new Set(["scheduled.save"]),
+				);
+			await save(form({ enabled: true, runAfterSave: true }));
+			await save(form({ id: "t1" }));
+			expect(saved[0]).toMatchObject({ enabled: false });
+			expect(saved[1]?.enabled).toBeUndefined();
+			// On the computer, a new task is on as asked.
+			await dispatch(
+				scheduledHandlers,
+				{ kind: "scheduled.save", form: form({ enabled: true }) },
+				context,
+			);
+			expect(saved[2]).toMatchObject({ enabled: true });
+		} finally {
+			spy.mockRestore();
+		}
+	});
 });
 
 describe("the form's checks", () => {
@@ -603,6 +639,30 @@ describe("cloud tasks, with a server", () => {
 			},
 		};
 	}
+
+	it("lets a browser tab neither change nor move a cloud task", async () => {
+		const tasks = service(cloud());
+		await tasks.snapshot();
+		const fromBrowser = (task: Record<string, unknown>) =>
+			dispatchRemote(
+				{
+					"test.save": handler(
+						() => ({}),
+						() => tasks.save(checkForm(task), consent()),
+					),
+				},
+				{ kind: "test.save" },
+				context,
+				undefined,
+				new Set(["test.save"]),
+			);
+		for (const place of ["cloud", "computer"]) {
+			const answer = await fromBrowser(form({ id: "cloud-1", place }));
+			expect(
+				answer.ok && (answer.result as { error?: string }).error,
+			).toContain(ON_COMPUTER);
+		}
+	});
 
 	it("lists cloud tasks with their answer and answers the run page", async () => {
 		const server = cloud();

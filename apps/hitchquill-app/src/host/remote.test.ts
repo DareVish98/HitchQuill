@@ -16,7 +16,15 @@ import {
 	remoteOpen,
 } from "./remote.js";
 import { remoteControlHandlers } from "./remote-control.js";
-import { REMOTE_USERS, remoteControlService } from "./remote-service.js";
+import {
+	COOLDOWN_MS,
+	forBrowser,
+	LOCKOUT_MS,
+	MAX_WAITING,
+	PAIRING_TRIES,
+	REMOTE_USERS,
+	remoteControlService,
+} from "./remote-service.js";
 import { scheduledHandlers } from "./scheduled.js";
 import { dialogFilesUi } from "./scheduled-cloud.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
@@ -333,6 +341,22 @@ describe("what a browser tab may ask for", () => {
 			kind: "scheduled.save",
 			form: { name: "x", postMessages: true },
 		});
+		// Cloud tasks hold secrets, post through connections and take
+		// webhooks: none of it from a browser.
+		await refused({ kind: "scheduled.save", form: { place: "cloud" } });
+		await refused({ kind: "scheduled.save", form: { webhook: true } });
+		await refused({
+			kind: "scheduled.save",
+			form: { access: { secrets: { TOKEN: "x" } } },
+		});
+		await refused({
+			kind: "scheduled.save",
+			form: { access: { connections: [{ id: "c1", post: true }] } },
+		});
+		await refused({
+			kind: "scheduled.save",
+			form: { access: { connectionsConsent: true } },
+		});
 		await refused({ kind: "scheduled.save", form: {}, allowChanges: true });
 		await refused({ kind: "scheduled.save", form: {}, allowPosting: true });
 		await refused({ kind: "scheduled.newWebhook", id: "t1" });
@@ -447,6 +471,11 @@ function fakeLine() {
 		disconnected: [] as string[],
 		audited: [] as Array<[string, string]>,
 		all: 0,
+		tabs: [] as Array<ReturnType<typeof browserFrom>>,
+		events: [] as Array<{
+			message: Record<string, unknown>;
+			sessions: string[];
+		}>,
 	};
 	const makeLine = (options: ConstructorParameters<typeof RelayClient>[0]) => {
 		made.push(options);
@@ -458,19 +487,21 @@ function fakeLine() {
 				log.stopped++;
 			},
 			current: () => ({ connected: true, browsers: 1 }),
+			connected: () => log.tabs,
+			event: (message: Record<string, unknown>, sessions: string[]) =>
+				log.events.push({ message, sessions }),
 			disconnectAll: () => {
 				log.all++;
 			},
 			disconnect: (session: string) => log.disconnected.push(session),
 			audit: (session: string, action: string) =>
 				log.audited.push([session, action]),
-			event: () => undefined,
 		} as unknown as RelayClient;
 	};
 	return { made, log, makeLine };
 }
 
-function service(user: { now: string | undefined }) {
+function service(user: { now: string | undefined }, clock = { at: 1_000_000 }) {
 	const context = contextFor();
 	const line = fakeLine();
 	const shown: string[] = [];
@@ -480,6 +511,7 @@ function service(user: { now: string | undefined }) {
 		log: (message) => shown.push(message),
 		name: "Studio Mac",
 		makeLine: line.makeLine,
+		now: () => clock.at,
 		user: async () => user.now,
 		account: async () => ({
 			serverUrl: () => "https://hq.example.test",
@@ -491,13 +523,19 @@ function service(user: { now: string | undefined }) {
 	});
 	context.remoteControl = remote;
 	const codeShown = () => /(\d{6})$/.exec(shown.at(-1) ?? "")?.[1] ?? "";
-	return { context, remote, line, shown, codeShown };
+	return { context, remote, line, shown, codeShown, clock };
 }
 
-const browserFrom = (session: string, id = "browser-one-1234") => ({
-	session,
-	browser: { id, agent: "TestBrowser/1.0", address: "203.0.113.9" },
-});
+function browserFrom(
+	session: string,
+	id = "browser-one-1234",
+	address = "203.0.113.9",
+) {
+	return {
+		session,
+		browser: { id, agent: "TestBrowser/1.0", address },
+	};
+}
 
 describe("using this computer from the browser", () => {
 	it("is each person's own: someone else signing in, or signing out, stops it", async () => {
@@ -578,7 +616,11 @@ describe("using this computer from the browser", () => {
 			await remote.answer({ kind: "remote.pair", code: wrong }, tab);
 		expect(line.log.disconnected).toEqual(["s1"]);
 		expect(line.log.audited).toContainEqual(["s1", "pairing refused"]);
-		const other = browserFrom("s2");
+		// The same browser, in a new tab, waits before it may try again.
+		expect(
+			await remote.answer({ kind: "remote.pairing" }, browserFrom("s1b")),
+		).toMatchObject({ ok: false, error: expect.stringMatching(/refused/) });
+		const other = browserFrom("s2", "browser-two-5678", "198.51.100.7");
 		await remote.answer({ kind: "remote.pairing" }, other);
 		remote.denyPairing("s2");
 		expect(line.log.disconnected).toEqual(["s1", "s2"]);
@@ -586,7 +628,9 @@ describe("using this computer from the browser", () => {
 	});
 
 	it("makes a disconnected browser pair again, and forgets browsers when turned off", async () => {
-		const { remote, line, codeShown } = service({ now: "tenant/alice" });
+		const { remote, line, codeShown, clock } = service({
+			now: "tenant/alice",
+		});
 		await remote.set(true);
 		const pairUp = async (session: string) => {
 			await remote.answer({ kind: "remote.pairing" }, browserFrom(session));
@@ -599,17 +643,131 @@ describe("using this computer from the browser", () => {
 		expect(
 			await remote.answer({ kind: "app.info" }, browserFrom("s1")),
 		).toMatchObject({ ok: true });
+		line.log.tabs = [browserFrom("s1")];
 		await remote.disconnectAll();
 		expect(line.log.all).toBe(1);
 		expect(
 			await remote.answer({ kind: "app.info" }, browserFrom("s2")),
 		).toMatchObject({ ok: false });
+		// Sent away, it may not even ask for a code for a while.
+		expect(
+			await remote.answer({ kind: "remote.pairing" }, browserFrom("s2")),
+		).toMatchObject({ ok: false, error: expect.stringMatching(/refused/) });
+		clock.at += COOLDOWN_MS + 1;
 		await pairUp("s2");
+		expect(
+			await remote.answer({ kind: "app.info" }, browserFrom("s2")),
+		).toMatchObject({ ok: true });
 		await remote.set(false);
 		await remote.set(true);
 		expect(
 			await remote.answer({ kind: "app.info" }, browserFrom("s3")),
 		).toMatchObject({ ok: false });
+	});
+
+	it("locks pairing on the computer after too many wrong codes from any browser, for longer each time", async () => {
+		const { remote, codeShown, clock, shown } = service({
+			now: "tenant/alice",
+		});
+		await remote.set(true);
+		let n = 0;
+		/** A browser nobody has seen: its own id and address. */
+		const stranger = () => {
+			n++;
+			return browserFrom(`x${n}`, `browser-stranger-${n}`, `192.0.2.${n}`);
+		};
+		const guess = async (tab: ReturnType<typeof browserFrom>) => {
+			const wrong = codeShown() === "000000" ? "111111" : "000000";
+			return remote.answer({ kind: "remote.pair", code: wrong }, tab);
+		};
+		const lockOut = async () => {
+			// Ten wrong codes spread over browsers of five tries each.
+			for (let b = 0; b < 2; b++) {
+				const tab = stranger();
+				await remote.answer({ kind: "remote.pairing" }, tab);
+				for (let i = 0; i < PAIRING_TRIES; i++) await guess(tab);
+			}
+		};
+		await lockOut();
+		expect(shown.at(-1)).toMatch(/Too many wrong pairing codes/);
+		const late = stranger();
+		expect(await remote.answer({ kind: "remote.pairing" }, late)).toMatchObject(
+			{ ok: false, error: expect.stringMatching(/Too many wrong codes/) },
+		);
+		clock.at += LOCKOUT_MS + 1;
+		expect(await remote.answer({ kind: "remote.pairing" }, late)).toMatchObject(
+			{ ok: true },
+		);
+		remote.denyPairing(late.session);
+		// The next lockout lasts twice as long.
+		await lockOut();
+		clock.at += LOCKOUT_MS + 1;
+		expect(
+			await remote.answer({ kind: "remote.pairing" }, stranger()),
+		).toMatchObject({ ok: false });
+		clock.at += LOCKOUT_MS;
+		const tab = stranger();
+		expect(await remote.answer({ kind: "remote.pairing" }, tab)).toMatchObject({
+			ok: true,
+		});
+		// A right code clears the count.
+		expect(
+			await remote.answer({ kind: "remote.pair", code: codeShown() }, tab),
+		).toMatchObject({ ok: true });
+	});
+
+	it("keeps only a few browsers waiting for a code at once", async () => {
+		const { remote } = service({ now: "tenant/alice" });
+		await remote.set(true);
+		for (let i = 0; i < MAX_WAITING; i++)
+			expect(
+				await remote.answer(
+					{ kind: "remote.pairing" },
+					browserFrom(`w${i}`, `browser-wait-${i}`, `192.0.2.${i}`),
+				),
+			).toMatchObject({ ok: true });
+		expect(
+			await remote.answer(
+				{ kind: "remote.pairing" },
+				browserFrom("w9", "browser-wait-9", "192.0.2.99"),
+			),
+		).toMatchObject({ ok: false, error: expect.stringMatching(/waiting/) });
+	});
+
+	it("sends events only to paired tabs, and never a pairing code", async () => {
+		const { remote, line, codeShown } = service({ now: "tenant/alice" });
+		await remote.set(true);
+		const paired = browserFrom("p1");
+		await remote.answer({ kind: "remote.pairing" }, paired);
+		await remote.answer({ kind: "remote.pair", code: codeShown() }, paired);
+		const stranger = browserFrom("u1", "browser-stranger-1", "192.0.2.1");
+		await remote.answer({ kind: "remote.pairing" }, stranger);
+		const code = codeShown();
+		line.log.tabs = [paired, stranger];
+		remote.event({ topic: "run", id: "r1" });
+		remote.event({ topic: "remote", state: await remote.state() });
+		expect(line.log.events.map((event) => event.sessions)).toEqual([
+			["p1"],
+			["p1"],
+		]);
+		expect(JSON.stringify(line.log.events)).not.toContain(code);
+		// Its window shows the code; a paired tab's answer does not.
+		expect((await remote.state()).pairing).toHaveLength(1);
+		const answer = await remote.answer(
+			{ kind: "account.remote.state" },
+			paired,
+		);
+		expect(answer).toMatchObject({ ok: true });
+		expect(JSON.stringify(answer)).not.toContain(code);
+		expect(forBrowser({ topic: "other", pairing: 1 })).toEqual({
+			topic: "other",
+			pairing: 1,
+		});
+		// Nobody paired: nothing is sent.
+		line.log.events = [];
+		line.log.tabs = [stranger];
+		remote.event({ topic: "run" });
+		expect(line.log.events).toEqual([]);
 	});
 
 	it("reports what a paired browser does for the audit log", async () => {

@@ -209,6 +209,7 @@ import {
 	DEVICE_PATH,
 	DEVICE_TICKET_PURPOSE,
 	type DeviceTicket,
+	hashSecret,
 	InMemoryComputerRegistry,
 	PostgresComputerRegistry,
 	PostgresTicketLedger,
@@ -3189,8 +3190,25 @@ export function createApp(
 					.min(1)
 					.max(80)
 					.regex(/^\P{Cc}+$/u),
+				/** Made on the computer when its owner turned this on. */
+				secret: z.string().regex(/^[A-Za-z0-9_-]{32,128}$/),
 			})
 			.parse(request.body);
+		if (!computerRegistry) return relayOff(reply);
+		const owned = await computerRegistry.claim(
+			{
+				tenantId: context.tenantId,
+				userId: context.userId,
+				computerId: body.computerId,
+				name: body.name,
+			},
+			hashSecret(body.secret),
+		);
+		if (!owned)
+			return reply.code(409).send({
+				error: "another device holds that computer id",
+				code: "computer_id_taken",
+			});
 		const ticket: DeviceTicket = {
 			tenantId: context.tenantId,
 			userId: context.userId,

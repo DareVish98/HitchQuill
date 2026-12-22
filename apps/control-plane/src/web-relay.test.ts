@@ -181,6 +181,7 @@ async function computer(
 		sub?: string;
 		computerId?: string;
 		name?: string;
+		secret?: string;
 		answer?: (request: Frame) => Frame;
 	} = {},
 ) {
@@ -191,6 +192,7 @@ async function computer(
 		payload: {
 			computerId: options.computerId ?? COMPUTER,
 			name: options.name ?? "Studio Mac",
+			secret: options.secret ?? SECRET,
 		},
 	});
 	expect(issued.statusCode).toBe(200);
@@ -221,6 +223,8 @@ async function computer(
 }
 
 const BROWSER_ID = "browser-abc-123";
+/** The computer's own secret (remote-service.ts computerIdentity). */
+const SECRET = "computer-secret-0123456789abcdefghijklmnopq";
 
 async function browserTicket(
 	app: FastifyInstance,
@@ -339,10 +343,26 @@ describe("HitchQuill in the browser: the relay", () => {
 			error: "That request is not allowed",
 		});
 
+		// Events reach only the tabs the computer names: none named, none sent.
 		line.socket.send(
-			JSON.stringify({ type: "event", message: { topic: "run", n: 1 } }),
+			JSON.stringify({ type: "event", message: { topic: "run", n: 0 } }),
+		);
+		line.socket.send(
+			JSON.stringify({
+				type: "event",
+				sessions: ["someone-else"],
+				message: { topic: "run", n: 0 },
+			}),
+		);
+		line.socket.send(
+			JSON.stringify({
+				type: "event",
+				sessions: [line.frames[0]?.session],
+				message: { topic: "run", n: 1 },
+			}),
 		);
 		await until(() => browser.frames.some((f) => f.type === "event"));
+		expect(browser.frames.filter((f) => f.type === "event")).toHaveLength(1);
 		expect(browser.frames.find((f) => f.type === "event")?.message).toEqual({
 			topic: "run",
 			n: 1,
@@ -411,7 +431,7 @@ describe("HitchQuill in the browser: the relay", () => {
 			method: "POST",
 			url: "/v1/relay/device-ticket",
 			headers: await signJwt("alice"),
-			payload: { computerId: COMPUTER, name: "Studio Mac" },
+			payload: { computerId: COMPUTER, name: "Studio Mac", secret: SECRET },
 		});
 		const swapped = open(
 			`ws://${base}${BROWSER_PATH}`,
@@ -430,10 +450,13 @@ describe("HitchQuill in the browser: the relay", () => {
 	it("checks the computer's id and name", async () => {
 		const { app } = await listening();
 		for (const payload of [
-			{ computerId: "../../etc", name: "Mac" },
-			{ computerId: COMPUTER, name: "" },
-			{ computerId: COMPUTER, name: "bad\u0007name" },
-			{ computerId: COMPUTER, name: "x".repeat(81) },
+			{ computerId: "../../etc", name: "Mac", secret: SECRET },
+			{ computerId: COMPUTER, name: "", secret: SECRET },
+			{ computerId: COMPUTER, name: "bad\u0007name", secret: SECRET },
+			{ computerId: COMPUTER, name: "x".repeat(81), secret: SECRET },
+			// No secret, or one too short to be the computer's own.
+			{ computerId: COMPUTER, name: "Mac" },
+			{ computerId: COMPUTER, name: "Mac", secret: "short" },
 		]) {
 			const response = await app.inject({
 				method: "POST",
@@ -443,6 +466,40 @@ describe("HitchQuill in the browser: the relay", () => {
 			});
 			expect(response.statusCode).toBe(400);
 		}
+	});
+
+	it("keeps a computer's line its own: another device with the same sign-in can't take it", async () => {
+		const { app, base } = await listening();
+		const line = await computer(app, base);
+		const impostor = await app.inject({
+			method: "POST",
+			url: "/v1/relay/device-ticket",
+			headers: await signJwt("alice"),
+			payload: {
+				computerId: COMPUTER,
+				name: "Studio Mac",
+				secret: "impostor-secret-0123456789abcdefghijklmnop",
+			},
+		});
+		expect(impostor.statusCode).toBe(409);
+		expect(impostor.json().code).toBe("computer_id_taken");
+		// The real line is untouched, and the computer itself may renew.
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(line.socket.readyState).toBe(1);
+		const again = await computer(app, base);
+		expect(again.socket.readyState).toBe(1);
+		// Another person's same id is theirs to claim (rows are per person).
+		const other = await app.inject({
+			method: "POST",
+			url: "/v1/relay/device-ticket",
+			headers: await signJwt("bob"),
+			payload: {
+				computerId: COMPUTER,
+				name: "Bob's Mac",
+				secret: "bobs-secret-0123456789abcdefghijklmnopqrstu",
+			},
+		});
+		expect(other.statusCode).toBe(200);
 	});
 
 	it("closes the tab when the computer goes offline, and says so when it is", async () => {
@@ -550,8 +607,13 @@ describe("HitchQuill in the browser: the relay", () => {
 		expect(browser.frames.find((f) => f.type === "response")?.result).toEqual({
 			echo: { kind: "workspace.list" },
 		});
+		await until(() => line.frames.some((f) => f.type === "browser"));
 		line.socket.send(
-			JSON.stringify({ type: "event", message: { topic: "run" } }),
+			JSON.stringify({
+				type: "event",
+				sessions: [line.frames.find((f) => f.type === "browser")?.session],
+				message: { topic: "run" },
+			}),
 		);
 		await until(() => browser.frames.some((f) => f.type === "event"));
 		line.socket.close();
@@ -656,6 +718,7 @@ describe("HitchQuill in the browser: the relay", () => {
 			connected: (key, at) => inner.connected(key, at),
 			seen: (key, at) => inner.seen(key, at),
 			disconnected: (key, url) => inner.disconnected(key, url),
+			claim: (key, hash) => inner.claim(key, hash),
 			list: (tenant, user, at) => inner.list(tenant, user, at),
 			forget: (key) => inner.forget(key),
 			find: async (key, at) => {

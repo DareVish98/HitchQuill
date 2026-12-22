@@ -13,12 +13,17 @@
  *   Paired browsers are remembered per person until "Disconnect" or turning
  *   it off, which forget them all.
  */
-import { randomInt, randomUUID, timingSafeEqual } from "node:crypto";
+import {
+	randomBytes,
+	randomInt,
+	randomUUID,
+	timingSafeEqual,
+} from "node:crypto";
 import { hostname } from "node:os";
 import { accountService } from "./account.js";
 import { RequestError } from "./check.js";
 import { type BrowserSession, RelayClient } from "./relay-client.js";
-import { dispatchRemote, type RemoteAnswer } from "./remote.js";
+import { dispatchRemote, isRemote, type RemoteAnswer } from "./remote.js";
 import type { Handlers, HostContext, RemoteControlState } from "./types.js";
 
 /** Settings key: each person's opt-in and paired browsers. */
@@ -28,6 +33,16 @@ export const PAIRING_MS = 5 * 60_000;
 export const PAIRING_TRIES = 5;
 /** Browsers one person may keep paired. */
 const MAX_PAIRED = 20;
+/** Wrong codes, across every browser, before this computer stops taking
+ * codes for a while: LOCKOUT_MS, doubling each time up to LOCKOUT_MAX_MS. */
+export const LOCKOUT_AFTER = 10;
+export const LOCKOUT_MS = 60_000;
+export const LOCKOUT_MAX_MS = 60 * 60_000;
+/** Browsers waiting for a code at once. */
+export const MAX_WAITING = 3;
+/** How long a refused or disconnected browser (and its address) waits
+ * before it may ask for a new code. */
+export const COOLDOWN_MS = 5 * 60_000;
 
 export type PairedBrowser = {
 	agent: string;
@@ -55,6 +70,18 @@ type Pairing = {
 	tries: number;
 	until: number;
 };
+
+/** An event as a browser tab may see it: the "remote" state without the
+ * codes waiting on the computer. */
+export function forBrowser(
+	message: Record<string, unknown>,
+): Record<string, unknown> {
+	if (message.topic !== "remote") return message;
+	const state = message.state;
+	if (!state || typeof state !== "object") return message;
+	const { pairing: _codes, ...rest } = state as Record<string, unknown>;
+	return { ...message, state: rest };
+}
 
 const sameCode = (a: string, b: string) =>
 	a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -93,6 +120,12 @@ export function remoteControlService(options: {
 	/** Whose line it is. */
 	let lineUser: string | undefined;
 	const pairings = new Map<string, Pairing>();
+	/** Wrong codes since the last lockout or pairing, and the lockout. */
+	let wrong = 0;
+	let lockouts = 0;
+	let lockedUntil = 0;
+	/** Browser ids and addresses refused or sent away, until when. */
+	const cooling = new Map<string, number>();
 	const name = options.name ?? computerName();
 	const account = options.account ?? (() => accountService(context));
 
@@ -113,13 +146,23 @@ export function remoteControlService(options: {
 		await context.settings.set(REMOTE_USERS, { ...users(), [user]: setting });
 	}
 
-	async function computerId(): Promise<string> {
+	/** This computer's id for the server, and the secret that proves it is
+	 * this computer (the server keeps only a hash). */
+	async function computerIdentity(
+		fresh = false,
+	): Promise<{ computerId: string; secret: string }> {
 		let id = context.settings.get<string>("computerId");
-		if (!id || !/^[0-9a-f-]{36}$/.test(id)) {
+		let secret = context.settings.get<string>("computerSecret");
+		if (fresh || !id || !/^[0-9a-f-]{36}$/.test(id)) {
 			id = randomUUID();
+			secret = undefined;
 			await context.settings.set("computerId", id);
 		}
-		return id;
+		if (!secret || !/^[A-Za-z0-9_-]{43}$/.test(secret)) {
+			secret = randomBytes(32).toString("base64url");
+			await context.settings.set("computerSecret", secret);
+		}
+		return { computerId: id, secret };
 	}
 
 	async function read(): Promise<RemoteControlState> {
@@ -127,7 +170,10 @@ export function remoteControlService(options: {
 		const state = line?.current();
 		const user = await currentUser().catch(() => undefined);
 		const at = now();
-		const waiting = [...pairings.values()].filter((p) => p.until > at);
+		// Codes show only on the computer, never in a browser tab's answer.
+		const waiting = isRemote()
+			? []
+			: [...pairings.values()].filter((p) => p.until > at);
 		return {
 			enabled: settingOf(user).enabled,
 			available: Boolean(serverUrl),
@@ -156,10 +202,62 @@ export function remoteControlService(options: {
 		Boolean(from.browser.id) &&
 		settingOf(lineUser).browsers[from.browser.id] !== undefined;
 
+	const minutes = (ms: number) => Math.max(1, Math.ceil(ms / 60_000));
+	const keysOf = (from: BrowserSession) =>
+		[
+			from.browser.id && `browser:${from.browser.id}`,
+			from.browser.address && `address:${from.browser.address}`,
+		].filter((key): key is string => Boolean(key));
+
+	/** A browser refused or sent away may not ask again for a while. */
+	function coolDown(from: BrowserSession | undefined): void {
+		if (!from) return;
+		for (const key of keysOf(from)) cooling.set(key, now() + COOLDOWN_MS);
+	}
+
+	/** Why this browser may not have a code now, if so. */
+	function notNow(from: BrowserSession): string | undefined {
+		const at = now();
+		if (lockedUntil > at)
+			return `Too many wrong codes were typed for ${name}. Try again in ${minutes(lockedUntil - at)} min.`;
+		for (const key of keysOf(from)) {
+			const until = cooling.get(key) ?? 0;
+			if (until > at)
+				return `This browser was refused on ${name}. Try again in ${minutes(until - at)} min.`;
+			if (until) cooling.delete(key);
+		}
+		for (const [session, pairing] of pairings)
+			if (pairing.until <= at) pairings.delete(session);
+		if (!pairings.has(from.session) && pairings.size >= MAX_WAITING)
+			return `Other browsers are waiting to pair with ${name}. Try again in a few minutes.`;
+		return undefined;
+	}
+
+	/** A wrong code anywhere counts toward this computer's lockout. */
+	function wrongCode(): void {
+		wrong++;
+		if (wrong < LOCKOUT_AFTER) return;
+		wrong = 0;
+		lockedUntil = now() + Math.min(LOCKOUT_MS * 2 ** lockouts, LOCKOUT_MAX_MS);
+		lockouts++;
+		// Every code waiting is void: the guessing starts over after.
+		for (const pairing of pairings.values()) {
+			line?.audit(pairing.from.session, "pairing refused");
+			line?.disconnect(pairing.from.session);
+		}
+		pairings.clear();
+		options.log(
+			`Too many wrong pairing codes: no browser can pair with this computer for ${minutes(lockedUntil - now())} min`,
+		);
+		changed();
+	}
+
 	/** A browser that has not paired: a code for it, shown on the computer. */
 	function askToPair(from: BrowserSession): void {
 		const existing = pairings.get(from.session);
 		if (existing && existing.until > now()) return;
+		const problem = notNow(from);
+		if (problem) throw new RequestError(problem);
 		const pairing: Pairing = {
 			from,
 			code: String(randomInt(0, 1_000_000)).padStart(6, "0"),
@@ -174,6 +272,10 @@ export function remoteControlService(options: {
 	}
 
 	async function pair(from: BrowserSession, code: unknown) {
+		if (lockedUntil > now())
+			throw new RequestError(
+				`Too many wrong codes were typed for ${name}. Try again in ${minutes(lockedUntil - now())} min.`,
+			);
 		const pairing = pairings.get(from.session);
 		if (!pairing || pairing.until <= now())
 			throw new RequestError(
@@ -185,14 +287,19 @@ export function remoteControlService(options: {
 			pairing.tries++;
 			if (pairing.tries >= PAIRING_TRIES) {
 				pairings.delete(from.session);
+				coolDown(from);
 				line?.audit(from.session, "pairing refused");
 				line?.disconnect(from.session);
 				changed();
+				wrongCode();
 				throw new RequestError("Too many wrong codes.");
 			}
+			wrongCode();
 			throw new RequestError("That is not the code shown on the computer.");
 		}
 		pairings.delete(from.session);
+		wrong = 0;
+		lockouts = 0;
 		if (!lineUser || !from.browser.id)
 			throw new RequestError("This browser can't be paired; reload the page.");
 		const setting = settingOf(lineUser);
@@ -268,7 +375,8 @@ export function remoteControlService(options: {
 		lineUser = user;
 		const made: ConstructorParameters<typeof RelayClient>[0] = {
 			server: () => server.relayServer(),
-			computerId: await computerId(),
+			...(await computerIdentity()),
+			idTaken: () => computerIdentity(true),
 			name,
 			answer,
 			changed,
@@ -299,6 +407,11 @@ export function remoteControlService(options: {
 					"Sign in to HitchQuill to use this computer from the browser",
 				);
 			const setting = settingOf(user);
+			// The person at the computer starts afresh.
+			cooling.clear();
+			wrong = 0;
+			lockouts = 0;
+			lockedUntil = 0;
 			// Turning it off forgets the browsers too: a new code next time.
 			await saveSetting(user, {
 				enabled: on,
@@ -311,12 +424,16 @@ export function remoteControlService(options: {
 			// A browser sent away must pair again to come back.
 			if (lineUser)
 				await saveSetting(lineUser, { ...settingOf(lineUser), browsers: {} });
+			for (const from of line?.connected() ?? []) coolDown(from);
+			for (const pairing of pairings.values()) coolDown(pairing.from);
 			pairings.clear();
 			line?.disconnectAll();
 			changed();
 		},
 		denyPairing(session) {
-			if (!pairings.delete(session)) return;
+			const pairing = pairings.get(session);
+			if (!pairing || !pairings.delete(session)) return;
+			coolDown(pairing.from);
 			line?.audit(session, "pairing refused");
 			line?.disconnect(session);
 			changed();
@@ -324,7 +441,15 @@ export function remoteControlService(options: {
 		accountChanged: sync,
 		resume: sync,
 		event(message) {
-			line?.event(message);
+			if (!line) return;
+			// Only paired tabs hear what happens on this computer, and never a
+			// pairing code.
+			const to = line
+				.connected()
+				.filter(paired)
+				.map((from) => from.session);
+			if (!to.length) return;
+			line.event(forBrowser(message), to);
 		},
 	};
 }

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { UsageStore } from "./usage-store.js";
 import {
+	hashSecret,
 	ONLINE_MS,
 	PostgresComputerRegistry,
 	PostgresTicketLedger,
@@ -51,6 +52,38 @@ suite("PostgreSQL computer registry (HitchQuill in the browser)", () => {
 		expect((await registry.find(key, later))?.online).toBe(false);
 		expect(await registry.forget(key)).toBe(true);
 		expect(await registry.find(key, later)).toBeUndefined();
+	});
+
+	it("binds a computer id to its secret, whatever replica asks", async () => {
+		const claimed = { tenantId, userId: "alice", computerId: randomUUID() };
+		const named = { ...claimed, name: "Studio Mac" };
+		const mine = hashSecret("mine");
+		expect(await registry.claim(named, mine)).toBe(true);
+		expect(await registry.claim(named, mine)).toBe(true);
+		expect(await registry.claim(named, hashSecret("theirs"))).toBe(false);
+		// Connecting keeps the binding.
+		await registry.connected(named, new Date());
+		expect(await registry.claim(named, hashSecret("theirs"))).toBe(false);
+		expect(await registry.claim(named, mine)).toBe(true);
+	});
+
+	it("prunes used tickets by the database's clock", async () => {
+		const old = randomUUID();
+		await database.pool.query(
+			"INSERT INTO relay_tickets(jti, expires_at) VALUES($1, now() - interval '1 minute')",
+			[old],
+		);
+		// A replica whose clock is far behind still prunes what has expired.
+		const behind = new PostgresTicketLedger(
+			database.pool,
+			() => Date.now() - 365 * 24 * 3_600_000,
+		);
+		await behind.use(randomUUID(), Date.now() + 15_000);
+		const left = await database.pool.query(
+			"SELECT 1 FROM relay_tickets WHERE jti=$1",
+			[old],
+		);
+		expect(left.rowCount).toBe(0);
 	});
 
 	it("lets a ticket open one socket, across replicas", async () => {

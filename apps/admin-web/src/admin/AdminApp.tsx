@@ -76,6 +76,29 @@ export function adminPage(pathname: string): Page {
 	return PAGES.some(([id]) => id === segment) ? (segment as Page) : "overview";
 }
 
+/** The period as a menu (the app's Admin screen). */
+function DayPicker({
+	days,
+	onChange,
+}: {
+	days: number;
+	onChange: (days: number) => void;
+}) {
+	return (
+		<label className="field inline">
+			<span>Period</span>
+			<select
+				value={days}
+				onChange={(event) => onChange(Number(event.target.value))}
+			>
+				<option value={7}>Last 7 days</option>
+				<option value={30}>Last 30 days</option>
+				<option value={90}>Last 90 days</option>
+			</select>
+		</label>
+	);
+}
+
 /** The period as the app's segmented control (inside the app). */
 function DaySegments({
 	days,
@@ -1954,7 +1977,14 @@ function useWaitingCount(): number {
 	return count;
 }
 
-export function AdminApp({ identity }: { identity: Identity }) {
+export function AdminApp({
+	identity,
+	site = false,
+}: {
+	identity: Identity;
+	/** Drawn by the website itself, with its own styles (web.css). */
+	site?: boolean;
+}) {
 	const waiting = useWaitingCount();
 	const [page, setPage] = useState(() => adminPage(window.location.pathname));
 	// Back and forward move between sections without loading the page again.
@@ -2046,6 +2076,36 @@ export function AdminApp({ identity }: { identity: Identity }) {
 					{content}
 				</div>
 			</div>
+		);
+	}
+	if (!site) {
+		// The app's Admin screen bundles styles.css only, so it keeps the
+		// page head and tabs, not the website's layout.
+		return (
+			<>
+				<div className="page-head">
+					<h1>Admin</h1>
+					<p>
+						Usage across everyone, the connector catalog and model routing.
+						Counts and costs only; no prompts or chat titles.
+					</p>
+				</div>
+				<nav className="tabs" aria-label="Admin sections">
+					{PAGES.map(([id, label]) => (
+						<a
+							key={id}
+							href={`/admin/${id}`}
+							onClick={(event) => go(event, id)}
+							aria-current={id === page ? "page" : undefined}
+						>
+							{label}
+							{id === "budgets" ? tabCount : null}
+						</a>
+					))}
+					{usagePage ? <DayPicker days={days} onChange={onDays} /> : null}
+				</nav>
+				{content}
+			</>
 		);
 	}
 	const label = PAGES.find(([id]) => id === page)?.[1] ?? "Overview";

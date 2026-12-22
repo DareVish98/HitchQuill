@@ -741,6 +741,29 @@ suite("PostgreSQL usage, guardrails, and bump workflow", () => {
 			).breakdown.reduce((sum, row) => sum + Number(row.requests), 0);
 		expect(await requests(7)).toBe(1);
 		expect(await requests(30)).toBe(2);
+		// The chart's series: one entry per day with calls, oldest first, and
+		// each model's own days and tokens. The connector call is in neither.
+		const month = (await store.dashboard(tenantId, "user-1", 30)) as {
+			daily: Array<{ day: string; requests: string; tokens: string }>;
+			breakdown: Array<{
+				input_tokens: string;
+				output_tokens: string;
+				daily: Array<{ day: string; requests: string }>;
+			}>;
+		};
+		const day = (days: number) => daysAgo(days).slice(0, 10);
+		expect(month.daily).toEqual([
+			{ day: day(20), cost_micros: "0", requests: "1", tokens: "11" },
+			{ day: day(2), cost_micros: "0", requests: "1", tokens: "11" },
+		]);
+		expect(month.breakdown[0]).toMatchObject({
+			input_tokens: "20",
+			output_tokens: "2",
+		});
+		expect(month.breakdown[0]?.daily.map((row) => row.day)).toEqual([
+			day(20),
+			day(2),
+		]);
 	});
 
 	it("reconciliation asks for a call again when the server never got its time", async () => {

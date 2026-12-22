@@ -220,7 +220,8 @@ export function accountItems(options: {
 		},
 		{
 			id: "dashboard",
-			label: "Team usage dashboard",
+			label: "HitchQuill on the web",
+			description: "Usage, artifacts and Admin in your browser",
 			command: "hitchquill.openDashboard",
 			section: "usage",
 		},

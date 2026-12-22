@@ -15,6 +15,11 @@ autoscaling:
   targetCPUUtilizationPercentage: 70
 
 config:
+  # The proxies in front of the control plane whose X-Forwarded-For it
+  # believes (HITCHQUILL_TRUST_PROXY): a hop count, or the ingress's
+  # addresses or CIDR ranges, comma separated. Empty trusts none, and every
+  # browser then looks as if it came from the ingress.
+  trustProxy: ""
   # Any OpenID Connect provider's issuer (Google, Keycloak, Auth0, ...). Leave
   # empty for Microsoft Entra: HITCHQUILL_ENTRA_TENANT_ID in the runtime secret
   # sets it.

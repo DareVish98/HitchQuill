@@ -191,16 +191,22 @@ afterEach(() => {
 });
 
 describe("scheduled tasks from a browser tab", () => {
-	it("saves a new task paused, and leaves an edited task's state alone", async () => {
+	it("saves a task paused, new or edited, and runs nothing on an edit", async () => {
 		const saved: Array<Record<string, unknown>> = [];
-		const spy = vi
+		const paused: Array<[string, boolean]> = [];
+		const save = vi
 			.spyOn(ScheduledService.prototype, "save")
 			.mockImplementation(async (task) => {
 				saved.push(task as never);
 				return { id: "t1" };
 			});
+		const enable = vi
+			.spyOn(ScheduledService.prototype, "setEnabled")
+			.mockImplementation(async (task, on) => {
+				paused.push([task, on]);
+			});
 		try {
-			const save = (task: Record<string, unknown>) =>
+			const fromBrowser = (task: Record<string, unknown>) =>
 				dispatchRemote(
 					scheduledHandlers,
 					{ kind: "scheduled.save", form: task },
@@ -208,19 +214,29 @@ describe("scheduled tasks from a browser tab", () => {
 					undefined,
 					new Set(["scheduled.save"]),
 				);
-			await save(form({ enabled: true, runAfterSave: true }));
-			await save(form({ id: "t1" }));
+			await fromBrowser(form({ enabled: true, runAfterSave: true }));
 			expect(saved[0]).toMatchObject({ enabled: false });
-			expect(saved[1]?.enabled).toBeUndefined();
-			// On the computer, a new task is on as asked.
+			expect(paused).toEqual([]);
+			// An enabled task edited from a browser: saved, then paused.
+			await fromBrowser(form({ id: "t1", runAfterSave: true }));
+			expect(saved[1]).toMatchObject({ runAfterSave: false });
+			expect(paused).toEqual([["t1", false]]);
+			// On the computer, a new task is on as asked, and an edit keeps it.
 			await dispatch(
 				scheduledHandlers,
 				{ kind: "scheduled.save", form: form({ enabled: true }) },
 				context,
 			);
+			await dispatch(
+				scheduledHandlers,
+				{ kind: "scheduled.save", form: form({ id: "t1" }) },
+				context,
+			);
 			expect(saved[2]).toMatchObject({ enabled: true });
+			expect(paused).toHaveLength(1);
 		} finally {
-			spy.mockRestore();
+			save.mockRestore();
+			enable.mockRestore();
 		}
 	});
 });

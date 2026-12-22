@@ -222,7 +222,10 @@ Each is one PR, tests passing and the full lint clean.
     elsewhere cannot see it. Ten wrong codes from any browsers lock pairing
     on the computer for a minute, doubling each time up to an hour; at most
     three browsers wait for a code at once; a browser refused or sent away
-    (and its address) waits 5 minutes before asking again. Paired
+    waits 5 minutes before asking again. A browser's id is a UUID the page
+    keeps, and paired browsers are looked up as own keys only. The address
+    shown is the browser's own when `HITCHQUILL_TRUST_PROXY` names the
+    proxies in front. Paired
     browsers are remembered per person. The footer shows "Used from a
     browser" with **Disconnect**, which sends every tab away and forgets
     every paired browser (each needs a new code), and **Turn off**.
@@ -235,7 +238,8 @@ Each is one PR, tests passing and the full lint clean.
     Nothing from a browser may make a chat or orchestration unrestricted,
     approve for longer than once, or set up or edit a scheduled task that
     makes changes or posts messages, or a webhook, or turn a task on (a new
-    task from a browser is saved paused), or save or move a cloud task
+    or edited task from a browser is saved paused), approve a cloud run's
+    command for good, delete what a chat made, or save or move a cloud task
     (secrets, posting through connections, webhooks): those
     outlive the browser session, so they are decided at the computer.
     Opening files, folders, Finder and file pickers refuse with "works only

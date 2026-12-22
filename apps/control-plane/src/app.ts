@@ -201,6 +201,7 @@ import {
 	UsageStore,
 } from "./usage-store.js";
 import {
+	BROWSER_ID,
 	BROWSER_PATH,
 	BROWSER_TICKET_PURPOSE,
 	type BrowserTicket,
@@ -217,6 +218,7 @@ import {
 	RelayServer,
 	type RelayServerOptions,
 	relayReplicaUrl,
+	trustProxyFrom,
 } from "./web-relay.js";
 
 declare module "fastify" {
@@ -1005,6 +1007,9 @@ export function createApp(
 	} = {},
 ): FastifyInstance {
 	const app = Fastify({
+		// The address a browser asks from is the one the computer shows and
+		// cools down: behind the ingress, read it from the hops trusted.
+		trustProxy: trustProxyFrom(process.env.HITCHQUILL_TRUST_PROXY),
 		logger: {
 			...(options.logStream ? { stream: options.logStream } : {}),
 			serializers: {
@@ -3268,7 +3273,9 @@ export function createApp(
 				computerId: COMPUTER_ID,
 				// The page's own id for this browser, so the computer can
 				// remember browsers it has paired with.
-				browserId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+				// A random UUID the page keeps: nothing that could name a
+				// property (constructor, __proto__) on the computer's side.
+				browserId: z.string().regex(BROWSER_ID),
 			})
 			.parse(request.body);
 		const key = {

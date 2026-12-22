@@ -50,6 +50,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: status.podIP
+            {{- with .Values.config.trustProxy }}
+            - name: HITCHQUILL_TRUST_PROXY
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.config.oidcIssuer }}
             - name: HITCHQUILL_OIDC_ISSUER
               value: {{ . | quote }}

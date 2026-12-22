@@ -83,6 +83,13 @@ export function forBrowser(
 	return { ...message, state: rest };
 }
 
+/** The shape of a browser's id (web-relay.ts BROWSER_ID). Only such ids
+ * are ever looked up, and only as own keys: a name like "constructor" or
+ * "__proto__" never counts as a paired browser. */
+const BROWSER_ID =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const own = (record: object, key: string) => Object.hasOwn(record, key);
+
 const sameCode = (a: string, b: string) =>
 	a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
@@ -141,7 +148,10 @@ export function remoteControlService(options: {
 	const users = () =>
 		context.settings.get<Record<string, UserSetting>>(REMOTE_USERS) ?? {};
 	const settingOf = (user: string | undefined): UserSetting =>
-		(user ? users()[user] : undefined) ?? { enabled: false, browsers: {} };
+		(user && own(users(), user) ? users()[user] : undefined) ?? {
+			enabled: false,
+			browsers: {},
+		};
 	async function saveSetting(user: string, setting: UserSetting) {
 		await context.settings.set(REMOTE_USERS, { ...users(), [user]: setting });
 	}
@@ -199,15 +209,14 @@ export function remoteControlService(options: {
 	}
 
 	const paired = (from: BrowserSession) =>
-		Boolean(from.browser.id) &&
-		settingOf(lineUser).browsers[from.browser.id] !== undefined;
+		BROWSER_ID.test(from.browser.id) &&
+		own(settingOf(lineUser).browsers, from.browser.id);
 
 	const minutes = (ms: number) => Math.max(1, Math.ceil(ms / 60_000));
+	// By browser id: behind a proxy many people can share an address, and
+	// the computer-wide lockout (wrongCode) already bounds guessing.
 	const keysOf = (from: BrowserSession) =>
-		[
-			from.browser.id && `browser:${from.browser.id}`,
-			from.browser.address && `address:${from.browser.address}`,
-		].filter((key): key is string => Boolean(key));
+		BROWSER_ID.test(from.browser.id) ? [`browser:${from.browser.id}`] : [];
 
 	/** A browser refused or sent away may not ask again for a while. */
 	function coolDown(from: BrowserSession | undefined): void {
@@ -217,6 +226,8 @@ export function remoteControlService(options: {
 
 	/** Why this browser may not have a code now, if so. */
 	function notNow(from: BrowserSession): string | undefined {
+		if (!BROWSER_ID.test(from.browser.id))
+			return "This browser can't be paired; reload the page.";
 		const at = now();
 		if (lockedUntil > at)
 			return `Too many wrong codes were typed for ${name}. Try again in ${minutes(lockedUntil - at)} min.`;
@@ -300,7 +311,7 @@ export function remoteControlService(options: {
 		pairings.delete(from.session);
 		wrong = 0;
 		lockouts = 0;
-		if (!lineUser || !from.browser.id)
+		if (!lineUser || !BROWSER_ID.test(from.browser.id))
 			throw new RequestError("This browser can't be paired; reload the page.");
 		const setting = settingOf(lineUser);
 		const browsers = Object.entries({

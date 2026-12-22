@@ -2008,13 +2008,19 @@ export const scheduledHandlers: Handlers = {
 			allowChanges: flag(input.allowChanges, "allowChanges"),
 			allowPosting: flag(input.allowPosting, "allowPosting"),
 		}),
-		({ form, ...consent }, context) =>
-			scheduledService(context).save(
-				// From a browser tab a new task is saved paused: only the person
-				// at the computer turns it on (scheduled.setEnabled).
-				isRemote() && !form.id ? { ...form, enabled: false } : form,
+		async ({ form, ...consent }, context) => {
+			const service = scheduledService(context);
+			if (!isRemote()) return service.save(form, consent);
+			// From a browser tab a task is saved paused, new or edited: only
+			// the person at the computer turns it on (scheduled.setEnabled).
+			if (!form.id) return service.save({ ...form, enabled: false }, consent);
+			const saved = await service.save(
+				{ ...form, runAfterSave: false },
 				consent,
-			),
+			);
+			if (saved.id) await service.setEnabled(saved.id, false);
+			return saved;
+		},
 	),
 	"scheduled.runNow": handler(taskId, async ({ id: task }, context) => {
 		// The run goes on after the request: not as the browser's (remote.ts).

@@ -32,7 +32,9 @@ let memoryBrowserId = "";
 export function browserId() {
 	try {
 		let id = localStorage.getItem(BROWSER_KEY) ?? "";
-		if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) {
+		if (
+			!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)
+		) {
 			id = crypto.randomUUID();
 			localStorage.setItem(BROWSER_KEY, id);
 		}

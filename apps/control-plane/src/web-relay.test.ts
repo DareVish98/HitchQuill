@@ -24,6 +24,7 @@ import {
 	sameOrigin,
 	TICKET_SECONDS,
 	ticketFromProtocols,
+	trustProxyFrom,
 } from "./web-relay.js";
 
 // Two real control planes (replicas) sharing one registry, a "computer" that
@@ -222,7 +223,7 @@ async function computer(
 	return line;
 }
 
-const BROWSER_ID = "browser-abc-123";
+const BROWSER_ID = "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b";
 /** The computer's own secret (remote-service.ts computerIdentity). */
 const SECRET = "computer-secret-0123456789abcdefghijklmnopq";
 
@@ -445,6 +446,58 @@ describe("HitchQuill in the browser: the relay", () => {
 		expect(await elsewhere.opened).toBe(false);
 		const noOrigin = await tab(app, base, { origin: null });
 		expect(await noOrigin.opened).toBe(false);
+	});
+
+	it("gives a ticket only to a browser whose id is a UUID", async () => {
+		const { app, base } = await listening();
+		await computer(app, base);
+		for (const browserId of [
+			"constructor",
+			"__proto__",
+			"hasOwnProperty",
+			"toString",
+			"browser-abc-123",
+		]) {
+			const response = await app.inject({
+				method: "POST",
+				url: "/v1/web/ticket",
+				headers: await signJwt("alice"),
+				payload: { computerId: COMPUTER, browserId },
+			});
+			expect(response.statusCode, browserId).toBe(400);
+		}
+	});
+
+	it("shows the computer the browser's own address from a trusted proxy", async () => {
+		const before = process.env.HITCHQUILL_TRUST_PROXY;
+		process.env.HITCHQUILL_TRUST_PROXY = "1";
+		try {
+			const { app, base } = await listening();
+			const line = await computer(app, base);
+			const issued = await app.inject({
+				method: "POST",
+				url: "/v1/web/ticket",
+				headers: {
+					...(await signJwt("alice")),
+					"x-forwarded-for": "198.51.100.23",
+				},
+				payload: { computerId: COMPUTER, browserId: BROWSER_ID },
+			});
+			expect(issued.statusCode).toBe(200);
+			const browser = open(
+				`ws://${base}${BROWSER_PATH}`,
+				{ origin: `http://${base}` },
+				relayProtocols(issued.json().ticket),
+			);
+			expect(await browser.opened).toBe(true);
+			await until(() => line.frames.some((f) => f.type === "browser"));
+			expect(
+				line.frames.find((f) => f.type === "browser")?.browser.address,
+			).toBe("198.51.100.23");
+		} finally {
+			if (before === undefined) delete process.env.HITCHQUILL_TRUST_PROXY;
+			else process.env.HITCHQUILL_TRUST_PROXY = before;
+		}
 	});
 
 	it("checks the computer's id and name", async () => {
@@ -875,6 +928,23 @@ describe("the relay's small rules", () => {
 		expect(
 			cleanBrowser({ id: "../x", agent: "a\u0000b".repeat(200), address: 5 }),
 		).toEqual({ id: "", agent: "ab".repeat(100), address: "" });
+		// Only a UUID is a browser's id: never a property's name.
+		for (const id of ["constructor", "__proto__", "hasOwnProperty", "abcdefgh"])
+			expect(cleanBrowser({ id }).id).toBe("");
+		expect(cleanBrowser({ id: BROWSER_ID }).id).toBe(BROWSER_ID);
+		expect(trustProxyFrom(undefined)).toBe(false);
+		expect(trustProxyFrom("false")).toBe(false);
+		expect(trustProxyFrom("true")).toBe(true);
+		const twoHops = trustProxyFrom("2") as (a: string, hop: number) => boolean;
+		expect([0, 1, 2].map((hop) => twoHops("10.0.0.1", hop))).toEqual([
+			true,
+			true,
+			false,
+		]);
+		expect(trustProxyFrom("10.0.0.0/8, 192.0.2.1")).toEqual([
+			"10.0.0.0/8",
+			"192.0.2.1",
+		]);
 		const ingress = (headers: Record<string, string>) =>
 			cameThroughIngress({
 				headers,

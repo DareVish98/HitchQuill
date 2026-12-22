@@ -2214,11 +2214,12 @@ export const reviewHandlers: Handlers = {
 				});
 				return { ok: true, url: result.url };
 			}
+			// Deleting is the computer's own: it trashes files there and can
+			// take a page down.
+			refuseOnComputer("Deleting");
 			// The file first: moving it can be undone, taking a page down cannot.
-			// Moving to the Trash shows nothing on the computer, so a browser
-			// tab may do it too.
 			if (item.path && existsSync(item.path) && item.kind !== "canvas")
-				await (await import("electron")).shell.trashItem(item.path);
+				await (await desktop()).trashItem(item.path);
 			if (link && (page === "takedown" || !item.path)) {
 				const listed = await client.listArtifacts({ limit: 100 });
 				const found = listed.items.find((entry) => entry.url === link);

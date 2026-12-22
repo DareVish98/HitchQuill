@@ -359,6 +359,7 @@ describe("what a browser tab may ask for", () => {
 		});
 		await refused({ kind: "scheduled.save", form: {}, allowChanges: true });
 		await refused({ kind: "scheduled.save", form: {}, allowPosting: true });
+		await refused({ kind: "scheduled.cloudAct", id: "t1", action: "always" });
 		await refused({ kind: "scheduled.newWebhook", id: "t1" });
 		await refused({ kind: "scheduled.setEnabled", id: "t1", enabled: true });
 		// A one-time decision and a reviewed permission are the browser's to
@@ -387,6 +388,12 @@ describe("what a browser tab may ask for", () => {
 		);
 		expect(auditAction("scheduled.save", {})).toBe("saved a scheduled task");
 		expect(auditAction("scheduled.runNow", {})).toBe("ran a scheduled task");
+		expect(auditAction("scheduled.cloudAct", { action: "approve" })).toBe(
+			"approved a tool call",
+		);
+		expect(auditAction("scheduled.cloudAct", { action: "deny" })).toBe(
+			"denied a tool call",
+		);
 		expect(auditAction("chat.list", {})).toBeUndefined();
 		const reported: string[] = [];
 		await dispatchRemote(
@@ -526,11 +533,11 @@ function service(user: { now: string | undefined }, clock = { at: 1_000_000 }) {
 	return { context, remote, line, shown, codeShown, clock };
 }
 
-function browserFrom(
-	session: string,
-	id = "browser-one-1234",
-	address = "203.0.113.9",
-) {
+/** A browser's id as the page makes one: a UUID. */
+const idOf = (n: number) =>
+	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+function browserFrom(session: string, id = idOf(1), address = "203.0.113.9") {
 	return {
 		session,
 		browser: { id, agent: "TestBrowser/1.0", address },
@@ -599,10 +606,7 @@ describe("using this computer from the browser", () => {
 		).toMatchObject({ ok: true });
 		// Another browser is not.
 		expect(
-			await remote.answer(
-				{ kind: "app.info" },
-				browserFrom("s3", "browser-two-5678"),
-			),
+			await remote.answer({ kind: "app.info" }, browserFrom("s3", idOf(2))),
 		).toMatchObject({ ok: false });
 	});
 
@@ -620,7 +624,7 @@ describe("using this computer from the browser", () => {
 		expect(
 			await remote.answer({ kind: "remote.pairing" }, browserFrom("s1b")),
 		).toMatchObject({ ok: false, error: expect.stringMatching(/refused/) });
-		const other = browserFrom("s2", "browser-two-5678", "198.51.100.7");
+		const other = browserFrom("s2", idOf(2), "198.51.100.7");
 		await remote.answer({ kind: "remote.pairing" }, other);
 		remote.denyPairing("s2");
 		expect(line.log.disconnected).toEqual(["s1", "s2"]);
@@ -674,7 +678,7 @@ describe("using this computer from the browser", () => {
 		/** A browser nobody has seen: its own id and address. */
 		const stranger = () => {
 			n++;
-			return browserFrom(`x${n}`, `browser-stranger-${n}`, `192.0.2.${n}`);
+			return browserFrom(`x${n}`, idOf(100 + n), `192.0.2.${n}`);
 		};
 		const guess = async (tab: ReturnType<typeof browserFrom>) => {
 			const wrong = codeShown() === "000000" ? "111111" : "000000";
@@ -723,13 +727,13 @@ describe("using this computer from the browser", () => {
 			expect(
 				await remote.answer(
 					{ kind: "remote.pairing" },
-					browserFrom(`w${i}`, `browser-wait-${i}`, `192.0.2.${i}`),
+					browserFrom(`w${i}`, idOf(200 + i), `192.0.2.${i}`),
 				),
 			).toMatchObject({ ok: true });
 		expect(
 			await remote.answer(
 				{ kind: "remote.pairing" },
-				browserFrom("w9", "browser-wait-9", "192.0.2.99"),
+				browserFrom("w9", idOf(209), "192.0.2.99"),
 			),
 		).toMatchObject({ ok: false, error: expect.stringMatching(/waiting/) });
 	});
@@ -740,7 +744,7 @@ describe("using this computer from the browser", () => {
 		const paired = browserFrom("p1");
 		await remote.answer({ kind: "remote.pairing" }, paired);
 		await remote.answer({ kind: "remote.pair", code: codeShown() }, paired);
-		const stranger = browserFrom("u1", "browser-stranger-1", "192.0.2.1");
+		const stranger = browserFrom("u1", idOf(301), "192.0.2.1");
 		await remote.answer({ kind: "remote.pairing" }, stranger);
 		const code = codeShown();
 		line.log.tabs = [paired, stranger];
@@ -768,6 +772,59 @@ describe("using this computer from the browser", () => {
 		line.log.tabs = [stranger];
 		remote.event({ topic: "run" });
 		expect(line.log.events).toEqual([]);
+	});
+
+	it("never counts an id named like a property as paired", async () => {
+		const { remote, line, codeShown } = service({ now: "tenant/alice" });
+		await remote.set(true);
+		// Someone has paired, so the person's list of browsers is not empty.
+		const real = browserFrom("p1");
+		await remote.answer({ kind: "remote.pairing" }, real);
+		await remote.answer({ kind: "remote.pair", code: codeShown() }, real);
+		const names = [
+			"constructor",
+			"__proto__",
+			"hasOwnProperty",
+			"toString",
+			"valueOf",
+			"isPrototypeOf",
+		];
+		line.log.tabs = names.map((name, i) => browserFrom(`n${i}`, name));
+		for (const tab of line.log.tabs) {
+			expect(await remote.answer({ kind: "app.info" }, tab)).toMatchObject({
+				ok: false,
+				error: expect.stringMatching(/Pair this browser first/),
+			});
+			// Nor may it pair: its id can't be remembered.
+			await remote.answer({ kind: "remote.pairing" }, tab);
+			expect(
+				await remote.answer({ kind: "remote.pair", code: codeShown() }, tab),
+			).toMatchObject({ ok: false });
+		}
+		line.log.events = [];
+		remote.event({ topic: "run", id: "r1" });
+		expect(line.log.events).toEqual([]);
+	});
+
+	it("cools down a refused browser by its id, not everyone at its address", async () => {
+		const { remote } = service({ now: "tenant/alice" });
+		await remote.set(true);
+		const refused = browserFrom("a1", idOf(401), "10.0.0.1");
+		await remote.answer({ kind: "remote.pairing" }, refused);
+		remote.denyPairing("a1");
+		expect(
+			await remote.answer(
+				{ kind: "remote.pairing" },
+				browserFrom("a2", idOf(401), "10.0.0.1"),
+			),
+		).toMatchObject({ ok: false });
+		// The owner's own browser behind the same proxy is not held up.
+		expect(
+			await remote.answer(
+				{ kind: "remote.pairing" },
+				browserFrom("b1", idOf(402), "10.0.0.1"),
+			),
+		).toMatchObject({ ok: true });
 	});
 
 	it("reports what a paired browser does for the audit log", async () => {

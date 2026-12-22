@@ -52,6 +52,28 @@ export const DEVICE_TICKET_PURPOSE = "relay-device";
 export const BROWSER_TICKET_PURPOSE = "relay-browser";
 export const PEER_TICKET_PURPOSE = "relay-peer";
 export const TICKET_SECONDS = 15;
+/** A browser's id: a UUID the page makes and keeps. */
+export const BROWSER_ID =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Fastify's trustProxy from HITCHQUILL_TRUST_PROXY: unset or "false" trusts
+ * no proxy; "true" every hop; a number that many hops; otherwise a comma
+ * list of addresses or CIDR ranges (the ingress's). */
+export function trustProxyFrom(
+	value: string | undefined,
+): boolean | string[] | ((address: string, hop: number) => boolean) {
+	const raw = value?.trim() ?? "";
+	if (!raw || raw === "false") return false;
+	if (raw === "true") return true;
+	if (/^\d+$/.test(raw)) {
+		const hops = Number(raw);
+		return (_address, hop) => hop < hops;
+	}
+	return raw
+		.split(",")
+		.map((entry) => entry.trim())
+		.filter(Boolean);
+}
 /** The subprotocol both ends speak; the ticket travels beside it. */
 export const RELAY_PROTOCOL = "hitchquill.relay.v1";
 export const TICKET_PROTOCOL_PREFIX = "hitchquill.ticket.";
@@ -1115,7 +1137,7 @@ export function cleanBrowser(value: unknown): BrowserInfo {
 		typeof field === "string" ? field.replace(CONTROL, "").slice(0, max) : "";
 	const id = text(record.id, 64);
 	return {
-		id: /^[A-Za-z0-9_-]{8,64}$/.test(id) ? id : "",
+		id: BROWSER_ID.test(id) ? id : "",
 		agent: text(record.agent, 200),
 		address: text(record.address, 64),
 	};

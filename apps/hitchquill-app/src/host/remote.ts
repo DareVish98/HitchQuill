@@ -326,6 +326,9 @@ export function remoteProblem(
 		return `Approving for longer than this once ${ON_COMPUTER}`;
 	// A task that runs on its own with changes or posts, set up or edited
 	// from a browser, would keep running after the browser is gone.
+	// "Always" leaves a standing command pattern for the cloud run.
+	if (kind === "scheduled.cloudAct" && input.action === "always")
+		return `Approving for good ${ON_COMPUTER}`;
 	if (kind === "scheduled.save") {
 		const form = asRecord(input.form);
 		if (
@@ -360,6 +363,10 @@ export function auditAction(kind: string, input: Input): string | undefined {
 	if (kind === "chat.answer" || kind === "orchestrations.answer")
 		return "answered a question";
 	if (kind === "chat.permission") return "changed a chat's permissions";
+	if (kind === "scheduled.cloudAct" && input.action === "approve")
+		return "approved a tool call";
+	if (kind === "scheduled.cloudAct" && input.action === "deny")
+		return "denied a tool call";
 	if (kind === "scheduled.save") return "saved a scheduled task";
 	if (kind === "scheduled.runNow") return "ran a scheduled task";
 	return undefined;

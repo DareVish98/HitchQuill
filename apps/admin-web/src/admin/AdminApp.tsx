@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { IN_APP } from "../inApp";
 import { EmptyState, SkeletonFigures, SkeletonRows } from "../ui";
+import { Icon, type IconName } from "../web/icons";
+import { Seg } from "../web/parts";
 import { AdminList } from "./AdminList";
 import {
 	type ActivityItem,
@@ -56,32 +58,22 @@ const PAGES = [
 ] as const;
 type Page = (typeof PAGES)[number][0];
 
+const PAGE_ICONS: Record<Page, IconName> = {
+	overview: "grid",
+	users: "users",
+	activity: "pulse",
+	models: "layers",
+	connectors: "plug",
+	cloud: "cloud",
+	memory: "memory",
+	health: "shield",
+	budgets: "chart",
+	feedback: "chat",
+};
+
 export function adminPage(pathname: string): Page {
 	const segment = pathname.split("/")[2];
 	return PAGES.some(([id]) => id === segment) ? (segment as Page) : "overview";
-}
-
-/** Loads once and again whenever `deps` change; keeps a plain-language error. */
-function DayPicker({
-	days,
-	onChange,
-}: {
-	days: number;
-	onChange: (days: number) => void;
-}) {
-	return (
-		<label className="field inline">
-			<span>Period</span>
-			<select
-				value={days}
-				onChange={(event) => onChange(Number(event.target.value))}
-			>
-				<option value={7}>Last 7 days</option>
-				<option value={30}>Last 30 days</option>
-				<option value={90}>Last 90 days</option>
-			</select>
-		</label>
-	);
 }
 
 /** The period as the app's segmented control (inside the app). */
@@ -1993,7 +1985,11 @@ export function AdminApp({ identity }: { identity: Identity }) {
 	);
 	const [days, setDays] = useState(30);
 	const usagePage =
-		page !== "connectors" && page !== "budgets" && page !== "feedback";
+		page !== "connectors" &&
+		page !== "budgets" &&
+		page !== "feedback" &&
+		page !== "cloud" &&
+		page !== "memory";
 	const onDays = useCallback((value: number) => setDays(value), []);
 	const content = (
 		<>
@@ -2052,30 +2048,70 @@ export function AdminApp({ identity }: { identity: Identity }) {
 			</div>
 		);
 	}
+	const label = PAGES.find(([id]) => id === page)?.[1] ?? "Overview";
+	const pick = (id: Page) => {
+		if (id !== adminPage(window.location.pathname))
+			window.history.pushState(null, "", `/admin/${id}`);
+		setPage(id);
+		window.scrollTo(0, 0);
+	};
 	return (
-		<>
-			<div className="page-head">
-				<h1>Admin</h1>
-				<p>
-					Usage across everyone, the connector catalog and model routing. Counts
-					and costs only; no prompts or chat titles.
-				</p>
-			</div>
-			<nav className="tabs" aria-label="Admin sections">
-				{PAGES.map(([id, label]) => (
+		<div className="wlayout">
+			<aside aria-label="Admin sections">
+				<small>ADMIN</small>
+				{PAGES.map(([id, name]) => (
 					<a
 						key={id}
 						href={`/admin/${id}`}
 						onClick={(event) => go(event, id)}
+						className={id === page ? "on" : undefined}
 						aria-current={id === page ? "page" : undefined}
 					>
-						{label}
-						{id === "budgets" ? tabCount : null}
+						<Icon name={PAGE_ICONS[id]} />
+						{name}
+						{id === "budgets" && waiting > 0 ? (
+							<span
+								className="wpush whot"
+								role="status"
+								aria-label={`${waiting} waiting for an answer`}
+							>
+								{waiting}
+							</span>
+						) : null}
 					</a>
 				))}
-				{usagePage ? <DayPicker days={days} onChange={onDays} /> : null}
-			</nav>
-			{content}
-		</>
+			</aside>
+			<label className="wcompact-nav">
+				Admin
+				<select
+					value={page}
+					onChange={(event) => pick(event.target.value as Page)}
+				>
+					{PAGES.map(([id, name]) => (
+						<option key={id} value={id}>
+							{id === "budgets" && waiting > 0 ? `${name} (${waiting})` : name}
+						</option>
+					))}
+				</select>
+			</label>
+			<div className="wmin wadmin">
+				<div className="wrow between wtitle">
+					<h1>{label}</h1>
+					{usagePage ? (
+						<Seg
+							label="Period"
+							options={[
+								[7, "7 days"],
+								[30, "30 days"],
+								[90, "90 days"],
+							]}
+							value={days}
+							onChange={onDays}
+						/>
+					) : null}
+				</div>
+				{content}
+			</div>
+		</div>
 	);
 }

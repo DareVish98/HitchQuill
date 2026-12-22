@@ -741,6 +741,42 @@ suite("PostgreSQL usage, guardrails, and bump workflow", () => {
 			).breakdown.reduce((sum, row) => sum + Number(row.requests), 0);
 		expect(await requests(7)).toBe(1);
 		expect(await requests(30)).toBe(2);
+		// The chart's series: one entry per day with calls, oldest first, and
+		// each model's own days and tokens. The connector call is in neither.
+		const month = (await store.dashboard(tenantId, "user-1", 30)) as {
+			daily: Array<{ day: string; requests: string; tokens: string }>;
+			breakdown: Array<{
+				input_tokens: string;
+				output_tokens: string;
+				daily: Array<{ day: string; requests: string }>;
+			}>;
+		};
+		const day = (days: number) => daysAgo(days).slice(0, 10);
+		expect(month.daily).toEqual([
+			{ day: day(20), cost_micros: "0", requests: "1", tokens: "11" },
+			{ day: day(2), cost_micros: "0", requests: "1", tokens: "11" },
+		]);
+		expect(month.breakdown[0]).toMatchObject({
+			input_tokens: "20",
+			output_tokens: "2",
+		});
+		expect(month.breakdown[0]?.daily.map((row) => row.day)).toEqual([
+			day(20),
+			day(2),
+		]);
+		// Refusals are the person's own on their page, everyone's without one.
+		for (const actor of ["user-1", "user-2", "user-2"])
+			await store.pool.query(
+				`INSERT INTO audit_events
+				 (tenant_id,id,actor_id,actor_role,action,resource_type,resource_id,outcome)
+				 VALUES($1,$2,$3,'user','POST /v1/x','http-endpoint','/v1/x','denied')`,
+				[tenantId, randomUUID(), actor],
+			);
+		const denials = async (userId?: string) =>
+			((await store.dashboard(tenantId, userId, 30)) as { denials: string })
+				.denials;
+		expect(await denials("user-1")).toBe("1");
+		expect(await denials()).toBe("3");
 	});
 
 	it("reconciliation asks for a call again when the server never got its time", async () => {

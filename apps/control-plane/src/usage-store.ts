@@ -2606,10 +2606,10 @@ export class UsageStore implements PriceAdmin {
 		const lookback = days ? Math.min(Math.max(Math.trunc(days), 1), 366) : 0;
 		const since = lookback
 			? `now() - interval '${lookback} days'`
-			: "date_trunc('month',now())";
+			: "(date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')";
 		const unpriced =
 			"count(*) FILTER (WHERE price_snapshot_id IS NULL AND reported_cost_basis IS DISTINCT FROM 'table' AND NOT local_model)::text unpriced_requests";
-		const [totals, breakdown, denials] = await Promise.all([
+		const [totals, breakdown, byDay, denials] = await Promise.all([
 			this.pool.query(
 				`SELECT COALESCE(sum(actual_input_tokens),sum(estimated_input_tokens),0)::text input_tokens,
 				        COALESCE(sum(actual_output_tokens),sum(estimated_output_tokens),0)::text output_tokens,
@@ -2625,23 +2625,94 @@ export class UsageStore implements PriceAdmin {
 			this.pool.query(
 				`SELECT provider_id,${canonicalModelSql("model_id")} AS model_id,sum(cost_micros)::text cost_micros,
 				        count(*)::text requests,
+				        COALESCE(sum(actual_input_tokens),sum(estimated_input_tokens),0)::text input_tokens,
+				        COALESCE(sum(actual_output_tokens),sum(estimated_output_tokens),0)::text output_tokens,
 				        ${unpriced}
 				   FROM usage_events WHERE tenant_id=$1 ${userFilter}
 				    AND feature_kind IS NULL AND occurred_at >= ${since}
 				  GROUP BY provider_id,2 ORDER BY sum(cost_micros) DESC`,
 				parameters,
 			),
+			// One row per UTC day and model, for the daily chart and each model's own.
+			this.pool.query(
+				`SELECT to_char(date_trunc('day',occurred_at AT TIME ZONE 'UTC'),'YYYY-MM-DD') AS day,
+				        provider_id,${canonicalModelSql("model_id")} AS model_id,
+				        COALESCE(sum(cost_micros),0)::text cost_micros,
+				        count(*)::text requests,
+				        (COALESCE(sum(actual_input_tokens),sum(estimated_input_tokens),0)
+				         + COALESCE(sum(actual_output_tokens),sum(estimated_output_tokens),0))::text tokens
+				   FROM usage_events WHERE tenant_id=$1 ${userFilter}
+				    AND feature_kind IS NULL AND occurred_at >= ${since}
+				  GROUP BY 1,2,3 ORDER BY 1`,
+				parameters,
+			),
+			// One person's refusals when the figures are theirs, so the share of
+			// their calls is theirs too.
 			this.pool.query(
 				`SELECT count(*)::text count FROM audit_events
 				  WHERE tenant_id=$1 AND outcome='denied'
+				    ${userId ? "AND actor_id=$2" : ""}
 				    AND occurred_at >= ${since}`,
-				[tenantId],
+				userId ? [tenantId, userId] : [tenantId],
 			),
 		]);
+		const dayRows = byDay.rows as Array<{
+			day: string;
+			provider_id: string;
+			model_id: string;
+			cost_micros: string;
+			requests: string;
+			tokens: string;
+		}>;
+		const add = (a: string, b: string) => (BigInt(a) + BigInt(b)).toString();
+		const perDay = new Map<
+			string,
+			{ day: string; cost_micros: string; requests: string; tokens: string }
+		>();
+		for (const row of dayRows) {
+			const seen = perDay.get(row.day);
+			perDay.set(
+				row.day,
+				seen
+					? {
+							day: row.day,
+							cost_micros: add(seen.cost_micros, row.cost_micros),
+							requests: add(seen.requests, row.requests),
+							tokens: add(seen.tokens, row.tokens),
+						}
+					: {
+							day: row.day,
+							cost_micros: row.cost_micros,
+							requests: row.requests,
+							tokens: row.tokens,
+						},
+			);
+		}
 		return {
 			period: lookback ? `${lookback}d` : "month",
 			totals: serializeNumerics(totals.rows[0]),
-			breakdown: breakdown.rows.map(serializeNumerics),
+			breakdown: breakdown.rows.map((row) => {
+				const item = serializeNumerics(row) as {
+					provider_id: string;
+					model_id: string;
+				};
+				return {
+					...item,
+					daily: dayRows
+						.filter(
+							(day) =>
+								day.provider_id === item.provider_id &&
+								day.model_id === item.model_id,
+						)
+						.map(({ day, cost_micros, requests, tokens }) => ({
+							day,
+							cost_micros,
+							requests,
+							tokens,
+						})),
+				};
+			}),
+			daily: [...perDay.values()],
 			denials: denials.rows[0]?.count ?? "0",
 			privacy:
 				"Operational identifiers and counters only; transcript, message, and tool bodies are not stored.",

@@ -162,6 +162,215 @@ const sum = (id) => {
 	};
 };
 
+// Your usage: a few models over the period, each with its own days.
+const OWN_MODELS = [
+	["claude-opus-5-5", "databricks", 3423.17, 41592, 0],
+	["claude-sonnet-5-5", "databricks", 619.95, 9224, 0],
+	["gpt-6-sol", "databricks", 14.14, 910, 0],
+	["claude-haiku-5-5", "databricks", 7.21, 579, 0],
+	["gemini-pro", "vertex", 5.21, 350, 0],
+	["embeddings", "databricks", 0, 68, 68],
+];
+const SHAPE = [
+	90, 170, 154, 317, 180, 40, 25, 145, 234, 175, 328, 263, 56, 38, 234, 370,
+	308, 462, 220, 45, 28, 246, 334, 268, 436, 246, 76, 48, 345, 272,
+];
+function ownDashboard(url) {
+	const days = Number(url.searchParams.get("days") ?? 0);
+	const first = days
+		? new Date(now - days * DAY)
+		: new Date(
+				Date.UTC(
+					new Date(now).getUTCFullYear(),
+					new Date(now).getUTCMonth(),
+					1,
+				),
+			);
+	const list = [];
+	for (let t = first.getTime(); t <= now; t += DAY)
+		list.push(new Date(t).toISOString().slice(0, 10));
+	const scale = list.length / 30;
+	const shape = list.map((_, i) => SHAPE[(i + 30 - (list.length % 30)) % 30]);
+	const shapeSum = shape.reduce((a, b) => a + b, 0) || 1;
+	const breakdown = OWN_MODELS.map(
+		([model_id, provider_id, dollars, calls, unpriced], m) => {
+			const cost = dollars * scale * 1_000_000;
+			const requests = Math.round(calls * scale);
+			const daily = list.map((day, i) => {
+				const part = (shape[i] * (1 + 0.11 * Math.sin(i + m))) / shapeSum;
+				return {
+					day,
+					cost_micros: String(Math.round(cost * part)),
+					requests: String(Math.round(requests * part)),
+					tokens: String(Math.round(requests * part * 92_000)),
+				};
+			});
+			return {
+				provider_id,
+				model_id,
+				cost_micros: String(Math.round(cost)),
+				requests: String(requests),
+				unpriced_requests: String(Math.round(unpriced * scale)),
+				input_tokens: String(requests * 90_000),
+				output_tokens: String(requests * 800),
+				daily,
+			};
+		},
+	);
+	const sumOf = (key) =>
+		breakdown.reduce((total, row) => total + Number(row[key]), 0);
+	return {
+		period: days ? `${days}d` : "month",
+		totals: {
+			input_tokens: String(sumOf("input_tokens")),
+			output_tokens: String(sumOf("output_tokens")),
+			cost_micros: String(sumOf("cost_micros")),
+			unpriced_requests: String(sumOf("unpriced_requests")),
+		},
+		breakdown,
+		daily: list.map((day, i) => ({
+			day,
+			cost_micros: String(
+				breakdown.reduce((t, r) => t + Number(r.daily[i].cost_micros), 0),
+			),
+			requests: String(
+				breakdown.reduce((t, r) => t + Number(r.daily[i].requests), 0),
+			),
+			tokens: String(
+				breakdown.reduce((t, r) => t + Number(r.daily[i].tokens), 0),
+			),
+		})),
+		denials: String(Math.round(194 * scale)),
+		privacy:
+			"Operational identifiers and counters only; transcript, message, and tool bodies are not stored.",
+	};
+}
+
+// Artifacts: yours (some in folders) and what others published. Made up.
+const ME = "00000000-0000-4000-8000-0000000000aa";
+const artifactFolders = new Set(["Release reviews", "Product notes"]);
+const artifacts = [
+	[
+		"Warehouse latency",
+		"The overnight batch finished in 18 minutes.",
+		"Release reviews",
+		"private",
+		ME,
+	],
+	[
+		"Onboarding handbook",
+		"Set up a workspace and run a first review.",
+		"Product notes",
+		"org",
+		ME,
+	],
+	[
+		"Service topology",
+		"Ingest sends events to the queue; workers write batches.",
+		undefined,
+		"private",
+		ME,
+	],
+	[
+		"Weekly release notes",
+		"Bounded retries and clearer failure messages.",
+		"Release reviews",
+		"private",
+		ME,
+	],
+	[
+		"Model cost explorer",
+		"Compare spend across projects.",
+		undefined,
+		"org",
+		ME,
+	],
+	[
+		"Connector setup",
+		"Choose a provider, pick permissions, check access.",
+		"Product notes",
+		"private",
+		ME,
+	],
+	[
+		"Engineering guide",
+		"Shared conventions for reviews and notes.",
+		undefined,
+		"org",
+		"someone-else",
+	],
+	[
+		"Platform health",
+		"All four regions are operating normally.",
+		undefined,
+		"org",
+		"someone-else",
+	],
+].map(([title, description, folder, visibility, ownerId], i) => ({
+	id: `art-${i + 1}`,
+	url: `https://example.com/a/art-${i + 1}`,
+	title,
+	description,
+	folder,
+	visibility,
+	ownerId,
+	owner: ownerId === ME ? "jane.doe@example.com" : "sam.okafor@example.com",
+	version: i + 3,
+	latestVersion: i + 3,
+	updatedAt: new Date(now - i * DAY).toISOString(),
+	createdAt: new Date(now - (i + 20) * DAY).toISOString(),
+}));
+
+async function handleArtifacts(request, response, path, url) {
+	const reply = (status, body) => {
+		response.writeHead(status, { "content-type": "application/json" });
+		response.end(JSON.stringify(body));
+	};
+	if (path === "/v1/artifacts" && request.method === "GET") {
+		const scope = url.searchParams.get("scope");
+		const items =
+			scope === "public"
+				? artifacts.filter((a) => a.visibility === "org")
+				: artifacts.filter((a) => a.ownerId === ME);
+		return reply(200, {
+			items: items.map(({ folder, ...rest }) =>
+				scope === "mine" && folder ? { ...rest, folder } : rest,
+			),
+		});
+	}
+	if (path === "/v1/artifact-folders" && request.method === "GET")
+		return reply(200, { folders: [...artifactFolders] });
+	if (path === "/v1/artifact-folders" && request.method === "POST") {
+		const body = await readBody(request);
+		artifactFolders.add(String(body.path));
+		return reply(201, { path: body.path });
+	}
+	if (path === "/v1/artifact-folders" && request.method === "DELETE") {
+		artifactFolders.delete(url.searchParams.get("path"));
+		return reply(204, {});
+	}
+	const one = path.match(
+		/^\/v1\/artifacts\/([^/]+)\/(folder|visibility|versions|live)$/,
+	);
+	const item =
+		one && artifacts.find((a) => a.id === decodeURIComponent(one[1]));
+	if (!item) return false;
+	if (one[2] === "versions")
+		return reply(200, {
+			versions: Array.from({ length: item.latestVersion }, (_, j) => ({
+				version: item.latestVersion - j,
+				live: item.latestVersion - j === item.version,
+				sizeBytes: 180_000 + j * 40_000,
+				createdAt: new Date(now - j * DAY).toISOString(),
+			})),
+		});
+	const body = await readBody(request);
+	if (one[2] === "folder") item.folder = body.folder ?? undefined;
+	if (one[2] === "visibility") item.visibility = body.visibility;
+	if (one[2] === "live") item.version = body.version;
+	return reply(200, item);
+}
+
 const routes = {
 	"/auth/me": () => ({
 		userId: "00000000-0000-4000-8000-0000000000aa",
@@ -182,28 +391,7 @@ const routes = {
 		oidcConfigured: false,
 	}),
 	// What a person sees on Your usage: some models priced, some not yet.
-	"/v1/usage/dashboard": () => ({
-		totals: {
-			input_tokens: "817000000",
-			output_tokens: "3600000",
-			cost_micros: "10340000",
-			unpriced_requests: "16",
-		},
-		breakdown: [
-			["global.anthropic.claude-opus-5-5", 151, "10290000", 116],
-			["gpt-6-sol", 360, "50000", 359],
-			["global.anthropic.claude-sonnet-5-5", 275, "0", 275],
-			["databricks-claude-opus-5-5", 57, "0", 0],
-		].map(([model_id, requests, cost_micros, unpriced_requests]) => ({
-			provider_id: "databricks",
-			model_id,
-			requests: String(requests),
-			cost_micros,
-			unpriced_requests: String(unpriced_requests),
-		})),
-		denials: "31",
-		recent: [],
-	}),
+	"/v1/usage/dashboard": (url) => ownDashboard(url),
 	"/v1/usage/activity": () => ({
 		activity: Array.from({ length: 12 }, (_, i) => ({
 			at: new Date(now - i * 9 * 60_000).toISOString(),
@@ -273,6 +461,80 @@ const routes = {
 			defaultEnabled: true,
 		},
 	],
+	// App health: a couple of crashes on an older version. Made up.
+	"/v1/admin/health": () => ({
+		range: {
+			from: new Date(now - 30 * DAY).toISOString(),
+			to: new Date(now).toISOString(),
+		},
+		totals: { events: 3, crashes: 2, startupFailures: 1, usersAffected: 2 },
+		daily: [
+			{ day: new Date(now - 9 * DAY).toISOString().slice(0, 10), events: 1 },
+			{ day: new Date(now - 2 * DAY).toISOString().slice(0, 10), events: 2 },
+		],
+		versions: [
+			{ appVersion: "2.0.1", events: 2, users: 1 },
+			{ appVersion: "2.0.0", events: 1, users: 1 },
+		],
+		users: [
+			{
+				userId: pat,
+				name: "pat.rivera@example.com",
+				events: 2,
+				lastSeen: new Date(now - 2 * DAY).toISOString(),
+				edition: "business",
+			},
+		],
+		causes: [
+			{
+				signal: "SIGTRAP",
+				exitCode: "",
+				errorCode: "",
+				phase: "render",
+				events: 2,
+			},
+		],
+		latest: [
+			{
+				at: new Date(now - 2 * DAY).toISOString(),
+				userId: pat,
+				type: "crash",
+				appVersion: "2.0.1",
+				os: "macOS 26.2",
+				exitCode: null,
+				signal: "SIGTRAP",
+				phase: "render",
+				errorCode: null,
+			},
+		],
+	}),
+	// What people wrote from the app. Made up.
+	"/v1/admin/feedback": () => ({
+		feedback: [
+			{
+				id: "fb-1",
+				status: "open",
+				userId: pat,
+				name: "pat.rivera@example.com",
+				edition: "business",
+				text: "The weekly summary is great. Could it include last week's numbers for comparison?",
+				appVersion: "2.0.1",
+				createdAt: new Date(now - 3 * 3600_000).toISOString(),
+				replies: [],
+			},
+			{
+				id: "fb-2",
+				status: "resolved",
+				userId: "11111111-aaaa-4bbb-8ccc-000000000003",
+				name: "jo.lindqvist@example.com",
+				edition: "developer",
+				text: "Switching folders in the chat list was slow on a big repo.",
+				appVersion: "2.0.0",
+				createdAt: new Date(now - 4 * DAY).toISOString(),
+				replies: [],
+			},
+		],
+	}),
 	"/v1/harnesses": () => [],
 	"/v1/budget-bumps/mine": () => ({ requests: [] }),
 	"/v1/admin/usage/users": () => ({ users: Object.keys(people).map(sum) }),
@@ -764,6 +1026,20 @@ const failAdmin = process.env.MOCK_FAIL === "1";
 
 createServer((request, response) => {
 	const path = (request.url ?? "").split("?")[0];
+	if (path.startsWith("/v1/artifact")) {
+		handleArtifacts(
+			request,
+			response,
+			path,
+			new URL(request.url ?? "", "http://x"),
+		).then((handled) => {
+			if (handled === false) {
+				response.writeHead(404, { "content-type": "application/json" });
+				response.end(JSON.stringify({ error: "not in the mock" }));
+			}
+		});
+		return;
+	}
 	if (
 		path.startsWith("/v1/admin/usage-limits") ||
 		path.startsWith("/v1/admin/model-controls") ||

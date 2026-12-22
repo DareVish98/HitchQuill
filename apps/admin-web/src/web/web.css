@@ -34,6 +34,13 @@
 	--wmut: #a6aab4;
 }
 
+/* Inside an app the app's theme gives the colours; these are the website's own. */
+html[data-in-app="on"] .web {
+	--wline: var(--line-soft, var(--line));
+	--wpanel: var(--surface);
+	--wmut: var(--text-3, var(--text-2));
+}
+
 :root:not([data-in-app="on"]) body {
 	background: var(--bg);
 	color: var(--text);

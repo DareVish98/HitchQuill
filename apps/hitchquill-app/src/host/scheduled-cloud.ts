@@ -4,11 +4,20 @@
  * and macOS file dialogs. Tasks a team server holds show in Scheduled as they
  * do in HitchQuill Code.
  */
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { HitchQuillAgent } from "@hitchquill/sdk";
 import { createCloudScheduleCore } from "@shell/scheduledCloudCore";
-import type { ConfirmAnswer, FilesReview, FilesUi } from "@shell/taskFiles";
+import {
+	type ConfirmAnswer,
+	type FilesReview,
+	type FilesUi,
+	summarizeChoice,
+} from "@shell/taskFiles";
 import { accountService } from "./account.js";
 import { serverToken } from "./library-server.js";
 import type { ScheduledCloud } from "./scheduled.js";
+import { createCloudRun } from "./scheduled-cloud-run.js";
 import type { HostContext } from "./types.js";
 
 type Electron = {
@@ -132,11 +141,12 @@ export function appScheduledCloud(context: HostContext): ScheduledCloud {
 			.filter((folder) => !folder.home)
 			.map((folder) => folder.path);
 	};
-	const made: ScheduledCloud = createCloudScheduleCore({
-		token: async () => {
-			await refresh().catch(() => undefined);
-			return server ? await serverToken(context) : undefined;
-		},
+	const token = async () => {
+		await refresh().catch(() => undefined);
+		return server ? await serverToken(context) : undefined;
+	};
+	const core = createCloudScheduleCore({
+		token,
 		baseUrl: () => server,
 		state: {
 			get: <T>(key: string, fallback: T) =>
@@ -151,6 +161,35 @@ export function appScheduledCloud(context: HostContext): ScheduledCloud {
 			await context.openExternal(url);
 			return true;
 		},
+	});
+	const run = createCloudRun({
+		agent: async () => {
+			const signedIn = await token();
+			if (!signedIn) return undefined;
+			try {
+				return HitchQuillAgent.create({ baseUrl: server, token: signedIn });
+			} catch {
+				return undefined;
+			}
+		},
+		resultsFolder: (taskId) =>
+			join(
+				context.dataDir ?? join(homedir(), "Downloads", "HitchQuill"),
+				"cloud-results",
+				taskId.replace(/[^\w-]/g, "_"),
+			),
+		open: async (path, isFolder) => {
+			if (!isFolder && context.openPath) {
+				const failed = await context.openPath(path);
+				if (!failed) return;
+			}
+			await context.openExternal(isFolder ? path : join(path, ".."));
+		},
+	});
+	// The class's own methods stay on it: added to, never copied.
+	const made: ScheduledCloud = Object.assign(core, run, {
+		pickFiles: (startAt?: string) => dialogFilesUi().pick(startAt),
+		describeFiles: (paths: string[]) => summarizeChoice(paths),
 	});
 	clients.set(context, made);
 	return made;

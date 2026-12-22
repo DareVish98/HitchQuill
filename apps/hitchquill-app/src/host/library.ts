@@ -6,7 +6,6 @@
  * section, and keeps the usage-limit card (budget) and sign-out.
  */
 import { parseBudgetStatus } from "@shell/budget";
-import { accountService } from "./account.js";
 import { count, flag, id, oneOf, RequestError, text } from "./check.js";
 import { activityData, activityHandlers } from "./library-activity.js";
 import { adminHandlers } from "./library-admin.js";
@@ -149,10 +148,9 @@ const own: Handlers = {
 		async (_params, context) => {
 			const server = Boolean(await serverUrl(context));
 			const on = server && (await signedIn(context));
-			const identity = (await accountService(context)).identity();
 			return {
-				edition:
-					on && identity.edition === "developer" ? "developer" : "business",
+				// One view for everyone for now: every section, as a developer.
+				edition: "developer",
 				server,
 				signedIn: on,
 				memoryCount: await pendingMemory(context).catch(() => 0),

@@ -93,7 +93,9 @@ export const agentHandlers: Handlers = {
 	// Starting an agent needs a chat to run under; the app starts agents from
 	// a chat, so the Library points there.
 	"library.startAgent": handler(
-		(input) => ({ id: id(input.id, "id") }),
+		(input) => ({
+			id: input.id === undefined ? undefined : id(input.id, "id"),
+		}),
 		(): Reply =>
 			failed("Start an agent from a chat: ask the chat to use it.", []),
 	),

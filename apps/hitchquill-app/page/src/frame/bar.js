@@ -146,10 +146,8 @@ export function drawBar(bar, state) {
 		() => state.notifications(bell),
 	);
 	bell.append(icon("bell"));
-	const account = control(
-		"hq-shell-account",
-		"Account, preferences and the developer view",
-		() => state.account(account),
+	const account = control("hq-shell-account", "Account and preferences", () =>
+		state.account(account),
 	);
 	account.setAttribute("aria-haspopup", "menu");
 	account.textContent = state.initials || "?";

@@ -105,7 +105,7 @@ export function highlightCode(source, language = "") {
 // placed back outside the link, so "...merge_requests/2687." doesn't link
 // the trailing period along with it.
 const LINK_PATTERN =
-	/\[([^\]\n]+)\]\(((?:https?:\/\/|hitchquill:\/\/canvas\/|file:\/\/\/|(?:\.{0,2}\/)?[^\s)]+\.[a-z0-9][a-z0-9._-]*)[^\s)]*)\)|(https?:\/\/[^\s<>"')\]]+)/gi;
+	/\[([^\]\n]+)\]\(((?:https?:\/\/|(?:hitchquill|tandem):\/\/canvas\/|file:\/\/\/|(?:\.{0,2}\/)?[^\s)]+\.[a-z0-9][a-z0-9._-]*)[^\s)]*)\)|(https?:\/\/[^\s<>"')\]]+)/gi;
 
 const LOCAL_FILE_PATH_PATTERN =
 	/^(?:file:\/\/\/)?[^\s`]+\.[a-z0-9][a-z0-9._-]*$/i;
@@ -142,6 +142,13 @@ function safeCanvasPath(path) {
 	return CANVAS_PATH_PATTERN.test(path) && safeLocalPath(path);
 }
 
+/** The file a canvas link names: hitchquill://canvas/<path>, or
+ * tandem://canvas/<path> in chats from before the rename. */
+function canvasLinkPath(url) {
+	const match = /^(?:hitchquill|tandem):\/\/canvas\/(.+)$/.exec(url);
+	return match ? match[1] : undefined;
+}
+
 const CANVAS_ONLY_LINE = /^\s*\[([^\]\n]+)\]\(([^\s)]+)\)\s*[.!]?\s*$/;
 
 /**
@@ -153,9 +160,7 @@ function canvasCard(line) {
 	const match = CANVAS_ONLY_LINE.exec(escapeHtml(line));
 	if (!match) return null;
 	const target = match[2];
-	const path = target.startsWith("hitchquill://canvas/")
-		? target.slice("hitchquill://canvas/".length)
-		: target;
+	const path = canvasLinkPath(target) ?? target;
 	if (/^https?:\/\//i.test(path) || !/\.html?$/i.test(path)) return null;
 	if (!safeCanvasPath(path)) return null;
 	return renderCanvasCard(path, !/^(?:file:|\.\.|\/)/.test(path) ? path : "");
@@ -234,12 +239,10 @@ function linkifyInline(html) {
 	return html.replace(LINK_PATTERN, (match, mdText, mdUrl, bareUrl) => {
 		if (mdUrl) {
 			if (
-				mdUrl.startsWith("hitchquill://canvas/") ||
+				canvasLinkPath(mdUrl) !== undefined ||
 				(!/^https?:\/\//i.test(mdUrl) && /\.html?$/i.test(mdUrl))
 			) {
-				const path = mdUrl.startsWith("hitchquill://canvas/")
-					? mdUrl.slice("hitchquill://canvas/".length)
-					: mdUrl;
+				const path = canvasLinkPath(mdUrl) ?? mdUrl;
 				if (safeCanvasPath(path)) {
 					return `<a href="#" data-open-canvas="${path}">${mdText}</a>`;
 				}

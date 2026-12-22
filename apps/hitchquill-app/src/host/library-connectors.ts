@@ -4,6 +4,8 @@
  * has (connected, needs a sign-in, failed), with restart, reconnect, a
  * bearer token, a browser sign-in, and removing one.
  */
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { flag, id, oneOf, optionalText, RequestError, text } from "./check.js";
 import {
 	checkHealthyServers,
@@ -23,7 +25,12 @@ import {
 	redraw,
 	serverUrl,
 } from "./library-common.js";
-import { catalog, setConnector, startSignIn } from "./library-server.js";
+import {
+	catalog,
+	mcpConfigPath,
+	setConnector,
+	startSignIn,
+} from "./library-server.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
 /** A server's state in one word, as the shell's tree has it. */
@@ -80,7 +87,7 @@ export async function connectorsData(context: HostContext) {
 		: { signedIn: false, entries: [] };
 	const urls = await configUrls(list);
 	return {
-		edition: "business",
+		edition: "developer",
 		...team,
 		servers: serverRows(list, urls),
 		daemonRunning,
@@ -242,11 +249,28 @@ export const connectorHandlers: Handlers = {
 			return ok(`${server} has the token. It reconnects now.`, ["connectors"]);
 		},
 	),
+	// Adding a server: the MCP settings file every HitchQuill window reads,
+	// made if there is none yet, opened in the editor the person uses.
 	"library.addMcp": handler(
 		(input) => ({ note: optionalText(input.note, "note", 10) }),
-		(): Reply =>
-			failed(
-				"Adding your own servers is for the developer view, in HitchQuill Code.",
-			),
+		async (_params, context): Promise<Reply> => {
+			const path = mcpConfigPath();
+			await mkdir(dirname(path), { recursive: true });
+			await writeFile(
+				path,
+				`${JSON.stringify({ mcpServers: {} }, null, 2)}\n`,
+				{
+					flag: "wx",
+				},
+			).catch((error: NodeJS.ErrnoException) => {
+				if (error.code !== "EEXIST") throw error;
+			});
+			const failure = context.openPath ? await context.openPath(path) : "";
+			if (failure) return failed(`Couldn't open ${path}: ${failure}`);
+			return ok(
+				"Opened your MCP settings. Add a server under mcpServers and save: HitchQuill connects to it and finds its tools.",
+				["connectors"],
+			);
+		},
 	),
 };

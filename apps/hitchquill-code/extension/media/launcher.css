@@ -1352,6 +1352,24 @@ body[data-shell="on"] .city-row .group-name {
 	text-transform: none;
 }
 
+/* A folder is a place of the person's own, not a section heading: its name
+ * as they typed it, a quiet folder mark, so it reads apart from "Recent" and
+ * "Waiting for you". */
+body[data-shell="on"] .folder-row .group-name {
+	color: var(--t-muted);
+	font-size: 12.5px;
+	font-weight: 600;
+	letter-spacing: 0;
+	text-transform: none;
+}
+body[data-shell="on"] .folder-row .folder-icon {
+	color: var(--t-faint);
+}
+body[data-shell="on"] .folder-row.am .group-name,
+body[data-shell="on"] .folder-row.am .folder-icon {
+	color: var(--t-attn);
+}
+
 /* The central app's "Group: city ▾", beside New in the Chats header. */
 .chats-head .head-group:empty {
 	display: none;

@@ -332,8 +332,7 @@ export const activityHandlers: Handlers = {
 				`library.${name}`,
 				handler(
 					() => ({}),
-					(): Reply =>
-						failed("Terminals are in HitchQuill Code's developer view."),
+					(): Reply => failed("This app has no terminals."),
 				),
 			],
 		),

@@ -1,10 +1,52 @@
 .screen.workspace {
+	position: relative;
 	display: grid;
-	grid-template-columns: 300px minmax(0, 1fr) auto;
+	grid-template-columns: var(--ws-list, 300px) minmax(0, 1fr) auto;
+}
+
+/* The drag handles on the columns' inner edges (index.js sashes()). */
+.ws-sash {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	z-index: 5;
+	width: 7px;
+	cursor: col-resize;
+	touch-action: none;
+}
+.ws-sash::after {
+	content: "";
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 3px;
+	width: 1px;
+	background: transparent;
+	transition: background-color 120ms ease 80ms;
+}
+.ws-sash:hover::after,
+.screen.workspace.ws-resizing .ws-sash::after {
+	background: var(--t-accent, #ff643e);
+}
+.ws-sash-list {
+	left: calc(var(--ws-list, 300px) - 4px);
+}
+.ws-sash-review {
+	right: calc(var(--ws-review, 380px) - 4px);
+}
+.ws-review[hidden] ~ .ws-sash-review {
+	display: none;
+}
+.screen.workspace.ws-resizing {
+	cursor: col-resize;
+	user-select: none;
+}
+.screen.workspace.ws-resizing iframe {
+	pointer-events: none;
 }
 
 .ws-review {
-	width: 340px;
+	width: var(--ws-review, 380px);
 	background: var(--vscode-sideBar-background);
 	border-left: 1px solid var(--vscode-panel-border, transparent);
 	overflow-y: auto;

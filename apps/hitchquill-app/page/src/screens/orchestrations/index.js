@@ -371,7 +371,7 @@ class OrchestrationsScreen {
 	}
 
 	detail(item) {
-		const business = this.data?.business !== false;
+		const business = this.data?.business === true;
 		const now = this.data?.now ?? Date.now();
 		return orchestrationDetail(item, {
 			business,
@@ -601,7 +601,7 @@ class OrchestrationsScreen {
 
 	async create(prefill) {
 		const started = await startOrchestration(this.context, {
-			business: this.data?.business !== false,
+			business: this.data?.business === true,
 			prefill,
 		});
 		if (!started) return;

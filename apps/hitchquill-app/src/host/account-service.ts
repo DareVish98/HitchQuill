@@ -533,7 +533,7 @@ export class AccountService {
 		const state = await this.connection();
 		return supportDetails({
 			appVersion: this.context.appVersion,
-			edition: `app (${this.identity().edition ?? "business"} view)`,
+			edition: `app (${this.identity().edition ?? "business"} user)`,
 			platform: `${this.deps.platform ?? process.platform} ${this.deps.arch ?? process.arch}`,
 			readiness: { state: state === "connected" ? "ready" : "stopped" },
 			log,

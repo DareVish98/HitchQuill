@@ -53,7 +53,7 @@ export class ChatView {
 		this.hooks = hooks;
 		this.host = root;
 		this.mac = MAC;
-		this.business = true;
+		this.business = false;
 		this.grantMinutes = 30;
 		/** @type {string | undefined} */
 		this.folder = undefined;
@@ -116,7 +116,7 @@ export class ChatView {
 		try {
 			const settings = await this.context.request("chat.settings", {});
 			this.grantMinutes = Number(settings.grantMinutes) || 30;
-			const business = settings.edition !== "developer";
+			const business = settings.edition === "business";
 			if (business !== this.business) {
 				this.business = business;
 				this.build();
@@ -172,6 +172,30 @@ export class ChatView {
 
 	wire() {
 		const messages = this.$("messages");
+		// Links in replies: web links open in the browser, files and canvases
+		// in their own app (chat-ui.mjs marks each kind with a data attribute).
+		messages.addEventListener("click", (event) => {
+			const target = /** @type {HTMLElement} */ (event.target);
+			const link = /** @type {HTMLElement | null} */ (
+				target.closest?.(
+					"a[data-external-link], a[data-open-canvas], a[data-open-file]",
+				)
+			);
+			if (!link) return;
+			event.preventDefault();
+			event.stopPropagation();
+			const url = link.dataset.externalLink;
+			const request = url
+				? /^https:\/\//.test(url)
+					? this.context.request("app.openLink", { url })
+					: Promise.reject(new Error("Only https links open"))
+				: this.call("review.openLinked", {
+						path: link.dataset.openCanvas ?? link.dataset.openFile ?? "",
+					});
+			void request.catch((error) =>
+				this.context.toast(String(error?.message ?? error)),
+			);
+		});
 		const jump = this.$("jump-to-latest");
 		messages.addEventListener("scroll", () => {
 			const near = this.transcript.nearBottom();

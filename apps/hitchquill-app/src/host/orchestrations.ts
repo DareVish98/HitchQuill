@@ -533,8 +533,10 @@ export function forgetCache(): void {
 	costs.clear();
 }
 
-function isBusiness(context: HostContext): boolean {
-	return context.settings.get<string>("view") !== "developer";
+// One view for everyone for now: the developer's orchestrations (child
+// models, toolchain guidance, the repository's own store).
+function isBusiness(_context: HostContext): boolean {
+	return false;
 }
 
 async function folderFor(
@@ -915,12 +917,14 @@ export const orchestrationHandlers: Handlers = {
 					? { orchestrationStageModels: stageModels }
 					: {}),
 				orchestrationPermissionMode: params.permissionMode,
-				...(business && folder.home
+				// The home folder's orchestrations keep living in the person's own
+				// store, as they always have, whichever view started them.
+				...(folder.home
 					? { orchestrationFolderRoot: businessFolderRoot(folder.path) }
 					: {}),
 			},
 		});
-		const root = writeRoot(folder, business);
+		const root = writeRoot(folder, true);
 		const filed = createOrchestrationFolder(
 			root,
 			title,

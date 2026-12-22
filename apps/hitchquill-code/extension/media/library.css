@@ -452,6 +452,13 @@ code {
 	font-size: var(--t-text-xs);
 }
 
+/* With no buttons after it, a row's state (a chip, a type) sits at the row's
+ * end rather than stranded in the middle. */
+.lib-row:not(:has(.lib-row-actions)) .lib-row-meta {
+	justify-self: end;
+	text-align: right;
+}
+
 .lib-row-actions {
 	grid-area: actions;
 	display: flex;

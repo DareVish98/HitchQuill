@@ -33,6 +33,7 @@ import {
 	homeFolder,
 	ok,
 	type Reply,
+	redraw,
 	serverUrl,
 } from "./library-common.js";
 import { signedIn, startSignIn } from "./library-server.js";
@@ -373,7 +374,7 @@ async function publish(
 	}
 	if (/\.tsx?$/i.test(path))
 		return failed(
-			"A TSX canvas is published from HitchQuill Code for now; an HTML canvas publishes here.",
+			"A TSX canvas can't be published yet; ask the chat to build it as an HTML page, which publishes here.",
 		);
 	const client = await homeClient(context);
 	const result = await client.publishArtifact({ path, title, visibility });
@@ -470,10 +471,11 @@ export const canvasHandlers: Handlers = {
 	}),
 	"library.publishPicked": handler(
 		() => ({}),
-		(): Reply =>
-			failed(
-				"Choosing any file to publish needs a file picker, which this version does not have yet. Publish a file a chat made from the list below.",
-			),
+		async (_params, context): Promise<Reply> => {
+			const path = await context.pickFile?.({ title: "Publish a file" });
+			if (!path) return redraw();
+			return publish(context, path, titleOfPath(path), "private");
+		},
 	),
 	"library.updateArtifact": handler(
 		(input) => ({ id: id(input.id, "id") }),

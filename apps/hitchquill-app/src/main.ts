@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { registerAdminScheme, serveAdmin } from "./admin-protocol.js";
 import { accountService } from "./host/account.js";
+import { browserRequest, isBrowserRequest } from "./host/browser.js";
 import { watchMcpTokens } from "./host/connector-auth.js";
 import { dispatch } from "./host/dispatch.js";
 import { Folders } from "./host/folders.js";
@@ -215,6 +216,8 @@ function openWindow() {
 ipcMain.handle("hq:request", async (event, input: unknown) => {
 	if (!event.senderFrame?.url.startsWith("file://"))
 		throw new Error("Not the HitchQuill page");
+	// The in-app browser answers for the window the request came from.
+	if (isBrowserRequest(input)) return browserRequest(event.sender, input);
 	return dispatch(handlers, input, context);
 });
 

@@ -20,7 +20,7 @@ import {
  * has none, so it is left out, as the shell does without one). */
 export function tabsFor(hasPlan) {
 	return [
-		["made", "Made"],
+		["made", "Made for you"],
 		["changes", "Changes"],
 		...(hasPlan ? [["plan", "Plan"]] : []),
 		["files", "Files"],
@@ -40,7 +40,7 @@ export function renderTabs(/** @type {Pane} */ pane, hasPlan) {
 	for (const [id, label] of list) {
 		const button = el("button", "rv-tab", label);
 		button.type = "button";
-		button.title = id === "made" ? "Made for you" : label;
+		button.title = label;
 		if (id === "plan") {
 			button.append(el("span", "rv-tab-count", "1"));
 			button.setAttribute("aria-label", "Plan, waiting for you");
@@ -347,91 +347,8 @@ export function terminalPanel(/** @type {Pane} */ pane, snapshot) {
 	return panel;
 }
 
-const BROWSER_LINKS = [
-	{ label: "Google", url: "https://www.google.com" },
-	{ label: "Google Maps", url: "https://www.google.com/maps" },
-];
-
-/** A browser for this chat: one button, quick links, and the servers its
- * commands started. The app has no browser of its own, so they open in the
- * system browser. */
-export function browserPanel(/** @type {Pane} */ pane, snapshot) {
-	const panel = el("div", "rv-browser");
-	const open = el("button", "t-btn t-primary rv-browser-open");
-	open.append(icon("globe", { size: "sm" }), el("span", "", "Open browser"));
-	open.type = "button";
-	open.title = "Open the browser (on this chat's newest running server)";
-	open.addEventListener("click", () => pane.act({ type: "openBrowser" }));
-	panel.append(open);
-	panel.append(el("h3", "rv-browser-label", "Quick links"));
-	const links = el("div", "rv-browser-links");
-	for (const link of BROWSER_LINKS) {
-		const go = textButton(link.label, () =>
-			pane.act({ type: "openBrowser", url: link.url }),
-		);
-		go.title = `Open ${link.label} in the browser`;
-		links.append(go);
-	}
-	panel.append(links);
-	const servers = snapshot.servers || [];
-	panel.append(el("h3", "rv-browser-label", "Started by this chat"));
-	if (!servers.length)
-		panel.append(
-			el(
-				"p",
-				"rv-muted",
-				"When a command in this chat starts a server, it is listed here to open.",
-			),
-		);
-	for (const server of servers) {
-		const item = el("div", "rv-browser-item");
-		const row = el("button", "rv-browser-row");
-		row.type = "button";
-		const status =
-			server.running === true
-				? "running"
-				: server.running === false
-					? "stopped"
-					: "";
-		if (status === "stopped") row.dataset.stopped = "1";
-		row.title =
-			status === "stopped"
-				? `${server.url} is not running now`
-				: `Open ${server.url} in the browser`;
-		const text = el("span", "rv-browser-text");
-		const top = el("span", "rv-browser-top");
-		top.append(el("span", "rv-browser-url", server.url));
-		if (status) {
-			const badge = el("span", "rv-browser-status", status);
-			badge.dataset.status = status;
-			top.append(badge);
-		}
-		text.append(top);
-		if (server.command)
-			text.append(el("span", "rv-muted rv-browser-command", server.command));
-		row.append(text, icon("external", { size: "sm" }));
-		const openServer = () => pane.act({ type: "openBrowser", url: server.url });
-		row.addEventListener("click", openServer);
-		const remove = el("button", "t-btn rv-browser-remove");
-		remove.type = "button";
-		remove.title = "Remove from this list";
-		remove.setAttribute("aria-label", `Remove ${server.url} from this list`);
-		remove.append(icon("close", { size: "sm" }));
-		const removeServer = () =>
-			pane.act({ type: "removeServer", url: server.url });
-		remove.addEventListener("click", removeServer);
-		item.addEventListener("contextmenu", (event) => {
-			event.preventDefault();
-			void pane.contextMenu(server.url, [
-				{ label: "Open in browser", run: openServer },
-				{ label: "Remove from list", run: removeServer },
-			]);
-		});
-		item.append(row, remove);
-		panel.append(item);
-	}
-	return panel;
-}
+// The Browser tab is the app's own browser (browser.js).
+export { browserPanel } from "./browser.js";
 
 export function detailsPanel(/** @type {Pane} */ pane, snapshot) {
 	const wrap = el("div");
@@ -485,13 +402,14 @@ export function detailsPanel(/** @type {Pane} */ pane, snapshot) {
 // Made for you.
 
 const KIND_ORDER = [
+	["page", "Pages"],
+	["canvas", "Canvases"],
 	["presentation", "Presentations"],
 	["document", "Documents"],
 	["spreadsheet", "Spreadsheets"],
 	["pdf", "PDFs"],
-	["canvas", "Canvases"],
-	["page", "Pages"],
 	["image", "Images"],
+	["video", "Videos"],
 ];
 const KIND_ICONS = {
 	presentation: "board",
@@ -501,7 +419,10 @@ const KIND_ICONS = {
 	canvas: "canvas",
 	page: "globe",
 	image: "sparkle",
+	video: "play",
 };
+/** Rows a group shows before "Show more". */
+const MADE_ROWS_SHOWN = 6;
 
 function isChanged(item) {
 	const link = item.shared ?? item.url;
@@ -644,19 +565,34 @@ export function madePanel(/** @type {Pane} */ pane, snapshot) {
 			el(
 				"span",
 				"",
-				"Decks, documents, spreadsheets, canvases and pages HitchQuill creates in this chat will appear here.",
+				"Pages, canvases, decks, documents, spreadsheets, images and videos HitchQuill creates in this chat will appear here.",
 			),
 		);
 		return empty;
 	}
 	const wrap = el("div", "rv-made");
-	for (const [kind, label] of KIND_ORDER) {
-		const group = items.filter((item) => item.kind === kind);
-		if (!group.length) continue;
+	const known = new Set(KIND_ORDER.map(([kind]) => kind));
+	const groups = [
+		...KIND_ORDER,
+		// A kind this page does not know yet still shows, under Files.
+		...(items.some((item) => !known.has(item.kind)) ? [["", "Files"]] : []),
+	];
+	for (const [kind, label] of groups) {
+		const all = items.filter((item) =>
+			kind ? item.kind === kind : !known.has(item.kind),
+		);
+		if (!all.length) continue;
+		const expanded = state.madeGroupsOpen.has(kind);
+		// The row being asked about stays in sight.
+		const shownCount = Math.max(
+			MADE_ROWS_SHOWN,
+			all.findIndex((item) => item.id === state.asking) + 1,
+		);
+		const group = expanded ? all : all.slice(0, shownCount);
 		const section = el("section", "rv-made-group");
 		section.setAttribute("aria-label", label);
 		const heading = el("h5", "", label);
-		heading.append(el("span", "", String(group.length)));
+		heading.append(el("span", "", String(all.length)));
 		section.append(heading);
 		for (const item of group) {
 			const link = item.shared ?? item.url;
@@ -781,6 +717,20 @@ export function madePanel(/** @type {Pane} */ pane, snapshot) {
 				),
 			);
 			section.append(row);
+		}
+		if (all.length > shownCount) {
+			const more = el(
+				"button",
+				"rv-mr-more",
+				expanded ? "Show fewer" : `Show ${all.length - shownCount} more`,
+			);
+			more.type = "button";
+			more.addEventListener("click", () => {
+				if (expanded) state.madeGroupsOpen.delete(kind);
+				else state.madeGroupsOpen.add(kind);
+				pane.render();
+			});
+			section.append(more);
 		}
 		wrap.append(section);
 	}

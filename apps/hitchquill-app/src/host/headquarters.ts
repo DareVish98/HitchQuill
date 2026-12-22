@@ -10,7 +10,6 @@
 import { type ChatFolder, readChatFolders } from "@shell/chatFolders";
 import {
 	type Bridge,
-	bridgesFor,
 	type CollaborationLog,
 	DELIVER_MS,
 	lanesNow,
@@ -26,7 +25,6 @@ import {
 	learnFromChats,
 	ownerOf,
 	PERSONAL_CITY,
-	placeIslands,
 	routesBetween,
 	STYLE,
 } from "@shell/cityIdentity";
@@ -69,6 +67,11 @@ import {
 	record,
 	text,
 } from "./check.js";
+import {
+	arrangeIslands,
+	groupsOf,
+	worldBridges,
+} from "./headquarters-world.js";
 import { scheduledService } from "./scheduled.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
@@ -88,6 +91,12 @@ const HIDE_ROUTES_KEY = "hitchquill.headquarters.hideRoutes";
 const LEARNED_KEY = "hitchquill.headquarters.personalLearned";
 const LOG_KEY = "hitchquill.headquarters.collaborations";
 const COUNTED_KEY = "hitchquill.headquarters.collaborationRuns";
+/** Finished runs already read for work across, so each is read once. */
+const LOOKED_BACK_KEY = "hitchquill.headquarters.collaborationLookedBack";
+/** Which automatic placement the saved islands came from: an older one is
+ * placed again (a person's own moves set this too, and are kept). */
+const LAYOUT_KEY = "hitchquill.headquarters.islandsLayout";
+const LAYOUT_VERSION = 2;
 /** How long a look counts as a visit before the away summary starts again. */
 const VISIT_GAP = 30 * 60_000;
 
@@ -115,6 +124,16 @@ const CITIES_TTL = 60_000;
 const SCAN_GAP = 5_000;
 const MAX_RUNS = 12;
 const EVENTS_PAGE = 300;
+/** Finished runs read for work across on each look, over every city. */
+const LOOK_BACK_RUNS = 4;
+/** How many finished runs of each city are looked at, newest first. */
+const LOOK_BACK_LIST = 40;
+/** Pages of a finished run read at most (of LOOK_BACK_PAGE events). */
+const LOOK_BACK_PAGES = 3;
+const LOOK_BACK_PAGE = 1_000;
+/** Personal's own name while its touches are read: the shell's reader
+ * keeps Personal apart, this app draws its work into repositories. */
+const PERSONAL_HOME = "\u0000personal";
 
 /* ---------- what this host reads from a daemon ---------- */
 
@@ -706,9 +725,15 @@ async function scan(context: HostContext, list: City[]): Promise<void> {
 	let log = context.settings.get<CollaborationLog>(LOG_KEY) ?? {};
 	const counted = new Set(context.settings.get<string[]>(COUNTED_KEY) ?? []);
 	let changed = false;
+	const lookedBack = new Set(
+		context.settings.get<string[]>(LOOKED_BACK_KEY) ?? [],
+	);
+	let lookedChanged = false;
+	let lookBudget = LOOK_BACK_RUNS;
 	const now = Date.now();
 	for (const city of list) {
-		if (city.key === PERSONAL_CITY || !city.folder) continue;
+		if (!city.folder) continue;
+		const home = city.key === PERSONAL_CITY ? PERSONAL_HOME : city.key;
 		if (!city.live.length && !city.here) continue;
 		let daemon: Daemon;
 		try {
@@ -742,7 +767,7 @@ async function scan(context: HostContext, list: City[]): Promise<void> {
 					limit: EVENTS_PAGE,
 				});
 				track.cursor = page.nextCursor;
-				for (const touch of touchesFrom(page.events, city.key, owner)) {
+				for (const touch of touchesFrom(page.events, home, owner)) {
 					const mark = `${city.key}>${touch.to}:${run.identity.runId}`;
 					if (!track.orchestration && !counted.has(mark)) {
 						counted.add(mark);
@@ -764,6 +789,59 @@ async function scan(context: HostContext, list: City[]): Promise<void> {
 				}
 			} catch {
 				// The next look reads from the same place.
+			}
+		}
+		// Finished runs, a few on each look: what chats and orchestration
+		// steps did in other cities before Headquarters was watching.
+		if (lookBudget > 0) {
+			const done = await daemon
+				.listRuns({ status: "completed", limit: LOOK_BACK_LIST })
+				.catch(() => []);
+			for (const run of done) {
+				if (lookBudget <= 0) break;
+				const runId = run.identity.runId;
+				const trackId = `${city.key}:${runId}`;
+				if (lookedBack.has(trackId) || state.tracks.has(trackId)) continue;
+				lookBudget--;
+				lookedBack.add(trackId);
+				lookedChanged = true;
+				const chat = chats.get(run.identity.threadId);
+				const reached = new Map<string, number>();
+				try {
+					let cursor = 0;
+					for (let n = 0; n < LOOK_BACK_PAGES; n++) {
+						const page = await daemon.getRunEvents({
+							runId,
+							cursor,
+							limit: LOOK_BACK_PAGE,
+						});
+						for (const touch of touchesFrom(page.events, home, owner))
+							reached.set(
+								touch.to,
+								Math.max(reached.get(touch.to) ?? 0, touch.at),
+							);
+						if (!page.hasMore || page.nextCursor === cursor) break;
+						cursor = page.nextCursor;
+					}
+				} catch {
+					continue;
+				}
+				for (const [to, at] of reached) {
+					const mark = `${city.key}>${to}:${runId}`;
+					if (counted.has(mark)) continue;
+					counted.add(mark);
+					log = remember(
+						log,
+						city.key,
+						to,
+						{
+							threadId: run.identity.threadId,
+							...(chat?.title ? { title: chat.title } : {}),
+						},
+						at,
+					);
+					changed = true;
+				}
 			}
 		}
 		// A watched run that stopped: a completed one takes its result home.
@@ -802,6 +880,8 @@ async function scan(context: HostContext, list: City[]): Promise<void> {
 		await save(context, LOG_KEY, log);
 		await save(context, COUNTED_KEY, [...counted].slice(-500));
 	}
+	if (lookedChanged)
+		await save(context, LOOKED_BACK_KEY, [...lookedBack].slice(-2_000));
 }
 
 /** `team/project` from a city key; Personal and local folders say so. */
@@ -828,12 +908,48 @@ export async function worldView(
 		context.settings.get<
 			Record<string, { floors: number; sites: number; at: number }>
 		>(CITY_STATS_KEY) ?? {};
-	const plots = placeIslands(
-		list.map((city) => city.key),
-		context.settings.get<Record<string, IslandPlot>>(ISLANDS_KEY) ?? {},
-		here,
-	);
+	const routes: CityRoute[] = routesBetween(list);
+	const bridges: Bridge[] = worldBridges({
+		routes,
+		log: context.settings.get<CollaborationLog>(LOG_KEY) ?? {},
+		lanes: lanesNow(state.tracks.values(), Date.now()),
+		cities: list.map((city) => city.key),
+		now: Date.now(),
+	});
+	const groups = groupsOf(list.map((city) => city.key));
+	const currentLayout =
+		context.settings.get<number>(LAYOUT_KEY) === LAYOUT_VERSION;
+	const plots = arrangeIslands({
+		keys: list.map((city) => city.key),
+		saved: currentLayout
+			? (context.settings.get<Record<string, IslandPlot>>(ISLANDS_KEY) ?? {})
+			: {},
+		centre: list.some((city) => city.key === PERSONAL_CITY)
+			? PERSONAL_CITY
+			: here,
+		weight: Object.fromEntries(
+			list.map((city) => [
+				city.key,
+				(stats[city.key]?.floors ?? 0) * 2 +
+					(stats[city.key]?.sites ?? 0) +
+					city.live.length,
+			]),
+		),
+		links: [
+			...bridges.map((bridge) => ({
+				a: bridge.a,
+				b: bridge.b,
+				strength: 2,
+			})),
+			...groups.flatMap((group) =>
+				group.keys.flatMap((a, i) =>
+					group.keys.slice(i + 1).map((b) => ({ a, b, strength: 1 })),
+				),
+			),
+		],
+	});
 	save(context, ISLANDS_KEY, plots);
+	if (!currentLayout) save(context, LAYOUT_KEY, LAYOUT_VERSION);
 	const counted = await Promise.all(
 		list.map(async (city) => {
 			if (
@@ -883,18 +999,11 @@ export async function worldView(
 			...folderArg(city),
 		};
 	});
-	const routes: CityRoute[] = routesBetween(list);
-	const bridges: Bridge[] = bridgesFor({
-		routes,
-		log: context.settings.get<CollaborationLog>(LOG_KEY) ?? {},
-		lanes: lanesNow(state.tracks.values(), Date.now()),
-		cities: list.map((city) => city.key),
-		now: Date.now(),
-	});
 	return {
 		cities: cityList,
 		routes,
 		bridges,
+		groups,
 		viewing: current,
 		here,
 		hideRoutes: context.settings.get<boolean>(HIDE_ROUTES_KEY) === true,
@@ -1210,6 +1319,7 @@ export const headquartersHandlers: Handlers = {
 			else if (taken) return { moved: false };
 			plots[key] = plot;
 			await save(context, ISLANDS_KEY, plots);
+			await save(context, LAYOUT_KEY, LAYOUT_VERSION);
 			return { moved: true };
 		},
 	),
@@ -1217,6 +1327,7 @@ export const headquartersHandlers: Handlers = {
 		() => ({}),
 		async (_params, context) => {
 			await save(context, ISLANDS_KEY, {});
+			await save(context, LAYOUT_KEY, LAYOUT_VERSION);
 			return { ok: true };
 		},
 	),

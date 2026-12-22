@@ -1,0 +1,233 @@
+/* The Browser tab: the app's own browser (browser.js). The page itself is
+ * drawn by the host over .hb-view; everything else is drawn here. */
+
+.hb {
+	display: flex;
+	flex-direction: column;
+	gap: 0;
+	padding: var(--t-space-2) 0 0;
+}
+
+/* Tabs */
+
+.hb-tabs {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	overflow-x: auto;
+	scrollbar-width: none;
+	padding-bottom: var(--t-space-1);
+}
+
+.hb-tabs[hidden] {
+	display: none;
+}
+
+.hb-tab {
+	display: flex;
+	flex: 0 1 180px;
+	align-items: center;
+	min-width: 72px;
+	height: 28px;
+	border-radius: var(--t-radius-md);
+	color: var(--t-muted);
+	background: transparent;
+}
+
+.hb-tab:hover {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+
+.hb-tab[data-selected] {
+	background: var(--t-surface-2);
+	color: var(--t-fg);
+	box-shadow: inset 0 -2px 0 var(--t-accent);
+}
+
+.hb-tab-pick {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	height: 100%;
+	padding: 0 4px 0 8px;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	font-size: var(--t-text-xs);
+	text-align: left;
+	cursor: pointer;
+}
+
+.hb-tab[data-loading] .hb-tab-pick > .t-icon {
+	color: var(--t-accent);
+	animation: hb-pulse 1s var(--t-ease) infinite alternate;
+}
+
+.hb-tab-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.hb-tab-close {
+	display: inline-grid;
+	flex: none;
+	place-items: center;
+	width: 20px;
+	height: 20px;
+	margin-right: 4px;
+	border: 0;
+	border-radius: var(--t-radius-sm);
+	background: none;
+	color: var(--t-muted);
+	cursor: pointer;
+	opacity: 0;
+}
+
+.hb-tab:is(:hover, [data-selected], :focus-within) .hb-tab-close {
+	opacity: 1;
+}
+
+.hb-tab .hb-tab-close:hover {
+	background: var(--t-hover);
+	color: var(--t-fg);
+}
+
+.hb-tab-add {
+	flex: none;
+}
+
+/* The bar: back, forward, reload, the address, open in your browser. */
+
+.hb-bar {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	margin: 0;
+	padding: 4px;
+	border: 1px solid var(--t-line);
+	border-radius: var(--t-radius-lg) var(--t-radius-lg) 0 0;
+	background: var(--t-surface-1);
+}
+
+.hb-bar .t-icon-btn:disabled {
+	opacity: 0.4;
+	cursor: default;
+	background: transparent;
+}
+
+.hb-address {
+	flex: 1;
+	min-width: 0;
+	height: 26px;
+	margin: 0 4px;
+	padding: 0 10px;
+	border: 1px solid transparent;
+	border-radius: var(--t-radius-pill);
+	background: var(--t-surface-2);
+	color: var(--t-fg);
+	font: inherit;
+	font-size: var(--t-text-xs);
+}
+
+.hb-address::placeholder {
+	color: var(--t-faint);
+}
+
+.hb-address:focus {
+	border-color: var(--t-accent);
+	outline: none;
+}
+
+/* Loading: a thin accent line under the bar. */
+
+.hb-progress {
+	position: relative;
+	height: 2px;
+	overflow: hidden;
+	border-inline: 1px solid var(--t-line);
+	background: var(--t-surface-1);
+}
+
+.hb-progress[data-loading="1"]::after {
+	content: "";
+	position: absolute;
+	inset: 0 auto 0 0;
+	width: 35%;
+	background: var(--t-accent);
+	animation: hb-load 1.1s var(--t-ease) infinite;
+}
+
+@keyframes hb-load {
+	from {
+		transform: translateX(-100%);
+	}
+	to {
+		transform: translateX(300%);
+	}
+}
+
+@keyframes hb-pulse {
+	from {
+		opacity: 0.45;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.hb-progress[data-loading="1"]::after,
+	.hb-tab[data-loading] .hb-tab-pick > .t-icon {
+		animation: none;
+		width: 100%;
+	}
+}
+
+/* The page's space, and the start page. */
+
+.hb-stage {
+	border: 1px solid var(--t-line);
+	border-top: 0;
+	border-radius: 0 0 var(--t-radius-lg) var(--t-radius-lg);
+	background: var(--t-surface-sunk);
+	overflow: hidden;
+}
+
+.hb-view {
+	position: relative;
+	height: 480px;
+	min-height: 280px;
+}
+
+.hb-view[hidden],
+.hb-start[hidden],
+.hb-notice[hidden] {
+	display: none;
+}
+
+/* Why a page didn't load: drawn under the page, seen when it is blank. */
+.hb-notice {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	padding: var(--t-space-5);
+	color: var(--t-muted);
+	text-align: center;
+}
+
+.hb-start {
+	padding: var(--t-space-3);
+}
+
+/* Keyboard focus, last so it wins over the hover and shown states. */
+.hb-tab .hb-tab-pick:focus-visible,
+.hb-tab .hb-tab-close:focus-visible {
+	outline: 2px solid var(--t-focus);
+	outline-offset: -2px;
+}

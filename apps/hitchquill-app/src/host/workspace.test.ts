@@ -247,6 +247,16 @@ describe("saved chats", () => {
 		]);
 		writeFileSync(
 			join(root, ".hitchquill", "sessions.json"),
+			JSON.stringify({
+				version: 2,
+				sessions: { c: { id: "c", title: "Newer index" } },
+			}),
+		);
+		expect(await readSavedChats(root)).toEqual([
+			{ id: "c", title: "Newer index" },
+		]);
+		writeFileSync(
+			join(root, ".hitchquill", "sessions.json"),
 			JSON.stringify({ format: "hitchquill-encrypted-session-store" }),
 		);
 		expect(await readSavedChats(root)).toBe("encrypted");

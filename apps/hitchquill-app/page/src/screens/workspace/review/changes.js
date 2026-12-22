@@ -15,6 +15,7 @@ import {
 	rowButton,
 	SCOPES,
 	statusMark,
+	textButton,
 	totals,
 } from "./ui.js";
 
@@ -588,9 +589,11 @@ function ticketCard(ticket) {
 			el(
 				"p",
 				"rv-tk-desc",
-				ticket.error
-					? `Couldn't read this ticket. ${ticket.error}`
-					: "Reading this ticket…",
+				ticket.signIn
+					? `Jira isn't connected, so HitchQuill can't read this ticket${ticket.title ? " now; this is what the chat last read" : ""}. Connect Atlassian in Library → Connectors.`
+					: ticket.error
+						? `Couldn't read this ticket. ${ticket.error}`
+						: "Reading this ticket…",
 			),
 		);
 	if (ticket.url) {
@@ -632,27 +635,44 @@ export function jiraTicketBox(/** @type {Pane} */ pane, snapshot) {
 			ticket.assignee === null
 				? "Unassigned"
 				: (ticket.assignee ?? (ticket.read ? "Unassigned" : ""));
-		text.append(
-			link,
-			el(
-				"span",
-				"rv-mr-sub",
-				[ticket.key, ticket.type, ticket.sprint, who]
-					.filter(Boolean)
-					.join(" · "),
-			),
-		);
+		// The key is the title until the summary is known: never both.
+		const facts = [ticket.title ? ticket.key : "", ticket.type, ticket.sprint];
+		if (ticket.read) facts.push(who);
+		else if (!ticket.title)
+			facts.push(
+				ticket.signIn
+					? "Connect Jira to see its summary"
+					: ticket.error
+						? "Couldn't read it from Jira"
+						: "Reading from Jira…",
+			);
+		const sub = facts.filter(Boolean).join(" · ");
+		text.append(link);
+		if (sub) text.append(el("span", "rv-mr-sub", sub));
 		item.append(mark, text);
 		if (ticket.status) {
 			const pill = el("span", "rv-ci-pill rv-tk-status", ticket.status);
 			pill.dataset.category = ticket.statusCategory ?? "";
 			item.append(pill);
 		}
-		item.append(
-			rowButton("edit", `Edit ${ticket.key}`, () =>
-				pane.act({ type: "editJiraTicket", key: ticket.key, url: ticket.url }),
-			),
-		);
+		if (ticket.signIn)
+			item.append(
+				textButton(
+					"Connect",
+					() => pane.act({ type: "connectJira" }),
+					"rv-tk-connect",
+				),
+			);
+		else
+			item.append(
+				rowButton("edit", `Edit ${ticket.key}`, () =>
+					pane.act({
+						type: "editJiraTicket",
+						key: ticket.key,
+						url: ticket.url,
+					}),
+				),
+			);
 		const tip = ticketCard(ticket);
 		link.setAttribute("aria-describedby", tip.id);
 		item.append(tip);

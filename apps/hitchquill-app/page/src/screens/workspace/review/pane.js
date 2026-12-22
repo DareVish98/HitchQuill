@@ -6,6 +6,7 @@
 // the chat's run moves, when the host says something it reads changed, and
 // every few seconds while anything is still going.
 import { createCiGraph } from "@media/ci-graph-ui.mjs";
+import { defaultBrowserUrl, openInBrowser } from "./browser.js";
 import { changesPanel, placeCiTip } from "./changes.js";
 import {
 	openChangesSheet,
@@ -74,6 +75,8 @@ export class ReviewPane {
 			processOutput: new Map(),
 			workerOutput: new Map(),
 			publishing: new Set(),
+			/** Made for you groups showing every row, by kind. */
+			madeGroupsOpen: new Set(),
 			asking: /** @type {string | undefined} */ (undefined),
 			askTakeDown: false,
 			askFocus: false,
@@ -505,6 +508,11 @@ export class ReviewPane {
 					this.closeSheet();
 					this.sheet = openJiraSheet(this, action.key, action.url);
 					return;
+				case "connectJira":
+					// Jira is read through the Atlassian connector: Library → Connectors.
+					this.closeSheet();
+					this.context.navigate("library", { tab: "connectors" });
+					return;
 				case "ciJob":
 					await this.request("review.ciJob", {
 						host: action.host,
@@ -592,19 +600,11 @@ export class ReviewPane {
 					});
 					done();
 					return;
-				case "openBrowser": {
-					// The app has no browser of its own: the system's opens, on the
-					// address asked for or this chat's newest running server.
-					const servers = snapshot?.servers ?? [];
-					const url =
-						action.url ??
-						servers.find((server) => server.running !== false)?.url ??
-						"https://www.google.com";
-					if (servers.some((server) => server.url === url))
-						await this.request("review.openServer", { url });
-					else this.openLink(url);
+				case "openBrowser":
+					// The app's own browser (browser.js), on the address asked for
+					// or this chat's newest running server.
+					await openInBrowser(this, action.url ?? defaultBrowserUrl(snapshot));
 					return;
-				}
 				case "removeServer":
 					await this.request("review.removeServer", { url: action.url });
 					done();

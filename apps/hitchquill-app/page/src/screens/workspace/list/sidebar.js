@@ -1889,7 +1889,7 @@ export class ChatList {
 	}
 
 	/**
-	 * A city with folders: the folders (nested), then Recent for the rest.
+	 * A city with folders: the folders (nested), then its unfiled chats.
 	 * @param {City} city @param {Chat[]} own @param {Set<Chat>} waiting @param {Folder[]} folders
 	 */
 	renderFolders(city, own, waiting, folders) {
@@ -2007,43 +2007,24 @@ export class ChatList {
 			const node = renderFolder(folder);
 			if (node) this.tree.append(node);
 		}
-		// Recent: the city's unfiled chats. Dropping here moves to the top level.
+		// The city's unfiled chats sit straight under its folders, with no
+		// heading of their own. Dropping here moves a chat to the top level.
 		const key = `recent:${city.key}`;
-		const section = element(
-			"section",
-			`section unfiled-chats${this.activeFolder?.city === city.key && this.activeFolder.id ? "" : " root-active"}`,
+		const children = element(
+			"div",
+			`group-children unfiled-chats${this.activeFolder?.city === city.key && this.activeFolder.id ? "" : " root-active"}`,
 		);
-		const { header, trail, collapsed } = this.groupHeader({
+		children.setAttribute("role", "list");
+		children.title = "Drop a chat or folder here to move it to the top level";
+		this.dropTarget(children, city.key, undefined);
+		this.appendLimited(
+			children,
+			unfiled,
 			key,
-			label: "Recent",
-			count: unfiled.length,
-		});
-		header.title = "Drop a chat or folder here to move it to the top level";
-		const actions = element("span", "group-actions");
-		const add = this.iconButton("plus", "New folder", () =>
-			this.createFolder(city, undefined),
+			(item) => this.makeSession(item),
+			RECENT_LIMIT,
 		);
-		add.classList.add("tree-add-folder");
-		actions.append(add);
-		trail.append(actions);
-		this.dropTarget(header, city.key, undefined);
-		section.append(header);
-		if (!collapsed) {
-			const children = element("div", "group-children");
-			children.setAttribute("role", "list");
-			this.dropTarget(children, city.key, undefined);
-			this.appendLimited(
-				children,
-				unfiled,
-				key,
-				(item) => this.makeSession(item),
-				RECENT_LIMIT,
-			);
-			if (!unfiled.length)
-				children.append(element("p", "folder-empty", "Everything is filed."));
-			section.append(children);
-		}
-		this.tree.append(section);
+		if (unfiled.length) this.tree.append(children);
 	}
 
 	iconButton(name, label, onClick) {
@@ -2060,7 +2041,7 @@ export class ChatList {
 	}
 
 	/**
-	 * A group heading: "Waiting for you 2", a city, a folder, "Recent 13".
+	 * A group heading: "Waiting for you 2", a city, a folder.
 	 * @param {{ key: string, label: string, count?: number, icon?: { name: string, className?: string },
 	 *   className?: string, collapsible?: boolean, ariaLabel?: string, depth?: number,
 	 *   focusKey?: string, onToggle?: () => void, editor?: HTMLElement }} options
@@ -2327,7 +2308,7 @@ export class ChatList {
 			const folderName = item.folderId
 				? this.folderById(item.folderId)?.name
 				: undefined;
-			sub = [folderName || "Recent", sub].filter(Boolean).join(" · ");
+			sub = [folderName, sub].filter(Boolean).join(" · ");
 		}
 		// Outside its city's own group, a chat says which city it is in.
 		const city = showCity === "always" ? this.cityOf(item.city) : undefined;

@@ -49,6 +49,10 @@ export function isAdminOnly(
 /** Routes any signed-in user may mutate (everything else needs the operator
  * role). Matched on the route pattern, never on the raw URL. */
 const USER_MUTATION_ROUTES = new Set([
+	// HitchQuill in the browser: a person's own computers (docs/web-app.md).
+	"/v1/relay/device-ticket",
+	"/v1/web/ticket",
+	"/v1/web/computers/:id",
 	"/v1/usage/preflight",
 	"/v1/usage/reservations/settle",
 	"/v1/usage/events",
@@ -130,7 +134,7 @@ export function redactUrl(url: string): string {
 			// A scheduled task's webhook URL carries its secret token.
 			.replace(/(\/v1\/hooks\/scheduled\/)[^/?#]+/g, "$1[redacted]")
 			.replace(
-				/([?&](?:code|request|state|id_token|access_token|token|grant|session_state)=)[^&#]*/g,
+				/([?&](?:code|request|state|id_token|access_token|token|ticket|grant|session_state)=)[^&#]*/g,
 				"$1[redacted]",
 			)
 	);

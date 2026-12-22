@@ -315,6 +315,17 @@ function App() {
 									{name}
 								</a>
 							))}
+							{identity ? (
+								// HitchQuill in this browser, driving a computer of yours
+								// (docs/web-app.md); a page of its own, not a section here.
+								<a
+									href="/app/"
+									title="Use HitchQuill on one of your computers from this browser"
+								>
+									<Icon name="chat" />
+									Open the app
+								</a>
+							) : null}
 						</nav>
 						<div className="wpush" />
 						<small className="wonline" data-state={connection[0]} role="status">

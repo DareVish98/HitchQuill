@@ -84,10 +84,19 @@ const shared = {
 	},
 };
 
-export async function buildPage(target = resolve(out, "page"), extra = []) {
+export async function buildPage(
+	target = resolve(out, "page"),
+	extra = [],
+	{ web = false } = {},
+) {
 	mkdirSync(target, { recursive: true });
 	await build({
-		entryPoints: [resolve(root, "page/src/main.js"), ...extra],
+		entryPoints: [
+			// In a browser (docs/web-app.md) the page starts with the line to a
+			// computer (page/src/web/), then runs main.js over it.
+			resolve(root, web ? "page/src/web/index.js" : "page/src/main.js"),
+			...extra,
+		],
 		bundle: true,
 		platform: "browser",
 		format: "esm",
@@ -103,7 +112,10 @@ export async function buildPage(target = resolve(out, "page"), extra = []) {
 		},
 		logLevel: "warning",
 	});
-	cpSync(resolve(root, "page/index.html"), resolve(target, "index.html"));
+	cpSync(
+		resolve(root, web ? "page/web.html" : "page/index.html"),
+		resolve(target, "index.html"),
+	);
 	cpSync(resolve(media, "tokens.css"), resolve(target, "tokens.css"));
 	cpSync(
 		resolve(titlebar, "media/hitchquillShell.css"),
@@ -205,6 +217,25 @@ async function buildAll() {
 			outfile: resolve(out, "main.mjs"),
 			logLevel: "warning",
 		}),
+		// The host without a window (docs/web-app.md): `node dist/headless.mjs`.
+		build({
+			entryPoints: [resolve(root, "src/headless.ts")],
+			bundle: true,
+			platform: "node",
+			format: "esm",
+			external: ["node-pty", "vscode"],
+			// No Electron here: what would need it says so (electron-stub.mjs).
+			alias: { electron: resolve(root, "scripts/electron-stub.mjs") },
+			define: {
+				HITCHQUILL_VERSION: JSON.stringify(
+					JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"))
+						.version,
+				),
+			},
+			banner: { js: requireBanner },
+			outfile: resolve(out, "headless.mjs"),
+			logLevel: "warning",
+		}),
 		build({
 			entryPoints: [resolve(root, "src/preload.ts")],
 			bundle: true,
@@ -225,8 +256,24 @@ async function buildAll() {
 			logLevel: "warning",
 		}),
 		buildPage(),
+		// The same page for a browser (docs/web-app.md), beside the app's.
+		buildPage(resolve(out, "web"), [], { web: true }),
 		buildAdmin(),
 	]);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await buildAll();
+/** HitchQuill in the browser: the page alone, for the website to serve at
+ * /app (`node scripts/build.mjs --web <folder>`, default dist/web). */
+export async function buildWeb(target = resolve(out, "web")) {
+	rmSync(target, { recursive: true, force: true });
+	await buildPage(target, [], { web: true });
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+	const at = process.argv.indexOf("--web");
+	if (at >= 0)
+		await buildWeb(
+			process.argv[at + 1] ? resolve(process.argv[at + 1]) : undefined,
+		);
+	else await buildAll();
+}

@@ -1,0 +1,345 @@
+// HitchQuill in the browser (docs/web-app.md): `window.hq` over the team
+// server instead of Electron's IPC. The page (main.js and every screen) uses
+// the same `request` and `on` as in the app; this file makes them travel to
+// the person's own computer through the server's relay.
+//
+// The server's routes are under /api here: the gateway signs the browser in
+// on that path and forwards to the control plane without the prefix.
+
+export const API = "/api";
+/** How long a request may wait for its answer. */
+const REQUEST_MS = 5 * 60_000;
+/** Close codes the server uses (control-plane/src/web-relay.ts CLOSE). */
+export const CLOSE = {
+	offline: 4004,
+	replaced: 4000,
+	disconnected: 4001,
+	tooMany: 4029,
+};
+
+/** @typedef {{ computerId: string, name: string, online: boolean, seenAt?: string }} Computer */
+/** @typedef {"connecting" | "online" | "offline" | "disconnected" | "too-many"} LineState */
+
+/**
+ * A fetch to the server's API, as the website makes them: the same cookie,
+ * and the header that makes the gateway answer 401 rather than redirect.
+ * @param {string} path @param {RequestInit} [init]
+ */
+export async function api(path, init = {}) {
+	const response = await fetch(`${API}${path}`, {
+		...init,
+		credentials: "same-origin",
+		headers: {
+			accept: "application/json",
+			"x-requested-with": "XMLHttpRequest",
+			...(init.body ? { "content-type": "application/json" } : {}),
+			...(init.headers ?? {}),
+		},
+	});
+	const type = response.headers.get("content-type") ?? "";
+	const body = type.includes("json") ? await response.json() : undefined;
+	if (!response.ok) {
+		const error = /** @type {Error & { status?: number }} */ (
+			new Error(
+				body?.error ??
+					(type.includes("json")
+						? `The server answered ${response.status}`
+						: "The team server isn't answering. It may be starting or down."),
+			)
+		);
+		error.status = response.status;
+		throw error;
+	}
+	return body;
+}
+
+/** @returns {Promise<{ computers: Computer[], name?: string }>} */
+export const listComputers = () => api("/v1/web/computers");
+
+/**
+ * The line to one computer: requests out, answers and events in, and the
+ * line's own state. It redials when the line drops, with a growing wait.
+ */
+export class Line {
+	/** @param {Computer} computer @param {{ socket?: (url: string) => WebSocket, origin?: string, opened?: (url: string) => Window | null }} [options] */
+	constructor(computer, options = {}) {
+		this.computer = computer;
+		this.options = options;
+		/** @type {LineState} */
+		this.state = "connecting";
+		/** @type {WebSocket | undefined} */
+		this.socket = undefined;
+		this.next = 1;
+		/** @type {Map<string, { resolve: (value: any) => void, reject: (error: Error) => void, timer: number }>} */
+		this.pending = new Map();
+		/** @type {Set<(message: any) => void>} */
+		this.events = new Set();
+		/** @type {Set<(state: LineState, detail?: string) => void>} */
+		this.watchers = new Set();
+		this.failures = 0;
+		this.stopped = false;
+		/** Requests made before the line is up wait for it. */
+		/** @type {Array<() => void>} */
+		this.waiting = [];
+		/** Whether the line was ever up (a later reconnect reloads the page). */
+		this.wasOnline = false;
+	}
+
+	/** @param {LineState} state @param {string} [detail] */
+	set(state, detail) {
+		this.state = state;
+		if (state === "online") {
+			for (const go of this.waiting.splice(0)) go();
+		}
+		for (const watcher of this.watchers) watcher(state, detail);
+	}
+
+	/** @param {(state: LineState, detail?: string) => void} watcher */
+	watch(watcher) {
+		this.watchers.add(watcher);
+		return () => this.watchers.delete(watcher);
+	}
+
+	async open() {
+		if (this.stopped) return;
+		this.set("connecting");
+		let url;
+		try {
+			const { path, ticket } = await api("/v1/web/ticket", {
+				method: "POST",
+				body: JSON.stringify({ computerId: this.computer.computerId }),
+			});
+			const origin = this.options.origin ?? location.origin;
+			url = `${origin.replace(/^http/, "ws")}${API}${path}?ticket=${encodeURIComponent(ticket)}`;
+		} catch (error) {
+			const status = /** @type {any} */ (error)?.status;
+			// Signed out at the gateway: loading the page again signs in.
+			if (status === 401) {
+				location.reload();
+				return;
+			}
+			this.retry(String(/** @type {any} */ (error)?.message ?? error));
+			return;
+		}
+		const socket = (this.options.socket ?? ((target) => new WebSocket(target)))(
+			url,
+		);
+		this.socket = socket;
+		socket.addEventListener("message", (event) => {
+			if (this.socket !== socket || typeof event.data !== "string") return;
+			let frame;
+			try {
+				frame = JSON.parse(event.data);
+			} catch {
+				return;
+			}
+			this.received(frame);
+		});
+		// A socket that fails before it opens may say so only as an error.
+		socket.addEventListener("error", () => {
+			if (this.socket === socket && socket.readyState !== 1)
+				dropped({ code: 1006, reason: "" });
+		});
+		socket.addEventListener("close", (event) => dropped(event));
+		const dropped = (/** @type {{ code: number, reason: string }} */ event) => {
+			if (this.socket !== socket) return;
+			this.socket = undefined;
+			this.failAll(
+				event.code === CLOSE.disconnected
+					? "Disconnected on the computer"
+					: "The computer went offline",
+			);
+			if (event.code === CLOSE.disconnected) {
+				this.set("disconnected", event.reason);
+				return;
+			}
+			if (event.code === CLOSE.tooMany) {
+				this.set("too-many", event.reason);
+				return;
+			}
+			this.retry(
+				event.code === CLOSE.offline ? "offline" : event.reason || "offline",
+			);
+		};
+	}
+
+	/** @param {string} detail */
+	retry(detail) {
+		this.set("offline", detail);
+		if (this.stopped) return;
+		const waits = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
+		const wait = waits[Math.min(this.failures, waits.length - 1)];
+		this.failures++;
+		setTimeout(() => void this.open(), wait);
+	}
+
+	/** Tries again now (the "Try again" button). */
+	again() {
+		this.stopped = false;
+		this.failures = 0;
+		if (!this.socket) void this.open();
+	}
+
+	stop() {
+		this.stopped = true;
+		this.socket?.close(1000);
+		this.socket = undefined;
+		this.failAll("Closed");
+	}
+
+	/** @param {string} reason */
+	failAll(reason) {
+		for (const [id, entry] of this.pending) {
+			clearTimeout(entry.timer);
+			entry.reject(new Error(reason));
+			this.pending.delete(id);
+		}
+	}
+
+	/** @param {any} frame */
+	received(frame) {
+		if (frame.type === "computer" && frame.state === "online") {
+			if (typeof frame.name === "string") this.computer.name = frame.name;
+			this.failures = 0;
+			const reconnected = this.wasOnline;
+			this.wasOnline = true;
+			this.set("online");
+			// Events sent while the line was down are gone: the screens read
+			// everything again.
+			if (reconnected)
+				for (const watcher of this.watchers) watcher("online", "reconnected");
+			return;
+		}
+		if (frame.type === "event" && frame.message) {
+			for (const listener of this.events) listener(frame.message);
+			return;
+		}
+		if (frame.type !== "response") return;
+		const entry = this.pending.get(String(frame.id));
+		if (!entry) return;
+		this.pending.delete(String(frame.id));
+		clearTimeout(entry.timer);
+		if (Array.isArray(frame.open))
+			for (const url of frame.open) openLink(url, this.options.opened);
+		if (frame.ok) entry.resolve(frame.result);
+		else entry.reject(new Error(String(frame.error ?? "The request failed")));
+	}
+
+	/** @param {Record<string, unknown>} request */
+	request(request) {
+		return new Promise((resolve, reject) => {
+			const send = () => {
+				const id = String(this.next++);
+				const timer = window.setTimeout(() => {
+					this.pending.delete(id);
+					reject(new Error("The computer did not answer in time"));
+				}, REQUEST_MS);
+				this.pending.set(id, { resolve, reject, timer });
+				try {
+					this.socket?.send(JSON.stringify({ type: "request", id, request }));
+				} catch (error) {
+					clearTimeout(timer);
+					this.pending.delete(id);
+					reject(error);
+				}
+			};
+			if (this.state === "online" && this.socket?.readyState === 1) send();
+			else if (this.waiting.length < 200) this.waiting.push(send);
+			else reject(new Error("The computer is offline"));
+		});
+	}
+}
+
+/** Opens a link the computer handed back, in a new tab. A browser that
+ * blocks it (the answer came after the click) gets a note with the link.
+ * @param {string} url @param {(url: string) => Window | null} [opener] */
+export function openLink(url, opener) {
+	if (!/^https:\/\//.test(url)) return;
+	const opened = (
+		opener ?? ((target) => window.open(target, "_blank", "noopener"))
+	)(url);
+	if (opened) return;
+	const note = document.createElement("div");
+	note.className = "hq-web-link";
+	const link = document.createElement("a");
+	link.href = url;
+	link.target = "_blank";
+	link.rel = "noopener";
+	link.textContent = `Open ${new URL(url).host}`;
+	const close = document.createElement("button");
+	close.type = "button";
+	close.textContent = "✕";
+	close.setAttribute("aria-label", "Dismiss");
+	close.addEventListener("click", () => note.remove());
+	link.addEventListener("click", () => note.remove());
+	note.append(link, close);
+	document.body.append(note);
+}
+
+/**
+ * A desktop notification, in the browser: shown when the person allows
+ * them, and its click opens the chat (as the app's does).
+ * @param {Record<string, any>} fields @param {(message: any) => void} emit
+ */
+export async function notifyInBrowser(fields, emit) {
+	if (typeof Notification === "undefined") return { shown: false };
+	if (Notification.permission === "default")
+		await Notification.requestPermission().catch(() => "denied");
+	if (Notification.permission !== "granted") return { shown: false };
+	if (
+		!fields.test &&
+		document.visibilityState === "visible" &&
+		document.hasFocus()
+	)
+		return { shown: false };
+	const note = new Notification(String(fields.title ?? "HitchQuill"), {
+		body: String(fields.body ?? ""),
+	});
+	note.addEventListener("click", () => {
+		window.focus();
+		if (fields.open?.sessionId) emit({ topic: "account", open: fields.open });
+		note.close();
+	});
+	return { shown: true };
+}
+
+/**
+ * `window.hq` for the page, before it knows which computer: requests wait
+ * until `attach` gives it a line. Some requests are the browser's own here:
+ * notifications, and the profile menu's "team dashboard".
+ */
+export function deferredBridge() {
+	/** @type {Set<(message: any) => void>} */
+	const local = new Set();
+	const emit = (message) => {
+		for (const listener of local) listener(message);
+	};
+	/** @type {(line: Line) => void} */
+	let attached = () => {};
+	/** @type {Promise<Line>} */
+	const ready = new Promise((resolve) => {
+		attached = resolve;
+	});
+	return {
+		/** @param {Line} line */
+		attach(line) {
+			line.events.add(emit);
+			attached(line);
+		},
+		/** @param {Record<string, unknown>} request */
+		async request(request) {
+			if (request?.kind === "account.notify")
+				return notifyInBrowser(request, emit);
+			if (request?.kind === "account.openDashboard") {
+				window.open("/", "_blank", "noopener");
+				return { ok: true };
+			}
+			return (await ready).request(request);
+		},
+		/** @param {(message: any) => void} listener */
+		onEvent(listener) {
+			local.add(listener);
+			return () => local.delete(listener);
+		},
+	};
+}

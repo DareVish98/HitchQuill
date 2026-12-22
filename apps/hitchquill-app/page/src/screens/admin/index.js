@@ -85,6 +85,13 @@ function frame(body, context, gone) {
 	const view = document.createElement("iframe");
 	view.className = "hq-admin-frame";
 	view.title = "Admin";
+	// In a browser tab the website's own Admin page is on this same server,
+	// signed in as this browser is.
+	if (context.info.remote) {
+		view.src = "/admin";
+		body.append(view);
+		return;
+	}
 	view.src = "hq-admin://app/admin";
 	const answer = async (event) => {
 		if (gone()) {

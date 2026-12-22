@@ -60,6 +60,7 @@ import {
 	record,
 	text,
 } from "./check.js";
+import { isRemote, refuseOnComputer } from "./remote.js";
 import type { Folder, Handlers, HostContext } from "./types.js";
 import { handler } from "./types.js";
 
@@ -655,6 +656,8 @@ const DAEMON_WAIT_MS = 8_000;
 async function systemClipboard(): Promise<
 	{ writeText(text: string): void; readText(): string } | undefined
 > {
+	// A browser tab copies and pastes in the browser.
+	if (isRemote()) return undefined;
 	try {
 		const electron = (await import("electron")) as unknown as {
 			clipboard?: { writeText(text: string): void; readText(): string };
@@ -1697,6 +1700,7 @@ export class ScheduledService {
 		const cloud = this.cloud();
 		if (!cloud?.pickFiles || !cloud.describeFiles)
 			throw new ScheduledTaskError(NO_CLOUD);
+		refuseOnComputer("Choosing files");
 		const paths = await cloud.pickFiles(startAt);
 		if (!paths?.length) return;
 		this.filesDraft = { key, paths, ...(await cloud.describeFiles(paths)) };

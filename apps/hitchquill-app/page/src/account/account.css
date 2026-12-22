@@ -193,6 +193,25 @@
 	white-space: nowrap;
 }
 
+/* This computer is being used from a browser tab (docs/web-app.md). */
+.hq-footer-remote {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 0 8px;
+	color: var(--hq-accent, #ff643e);
+}
+
+.hq-footer-remote-off {
+	border: 0;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-decoration: underline;
+	cursor: pointer;
+	padding: 0;
+}
+
 .hq-footer-connection {
 	display: inline-flex;
 	align-items: center;

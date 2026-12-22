@@ -1,0 +1,266 @@
+import { describe, expect, it } from "vitest";
+import {
+	type RelayAnswer,
+	RelayClient,
+	type RelayState,
+	type SocketLike,
+} from "./relay-client.js";
+import { computerName } from "./remote-service.js";
+
+/** A socket the test drives: what the client sent, and the server's side. */
+class FakeSocket implements SocketLike {
+	readyState = 0;
+	sent: any[] = [];
+	closed: { code?: number; reason?: string } | undefined;
+	private readonly listeners = new Map<string, Array<(event: any) => void>>();
+	constructor(readonly url: string) {}
+	addEventListener(type: string, listener: (event: any) => void) {
+		this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+	}
+	emit(type: string, event: any = {}) {
+		for (const listener of this.listeners.get(type) ?? []) listener(event);
+	}
+	send(data: string) {
+		this.sent.push(JSON.parse(data));
+	}
+	close(code?: number, reason?: string) {
+		this.closed = { code, reason };
+		this.readyState = 3;
+	}
+	open() {
+		this.readyState = 1;
+		this.emit("open");
+	}
+	frame(value: unknown) {
+		this.emit("message", { data: JSON.stringify(value) });
+	}
+	drop(code: number) {
+		this.readyState = 3;
+		this.emit("close", { code });
+	}
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+const until = async (check: () => boolean) => {
+	for (let i = 0; i < 200 && !check(); i++) await settle();
+	expect(check()).toBe(true);
+};
+
+function harness(
+	options: {
+		server?: () => Promise<
+			{ serverUrl: string; token: string } | { problem: string }
+		>;
+		status?: number;
+		answer?: (request: any) => Promise<RelayAnswer>;
+	} = {},
+) {
+	const sockets: FakeSocket[] = [];
+	const tickets: Array<{ url: string; init: RequestInit }> = [];
+	const states: RelayState[] = [];
+	const client = new RelayClient({
+		server:
+			options.server ??
+			(async () => ({
+				serverUrl: "https://hq.example.test/",
+				token: "client-token",
+			})),
+		computerId: "0b9f6c2e-5d1a-4c3b-9e8f-7a6b5c4d3e2f",
+		name: "Studio Mac",
+		answer:
+			options.answer ??
+			(async (request) => ({ ok: true, result: { echo: request } })),
+		changed: (state) => states.push(state),
+		fetch: (async (url: string, init: RequestInit) => {
+			tickets.push({ url, init });
+			const status = options.status ?? 200;
+			return new Response(
+				JSON.stringify({ path: "/v1/relay/device", ticket: "t/1+2" }),
+				{ status, headers: { "content-type": "application/json" } },
+			);
+		}) as typeof fetch,
+		socket: (url) => {
+			const socket = new FakeSocket(url);
+			sockets.push(socket);
+			return socket;
+		},
+		waits: [1, 1, 1],
+	});
+	return { client, sockets, tickets, states };
+}
+
+describe("the computer's line to the team server", () => {
+	it("asks for a ticket with the person's sign-in, then dials the server", async () => {
+		const { client, sockets, tickets, states } = harness();
+		client.start();
+		await until(() => sockets.length === 1);
+		const ticket = tickets[0];
+		if (!ticket) throw new Error("no ticket asked for");
+		expect(ticket.url).toBe("https://hq.example.test/v1/relay/device-ticket");
+		expect((ticket.init.headers as Record<string, string>).authorization).toBe(
+			"Bearer client-token",
+		);
+		expect(JSON.parse(String(ticket.init.body))).toEqual({
+			computerId: "0b9f6c2e-5d1a-4c3b-9e8f-7a6b5c4d3e2f",
+			name: "Studio Mac",
+		});
+		expect(sockets[0]?.url).toBe(
+			"wss://hq.example.test/v1/relay/device?ticket=t%2F1%2B2",
+		);
+		sockets[0]?.open();
+		expect(states.at(-1)).toEqual({ connected: true, browsers: 0 });
+		client.stop();
+		expect(sockets[0]?.closed?.code).toBe(1000);
+		expect(states.at(-1)).toEqual({ connected: false, browsers: 0 });
+	});
+
+	it("answers a connected tab's requests, and only a connected tab's", async () => {
+		const { client, sockets, states } = harness();
+		client.start();
+		await until(() => sockets.length === 1);
+		const socket = sockets[0] as FakeSocket;
+		socket.open();
+		socket.frame({
+			type: "request",
+			session: "s1",
+			id: 1,
+			request: { kind: "x" },
+		});
+		await settle();
+		expect(socket.sent).toEqual([]);
+		socket.frame({ type: "browser", session: "s1", state: "open" });
+		expect(states.at(-1)).toEqual({ connected: true, browsers: 1 });
+		socket.frame({
+			type: "request",
+			session: "s1",
+			id: 2,
+			request: { kind: "chat.list" },
+		});
+		await until(() => socket.sent.length === 1);
+		expect(socket.sent[0]).toEqual({
+			type: "response",
+			session: "s1",
+			id: 2,
+			ok: true,
+			result: { echo: { kind: "chat.list" } },
+		});
+		// Events go to the tabs while there are any.
+		client.event({ topic: "run", id: "r1" });
+		expect(socket.sent[1]).toEqual({
+			type: "event",
+			message: { topic: "run", id: "r1" },
+		});
+		socket.frame({ type: "browser", session: "s1", state: "closed" });
+		expect(states.at(-1)?.browsers).toBe(0);
+		client.event({ topic: "run" });
+		expect(socket.sent).toHaveLength(2);
+		client.stop();
+	});
+
+	it("sends every tab away when its owner disconnects them", async () => {
+		const { client, sockets, states } = harness();
+		client.start();
+		await until(() => sockets.length === 1);
+		const socket = sockets[0] as FakeSocket;
+		socket.open();
+		socket.frame({ type: "browser", session: "a", state: "open" });
+		socket.frame({ type: "browser", session: "b", state: "open" });
+		client.disconnectAll();
+		expect(socket.sent).toEqual([
+			{ type: "disconnect", session: "a" },
+			{ type: "disconnect", session: "b" },
+		]);
+		expect(states.at(-1)?.browsers).toBe(0);
+		// Their requests in flight get nothing more.
+		socket.frame({ type: "request", session: "a", id: 1, request: {} });
+		await settle();
+		expect(socket.sent).toHaveLength(2);
+		client.stop();
+	});
+
+	it("redials when the line drops, but not when a newer line replaced it", async () => {
+		const { client, sockets } = harness();
+		client.start();
+		await until(() => sockets.length === 1);
+		sockets[0]?.open();
+		sockets[0]?.drop(1006);
+		await until(() => sockets.length === 2);
+		sockets[1]?.open();
+		sockets[1]?.drop(4000);
+		await new Promise((resolve) => setTimeout(resolve, 40));
+		expect(sockets).toHaveLength(2);
+		client.stop();
+	});
+
+	it("says why it is not connected, and keeps trying", async () => {
+		const signedOut = harness({
+			server: async () => ({ problem: "Sign in to HitchQuill first" }),
+		});
+		signedOut.client.start();
+		await until(() => signedOut.states.length > 0);
+		expect(signedOut.states.at(-1)?.problem).toBe(
+			"Sign in to HitchQuill first",
+		);
+		signedOut.client.stop();
+
+		const off = harness({ status: 503 });
+		off.client.start();
+		await until(() => off.states.length > 0);
+		expect(off.states.at(-1)?.problem).toBe(
+			"The team server has HitchQuill in the browser turned off",
+		);
+		await until(() => off.tickets.length >= 2);
+		off.client.stop();
+
+		const expired = harness({ status: 401 });
+		expired.client.start();
+		await until(() => expired.states.length > 0);
+		expect(expired.states.at(-1)?.problem).toMatch(
+			/Sign in to HitchQuill again/,
+		);
+		expired.client.stop();
+	});
+
+	it("turns a failure or an answer too large to send into an answer", async () => {
+		const { client, sockets } = harness({
+			answer: async (request) => {
+				if (request.kind === "boom") throw new Error("it broke");
+				return { ok: true, result: "x".repeat(16 * 1024 * 1024) };
+			},
+		});
+		client.start();
+		await until(() => sockets.length === 1);
+		const socket = sockets[0] as FakeSocket;
+		socket.open();
+		socket.frame({ type: "browser", session: "s", state: "open" });
+		socket.frame({
+			type: "request",
+			session: "s",
+			id: 1,
+			request: { kind: "boom" },
+		});
+		socket.frame({
+			type: "request",
+			session: "s",
+			id: 2,
+			request: { kind: "big" },
+		});
+		await until(() => socket.sent.length === 2);
+		expect(socket.sent.find((frame) => frame.id === 1)).toMatchObject({
+			ok: false,
+			error: "it broke",
+		});
+		expect(socket.sent.find((frame) => frame.id === 2)).toMatchObject({
+			ok: false,
+			error: "That answer is too large to send to the browser",
+		});
+		client.stop();
+	});
+
+	it("names the computer as its owner knows it", () => {
+		expect(computerName("Studio-Mac.local")).toBe("Studio-Mac");
+		expect(computerName("dev\u0007box")).toBe("devbox");
+		expect(computerName("   ")).toBe("This computer");
+		expect(computerName("x".repeat(200))).toHaveLength(80);
+	});
+});

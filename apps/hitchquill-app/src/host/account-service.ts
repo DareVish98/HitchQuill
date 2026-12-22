@@ -544,6 +544,23 @@ export class AccountService {
 		this.deps.clipboard(await this.supportDetails());
 	}
 
+	/** The team server and this person's sign-in, for the computer's line
+	 * to it (relay-client.ts); or why there is none. */
+	async relayServer(): Promise<
+		{ serverUrl: string; token: string } | { problem: string }
+	> {
+		const { serverUrl } = this.config();
+		if (!serverUrl) return { problem: "This build has no team server" };
+		const token = await this.token();
+		if (!token) return { problem: "Sign in to HitchQuill first" };
+		return { serverUrl, token };
+	}
+
+	/** The team server's address, when the build has one. */
+	serverUrl(): string | undefined {
+		return this.config().serverUrl || undefined;
+	}
+
 	private async withToken(): Promise<string> {
 		if (!this.config().serverUrl)
 			throw new Error("This build has no team server");

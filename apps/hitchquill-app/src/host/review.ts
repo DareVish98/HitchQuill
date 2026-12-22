@@ -67,6 +67,7 @@ import {
 	RequestError,
 	text,
 } from "./check.js";
+import { refuseOnComputer, remoteOpen } from "./remote.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
 setDeveloperView(true);
@@ -1721,6 +1722,7 @@ async function snapshot(
 // The desktop: opening files and pages, the Trash.
 
 async function desktop(): Promise<typeof import("electron").shell> {
+	refuseOnComputer("Opening files and folders");
 	return (await import("electron")).shell;
 }
 
@@ -2127,7 +2129,7 @@ export const reviewHandlers: Handlers = {
 			const { transcript } = await load(context, chat);
 			if (!transcript.servers.some((server) => server.url === url))
 				throw new RequestError("That server is not this chat's");
-			await (await desktop()).openExternal(url);
+			if (!remoteOpen(url)) await (await desktop()).openExternal(url);
 			return { ok: true };
 		},
 	),

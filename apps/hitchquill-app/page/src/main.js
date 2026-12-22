@@ -21,6 +21,13 @@ import { on, request } from "./host.js";
 import { SCREENS } from "./screens/index.js";
 
 const info = await request("app.info");
+// Keyboard and title bar follow the machine the page is shown on: in a
+// browser tab that is the browser's, not the computer's it drives.
+const platform = info.remote
+	? /mac/i.test(navigator.platform)
+		? "darwin"
+		: "other"
+	: info.platform;
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
 const state = {
 	theme: info.preferences.theme === "light" ? "light" : "dark",
@@ -50,7 +57,7 @@ document.documentElement.dataset.theme = state.theme;
 document.body.classList.add(
 	state.theme === "light" ? "vscode-light" : "vscode-dark",
 );
-if (info.platform === "darwin") $("app").classList.add("mac");
+if (platform === "darwin" && !info.remote) $("app").classList.add("mac");
 
 /** @type {{ route: string, cleanup: () => void, screen: any } | undefined} */
 let mounted;
@@ -164,11 +171,23 @@ function openAccount(anchor) {
 	});
 }
 
+/** In the browser (web/boot.js): the computer this tab uses, and a way to
+ * another one. */
+function computerPart() {
+	const web = /** @type {any} */ (window).hqWeb;
+	if (!info.remote || !web) return [];
+	const which = button(`💻 ${web.computer.name}`, () => web.switchComputer());
+	which.title = "Your chats run on this computer. Choose another computer.";
+	which.classList.add("hq-footer-computer");
+	return [which];
+}
+
 function footer() {
 	const home = info.folders.find((folder) => folder.home);
 	const where = element("span", undefined, `📁 ${home?.name ?? "Personal"}`);
 	where.title = home?.path ?? "";
 	$("footer").replaceChildren(
+		...computerPart(),
 		where,
 		element("span", "grow"),
 		element("span", undefined, `v${info.version}`),
@@ -179,7 +198,7 @@ function footer() {
 }
 
 addEventListener("keydown", (event) => {
-	const mod = info.platform === "darwin" ? event.metaKey : event.ctrlKey;
+	const mod = platform === "darwin" ? event.metaKey : event.ctrlKey;
 	if (mod && event.key.toLowerCase() === "k") {
 		event.preventDefault();
 		void openSearch();
@@ -189,17 +208,9 @@ addEventListener("keydown", (event) => {
 	} else if (mod && event.key === "]") {
 		event.preventDefault();
 		router.forward();
-	} else if (
-		event.altKey &&
-		event.key === "ArrowLeft" &&
-		info.platform !== "darwin"
-	)
+	} else if (event.altKey && event.key === "ArrowLeft" && platform !== "darwin")
 		router.back();
-	else if (
-		event.altKey &&
-		event.key === "ArrowRight" &&
-		info.platform !== "darwin"
-	)
+	else if (event.altKey && event.key === "ArrowRight" && platform !== "darwin")
 		router.forward();
 });
 
@@ -210,6 +221,8 @@ addEventListener("unhandledrejection", (event) => {
 /** The footer's update entry: a quiet download, then "Restart to update". */
 function updatePart() {
 	const update = state.update;
+	// The computer updates itself; a browser tab cannot restart it.
+	if (info.remote) return [];
 	if (update.status === "downloading")
 		return [
 			element(

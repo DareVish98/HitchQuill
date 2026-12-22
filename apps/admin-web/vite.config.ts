@@ -8,6 +8,8 @@ export default defineConfig({
 		proxy: {
 			"/api": {
 				target: "http://127.0.0.1:4310",
+				// The web app's line to a computer (docs/web-app.md).
+				ws: true,
 				rewrite: (path) => path.replace(/^\/api/, ""),
 			},
 		},

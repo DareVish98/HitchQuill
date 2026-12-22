@@ -133,7 +133,95 @@ export async function startAccount(screenContext) {
 	// As HitchQuill Code's login gate: anyone with a sign-in has signed in
 	// before, so a later sign-out asks them back rather than welcoming them.
 	if (status?.signedIn) localStorage.setItem("hq.signedInBefore", "1");
-	if (status?.workAccount && !status.signedIn) void signInGate();
+	if (status?.workAccount && !status.signedIn) {
+		// From a browser the sign-in finishes on the computer, not here.
+		if (ctx.info.remote)
+			tell(
+				"HitchQuill on this computer is signed out. Sign in there to use your models.",
+				{
+					tone: "warning",
+					sticky: true,
+				},
+			);
+		else void signInGate();
+	}
+	void watchRemoteControl(ctx);
+}
+
+/** "Use this computer from the browser" (docs/web-app.md): its state, kept
+ * current for the profile menu and the footer. In a browser tab it is not
+ * offered: only the person at the computer turns it on or off. */
+let remote =
+	/** @type {{ enabled: boolean, available: boolean, connected: boolean, browsers: number, problem?: string, url?: string } | undefined} */ (
+		undefined
+	);
+
+/** @param {ScreenContext} screenContext */
+async function watchRemoteControl(screenContext) {
+	if (screenContext.info.remote) return;
+	screenContext.on("remote", (message) => {
+		remote = message.state;
+		changed();
+	});
+	remote = await screenContext
+		.request("account.remote.state")
+		.catch(() => undefined);
+	changed();
+}
+
+/** Turns using this computer from the browser on or off, saying what it
+ * means first. */
+export async function toggleRemoteControl() {
+	const ctxNow = context();
+	if (remote?.enabled) {
+		const choice = await ctxNow.prompt({
+			kind: "choice",
+			title: "Stop using this computer from the browser?",
+			prompt:
+				remote.browsers > 0
+					? `${remote.browsers === 1 ? "A browser tab is" : `${remote.browsers} browser tabs are`} using this computer now. They are disconnected.`
+					: "Browser tabs can no longer reach this computer until you turn it on again.",
+			buttons: ["Turn off"],
+			tone: "warning",
+		});
+		if (!choice || !("index" in choice)) return;
+		remote = await ctxNow.request("account.remote.set", { enabled: false });
+		changed();
+		tell("This computer is no longer reachable from the browser.");
+		return;
+	}
+	if (!remote?.available) {
+		tell(
+			"Using this computer from the browser needs your team's HitchQuill server.",
+		);
+		return;
+	}
+	const choice = await ctxNow.prompt({
+		kind: "choice",
+		title: "Use this computer from the browser?",
+		prompt: `You can then open HitchQuill at ${remote.url ?? "your team server's /app page"} in a browser, signed in as you, and work with the chats on this computer: they run here, on your files, as they do in this window.\n\nOnly you can connect, and only while HitchQuill is open here. Approvals still ask before anything runs. Sign-ins, secrets and security settings stay here. You can turn it off or disconnect a browser at any time.`,
+		buttons: ["Turn on"],
+		tone: "info",
+	});
+	if (!choice || !("index" in choice)) return;
+	try {
+		remote = await ctxNow.request("account.remote.set", { enabled: true });
+		changed();
+		tell(
+			remote?.url
+				? `This computer can be used from the browser at ${remote.url}`
+				: "This computer can be used from the browser.",
+		);
+	} catch (error) {
+		tell(`Couldn't turn it on. ${error.message}`, { tone: "error" });
+	}
+}
+
+/** Sends every browser tab using this computer away. */
+export async function disconnectBrowsers() {
+	remote = await context().request("account.remote.disconnect");
+	changed();
+	tell("Disconnected the browser.");
 }
 
 let askedDatabricks = false;
@@ -325,16 +413,51 @@ export async function restartDaemons() {
 /** The profile menu's rows: HitchQuill Code's list (src/shellLogic.ts), less
  * what this app does not have. */
 export function profileItems(runnable) {
-	return accountItems({
+	const inBrowser = Boolean(ctx?.info.remote);
+	const items = accountItems({
 		canSwitchView: false,
 		workAccount: Boolean(status?.workAccount),
 		signedIn: Boolean(status?.signedIn),
 		...(status?.name ? { name: status.name } : {}),
 	}).filter(
 		(item) =>
-			runnable(item) && (item.id !== "dashboard" || Boolean(status?.server)),
+			runnable(item) &&
+			(item.id !== "dashboard" || Boolean(status?.server)) &&
+			// From a browser: what only works at the computer is not offered.
+			!(inBrowser && COMPUTER_ONLY.has(item.command)),
 	);
+	if (!inBrowser && remote?.available) {
+		const at = items.findIndex((item) => item.section !== "settings");
+		items.splice(at < 0 ? items.length : at, 0, {
+			id: "remoteControl",
+			label: remote.enabled
+				? "Stop using this computer from the browser"
+				: "Use this computer from the browser",
+			...(remote.enabled
+				? {
+						description: remote.browsers
+							? `${remote.browsers} browser ${remote.browsers === 1 ? "tab" : "tabs"} connected`
+							: remote.connected
+								? "On · no browser connected"
+								: (remote.problem ?? "On · connecting"),
+					}
+				: { description: "Open your chats here from any browser" }),
+			command: "hitchquill.remoteControl",
+			section: "settings",
+		});
+	}
+	return items;
 }
+
+/** Profile rows a browser tab does not get (src/host/remote.ts refuses
+ * their requests). */
+const COMPUTER_ONLY = new Set([
+	"hitchquill.signInArtifacts",
+	"hitchquill.signOut",
+	"hitchquill.checkForUpdates",
+	"hitchquill.copySupportDetails",
+	"hitchquill.setupProvider",
+]);
 
 let closeProfile;
 /** The dropdown under the account button.
@@ -400,6 +523,25 @@ function runAccountCommand(id) {
 export function footerParts(runCommand) {
 	const parts = [];
 	if (statusLine) parts.push(element("span", "hq-footer-status", statusLine));
+	// This computer is being used from a browser right now: say so, with a
+	// way to end it.
+	if (remote?.enabled && remote.browsers > 0) {
+		const used = element("span", "hq-footer-remote");
+		used.append(
+			element(
+				"span",
+				undefined,
+				remote.browsers === 1
+					? "Used from a browser"
+					: `Used from ${remote.browsers} browser tabs`,
+			),
+		);
+		const off = element("button", "hq-footer-remote-off", "Disconnect");
+		off.type = "button";
+		off.addEventListener("click", () => void disconnectBrowsers());
+		used.append(off);
+		parts.push(used);
+	}
 	const line = footerConnection({
 		status: connection,
 		workAccount: Boolean(status?.workAccount),

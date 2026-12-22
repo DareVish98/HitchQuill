@@ -1,5 +1,6 @@
 /** Requests about the app itself: its folders, version and preferences. */
 import { oneOf, text } from "./check.js";
+import { isRemote } from "./remote.js";
 import { type Handlers, handler } from "./types.js";
 
 /** Preferences the page may read and write, and the values each allows. */
@@ -23,6 +24,9 @@ export const appHandlers: Handlers = {
 		async (_params, context) => ({
 			version: context.appVersion,
 			platform: process.platform,
+			// Asked from a browser tab (docs/web-app.md): the page leaves out
+			// what only works at the computer.
+			remote: isRemote(),
 			folders: await context.folders(),
 			preferences: Object.fromEntries(
 				Object.keys(PREFERENCES).map((key) => [key, context.settings.get(key)]),

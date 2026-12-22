@@ -83,7 +83,10 @@ checkout instead of pulling them, run `docker compose build` first.
 The admin site is at `https://<your-hostname>/`. Caddy sends `/health`,
 `/install`, `/download*`, `/auth*`, `/v1*` and `/artifact*` to the control
 plane, `/api/*` to the control plane on behalf of the admin site, and
-everything else to the admin site.
+everything else to the admin site. The admin site also serves the HitchQuill
+app for the browser at `https://<your-hostname>/app/`: turn on "Use this
+computer from the browser" in the app's profile menu to use it (see
+[HitchQuill in the browser](web-app.md)).
 
 ### 4. Point the app at it
 

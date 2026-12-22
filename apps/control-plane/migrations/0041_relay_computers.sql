@@ -1,0 +1,20 @@
+BEGIN;
+
+SELECT pg_advisory_xact_lock(hashtext('hitchquill-control-plane-schema'));
+
+-- HitchQuill in the browser (docs/web-app.md): the computers a person has
+-- turned on for use from the browser, and which control plane replica holds
+-- each one's connection right now. Rows are the owner's alone.
+CREATE TABLE IF NOT EXISTS relay_computers (
+  tenant_id text NOT NULL REFERENCES tenants(id),
+  user_id text NOT NULL,
+  computer_id text NOT NULL CHECK (computer_id ~ '^[0-9a-f-]{36}$'),
+  name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 80),
+  replica_url text,
+  online boolean NOT NULL DEFAULT false,
+  connected_at timestamptz NOT NULL DEFAULT now(),
+  seen_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, user_id, computer_id)
+);
+
+COMMIT;

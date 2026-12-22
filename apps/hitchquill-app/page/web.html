@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta
+			http-equiv="Content-Security-Policy"
+			content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; frame-src 'self' blob:; connect-src 'self'"
+		/>
+		<title>HitchQuill</title>
+		<link rel="stylesheet" href="theme.css" />
+		<link rel="stylesheet" href="tokens.css" />
+		<link rel="stylesheet" href="codicons/codicon.css" />
+		<link rel="stylesheet" href="shell.css" />
+		<link rel="stylesheet" href="index.css" />
+		<script type="module" src="index.js"></script>
+	</head>
+	<body>
+		<div class="monaco-workbench app" id="app">
+			<header class="part titlebar hq-shell-on"><div class="hq-shell" id="bar"></div></header>
+			<main class="screen" id="screen" tabindex="-1"></main>
+			<footer class="footer" id="footer"></footer>
+		</div>
+	</body>
+</html>

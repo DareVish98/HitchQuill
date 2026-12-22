@@ -6737,18 +6737,92 @@ if [ ! -d "$WORK/app/$APP_NAME" ]; then
   echo "The download didn't contain $APP_NAME." >&2
   exit 1
 fi
-if pgrep -f "$DEST/$APP_NAME/Contents/MacOS/" >/dev/null 2>&1; then
-  echo "Quitting HitchQuill to update it..."
-  osascript -e 'quit app id "dev.hitchquill.app"' >/dev/null 2>&1 || true
+# HitchQuill's processes from the installed copy, found by the program each one
+# runs (ps comm), never by its arguments: a shell whose command line merely
+# mentions the app's path is not HitchQuill.
+hitchquill_pids() {
+  ps -xo pid=,comm= | while read -r PID COMM; do
+    case "$COMM" in "$DEST/$APP_NAME/Contents/"*) echo "$PID" ;; esac
+  done
+}
+# The background agent of a folder: HitchQuill's own program running its agent
+# for one registry. One runs per folder HitchQuill works in, and by design it
+# keeps going after the window quits.
+is_agent() {
+  case "$(ps -o args= -p "$1" 2>/dev/null)" in *" --registry "*) return 0 ;; esac
+  return 1
+}
+agent_pids() {
+  for PID in $(hitchquill_pids); do
+    if is_agent "$PID"; then echo "$PID"; fi
+  done
+}
+window_pids() {
+  for PID in $(hitchquill_pids); do
+    if ! is_agent "$PID"; then echo "$PID"; fi
+  done
+}
+# Quits the window, then stops the agents: they run the old copy. Each saves
+# its chats as it stops; the folders whose chats were cut short are written
+# next to the agent's registry, and the app picks those chats up again when it
+# opens.
+stop_hitchquill() {
+  if [ -n "$(window_pids)" ]; then
+    echo "Quitting HitchQuill to update it..."
+    osascript -e 'quit app id "dev.hitchquill.app"' >/dev/null 2>&1 || true
+    for _ in $(seq 1 60); do
+      [ -n "$(window_pids)" ] || break
+      sleep 0.5
+    done
+    if [ -n "$(window_pids)" ]; then
+      echo "HitchQuill is still running. Quit it, then run this command again." >&2
+      exit 1
+    fi
+  fi
+  AGENTS="$(agent_pids)"
+  [ -n "$AGENTS" ] || return 0
+  COUNT="$(echo "$AGENTS" | wc -l | tr -d ' ')"
+  echo "Stopping HitchQuill's background agents ($COUNT)..."
+  FOLDERS=""
+  for PID in $AGENTS; do
+    REGISTRY="$(ps -o args= -p "$PID" 2>/dev/null | sed -n 's/.* --registry \\(.*\\)$/\\1/p')"
+    [ -f "$REGISTRY" ] || continue
+    FOLDER="$(plutil -extract workspace raw -o - "$REGISTRY" 2>/dev/null || true)"
+    [ -n "$FOLDER" ] || continue
+    MARK="$(dirname "$REGISTRY")/resume-after-update"
+    [ -f "$MARK" ] || echo "stopped $(date +%s)" > "$MARK"
+    echo "$FOLDER" >> "$MARK"
+    FOLDERS="$FOLDERS$FOLDER"$'\\n'
+  done
+  # SIGTERM: each agent stops its runs, saves its chats and exits.
+  kill -TERM $AGENTS 2>/dev/null || true
   for _ in $(seq 1 60); do
-    pgrep -f "$DEST/$APP_NAME/Contents/MacOS/" >/dev/null 2>&1 || break
+    [ -n "$(agent_pids)" ] || break
     sleep 0.5
   done
-  if pgrep -f "$DEST/$APP_NAME/Contents/MacOS/" >/dev/null 2>&1; then
-    echo "HitchQuill is still running. Quit it, then run this command again." >&2
+  LEFT="$(agent_pids)"
+  if [ -n "$LEFT" ]; then
+    kill -KILL $LEFT 2>/dev/null || true
+    sleep 1
+  fi
+  if [ -n "$(agent_pids)" ]; then
+    echo "HitchQuill's background agents are still running. Restart your Mac, then run this command again." >&2
     exit 1
   fi
-fi
+  if [ "$COUNT" = 1 ]; then echo "Stopped 1 background agent."; else echo "Stopped $COUNT background agents."; fi
+  if [ -n "$FOLDERS" ]; then
+    echo "Chats that were running in these projects pick up again when HitchQuill reopens:"
+    while read -r F; do
+      [ -n "$F" ] || continue
+      case "$F" in
+        "$HOME") echo "  Personal" ;;
+        "$HOME"/*) echo "  ~/\${F#"$HOME"/}" ;;
+        *) echo "  $F" ;;
+      esac
+    done <<< "$FOLDERS"
+  fi
+}
+stop_hitchquill
 # Keep the installed app until the new one is in place.
 if [ -d "$DEST/$APP_NAME" ]; then mv "$DEST/$APP_NAME" "$WORK/previous.app"; fi
 if ! mv "$WORK/app/$APP_NAME" "$DEST/"; then

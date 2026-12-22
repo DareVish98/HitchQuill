@@ -1,9 +1,10 @@
-import { spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
 import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readFileSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -17,6 +18,7 @@ import {
 	assertBudgetScopeAccess,
 	budgetWorkflowConfigFromEnvironment,
 	createApp,
+	macAppInstallScript,
 	matchAutoApprovalRule,
 } from "./app.js";
 import type { AuthContext } from "./auth.js";
@@ -820,6 +822,102 @@ describe("control plane", () => {
 			rmSync(home, { recursive: true, force: true });
 		}
 	});
+
+	// The app's agents outlive its window, so the installer has to stop them
+	// itself, and it must find HitchQuill by the program a process runs: a
+	// shell whose command line only mentions the app's path is not HitchQuill.
+	it.skipIf(process.platform !== "darwin")(
+		"the app installer quits the window, stops the folders' agents and leaves other processes alone",
+		async () => {
+			const script = macAppInstallScript("https://hitchquill.example.test");
+			const stop = script.slice(
+				script.indexOf("hitchquill_pids() {"),
+				script.indexOf("\nstop_hitchquill\n") + "\nstop_hitchquill\n".length,
+			);
+			const root = mkdtempSync(join(tmpdir(), "hitchquill-install-app-"));
+			const started: ChildProcess[] = [];
+			try {
+				const dest = join(root, "Applications");
+				const home = join(root, "home");
+				const program = join(dest, "HitchQuill.app/Contents/MacOS/HitchQuill");
+				mkdirSync(join(program, ".."), { recursive: true });
+				symlinkSync("/bin/bash", program);
+				const daemonDir = join(home, ".hitchquill/daemon");
+				mkdirSync(daemonDir, { recursive: true });
+				const registry = join(daemonDir, "abc.json");
+				writeFileSync(
+					registry,
+					JSON.stringify({ workspace: join(home, "project"), pid: 1 }),
+				);
+				const loop = 'trap "exit 0" TERM; while :; do sleep 0.1; done';
+				const start = (command: string, args: string[]) => {
+					const child = spawn(command, args, { stdio: "ignore" });
+					started.push(child);
+					return child;
+				};
+				const window = start(program, ["-c", loop]);
+				const agent = start(program, [
+					"-c",
+					loop,
+					"hitchquill-agent.js",
+					"--registry",
+					registry,
+				]);
+				const bystander = start("/bin/bash", [
+					"-c",
+					`${loop}; echo ${program} --registry ${registry}`,
+				]);
+				// osascript's quit, for the window only.
+				const bin = join(root, "bin");
+				mkdirSync(bin);
+				writeFileSync(
+					join(bin, "osascript"),
+					`#!/bin/bash\nkill ${window.pid}\n`,
+					{ mode: 0o755 },
+				);
+				await new Promise((done) => setTimeout(done, 300));
+				const exited = (child: ChildProcess) =>
+					new Promise<void>((done) =>
+						child.exitCode !== null || child.signalCode !== null
+							? done()
+							: child.once("exit", () => done()),
+					);
+				const run = spawnSync(
+					"bash",
+					[
+						"-c",
+						`set -euo pipefail\nAPP_NAME=HitchQuill.app\nDEST=${dest}\n${stop}`,
+					],
+					{
+						env: { PATH: `${bin}:/usr/bin:/bin:/usr/sbin`, HOME: home },
+						encoding: "utf8",
+						timeout: 60_000,
+					},
+				);
+				expect(run.stderr).toBe("");
+				expect(run.status).toBe(0);
+				expect(run.stdout).toContain("Quitting HitchQuill to update it...");
+				expect(run.stdout).toContain("Stopped 1 background agent.");
+				expect(run.stdout).toContain("pick up again when HitchQuill reopens");
+				expect(run.stdout).toContain("  ~/project");
+				await Promise.all([exited(window), exited(agent)]);
+				expect(agent.signalCode ?? agent.exitCode).toBe(0);
+				expect(bystander.exitCode).toBeNull();
+				expect(bystander.signalCode).toBeNull();
+				// The app resumes that folder's chats when it opens.
+				const marker = readFileSync(
+					join(daemonDir, "resume-after-update"),
+					"utf8",
+				);
+				expect(marker).toMatch(/^stopped \d+\n/);
+				expect(marker.split("\n")[1]).toBe(join(home, "project"));
+			} finally {
+				for (const child of started) child.kill("SIGKILL");
+				rmSync(root, { recursive: true, force: true });
+			}
+		},
+		70_000,
+	);
 
 	it("serves the Mac installer and latest build without a sign-in", async () => {
 		await app.close();

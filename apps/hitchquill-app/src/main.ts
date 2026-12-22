@@ -14,6 +14,10 @@ import { watchMcpTokens } from "./host/connector-auth.js";
 import { dispatch } from "./host/dispatch.js";
 import { Folders } from "./host/folders.js";
 import { allHandlers } from "./host/index.js";
+import {
+	resumeAfterUpdate,
+	resumeMarkerPath,
+} from "./host/resume-after-update.js";
 import { startScheduled, useScheduledCloud } from "./host/scheduled.js";
 import { appScheduledCloud } from "./host/scheduled-cloud.js";
 import type { HostContext } from "./host/types.js";
@@ -220,6 +224,17 @@ app.whenReady().then(async () => {
 	await settleUpdate();
 	openWindow();
 	watchForUpdates();
+	// The installer stopped the folders' agents to update them: their chats
+	// carry on now, in agents of this version.
+	void resumeAfterUpdate({
+		markerPath: resumeMarkerPath(),
+		client: (folder) => context.client(folder),
+		log: (message) => console.log(`[updates] ${message}`),
+	})
+		.then((count) => {
+			if (count) console.log(`[updates] resumed ${count} chat(s)`);
+		})
+		.catch((error) => console.log(`[updates] ${String(error)}`));
 	// Cloud tasks a team server holds show in Scheduled, as in HitchQuill Code.
 	useScheduledCloud(appScheduledCloud(context));
 	// Scheduled tasks run from launch, not from when the screen first opens.

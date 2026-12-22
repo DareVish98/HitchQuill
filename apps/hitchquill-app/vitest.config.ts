@@ -13,6 +13,15 @@ export default defineConfig({
 					"../../packages/sdk-typescript/src/index.ts",
 				),
 			},
+			// Shell files under hitchquill-code import it too, and CI does not
+			// install that extension's own node_modules.
+			{
+				find: /^@hitchquill\/client$/,
+				replacement: resolve(
+					import.meta.dirname,
+					"../../packages/client/src/index.ts",
+				),
+			},
 			{
 				find: /^@hitchquill\/core\/(.*)$/,
 				replacement: resolve(

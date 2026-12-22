@@ -359,9 +359,15 @@ canvas {
 
 #legend {
 	left: 18px;
-	bottom: 24px;
+	bottom: 18px;
 	font-size: 12px;
 	color: #adb1bb;
+	/* Its own backing: a city label at the bottom of the map can sit under it. */
+	padding: 5px 10px;
+	border-radius: 8px;
+	background: rgb(21 22 24 / 86%);
+	pointer-events: none;
+	z-index: 1;
 }
 
 #tip {

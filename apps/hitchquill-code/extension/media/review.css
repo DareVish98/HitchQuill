@@ -52,10 +52,14 @@ code {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+/* The open tab keeps its whole name; the others give up width first. */
+.rv-tab[aria-selected="true"] {
+	flex-shrink: 0;
+}
 .rv-tab {
 	border: 0;
 	border-radius: 5px;
-	padding: 3px 7px;
+	padding: 3px 6px;
 	background: transparent;
 	color: var(--t-muted);
 	font-weight: var(--t-weight-medium);

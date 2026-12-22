@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { transformSync } from "esbuild";
@@ -7,25 +7,35 @@ import { transformSync } from "esbuild";
 const require = createRequire(import.meta.url);
 
 /** Loads an extension source file with its neighbours faked. */
-async function load(file, fakes = {}) {
+function loadSync(file, fakes) {
 	const module = { exports: {} };
 	new Function(
 		"require",
 		"module",
 		"exports",
 		transformSync(
-			await readFile(
+			readFileSync(
 				new URL(`../extension/src/${file}`, import.meta.url),
 				"utf8",
 			),
 			{ loader: "ts", format: "cjs", target: "node20" },
 		).code,
 	)(
-		(name) => (name in fakes ? fakes[name] : require(name)),
+		(name) =>
+			name in fakes
+				? fakes[name]
+				: // A sibling module (`./adminCalls`) is loaded the same way.
+					name.startsWith("./")
+					? loadSync(`${name.slice(2)}.ts`, fakes)
+					: require(name),
 		module,
 		module.exports,
 	);
 	return module.exports;
+}
+
+async function load(file, fakes = {}) {
+	return loadSync(file, fakes);
 }
 
 const source = (items) => {

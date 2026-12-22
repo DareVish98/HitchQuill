@@ -30,3 +30,9 @@ section.hq-mini-float {
 .hq-mini-float main header {
 	cursor: grab;
 }
+
+/* The floating Mini HQ keeps its dark night scene in both themes, so its
+ * title stays light on it. */
+body.vscode-light .hq-mini-float main header strong {
+	color: #f5f3f0;
+}

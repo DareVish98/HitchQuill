@@ -2,8 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import * as vscode from "vscode";
-import { fileLock } from "./credentialBroker";
+import { fileLock, type SecretStore } from "./credentialBroker";
 import { CATALOG_SERVER_PREFIX } from "./edition";
 import {
 	authorizationServerMetadataUrls,
@@ -88,6 +87,24 @@ function serviceLabel(id: string): string {
 }
 
 const key = (id: string) => `hitchquill.mcp.oauth.${id}`;
+
+/** Where sign-ins are kept: the editor's secret storage in HitchQuill Code,
+ * the app's own encrypted store in the HitchQuill app. */
+export type McpOAuthSecrets = Pick<SecretStore, "get" | "store">;
+
+/** Opens the provider's sign-in page; false when it could not be opened. */
+export type OpenBrowser = (url: string) => PromiseLike<boolean>;
+
+/** HitchQuill Code's way to open it: the editor's own. Loaded when first used,
+ * so the HitchQuill app, which has no editor and passes its own, can share
+ * this module. */
+const editorBrowser: OpenBrowser = (url) => {
+	const vscode = require("vscode") as {
+		env: { openExternal(target: unknown): PromiseLike<boolean> };
+		Uri: { parse(value: string): unknown };
+	};
+	return vscode.env.openExternal(vscode.Uri.parse(url));
+};
 const base64url = (bytes: Buffer) => bytes.toString("base64url");
 
 export function requestedScopes(
@@ -367,11 +384,13 @@ type SignInInput = {
 	issuer: string;
 	scopes: string[];
 	bindResource: boolean;
+	/** Opens the sign-in page; the editor's when not given. */
+	open?: OpenBrowser;
 };
 
 /** Signs in and keeps the result in this computer's secret store. */
 async function completeSignIn(
-	input: SignInInput & { secrets: vscode.SecretStorage },
+	input: SignInInput & { secrets: McpOAuthSecrets },
 ): Promise<string> {
 	const saved = await exchangeSignIn(input);
 	await input.secrets.store(key(input.id), JSON.stringify(saved));
@@ -413,7 +432,7 @@ async function exchangeSignIn(input: SignInInput): Promise<OAuthState> {
 	const opened = adminSignInIsTrusted(input.id, resource, authUrl)
 		? callback.startUrl(authUrl.toString())
 		: authUrl.toString();
-	if (!(await vscode.env.openExternal(vscode.Uri.parse(opened))))
+	if (!(await (input.open ?? editorBrowser)(opened)))
 		throw new Error("Could not open browser for MCP sign-in");
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const stopWaiting = () => timer && clearTimeout(timer);
@@ -522,11 +541,13 @@ export async function signInMcpOAuth(
 	id: string,
 	serverUrl: string,
 	scopes: string[],
-	secrets: vscode.SecretStorage,
+	secrets: McpOAuthSecrets,
 	/** Ends the wait for the browser: the person cancelled the sign-in. */
 	cancel?: AbortSignal,
 	/** A pre-registered app: skips discovery and dynamic client registration. */
 	client?: McpOAuthClient,
+	/** Opens the sign-in page; the editor's when not given. */
+	open?: OpenBrowser,
 ): Promise<string> {
 	const resource = httpsUrl(serverUrl);
 	const callback = await callbackServer({
@@ -545,6 +566,7 @@ export async function signInMcpOAuth(
 				callback,
 				secrets,
 				cancel,
+				open,
 				clientId: client.clientId,
 				authorization,
 				tokenEndpoint: httpsUrl(client.tokenEndpoint),
@@ -675,6 +697,7 @@ export async function signInMcpOAuth(
 			callback,
 			secrets,
 			cancel,
+			open,
 			clientId: registered.client_id,
 			clientSecret:
 				typeof registered.client_secret === "string"
@@ -709,7 +732,7 @@ const unsaved = new Map<string, OAuthState>();
 
 export async function mcpOAuthTokenStatus(
 	id: string,
-	secrets: vscode.SecretStorage,
+	secrets: McpOAuthSecrets,
 	resource?: string,
 	forceRefresh = false,
 ): Promise<McpOAuthTokenStatus> {
@@ -790,7 +813,7 @@ export async function mcpOAuthTokenStatus(
 
 async function refreshMcpOAuthState(
 	id: string,
-	secrets: vscode.SecretStorage,
+	secrets: McpOAuthSecrets,
 	state: OAuthState,
 ): Promise<McpOAuthTokenStatus> {
 	if (!state.refreshToken)
@@ -877,7 +900,7 @@ async function refreshMcpOAuthState(
 
 export async function savedMcpOAuthToken(
 	id: string,
-	secrets: vscode.SecretStorage,
+	secrets: McpOAuthSecrets,
 	resource?: string,
 ): Promise<string | undefined> {
 	return (await mcpOAuthTokenStatus(id, secrets, resource)).token;

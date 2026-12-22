@@ -2,10 +2,18 @@
  * Library → Connectors: the team's catalog (from its server) with an on/off
  * switch each, and the state of every MCP server the home folder's daemon
  * has (connected, needs a sign-in, failed), with restart, reconnect, a
- * bearer token, and removing one.
+ * bearer token, a browser sign-in, and removing one.
  */
-import { readFile } from "node:fs/promises";
 import { flag, id, oneOf, optionalText, RequestError, text } from "./check.js";
+import {
+	checkHealthyServers,
+	configPaths,
+	type McpSummary,
+	readMcpServers,
+	saveBearerToken,
+	signInWithBrowser,
+	syncMcpTokens,
+} from "./connector-auth.js";
 import {
 	errorText,
 	failed,
@@ -15,22 +23,8 @@ import {
 	redraw,
 	serverUrl,
 } from "./library-common.js";
-import {
-	catalog,
-	mcpConfigPath,
-	setConnector,
-	startSignIn,
-} from "./library-server.js";
+import { catalog, setConnector, startSignIn } from "./library-server.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
-
-type McpSummary = {
-	id: string;
-	enabled?: boolean;
-	connected?: boolean;
-	health?: { state?: string; tools?: Array<{ name?: unknown }> };
-	provenance?: { scope?: string; trust?: string; path?: string };
-	[key: string]: unknown;
-};
 
 /** A server's state in one word, as the shell's tree has it. */
 export function mcpState(server: McpSummary): string {
@@ -42,19 +36,10 @@ export function mcpState(server: McpSummary): string {
 
 /** The addresses of the HTTP servers in the person's MCP config, so the page
  * can tell their own copy of a catalog service from the team's. */
-async function configUrls(paths: string[]): Promise<Map<string, string>> {
+async function configUrls(servers: McpSummary[]): Promise<Map<string, string>> {
 	const urls = new Map<string, string>();
-	for (const path of new Set([mcpConfigPath(), ...paths])) {
-		try {
-			const config = JSON.parse(await readFile(path, "utf8")) as {
-				mcpServers?: Record<string, { url?: unknown }>;
-			};
-			for (const [name, server] of Object.entries(config.mcpServers ?? {}))
-				if (typeof server?.url === "string") urls.set(name, server.url);
-		} catch {
-			// A missing or broken file has no addresses.
-		}
-	}
+	for (const [name, server] of await readMcpServers(configPaths(servers)))
+		if (typeof server.url === "string") urls.set(name, server.url);
 	return urls;
 }
 
@@ -89,18 +74,34 @@ export async function connectorsData(context: HostContext) {
 	} catch {
 		daemonRunning = false;
 	}
+	if (list.length) list = await honestStates(context, list);
 	const team = (await serverUrl(context))
 		? await catalog(context)
 		: { signedIn: false, entries: [] };
-	const urls = await configUrls(
-		list.map((server) => server.provenance?.path).filter(Boolean) as string[],
-	);
+	const urls = await configUrls(list);
 	return {
 		edition: "business",
 		...team,
 		servers: serverRows(list, urls),
 		daemonRunning,
 	};
+}
+
+/** The servers as they really are: saved sign-ins handed over (an expired one
+ * that cannot be renewed marks its server as needing a sign-in), and a
+ * "healthy" nobody here vouches for checked with the server. */
+async function honestStates(
+	context: HostContext,
+	list: McpSummary[],
+): Promise<McpSummary[]> {
+	try {
+		const client = await homeClient(context);
+		const vouched = await syncMcpTokens(context, client, list);
+		await checkHealthyServers(client, list, vouched);
+		return (await client.listMcp()) as McpSummary[];
+	} catch {
+		return list;
+	}
 }
 
 /** What the connector's menu asks for (the shell's MCP actions). */
@@ -165,10 +166,22 @@ async function manage(
 		case "Remove server":
 			await client.removeMcp({ id: serverId });
 			return ok(`Removed ${serverId}.`, ["connectors"]);
-		case "Sign in with browser":
-			return failed(
-				`Signing in to ${serverId} in the browser needs the app's sign-in, which this version does not have yet. Set a bearer token instead, or sign in from HitchQuill Code.`,
-			);
+		case "Sign in with browser": {
+			let outcome: Awaited<ReturnType<typeof signInWithBrowser>>;
+			try {
+				outcome = await signInWithBrowser(context, client, server);
+			} catch (error) {
+				return failed(`Could not sign in to ${serverId}: ${errorText(error)}`, [
+					"connectors",
+				]);
+			}
+			return outcome.connected
+				? ok(`Signed in to ${serverId}.`, ["connectors"])
+				: failed(
+						`Signed in to ${serverId}, but it did not connect: ${outcome.error}`,
+						["connectors"],
+					);
+		}
 		case "Set bearer token":
 		case undefined:
 			return {};
@@ -214,7 +227,12 @@ export const connectorHandlers: Handlers = {
 		}),
 		async ({ id: server, token }, context): Promise<Reply> => {
 			try {
-				await (await homeClient(context)).setMcpToken({ id: server, token });
+				await saveBearerToken(
+					context,
+					await homeClient(context),
+					server,
+					token,
+				);
 			} catch (error) {
 				return failed(
 					`${server} did not take that token: ${errorText(error)}`,

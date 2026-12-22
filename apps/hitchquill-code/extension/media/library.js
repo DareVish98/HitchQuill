@@ -240,6 +240,8 @@ function applyEdition(edition) {
 		...wanted
 			.filter(Boolean)
 			.filter((tab) => SERVER || !SERVER_ONLY_TABS.has(tab.id))
+			// With the top bar, Scheduled is a screen of its own: not listed twice.
+			.filter((tab) => !SHELL || tab.id !== "scheduled")
 			.map((tab) =>
 				business && tab.id === "history" ? { ...tab, label: "Chats" } : tab,
 			),
@@ -5139,9 +5141,18 @@ function usageTree(nodes, depth = 0) {
 			.join("\n");
 		if (node.children?.length) {
 			const key = `usage:${node.id}`;
+			const open = state.open.has(key);
+			// A month can hold tens of thousands of rows: a branch's rows are
+			// built when it is first opened, not for every closed branch.
+			const children = h(
+				"div",
+				{ class: "lib-tree-children" },
+				open ? usageTree(node.children, depth + 1) : [],
+			);
+			let built = open;
 			const details = h(
 				"details",
-				{ class: "lib-tree", open: state.open.has(key), "data-depth": depth },
+				{ class: "lib-tree", open, "data-depth": depth },
 				h(
 					"summary",
 					{ title: tip },
@@ -5150,13 +5161,13 @@ function usageTree(nodes, depth = 0) {
 					columns,
 					description,
 				),
-				h(
-					"div",
-					{ class: "lib-tree-children" },
-					usageTree(node.children, depth + 1),
-				),
+				children,
 			);
 			details.addEventListener("toggle", () => {
+				if (details.open && !built) {
+					built = true;
+					children.append(...usageTree(node.children, depth + 1));
+				}
 				if (details.open) state.open.add(key);
 				else state.open.delete(key);
 				persist();
@@ -6127,43 +6138,55 @@ function historyNodes(nodes, depth, inFolder, foldersAvailable) {
 					icon(expanded ? "folder-open" : "folder", { size: "sm" }),
 				),
 				title: node.title,
-				sub: plural(countSessions(node.children), "chat"),
-				actions: [
-					menuButton(
-						`Folder actions for ${node.title}`,
-						[
-							{
-								label: "New subfolder…",
-								icon: "folder",
-								run: () => act("newFolder", { id: node.id }),
-							},
-							{
-								label: "Rename…",
-								icon: "edit",
-								run: () => act("renameFolder", { id: node.id }),
-							},
-							{
-								label: "Delete folder…",
-								icon: "trash",
-								danger: true,
-								run: () => act("deleteFolder", { id: node.id }),
-							},
+				sub: node.city
+					? `${plural(countSessions(node.children), "chat")} · city`
+					: plural(countSessions(node.children), "chat"),
+				actions: node.city
+					? []
+					: [
+							menuButton(
+								`Folder actions for ${node.title}`,
+								[
+									{
+										label: "New subfolder…",
+										icon: "folder",
+										run: () => act("newFolder", { id: node.id }),
+									},
+									{
+										label: "Rename…",
+										icon: "edit",
+										run: () => act("renameFolder", { id: node.id }),
+									},
+									{
+										label: "Delete folder…",
+										icon: "trash",
+										danger: true,
+										run: () => act("deleteFolder", { id: node.id }),
+									},
+								],
+								`more:${key}`,
+							),
 						],
-						`more:${key}`,
-					),
-				],
 				attrs: {
 					"data-depth": depth || undefined,
 					style: depth ? { "--depth": depth } : undefined,
 				},
 			});
 			element.classList.add("is-folder");
-			draggable(element, "folder", node.id);
-			dropTarget(element, node.id);
+			// A city's group is not a chat folder: nothing is filed in or out of it.
+			if (!node.city) {
+				draggable(element, "folder", node.id);
+				dropTarget(element, node.id);
+			}
 			return [
 				element,
 				...(expanded
-					? historyNodes(node.children, depth + 1, true, foldersAvailable)
+					? historyNodes(
+							node.children,
+							depth + 1,
+							!node.city,
+							foldersAvailable && !node.city,
+						)
 					: []),
 			];
 		}
@@ -9799,6 +9822,8 @@ window.addEventListener("message", (event) => {
 		}
 		if (shell !== SHELL && next === EDITION && server === SERVER) {
 			SHELL = shell;
+			applyEdition(next);
+			if (!TABS.some((tab) => tab.id === state.tab)) state.tab = TABS[0].id;
 			renderShell();
 		}
 		if (next !== EDITION || server !== SERVER) {

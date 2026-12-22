@@ -1,14 +1,15 @@
 /**
- * The Admin screen's requests. In the shell, Admin is the team server's own
- * admin page (`<server>/admin?in=app`), shown to the workspace's admins only.
- * This host says who may open it and opens its pages in the browser; the
- * page itself stays the server's.
+ * The Admin screen's requests. Admin is the admin website's own pages, drawn
+ * in the app (dist/admin, served as hq-admin://), with every server call made
+ * here with the person's own sign-in, as HitchQuill Code's Admin screen does:
+ * no browser, address bar or second sign-in. This host also says who may
+ * open it, and can still open a page on the website.
  */
-import { adminPage } from "@shell/shellLogic";
+import { adminCall } from "@shell/adminCalls";
 import { accountService } from "./account.js";
 import { oneOf } from "./check.js";
 import { serverUrl } from "./library-common.js";
-import { isAdmin, signedIn } from "./library-server.js";
+import { isAdmin, serverToken, signedIn } from "./library-server.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
 /** The admin page's sections (apps/admin-web), in its order. */
@@ -28,10 +29,12 @@ export type AdminPageId = (typeof ADMIN_PAGES)[number][0];
 
 const PAGE_IDS = ADMIN_PAGES.map(([id]) => id) as AdminPageId[];
 
-/** The link for one admin page, in the server's app view. */
+/** The link for one admin page on the website, as the website shows it:
+ * its own top bar (Usage, Artifacts, Admin) and layout. `?in=app` is only
+ * for a page drawn inside an app, and a browser tab kept it for good. */
 export function adminLink(server: string, page: AdminPageId): string {
-	const { url } = adminPage(server);
-	return page === "overview" ? url : url.replace("/admin?", `/admin/${page}?`);
+	const base = server.replace(/\/+$/, "");
+	return page === "overview" ? `${base}/admin` : `${base}/admin/${page}`;
 }
 
 export async function adminStatus(context: HostContext) {
@@ -49,7 +52,52 @@ export async function adminStatus(context: HostContext) {
 	};
 }
 
+/** One call the Admin pages ask for: the server's API only, as the person. */
+export async function adminRequest(
+	context: HostContext,
+	item: {
+		path?: unknown;
+		method?: unknown;
+		contentType?: unknown;
+		body?: unknown;
+	},
+) {
+	const server = await serverUrl(context);
+	if (!server)
+		return {
+			status: 503,
+			contentType: "application/json",
+			body: JSON.stringify({ error: "This build has no team server" }),
+		};
+	return adminCall(
+		{
+			...(typeof item.path === "string" ? { path: item.path } : {}),
+			...(typeof item.method === "string" ? { method: item.method } : {}),
+			...(typeof item.contentType === "string"
+				? { contentType: item.contentType }
+				: {}),
+			...(typeof item.body === "string" ? { body: item.body } : {}),
+		},
+		{ token: () => serverToken(context), baseUrl: server.replace(/\/+$/, "") },
+	).catch((error: unknown) => ({
+		status: 502,
+		contentType: "application/json",
+		body: JSON.stringify({
+			error: `HitchQuill couldn't reach the server: ${error instanceof Error ? error.message : String(error)}`,
+		}),
+	}));
+}
+
 export const adminHandlers: Handlers = {
+	"admin.call": handler(
+		(input) => ({
+			path: input.path,
+			method: input.method,
+			contentType: input.contentType,
+			body: input.body,
+		}),
+		(params, context) => adminRequest(context, params),
+	),
 	"admin.status": handler(
 		() => ({}),
 		(_params, context) => adminStatus(context),

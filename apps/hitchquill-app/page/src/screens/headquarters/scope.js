@@ -23,6 +23,10 @@ function selectors(list) {
 
 /** One selector under `scope`: the page's own root becomes the scope. */
 export function scopeSelector(selector, scope) {
+	// `body.vscode-light …` is a theme rule: the class stays on the body and
+	// what follows goes under the scope.
+	const themed = selector.match(/^(html|body)((?:\.[\w-]+)+)(?=\s|$)/);
+	if (themed) return `${themed[0]} ${scope}${selector.slice(themed[0].length)}`;
 	const root = selector.match(/^(:root|html|body)\b/);
 	if (root) return `${scope}${selector.slice(root[0].length)}`;
 	return `${scope} ${selector}`;

@@ -1,8 +1,9 @@
 /**
- * Library → Chats: every chat of the home folder, newest first, in the
- * folders the person filed them in (the same `.hitchquill/chat-folders.json`
- * HitchQuill Code keeps), with search, rename, fork, resume, export, delete
- * and drag-to-folder.
+ * Library → Chats: every chat, newest first. The home folder's chats sit in
+ * the folders the person filed them in (the same `.hitchquill/chat-folders.json`
+ * HitchQuill Code keeps); every other city's chats come after them, one group
+ * per city. Search, rename, fork, resume, export and delete work on any of
+ * them; drag-to-folder files the home folder's chats.
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -32,6 +33,9 @@ import { type Handlers, type HostContext, handler } from "./types.js";
 
 export type ConversationSnapshot = {
 	kind: "folder" | "session";
+	/** A city's own group: not a chat folder, so it cannot be renamed,
+	 * deleted or dropped on. */
+	city?: boolean;
 	id: string;
 	title: string;
 	updatedAt?: string;
@@ -157,22 +161,57 @@ export function conversationForest(
 	return [...top, ...loose].map(plain);
 }
 
-export async function historyData(context: HostContext) {
-	const client = await homeClient(context);
-	const root = await homeFolder(context);
-	const sessions = (
+/** Which folder's daemon holds each chat the list last showed. */
+const homes = new Map<string, string>();
+
+async function sessionsIn(client: HitchQuillClient): Promise<Summary[]> {
+	return (
 		query
 			? await client.searchSessions({ query, limit: 1000 })
 			: await client.listSessions({ messageTail: 1, limit: 1000 })
 	) as Summary[];
+}
+
+export async function historyData(context: HostContext) {
+	const root = await homeFolder(context);
+	const folders = await context.folders();
+	const others = folders.filter((folder) => folder.path !== root);
+	const [home, ...rest] = await Promise.all([
+		homeClient(context).then(sessionsIn),
+		...others.map((folder) =>
+			context
+				.client(folder.path)
+				.then(sessionsIn)
+				// One city's daemon failing leaves the others listed.
+				.catch((): Summary[] => []),
+		),
+	]);
+	homes.clear();
+	for (const session of home) homes.set(session.id, root);
 	let layout: ReturnType<typeof readChatFolders> | undefined;
 	try {
 		layout = readChatFolders(root);
 	} catch {
 		layout = undefined;
 	}
+	const cities: ConversationSnapshot[] = [];
+	others.forEach((folder, index) => {
+		const sessions = (rest[index] ?? []).filter(
+			(session) => !homes.has(session.id),
+		);
+		if (!sessions.length) return;
+		for (const session of sessions) homes.set(session.id, folder.path);
+		cities.push({
+			kind: "folder",
+			city: true,
+			id: `city:${folder.path}`,
+			title: folder.name,
+			children: conversationForest(sessions),
+		});
+	});
+	cities.sort((a, b) => a.title.localeCompare(b.title));
 	return {
-		roots: conversationForest(sessions, layout),
+		roots: [...conversationForest(home, layout), ...cities],
 		query,
 		foldersAvailable: Boolean(layout),
 	};
@@ -204,11 +243,27 @@ function drain(events: AsyncIterable<unknown>): void {
 
 const sessionId = (input: Record<string, unknown>) => id(input.id, "id");
 
+/** Runs against the daemon that holds the chat (the home folder's when the
+ * list has not placed it). */
 async function withClient<T>(
 	context: HostContext,
 	run: (client: HitchQuillClient, root: string) => Promise<T>,
+	chat?: string,
 ): Promise<T> {
-	return run(await homeClient(context), await homeFolder(context));
+	const root = await homeFolder(context);
+	const at = chat ? homes.get(chat) : undefined;
+	return at && at !== root
+		? run(await context.client(at), at)
+		: run(await homeClient(context), root);
+}
+
+/** Chat folders are the home folder's: another city's chat stays in its
+ * city's group. */
+function homeOnly(chat: string, root: string): Reply | undefined {
+	const at = homes.get(chat);
+	return at && at !== root
+		? failed("Only Personal chats can be filed in folders.", ["history"])
+		: undefined;
 }
 
 export const historyHandlers: Handlers = {
@@ -225,74 +280,96 @@ export const historyHandlers: Handlers = {
 			title: text(input.title, "title", { max: 200 }).trim(),
 		}),
 		({ id: sessionId, title }, context) =>
-			withClient(context, async (client) => {
-				await client.renameSession({ sessionId, title });
-				return redraw("history");
-			}),
+			withClient(
+				context,
+				async (client) => {
+					await client.renameSession({ sessionId, title });
+					return redraw("history");
+				},
+				sessionId,
+			),
 	),
 	"library.forkConversation": handler(
 		(input) => ({ id: sessionId(input) }),
 		({ id: sessionId }, context) =>
-			withClient(context, async (client): Promise<Reply> => {
-				const fork = await client.forkSession({ sessionId });
-				return {
-					refresh: ["history"],
-					open: { route: "workspace", arg: { sessionId: fork.id } },
-				};
-			}),
+			withClient(
+				context,
+				async (client): Promise<Reply> => {
+					const fork = await client.forkSession({ sessionId });
+					return {
+						refresh: ["history"],
+						open: { route: "workspace", arg: { sessionId: fork.id } },
+					};
+				},
+				sessionId,
+			),
 	),
 	"library.resumeConversation": handler(
 		(input) => ({ id: sessionId(input) }),
 		({ id: sessionId }, context) =>
-			withClient(context, async (client): Promise<Reply> => {
-				const handle = await client.resumeSession({
-					sessionId,
-					intent: "resume",
-				});
-				drain(handle.events);
-				return {
-					refresh: ["history", "activity"],
-					open: { route: "workspace", arg: { sessionId } },
-				};
-			}),
+			withClient(
+				context,
+				async (client): Promise<Reply> => {
+					const handle = await client.resumeSession({
+						sessionId,
+						intent: "resume",
+					});
+					drain(handle.events);
+					return {
+						refresh: ["history", "activity"],
+						open: { route: "workspace", arg: { sessionId } },
+					};
+				},
+				sessionId,
+			),
 	),
 	"library.exportConversation": handler(
 		(input) => ({ id: sessionId(input) }),
 		({ id: sessionId }, context) =>
-			withClient(context, async (client) => {
-				const [session, exported] = await Promise.all([
-					client.getSession(sessionId),
-					client.exportSession({ sessionId, format: "markdown" }),
-				]);
-				const folder = join(homedir(), "Downloads");
-				await mkdir(folder, { recursive: true });
-				const file = join(folder, exportName(session?.title ?? "Chat"));
-				await writeFile(file, exported.content, "utf8");
-				await context.openExternal(file);
-				return ok(
-					`Saved to Downloads as “${exportName(session?.title ?? "Chat")}”.`,
-				);
-			}),
+			withClient(
+				context,
+				async (client) => {
+					const [session, exported] = await Promise.all([
+						client.getSession(sessionId),
+						client.exportSession({ sessionId, format: "markdown" }),
+					]);
+					const folder = join(homedir(), "Downloads");
+					await mkdir(folder, { recursive: true });
+					const file = join(folder, exportName(session?.title ?? "Chat"));
+					await writeFile(file, exported.content, "utf8");
+					await context.openExternal(file);
+					return ok(
+						`Saved to Downloads as “${exportName(session?.title ?? "Chat")}”.`,
+					);
+				},
+				sessionId,
+			),
 	),
 	"library.deleteConversation": handler(
 		(input) => ({ id: sessionId(input) }),
 		({ id: sessionId }, context) =>
-			withClient(context, async (client) => {
-				const { deleted } = await client.deleteSession({
-					sessionId,
-					includeChildren: true,
-				});
-				return deleted
-					? ok(deleted > 1 ? `Deleted ${deleted} chats.` : "Chat deleted.", [
-							"history",
-						])
-					: failed("That chat was already gone.", ["history"]);
-			}),
+			withClient(
+				context,
+				async (client) => {
+					const { deleted } = await client.deleteSession({
+						sessionId,
+						includeChildren: true,
+					});
+					return deleted
+						? ok(deleted > 1 ? `Deleted ${deleted} chats.` : "Chat deleted.", [
+								"history",
+							])
+						: failed("That chat was already gone.", ["history"]);
+				},
+				sessionId,
+			),
 	),
 	"library.moveConversationToRoot": handler(
 		(input) => ({ id: sessionId(input) }),
 		({ id: sessionId }, context) =>
 			withClient(context, async (_client, root) => {
+				const refused = homeOnly(sessionId, root);
+				if (refused) return refused;
 				moveChatSession(root, sessionId, undefined);
 				return redraw("history");
 			}),
@@ -306,6 +383,8 @@ export const historyHandlers: Handlers = {
 		}),
 		({ id: item, kind, target }, context) =>
 			withClient(context, async (_client, root) => {
+				const refused = kind === "session" ? homeOnly(item, root) : undefined;
+				if (refused) return refused;
 				try {
 					if (kind === "folder") moveChatFolder(root, item, target);
 					else moveChatSession(root, item, target);

@@ -78,9 +78,10 @@ test("the launch, the record and the cross-repo scan all use it", () => {
 		),
 		/startupFailedAt: undefined,\s*startupFailureKeyId: undefined,/,
 	);
-	// Folders with a marker that has no key are tried again, not written off.
+	// Folders with a marker that has no key are tried again, not written off
+	// (the registry scan the cross-repo list and the app share).
 	assert.match(
-		source("crossRepoSessions.ts"),
+		source("repoCandidates.ts"),
 		/value\.startupFailureCode === "SESSION_STORE_KEY_MISMATCH" &&\s*typeof value\.startupFailureKeyId === "string"/,
 	);
 });

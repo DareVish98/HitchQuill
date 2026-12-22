@@ -2,14 +2,12 @@
 // city as the shell's preview (scripts/hitchquill-shell-preview.mjs), built
 // with the shell's own logic, so both previews draw the same Headquarters.
 // The world has six invented repositories; a followed run plays a script.
-import { bridgesFor } from "@shell/cityActivity";
 import {
 	cityLook,
 	cleanCityLook,
 	detectPurpose,
 	learnFromChats,
 	PERSONAL_CITY,
-	placeIslands,
 	routesBetween,
 } from "@shell/cityIdentity";
 import {
@@ -23,6 +21,11 @@ import {
 	placeSites,
 	swapPlots,
 } from "@shell/headquartersLogic";
+import {
+	arrangeIslands,
+	groupsOf,
+	worldBridges,
+} from "../../src/host/headquarters-world.ts";
 import { chats as previewChats } from "./chat.js";
 
 const now = Date.now();
@@ -372,6 +375,17 @@ const SAMPLE_LANES = [
 const sampleLog = () => {
 	const at = (m) => Date.now() - m * 60_000;
 	return {
+		[`${PERSONAL_CITY}>${L}`]: {
+			count: 3,
+			lastAt: at(90),
+			chats: [
+				{
+					threadId: "chat-notes",
+					title: "Compare the lab's results with last week's",
+					at: at(90),
+				},
+			],
+		},
 		[`${W}>${S}`]: {
 			count: 37,
 			lastAt: at(4),
@@ -588,11 +602,6 @@ function model(key) {
 
 function world(viewing) {
 	const here = REPOS.find((repo) => repo.here);
-	hq.islands = placeIslands(
-		REPOS.map((repo) => repo.key),
-		hq.islands,
-		here.key,
-	);
 	const current = viewing ?? here.key;
 	const own = model(here.key).message.model;
 	const viewed = model(current).message.model;
@@ -603,6 +612,30 @@ function world(viewing) {
 			uses: repo.facts?.dependencies ?? [],
 		})),
 	);
+	const bridges = worldBridges({
+		routes,
+		log: sampleLog(),
+		lanes: SAMPLE_LANES,
+		cities: REPOS.map((repo) => repo.key),
+		now: Date.now(),
+	});
+	const groups = groupsOf(REPOS.map((repo) => repo.key));
+	hq.islands = arrangeIslands({
+		keys: REPOS.map((repo) => repo.key),
+		saved: hq.islands,
+		centre: PERSONAL_CITY,
+		weight: Object.fromEntries(
+			REPOS.map((repo) => [repo.key, (CITY[repo.stage] ?? CITY.busy).runs]),
+		),
+		links: [
+			...bridges.map((bridge) => ({ a: bridge.a, b: bridge.b, strength: 2 })),
+			...groups.flatMap((group) =>
+				group.keys.flatMap((a, i) =>
+					group.keys.slice(i + 1).map((b) => ({ a, b, strength: 1 })),
+				),
+			),
+		],
+	});
 	const cities = REPOS.map((repo) => {
 		const { purpose, look } = lookOf(repo);
 		const stage = CITY[repo.stage] ?? CITY.busy;
@@ -640,13 +673,8 @@ function world(viewing) {
 		here: here.key,
 		hideRoutes: hq.hideRoutes,
 		routes,
-		bridges: bridgesFor({
-			routes,
-			log: sampleLog(),
-			lanes: SAMPLE_LANES,
-			cities: REPOS.map((repo) => repo.key),
-			now: Date.now(),
-		}),
+		bridges,
+		groups,
 		waiting: cities.reduce((sum, city) => sum + city.waiting, 0),
 		running: cities.reduce((sum, city) => sum + city.running, 0),
 	};

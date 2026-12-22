@@ -28,7 +28,7 @@ const PINNED = "workspace.pinned";
 const DISMISSED = "workspace.dismissed";
 const ADDED = "folders";
 /** Chats read per folder; past this the city says there are more. */
-const PER_FOLDER = 200;
+const PER_FOLDER = 2000;
 /** Folders of one city read for chats (a repository's worktrees). */
 const ROOTS_PER_CITY = 8;
 const CITIES_TTL = 10_000;
@@ -230,7 +230,12 @@ export async function readSavedChats(
 			)
 		)
 			return "encrypted";
-		return Object.values(parsed)
+		// The index is `{ version, sessions: { id: chat } }`; older ones were flat.
+		const sessions =
+			parsed.sessions && typeof parsed.sessions === "object"
+				? (parsed.sessions as Record<string, unknown>)
+				: parsed;
+		return Object.values(sessions)
 			.filter(
 				(value): value is Record<string, unknown> =>
 					!!value &&

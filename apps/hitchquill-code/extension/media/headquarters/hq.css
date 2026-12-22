@@ -1208,8 +1208,65 @@ aside .sub.live {
 }
 
 #world .name text {
-	font-size: 14px;
+	font-size: 16px;
 	font-weight: 700;
+	letter-spacing: 0.01em;
+}
+
+/* Under each name: what runs and waits there. */
+#world .status text {
+	fill: #9fb0bb;
+	font-size: 11px;
+	font-weight: 600;
+}
+
+#world .status.busy text {
+	fill: #e8e4de;
+}
+
+#world .status .waits {
+	fill: #ff8f87;
+	font-weight: 800;
+}
+
+/* Repositories of one Git group: faint sea routes under the bridges. */
+#world .groups {
+	pointer-events: none;
+}
+
+#world .group .shoal {
+	fill: none;
+	stroke: #3d86a3;
+	stroke-opacity: 0.14;
+	stroke-width: 64;
+	stroke-linecap: round;
+}
+
+#world .group .lane {
+	fill: none;
+	stroke: #8fc3d6;
+	stroke-opacity: 0.7;
+	stroke-width: 3.5;
+	stroke-dasharray: 2 12;
+	stroke-linecap: round;
+}
+
+#world .group .route.far {
+	opacity: 0.3;
+}
+
+#world .group .tag rect {
+	fill: #0f1d29;
+	stroke: #3d6b80;
+	stroke-width: 1;
+}
+
+#world .group .tag text {
+	fill: #a7cad8;
+	font-size: 18px;
+	font-weight: 700;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
 }
 
 #world .badge {
@@ -1306,6 +1363,59 @@ aside .cityrow .dot {
 
 aside .cityrow .summary {
 	font-style: italic;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	overflow-wrap: normal;
+}
+
+aside .cityrows {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin-bottom: 14px;
+}
+
+aside .cityrow .top strong {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+aside .cityrow .chips {
+	display: flex;
+	gap: 4px;
+	margin-left: auto;
+	flex: none;
+}
+
+aside .cityrow .chip {
+	border-radius: 6px;
+	padding: 1px 7px;
+	font-size: 11px;
+	font-weight: 700;
+	white-space: nowrap;
+	background: #ffffff10;
+	color: var(--muted, #a29d91);
+}
+
+aside .cityrow .chip.run {
+	color: #ff8a66;
+	background: #ff643e1f;
+}
+
+aside .cityrow .chip.wait {
+	color: #fff;
+	background: #d9363e;
+}
+
+aside .connections .conn.group {
+	cursor: default;
+}
+
+aside .connections .conn .dot.ring {
+	background: none;
+	border: 2px dotted #8fc3d6;
 }
 
 aside .cityrow .badge {

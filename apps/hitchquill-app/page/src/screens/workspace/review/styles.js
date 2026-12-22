@@ -8,6 +8,7 @@ import jiraCss from "@media/jira-edit.css" with { type: "text" };
 import pipelineCss from "@media/pipeline.css" with { type: "text" };
 import reviewCss from "@media/review.css" with { type: "text" };
 import tokensCss from "@media/tokens.css" with { type: "text" };
+import browserCss from "./browser.css" with { type: "text" };
 import ownCss from "./review.css" with { type: "text" };
 
 /** A stylesheet written for a page of its own, made to apply in the shadow
@@ -45,6 +46,7 @@ export function reviewSheets() {
 			forSheet(pipelineCss, "rv-sheet-pipeline"),
 			forSheet(jiraCss, "rv-sheet-jira"),
 			ownCss,
+			browserCss,
 		].map((css) => {
 			const sheet = new CSSStyleSheet();
 			sheet.replaceSync(css);

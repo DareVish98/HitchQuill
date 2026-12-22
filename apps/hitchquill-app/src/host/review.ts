@@ -41,15 +41,20 @@ import { fetchJiraTicket } from "../../../hitchquill-code/extension/src/jiraLook
 import {
 	type JiraRef,
 	type JiraTicket,
+	jiraTicketFromIssue,
 	jiraTicketsInTranscript,
+	jsonFromToolResult,
+	workedOnJiraKeys,
 } from "../../../hitchquill-code/extension/src/jiraTickets";
 import {
 	createdMergeRequests,
 	type MergeRequestRef,
+	mergeRequestUrlsIn,
 	parseMergeRequestUrl,
 } from "../../../hitchquill-code/extension/src/mergeRequestLinks";
 import {
 	fetchMergeRequestState,
+	findMergeRequestFromRemote,
 	runPipelineJob,
 } from "../../../hitchquill-code/extension/src/mergeRequestLookup";
 import {
@@ -120,7 +125,7 @@ export type ReviewSnapshot = {
 			"url" | "iid" | "label" | "host" | "project" | "state" | "title" | "ci"
 		>
 	>;
-	jiraTickets?: JiraTicket[];
+	jiraTickets?: ReviewTicket[];
 	model?: string;
 	mode?: string;
 	permission?: string;
@@ -135,9 +140,24 @@ export type ReviewSnapshot = {
 	processes?: ReviewProcess[];
 	files?: TouchedFile[];
 	servers?: ReviewServer[];
-	deliverables?: Deliverable[];
+	deliverables?: MadeItem[];
 	plan?: { text: string };
 };
+
+/** A ticket as the pane shows it. `signIn` when it could not be read because
+ * Jira is not connected (no Atlassian server, or its sign-in is missing or
+ * expired): the pane offers to connect it. */
+export type ReviewTicket = Omit<JiraTicket, "checkedAt"> & { signIn?: boolean };
+
+/** Whether a failed Jira read needs the person to connect Jira. */
+export function jiraNeedsSignIn(error: string | undefined): boolean {
+	return Boolean(
+		error &&
+			/no enabled tool server|auth|sign.?in|unauthori[sz]ed|\b40[13]\b|token|expired|credential|not connected|no jira site/i.test(
+				error,
+			),
+	);
+}
 
 /** One file's diff the pane carries, and the whole pane's budget. */
 const DIFF_MAX = 40_000;
@@ -358,6 +378,121 @@ export function reviewTranscript(
 	};
 }
 
+// ---------------------------------------------------------------------------
+// The merge requests and tickets a chat worked on.
+
+/** `glab mr <verb> <iid>` for one merge request (not a list or a search). */
+const GLAB_MR_ONE =
+	/\bglab\s+(?:[^\n;&|]*\s)?mr\s+(?:view|show|update|note|comment|merge|approve|unapprove|diff|checkout|close|reopen|rebase|subscribe)\s+(?:[^\n;&|]*?\s)?!?(\d+)\b/g;
+/** `glab api …/merge_requests/<iid>` for one merge request. */
+const GLAB_API_ONE =
+	/\bglab\s+api\b[^\n;&|]*?\/merge_requests\/(\d+)(?![\d?&])/g;
+
+function commandText(args: Record<string, unknown>): string {
+	return [str(args.command) ?? "", ...words(args.args)].join(" ");
+}
+
+function messageText(value: unknown): string {
+	if (typeof value === "string") return value;
+	try {
+		return JSON.stringify(value) ?? "";
+	} catch {
+		return "";
+	}
+}
+
+/**
+ * Every merge request a saved transcript opened or worked on, oldest first:
+ * what HitchQuill Code's panel finds (created, pushed, a `glab` command or a
+ * `mergeRequest`/`ci` call naming it, a sub-agent's report, the person's own
+ * messages), plus the links the chat's replies give the person, the merge
+ * requests a sub-agent was told to work on, and the one `glab mr view 4016`
+ * or `glab api …/merge_requests/4016` printed. A list or a search (`glab mr
+ * list`, browser tabs) names merge requests the chat did not work on, so
+ * those are left out.
+ */
+export function mergeRequestsInTranscript(messages: Saved[]): string[] {
+	const urls: string[] = [...createdMergeRequests(messages)];
+	const requests = new Map<string, NonNullable<Saved["toolRequest"]>>();
+	for (const message of messages) {
+		const request = message.toolRequest;
+		if (request) {
+			requests.set(request.id, request);
+			const args = (request.arguments ?? {}) as Record<string, unknown>;
+			if (request.tool === "task" || request.tool === "chatTask")
+				urls.push(
+					...mergeRequestUrlsIn(
+						[str(args.prompt), str(args.description), str(args.message)]
+							.filter(Boolean)
+							.join("\n"),
+					),
+				);
+			if (request.tool === "mergeRequest" || request.tool === "ci")
+				urls.push(...mergeRequestUrlsIn(messageText(args)));
+		} else if (
+			message.role === "assistant" &&
+			typeof message.content === "string"
+		)
+			urls.push(...mergeRequestUrlsIn(message.content));
+		if (message.role !== "tool" || !message.toolCallId || !message.content)
+			continue;
+		const asked = requests.get(message.toolCallId);
+		if (!asked || failed(message.content)) continue;
+		const args = (asked.arguments ?? {}) as Record<string, unknown>;
+		if (asked.tool === "mergeRequest") {
+			const url = /"url"\s*:\s*"([^"]+\/-\/merge_requests\/\d+)"/.exec(
+				message.content,
+			)?.[1];
+			if (url) urls.push(url);
+			continue;
+		}
+		if (asked.tool !== "run") continue;
+		const script = commandText(args);
+		const iids = new Set<string>();
+		for (const pattern of [GLAB_MR_ONE, GLAB_API_ONE])
+			for (const match of script.matchAll(pattern))
+				if (match[1]) iids.add(match[1]);
+		if (!iids.size) continue;
+		for (const url of mergeRequestUrlsIn(message.content))
+			if (iids.has(url.split("/").at(-1) ?? "")) urls.push(url);
+	}
+	return urls;
+}
+
+/** What the chat's own Jira reads said about a ticket (`getJiraIssue` and
+ * the like), so the pane can show its summary and status even when it
+ * cannot read Jira itself. Newest read wins. */
+export function jiraDetailsInTranscript(
+	messages: Saved[],
+): Map<string, Omit<JiraTicket, "key" | "checkedAt">> {
+	const found = new Map<string, Omit<JiraTicket, "key" | "checkedAt">>();
+	const requests = new Map<string, NonNullable<Saved["toolRequest"]>>();
+	for (const message of messages) {
+		if (message.toolRequest)
+			requests.set(message.toolRequest.id, message.toolRequest);
+		if (message.role !== "tool" || !message.toolCallId || !message.content)
+			continue;
+		const request = requests.get(message.toolCallId);
+		if (request?.tool !== "mcpTool" || failed(message.content)) continue;
+		const fields = (request.arguments ?? {}) as Record<string, unknown>;
+		if (fields.name !== "getJiraIssue" && fields.name !== "editJiraIssue")
+			continue;
+		const key = workedOnJiraKeys("mcpTool", fields)[0]?.key;
+		if (!key) continue;
+		let raw: unknown = message.content;
+		try {
+			raw = JSON.parse(message.content) as unknown;
+		} catch {
+			// A plain text answer: read as it is.
+		}
+		const ticket = jiraTicketFromIssue(jsonFromToolResult(raw), key);
+		if (!ticket?.title && !ticket?.status) continue;
+		const { read: _read, ...shown } = ticket;
+		found.set(key, { ...found.get(key), ...shown });
+	}
+	return found;
+}
+
 /** One scope's files: the latest turn's, or every turn's added up. */
 export function scopeFiles(
 	runs: TranscriptReview["runs"],
@@ -549,12 +684,259 @@ async function keep(
 
 const mergeRequests = new Map<string, MergeRequestRef>();
 const tickets = new Map<string, JiraTicket>();
+const ticketFailures = new Map<string, number>();
 const reading = new Set<string>();
 const endedProcesses = new Map<string, ReviewWorker & { endedAt?: number }>();
 const serverUp = new Map<string, { at: number; up: boolean }>();
 const jiraSessions = new Map<string, Promise<JiraSession>>();
 
 type Chat = { folder?: string; sessionId: string };
+
+// ---------------------------------------------------------------------------
+// The chat's older history.
+
+/**
+ * What a chat's older history holds for the pane. The daemon keeps only a
+ * chat's recent messages in its session; the rest are archived in segments
+ * it serves a page at a time. A long chat's merge requests, tickets and the
+ * files it made are mostly in there, so they are read once, in the
+ * background, a page at a time, and kept: segments never change, so later
+ * only the segments added since are read.
+ */
+export type HistoryFinds = {
+	/** The newest segment read to the end. */
+	through?: number;
+	/** A read under way: where it got to, from which segment it started and
+	 * the segment it stops at (the one read before). */
+	resume?: {
+		target: number;
+		stopAt: number;
+		cursor: { sequence: number; index: number };
+	};
+	mrs: string[];
+	tickets: JiraRef[];
+	details: Record<string, Omit<JiraTicket, "key" | "checkedAt">>;
+	made: MadeFile[];
+	published: TranscriptReview["published"];
+};
+const HISTORY = "review.history";
+const HISTORY_PAGE = 100;
+/** Pages read between saves, and the most read in one go (40,000+
+ * messages fit well within it). */
+const HISTORY_SAVE_EVERY = 25;
+const HISTORY_MAX_PAGES = 6000;
+
+function emptyFinds(): HistoryFinds {
+	return { mrs: [], tickets: [], details: {}, made: [], published: [] };
+}
+
+function findsOf(context: HostContext, sessionId: string): HistoryFinds {
+	return {
+		...emptyFinds(),
+		...context.settings.get<Record<string, HistoryFinds>>(HISTORY)?.[sessionId],
+	};
+}
+
+async function keepFinds(
+	context: HostContext,
+	sessionId: string,
+	finds: HistoryFinds,
+): Promise<void> {
+	const all = {
+		...(context.settings.get<Record<string, HistoryFinds>>(HISTORY) ?? {}),
+	};
+	delete all[sessionId];
+	all[sessionId] = finds;
+	const keys = Object.keys(all);
+	for (const key of keys.slice(0, Math.max(0, keys.length - 100)))
+		delete all[key];
+	await context.settings.set(HISTORY, all);
+}
+
+/** Adds what some messages hold to what was found. */
+export function absorbHistory(
+	finds: HistoryFinds,
+	messages: Saved[],
+	bases: string[],
+): HistoryFinds {
+	const transcript = reviewTranscript(messages);
+	const mrs = new Set(finds.mrs);
+	for (const url of mergeRequestsInTranscript(messages)) {
+		const parsed = parseMergeRequestUrl(url)?.url;
+		if (parsed) mrs.add(parsed);
+	}
+	const tickets = new Map(finds.tickets.map((ref) => [ref.key, ref]));
+	for (const ref of jiraTicketsInTranscript(messages))
+		if (!tickets.has(ref.key) || ref.url) tickets.set(ref.key, ref);
+	const details = { ...finds.details };
+	// Pages are read newest first: a ticket already read keeps that read.
+	for (const [key, value] of jiraDetailsInTranscript(messages))
+		details[key] ??= value;
+	const made = new Map(finds.made.map((file) => [file.path, file]));
+	for (const file of madeFilesIn(transcript, bases)) {
+		const before = made.get(file.path);
+		made.set(file.path, {
+			path: file.path,
+			action:
+				before?.action === "created" || file.action === "created"
+					? "created"
+					: "updated",
+			at: Math.max(before?.at ?? 0, file.at),
+		});
+	}
+	const published = new Map(finds.published.map((page) => [page.url, page]));
+	for (const page of transcript.published)
+		if (!published.has(page.url)) published.set(page.url, page);
+	return {
+		...finds,
+		mrs: [...mrs].slice(-200),
+		tickets: [...tickets.values()].slice(-50),
+		details: Object.fromEntries(Object.entries(details).slice(-50)),
+		made: [...made.values()].sort((a, b) => a.at - b.at).slice(-400),
+		published: [...published.values()].slice(-100),
+	};
+}
+
+/** The newest archived segment of a chat, or undefined when it has none. */
+function newestSegment(session: Session): number | undefined {
+	let newest: number | undefined;
+	for (const segment of session.historySegments ?? [])
+		if (newest === undefined || segment.sequence > newest)
+			newest = segment.sequence;
+	return newest;
+}
+
+/** One history read at a time across chats, so the daemon stays quick. */
+let historyQueue: Promise<void> = Promise.resolve();
+const historyReads = new Set<string>();
+const historyFailedAt = new Map<string, number>();
+
+type HistoryClient = Pick<HitchQuillClient, "getSessionHistoryPage">;
+
+/**
+ * Reads a chat's history from its newest unread segment back to the last one
+ * read before, keeping what it finds as it goes. Resolves true when it found
+ * something new.
+ */
+export async function readHistory(
+	client: HistoryClient,
+	sessionId: string,
+	newest: number,
+	start: HistoryFinds,
+	bases: string[],
+	save: (finds: HistoryFinds) => Promise<void>,
+	pause: () => Promise<void> = () =>
+		new Promise((done) => setTimeout(done, 15)),
+): Promise<HistoryFinds> {
+	const target = start.resume?.target ?? newest;
+	const stopAt = start.resume?.stopAt ?? start.through ?? -1;
+	let cursor = start.resume?.cursor;
+	let finds: HistoryFinds = { ...start };
+	// A request and its result can be on two pages: each page is read with
+	// the newer one after it, so they meet.
+	let newer: Saved[] = [];
+	for (let pages = 1; pages <= HISTORY_MAX_PAGES; pages++) {
+		let page: Awaited<ReturnType<HistoryClient["getSessionHistoryPage"]>>;
+		try {
+			page = await client.getSessionHistoryPage({
+				sessionId,
+				...(cursor ? { cursor } : {}),
+				limit: HISTORY_PAGE,
+			});
+		} catch (error) {
+			// The archive changed under the cursor: start again from the top.
+			if (/cursor expired/i.test(String(error)) && cursor) {
+				finds = { ...finds, resume: undefined };
+				await save(finds);
+			}
+			throw error;
+		}
+		const messages = page.messages as Saved[];
+		finds = absorbHistory(finds, [...messages, ...newer], bases);
+		newer = messages;
+		const next = page.nextCursor;
+		if (!page.hasMore || !next || next.sequence <= stopAt) {
+			finds = { ...finds, through: target, resume: undefined };
+			await save(finds);
+			return finds;
+		}
+		cursor = next;
+		if (pages % HISTORY_SAVE_EVERY === 0)
+			await save({ ...finds, resume: { target, stopAt, cursor } });
+		await pause();
+	}
+	finds = { ...finds, resume: cursor ? { target, stopAt, cursor } : undefined };
+	await save(finds);
+	return finds;
+}
+
+/** Starts reading a chat's unread history, unless it is read or being read;
+ * the pane is told to draw again when it is done. */
+function readHistoryLater(
+	context: HostContext,
+	chat: Chat,
+	client: HistoryClient,
+	session: Session,
+	bases: string[],
+): void {
+	const newest = newestSegment(session);
+	if (newest === undefined || historyReads.has(chat.sessionId)) return;
+	// A read that failed (an older daemon, the chat busy) waits a while.
+	if (Date.now() - (historyFailedAt.get(chat.sessionId) ?? 0) < 5 * 60_000)
+		return;
+	const finds = findsOf(context, chat.sessionId);
+	if (finds.through === newest && !finds.resume) return;
+	historyReads.add(chat.sessionId);
+	const before = JSON.stringify([finds.mrs, finds.made.length, finds.tickets]);
+	historyQueue = historyQueue
+		.then(() =>
+			readHistory(client, chat.sessionId, newest, finds, bases, (next) =>
+				keepFinds(context, chat.sessionId, next),
+			),
+		)
+		.then((read) => {
+			if (JSON.stringify([read.mrs, read.made.length, read.tickets]) !== before)
+				context.send("review", chat);
+		})
+		.catch(() => {
+			historyFailedAt.set(chat.sessionId, Date.now());
+		})
+		.finally(() => {
+			historyReads.delete(chat.sessionId);
+		});
+}
+
+/** The merge request of each branch the chat works on, found from GitLab's
+ * `refs/merge-requests/*` with Git alone (no token), asked every 10 min. */
+const branchMergeRequests = new Map<
+	string,
+	{ at: number; url?: string; reading?: boolean }
+>();
+
+function branchMergeRequest(
+	context: HostContext,
+	chat: Chat,
+	root: string | undefined,
+	branch: string | undefined,
+): string | undefined {
+	if (!root || !branch || branch === "HEAD") return undefined;
+	const key = `${root}\0${branch}`;
+	const known = branchMergeRequests.get(key);
+	if (known && (known.reading || Date.now() - known.at < 10 * 60_000))
+		return known.url;
+	branchMergeRequests.set(key, {
+		at: known?.at ?? 0,
+		url: known?.url,
+		reading: true,
+	});
+	void findMergeRequestFromRemote(root, branch)
+		.catch(() => undefined)
+		.then((found) => {
+			branchMergeRequests.set(key, { at: Date.now(), url: found?.url });
+			if (found?.url && found.url !== known?.url) context.send("review", chat);
+		});
+	return known?.url;
+}
 
 function readAfter(ref: MergeRequestRef): number {
 	return ref.ci?.status === "running" ? 15_000 : 60_000;
@@ -605,8 +987,11 @@ function refreshTickets(
 		const tag = `jira:${key}`;
 		if (!ticket || reading.has(tag)) continue;
 		const age = Date.now() - (ticket.checkedAt ?? 0);
+		// A failed read is tried again soon at first (the app may still be
+		// handing the daemon its sign-ins), then every minute.
+		const retry = (ticketFailures.get(key) ?? 0) < 3 ? 15_000 : 60_000;
 		const due = !ticket.read
-			? age > (ticket.error ? 60_000 : 0)
+			? age > (ticket.error ? retry : 0)
 			: ticket.statusCategory !== "done" && age > 120_000;
 		if (!due) continue;
 		reading.add(tag);
@@ -618,7 +1003,10 @@ function refreshTickets(
 				};
 				const before = shown();
 				Object.assign(ticket, read, { read: !read.error });
-				if (!read.error) delete ticket.error;
+				if (!read.error) {
+					delete ticket.error;
+					ticketFailures.delete(key);
+				} else ticketFailures.set(key, (ticketFailures.get(key) ?? 0) + 1);
 				if (shown() !== before) context.send("review", chat);
 			})
 			.catch(() => undefined)
@@ -787,6 +1175,9 @@ type Loaded = {
 	client: HitchQuillClient;
 	session: Session;
 	root?: string;
+	/** Where the chat's relative paths may point: its worktree, its
+	 * repository, its city's folder. */
+	bases: string[];
 	transcript: TranscriptReview;
 };
 
@@ -810,6 +1201,7 @@ async function load(context: HostContext, chat: Chat): Promise<Loaded> {
 		client,
 		session,
 		root,
+		bases: basesOf(session.workLocation?.path, root, chat.folder, home),
 		transcript: reviewTranscript(session.messages, live),
 	};
 }
@@ -842,50 +1234,196 @@ async function allowedPath(
 	return undefined;
 }
 
-function deliverablesOf(
-	transcript: TranscriptReview,
-	root: string | undefined,
-	trashed: Set<string>,
-): Deliverable[] {
-	const list = new DeliverableList();
-	const absolute = (path: string) =>
-		isAbsolute(path) ? path : root ? resolve(root, path) : path;
+/** A file the chat made, found in its transcript: where, how, and when. */
+export type MadeFile = {
+	path: string;
+	action: "created" | "updated";
+	at: number;
+};
+
+/** Kinds Made for you groups by: HitchQuill Code's, plus videos. */
+export type MadeKind = Deliverable["kind"] | "video";
+export type MadeItem = Omit<Deliverable, "kind"> & { kind: MadeKind };
+
+const VIDEO = /\.(?:mp4|mov|m4v|webm)$/i;
+/** Tool folders of HitchQuill (and Tandem, as it was called) and editors:
+ * the screenshots and scratch pages a chat keeps there are its own. */
+const TOOL_FOLDER = /(?:^|\/)\.(?:hitchquill|tandem|claude)\//;
+
+/** What a made file is: a canvas when it is one or lives in a `canvases`
+ * folder, a video, or HitchQuill Code's kind for its extension. */
+export function madeKindOf(path: string): MadeKind | undefined {
+	const normal = path.replaceAll("\\", "/");
+	if (TOOL_FOLDER.test(normal)) return undefined;
+	if (/\.canvas\.(?:tsx?|html?)$/i.test(normal)) return "canvas";
+	if (VIDEO.test(normal)) return "video";
+	const kind = kindOfPath(normal);
+	if (kind === "page" && /(?:^|\/)canvases\/[^/]+$/i.test(normal))
+		return "canvas";
+	return kind;
+}
+
+/** The folders a relative path in a chat may be relative to: the folders a
+ * command moved into first, the chat's worktree, its repository, its city's
+ * folder. */
+function basesOf(...folders: Array<string | undefined>): string[] {
+	return [
+		...new Set(folders.filter((folder): folder is string => Boolean(folder))),
+	];
+}
+
+/** A path as the file it names: absolute, `~/`, `file://`, or relative to
+ * the first base it exists under (the first base when none). */
+function resolvePath(value: string, bases: string[]): string | undefined {
+	let bare = value.replace(/^file:\/\//, "").replace(/^\/{2,}/, "/");
+	try {
+		bare = decodeURI(bare);
+	} catch {
+		// Not encoded.
+	}
+	if (bare.startsWith("~/")) return resolve(homedir(), bare.slice(2));
+	if (isAbsolute(bare)) return resolve(bare);
+	const candidates = bases.map((base) => resolve(base, bare));
+	return candidates.find((path) => existsSync(path)) ?? candidates[0];
+}
+
+/** The folders a script moves into (`cd ~/repo/canvases && …`). */
+export function foldersCommandEntered(command: string): string[] {
+	const found: string[] = [];
+	for (const match of command.matchAll(
+		/(?:^|[\s;&|(])cd\s+("[^"]+"|'[^']+'|[^\s;&|)]+)/g,
+	)) {
+		const folder = (match[1] ?? "").replace(/^["']|["']$/g, "");
+		if (!folder || folder === "-" || folder.includes("$")) continue;
+		found.push(
+			folder.startsWith("~/")
+				? resolve(homedir(), folder.slice(2))
+				: folder === "~"
+					? homedir()
+					: folder,
+		);
+	}
+	return found;
+}
+
+function madeFile(path: string): MadeFile | undefined {
+	if (!madeKindOf(path) || isNotMadeForPerson(path, "created")) return;
+	try {
+		const info = statSync(path);
+		return info.isFile()
+			? { path, action: "created", at: info.mtimeMs }
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * The files a transcript made for the person that are still on this
+ * computer: what it wrote, what its commands named and changed after they
+ * ran (a script that renders a page or records a video), and what its
+ * replies link to or name. Relative paths are tried against every base.
+ */
+export function madeFilesIn(
+	transcript: Pick<TranscriptReview, "written" | "commands" | "mentioned">,
+	bases: string[],
+): MadeFile[] {
+	const found = new Map<string, MadeFile>();
+	const add = (file: MadeFile) => {
+		const before = found.get(file.path);
+		found.set(file.path, {
+			path: file.path,
+			action: before?.action === "created" ? "created" : file.action,
+			at: Math.max(before?.at ?? 0, file.at),
+		});
+	};
 	for (const item of transcript.written) {
-		const path = absolute(item.path);
-		if (!kindOfPath(path) || trashed.has(path)) continue;
-		list.addFile(path, item.action, item.at || Date.now());
+		const path = resolvePath(item.path, bases);
+		if (!path || !madeKindOf(path) || !existsSync(path)) continue;
+		if (isNotMadeForPerson(path, item.action)) continue;
+		add({ path, action: item.action, at: item.at || Date.now() });
 	}
-	// What commands made: files a command names that exist and changed after
-	// it ran, and files the replies point at ("Both files are rebuilt in
-	// canvases/…"), which a script wrote with no file-write step to show.
 	const home = homedir();
-	for (const command of transcript.commands)
-		for (const file of filesWrittenSince(
-			deliverablePathsInCommand(command.label, root, home),
-			command.at - 2000,
-		)) {
-			if (trashed.has(file.path) || isNotMadeForPerson(file.path, file.action))
-				continue;
-			list.addFile(file.path, file.action, file.at);
-		}
-	for (const item of transcript.mentioned) {
-		const value = item.path.replace(/^file:\/\//, "");
-		const path = value.startsWith("~/")
-			? resolve(home, value.slice(2))
-			: absolute(value);
-		if (!isAbsolute(path) || !kindOfPath(path) || trashed.has(path)) continue;
-		if (isNotMadeForPerson(path, "created")) continue;
-		try {
-			const info = statSync(path);
-			if (info.isFile()) list.addFile(path, "created", info.mtimeMs);
-		} catch {
-			// Named but not there: an example, or since removed.
-		}
+	for (const command of transcript.commands) {
+		// Relative names are relative to where the script moved, if it did.
+		const entered = foldersCommandEntered(command.label)
+			.map((folder) => resolvePath(folder, bases))
+			.filter((folder): folder is string => Boolean(folder));
+		const cwds = entered.length ? basesOf(...entered) : bases;
+		const paths = new Set<string>();
+		for (const cwd of cwds)
+			for (const path of deliverablePathsInCommand(command.label, cwd, home))
+				paths.add(path);
+		// deliverablePathsInCommand knows HitchQuill Code's kinds; videos too.
+		for (const raw of command.label.match(/[^\s;&|<>()"']+/g) ?? [])
+			if (VIDEO.test(raw)) {
+				const path = resolvePath(raw, cwds);
+				if (path) paths.add(path);
+			}
+		const named = [...paths].filter((path) => {
+			if (!madeKindOf(path) || isNotMadeForPerson(path, "created"))
+				return false;
+			return true;
+		});
+		for (const file of filesWrittenSince(named, command.at - 2000)) add(file);
 	}
-	for (const page of transcript.published) {
+	for (const item of transcript.mentioned) {
+		const path = resolvePath(item.path, bases);
+		const file = path ? madeFile(path) : undefined;
+		if (file) add(file);
+	}
+	return [...found.values()];
+}
+
+/** Made for you: what the recent messages and the older history made. */
+function madeOf(
+	loaded: Loaded,
+	history: HistoryFinds,
+	trashed: Set<string>,
+): MadeItem[] {
+	return deliverablesOf(
+		[...history.made, ...madeFilesIn(loaded.transcript, loaded.bases)],
+		[...history.published, ...loaded.transcript.published],
+		loaded.bases,
+		trashed,
+	);
+}
+
+/** A ticket as read from Jira, with what the chat's own reads said filling
+ * what Jira's answer did not (or could not: no sign-in). */
+export function withTranscriptDetails(
+	ticket: Omit<JiraTicket, "checkedAt">,
+	details: Omit<JiraTicket, "key" | "checkedAt"> | undefined,
+): Omit<JiraTicket, "checkedAt"> {
+	if (!details) return ticket;
+	const merged: Omit<JiraTicket, "checkedAt"> = { ...ticket };
+	for (const [field, value] of Object.entries(details) as Array<
+		[keyof typeof details, unknown]
+	>)
+		if (merged[field] === undefined && value !== undefined)
+			(merged as Record<string, unknown>)[field] = value;
+	return merged;
+}
+
+export function deliverablesOf(
+	made: MadeFile[],
+	published: TranscriptReview["published"],
+	bases: string[],
+	trashed: Set<string>,
+): MadeItem[] {
+	const list = new DeliverableList(600);
+	const kinds = new Map<string, MadeKind>();
+	for (const item of [...made].sort((a, b) => a.at - b.at)) {
+		const kind = madeKindOf(item.path);
+		if (!kind || trashed.has(item.path)) continue;
+		kinds.set(item.path, kind);
+		// The list stores HitchQuill Code's kinds; a video is one more.
+		list.addFile(item.path, item.action, item.at, kind as Deliverable["kind"]);
+	}
+	for (const page of published) {
 		if (trashed.has(page.url)) continue;
 		// A file moved to the Trash whose page was kept stays as the page.
-		const path = page.path ? absolute(page.path) : undefined;
+		const path = page.path ? resolvePath(page.path, bases) : undefined;
 		list.addPage(
 			page.url,
 			page.title ?? "",
@@ -897,16 +1435,18 @@ function deliverablesOf(
 	return list
 		.list()
 		.filter((item) => !item.path || existsSync(item.path) || item.url)
-		.map((item) => {
+		.map((item): MadeItem => {
+			const kind =
+				(item.path && !item.url && kinds.get(item.path)) || item.kind;
 			const link = item.shared ?? item.url;
-			if (!item.path || !existsSync(item.path) || !link) return item;
+			if (!item.path || !existsSync(item.path) || !link)
+				return { ...item, kind };
 			// A file changed after it was published offers "Publish update".
 			const modified = statSync(item.path).mtimeMs;
 			return item.sharedAt && modified > item.sharedAt + 1500
-				? { ...item, changed: true, at: Math.max(item.at, modified) }
-				: { ...item, changed: false };
-		})
-		.reverse();
+				? { ...item, kind, changed: true, at: Math.max(item.at, modified) }
+				: { ...item, kind, changed: false };
+		});
 }
 
 async function workersOf(
@@ -972,34 +1512,55 @@ async function snapshot(
 	scope: ReviewScope,
 ): Promise<ReviewSnapshot> {
 	const loaded = await load(context, chat);
-	const { client, session, root, transcript } = loaded;
+	const { client, session, root, bases, transcript } = loaded;
 	const kept = keptOf(context, chat.sessionId);
 	const folders = await context.folders();
 	const here = chat.folder ?? folders.find((folder) => folder.home)?.path;
 	const folderName = folders.find((folder) => folder.path === here)?.name;
+	// The older history is read in the background; what it found so far.
+	readHistoryLater(context, chat, client, session, bases);
+	const history = findsOf(context, chat.sessionId);
+	const branch =
+		session.workLocation?.branch ??
+		(root
+			? await git(root, ["rev-parse", "--abbrev-ref", "HEAD"])
+					.then((value) => value.trim() || undefined)
+					.catch(() => undefined)
+			: undefined);
 
-	// Merge requests and tickets: found now, or found before and kept.
+	// Merge requests and tickets: found now (newest first), the branch's own,
+	// found in the older history, or found before and kept.
 	const dismissedMrs = new Set(kept.dismissedMrs ?? []);
 	const foundMrs = [
 		...new Set(
-			[...(kept.mrs ?? []), ...createdMergeRequests(session.messages)]
-				.map((url) => parseMergeRequestUrl(url)?.url)
+			[
+				branchMergeRequest(context, chat, root, branch),
+				...mergeRequestsInTranscript(session.messages).reverse(),
+				...history.mrs,
+				...(kept.mrs ?? []),
+			]
+				.map((url) => (url ? parseMergeRequestUrl(url)?.url : undefined))
 				.filter((url): url is string => Boolean(url)),
 		),
 	];
 	const foundTickets = new Map<string, JiraRef>();
 	for (const ref of [
 		...(kept.tickets ?? []),
+		...history.tickets,
 		...jiraTicketsInTranscript(session.messages),
 	])
 		if (!foundTickets.has(ref.key) || ref.url) foundTickets.set(ref.key, ref);
+	const ticketDetails = new Map(Object.entries(history.details));
+	for (const [key, value] of jiraDetailsInTranscript(session.messages))
+		ticketDetails.set(key, { ...ticketDetails.get(key), ...value });
+	const keptMrs = new Set(kept.mrs ?? []);
 	if (
-		foundMrs.length !== (kept.mrs ?? []).length ||
+		foundMrs.some((url) => !keptMrs.has(url)) ||
 		foundTickets.size !== (kept.tickets ?? []).length
 	)
 		await keep(context, chat.sessionId, (value) => ({
 			...value,
-			mrs: foundMrs.slice(-100),
+			mrs: foundMrs.slice(0, 200),
 			tickets: [...foundTickets.values()].slice(-50),
 		}));
 	const mrUrls = foundMrs.filter((url) => !dismissedMrs.has(url));
@@ -1054,31 +1615,24 @@ async function snapshot(
 			: tree.files.filter((file) => shown.has(file.path)).length
 		: undefined;
 
-	const [unpushed, branch, workers, usage, pending, servers] =
-		await Promise.all([
-			root ? unpushedCount(root) : 0,
-			session.workLocation?.branch ??
-				(root
-					? git(root, ["rev-parse", "--abbrev-ref", "HEAD"])
-							.then((value) => value.trim() || undefined)
-							.catch(() => undefined)
-					: undefined),
-			workersOf(
-				client,
-				chat.sessionId,
-				transcript.processes,
-				new Set(kept.dismissedWorkers ?? []),
+	const [unpushed, workers, usage, pending, servers] = await Promise.all([
+		root ? unpushedCount(root) : 0,
+		workersOf(
+			client,
+			chat.sessionId,
+			transcript.processes,
+			new Set(kept.dismissedWorkers ?? []),
+		),
+		client
+			.getContextUsage({ sessionId: chat.sessionId })
+			.catch(() => undefined),
+		client.pendingInputs(chat.sessionId).catch(() => ({ items: [] })),
+		serversWithState(
+			transcript.servers.filter(
+				(server) => !(kept.removedServers ?? []).includes(server.url),
 			),
-			client
-				.getContextUsage({ sessionId: chat.sessionId })
-				.catch(() => undefined),
-			client.pendingInputs(chat.sessionId).catch(() => ({ items: [] })),
-			serversWithState(
-				transcript.servers.filter(
-					(server) => !(kept.removedServers ?? []).includes(server.url),
-				),
-			),
-		]);
+		),
+	]);
 	const plan = pending.items
 		.map((item) => item.event)
 		.filter((event) => event.type === "plan_proposal")
@@ -1123,7 +1677,12 @@ async function snapshot(
 					const ticket = tickets.get(key);
 					if (!ticket) return [];
 					const { checkedAt: _at, ...shown } = ticket;
-					return [shown];
+					const row: ReviewTicket = withTranscriptDetails(
+						shown,
+						ticketDetails.get(key),
+					);
+					if (!shown.read && jiraNeedsSignIn(shown.error)) row.signIn = true;
+					return [row];
 				})
 			: undefined,
 		model: session.activeModel,
@@ -1153,7 +1712,7 @@ async function snapshot(
 			})
 			.map((file) => ({ ...file, path: displayPath(file.path, root) })),
 		servers,
-		deliverables: deliverablesOf(transcript, root, new Set(kept.trashed ?? [])),
+		deliverables: madeOf(loaded, history, new Set(kept.trashed ?? [])),
 		plan: plan ? { text: plan } : undefined,
 	};
 }
@@ -1608,11 +2167,12 @@ export const reviewHandlers: Handlers = {
 			] as const),
 		}),
 		async ({ id: itemId, op, page, visibility, ...chat }, context) => {
-			const { client, root, transcript } = await load(context, chat);
+			const loaded = await load(context, chat);
+			const { client } = loaded;
 			const kept = keptOf(context, chat.sessionId);
-			const item = deliverablesOf(
-				transcript,
-				root,
+			const item = madeOf(
+				loaded,
+				findsOf(context, chat.sessionId),
 				new Set(kept.trashed ?? []),
 			).find((entry) => entry.id === itemId);
 			if (!item) throw new RequestError("That is not on this chat's list");
@@ -1773,6 +2333,9 @@ export const reviewHandlers: Handlers = {
 export function resetReviewCaches(): void {
 	mergeRequests.clear();
 	tickets.clear();
+	ticketFailures.clear();
+	branchMergeRequests.clear();
+	historyFailedAt.clear();
 	reading.clear();
 	endedProcesses.clear();
 	serverUp.clear();

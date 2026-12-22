@@ -45,7 +45,7 @@
 	min-height: 0;
 	overflow: hidden;
 	background: var(--t-surface-0);
-	border: 1px solid var(--t-border);
+	border: 1px solid var(--t-line);
 	border-radius: var(--t-radius-lg, 8px);
 	box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
 }
@@ -88,4 +88,20 @@
 
 .rv-sheet-changes .ch-side {
 	max-height: calc(100vh - 56px - 36px - var(--ch-top-h, 48px));
+}
+
+/* A ticket the pane can't read until Jira is connected. */
+.rv-tk-connect {
+	flex: none;
+	align-self: center;
+	border: 1px solid var(--t-line);
+	border-radius: 5px;
+	padding: 1px 8px;
+	background: transparent;
+	color: var(--t-fg);
+	font-size: var(--t-text-sm);
+	cursor: pointer;
+}
+.rv-tk-connect:hover {
+	background: var(--t-surface-2);
 }

@@ -39,7 +39,7 @@ export function orderCities(cities, chats) {
 		const ra = rows.get(a.key) || [];
 		const rb = rows.get(b.key) || [];
 		return (
-			Number(a.personal) - Number(b.personal) ||
+			Number(b.personal) - Number(a.personal) ||
 			Number(rb.some(isRunning)) - Number(ra.some(isRunning)) ||
 			latest(rb) - latest(ra) ||
 			String(a.name).localeCompare(String(b.name))

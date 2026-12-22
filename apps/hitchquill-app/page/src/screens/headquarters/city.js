@@ -596,11 +596,25 @@ export function createCity(app, bridge) {
 			<form id="cityLook" data-key="${esc(picked.key)}" class="form"><label>Architecture<select name="purpose">${options}</select></label><label>Colour<input type="color" name="accent" value="${esc(picked.palette.accent)}"></label><div class="row"><button type="submit" class="primary">Save</button>${B(`cityAuto:${picked.key}`, "Use the worked-out look", "refresh", "outline")}</div></form>
 			<p class="sub">A look never changes what agents can do.</p>`;
 		}
-		const rows = world.cities
+		// Personal first, then the busiest, then by name.
+		const rows = [...world.cities]
+			.sort(
+				(a, b) =>
+					Number(b.key === "personal") - Number(a.key === "personal") ||
+					b.waiting - a.waiting ||
+					b.running - a.running ||
+					a.name.localeCompare(b.name),
+			)
 			.map((item) => {
-				const counts = item.live
-					? `${item.running} running · ${item.waiting} waiting`
-					: "Idle · nothing running";
+				const counts = [
+					item.running
+						? `<span class="chip run" title="${esc(`${item.running} running`)}">${item.running} running</span>`
+						: "",
+					item.waiting
+						? `<span class="chip wait" title="${esc(`${item.waiting} waiting for you`)}">${item.waiting} waiting</span>`
+						: "",
+				].join("");
+				const idle = item.live ? "Quiet" : "Idle";
 				const named = (key) =>
 					world.cities.find((other) => other.key === key)?.name ?? key;
 				const uses = (world.bridges ?? []).flatMap((bridge) =>
@@ -617,13 +631,14 @@ export function createCity(app, bridge) {
 						),
 					),
 				];
-				return `<div class="cityrow${item.key === ui.island ? " on" : ""}"><button type="button" class="city" data-a="city:${esc(item.key)}"><span class="dot" data-hue="${esc(item.palette.accent)}"></span><span class="text"><span class="top"><strong>${esc(item.name)}</strong>${item.current ? '<span class="here">On screen</span>' : ""}${item.waiting ? `<span class="badge">${item.waiting}</span>` : ""}</span><span class="sub">${esc(item.label)} · ${esc(item.style)}${item.worktrees ? ` · ${plural(item.worktrees, "worktree")}` : ""}</span><span class="sub">${esc(counts)}</span>${item.summary ? `<span class="sub summary">${esc(item.summary)}</span>` : ""}${uses.length ? `<span class="sub">Uses ${esc(uses.join(", "))}</span>` : ""}${now.length ? `<span class="sub live">Working in ${esc(now.join(", "))} now</span>` : ""}</span></button><button type="button" class="ghost" data-a="cityLookOpen:${esc(item.key)}" title="Change ${esc(item.name)}'s look" aria-label="Change ${esc(item.name)}'s look">${icon("sliders")}</button></div>`;
+				return `<div class="cityrow${item.key === ui.island ? " on" : ""}"><button type="button" class="city" data-a="city:${esc(item.key)}"><span class="dot" data-hue="${esc(item.palette.accent)}"></span><span class="text"><span class="top"><strong>${esc(item.name)}</strong>${item.current ? '<span class="here">On screen</span>' : ""}<span class="chips">${counts || `<span class="chip idle">${idle}</span>`}</span></span><span class="sub">${esc(item.label)} · ${esc(item.style)}${item.worktrees ? ` · ${plural(item.worktrees, "worktree")}` : ""}</span>${item.summary ? `<span class="sub summary" title="${esc(item.summary)}">${esc(item.summary)}</span>` : ""}${uses.length ? `<span class="sub">Uses ${esc(uses.join(", "))}</span>` : ""}${now.length ? `<span class="sub live">Working in ${esc(now.join(", "))} now</span>` : ""}</span></button><button type="button" class="ghost" data-a="cityLookOpen:${esc(item.key)}" title="Change ${esc(item.name)}'s look" aria-label="Change ${esc(item.name)}'s look">${icon("sliders")}</button></div>`;
 			})
 			.join("");
 		return `${connections()}<div class="row wrap"><h2>Your cities</h2>${B("create", "New chat", "plus", "outline", "Start a chat in this window's city")}</div>
-		<p>Select an island to open its headquarters. Scroll over it to zoom in. Every repository you have worked in is a city; work outside one lives in Personal.</p>
-		${rows}
-		<article><h3>Map layout</h3><div class="col">${B("arrange", ui.arrange ? "Finish arranging" : "Arrange cities", "move", ui.arrange ? "on" : "")}${B("islandsAuto", "Automatic placement", "refresh")}${world.bridges?.length ? `${B("roads", world.hideRoutes ? "Show bridges" : "Hide bridges", "branch")}` : ""}${B("worldRefresh", "Look for repositories again", "pulse")}</div>
+		<p class="sub">Select an island to open its headquarters. Every repository you have worked in is a city; work outside one lives in Personal.</p>
+		<div class="cityrows">${rows}</div>
+		<article><h3>Map layout</h3><div class="col">${B("arrange", ui.arrange ? "Finish arranging" : "Arrange cities", "move", ui.arrange ? "on" : "")}${B("islandsAuto", "Automatic placement", "refresh")}${world.bridges?.length || world.groups?.length ? `${B("roads", world.hideRoutes ? "Show connections" : "Hide connections", "branch")}` : ""}${B("worldRefresh", "Look for repositories again", "pulse")}</div>
+		<p class="sub">Personal sits in the middle; the other cities are placed around it, the busiest first, each next to the cities it is linked to. Arranged islands keep their place until Automatic placement.</p>
 		<p class="sub">Each city's counts come from its own HitchQuill. A city whose HitchQuill is not running shows as idle until you open it.</p></article>`;
 	}
 
@@ -653,7 +668,12 @@ export function createCity(app, bridge) {
 		const list = (world.bridges ?? []).filter(
 			(bridge) => !ui.activeOnly || bridge.lanes.length,
 		);
-		if (!(world.bridges ?? []).length || world.hideRoutes) return "";
+		const groups = (world.groups ?? []).filter(
+			(group) => group.keys.length >= 2,
+		);
+		if (world.hideRoutes) return "";
+		if (!(world.bridges ?? []).length && !groups.length)
+			return `<article class="connections"><h3>Connections</h3><p class="sub">No chat has worked across two cities yet. A bridge appears when a chat or orchestration step in one city reads or edits another city's files, or when one repository depends on a package another publishes.</p></article>`;
 		const name = (key) =>
 			world.cities.find((city) => city.key === key)?.name ?? key;
 		const hue = (key) =>
@@ -673,7 +693,16 @@ export function createCity(app, bridge) {
 				return `<button type="button" class="item conn" data-a="bridge:${esc(`${bridge.a}|${bridge.b}`)}"><span class="dot" data-hue="${esc(from ? hue(from) : "#657483")}"></span><span>${esc(name(bridge.a))} ↔ ${esc(name(bridge.b))}<span class="sub">${esc(bridgeKind(bridge))}</span></span><em class="way-chip${way === "Idle" ? "" : " live"}">${esc(way)}</em></button>`;
 			})
 			.join("");
-		return `<article class="connections"><h3>Connections · ${active} active</h3><div class="list">${rows || `<p>No bridge has work moving now. ${B("bridgesAll", "Show every bridge", "", "outline")}</p>`}</div><p class="sub">Each lane takes the colour of the city sending work.</p></article>`;
+		const groupRows = groups
+			.map((group) => {
+				const members = group.keys.map(name);
+				return `<div class="item conn group" title="${esc(group.id)}"><span class="dot ring"></span><span>${esc(group.name)}<span class="sub">${esc(members.join(", "))}</span></span><em class="way-chip">Same group</em></div>`;
+			})
+			.join("");
+		const none = (world.bridges ?? []).length
+			? `<p>No bridge has work moving now. ${B("bridgesAll", "Show every bridge", "", "outline")}</p>`
+			: `<p class="sub">No chat has worked across two cities yet. A bridge appears when a chat or orchestration step in one city reads or edits another city's files.</p>`;
+		return `<article class="connections"><h3>Connections${(world.bridges ?? []).length ? ` · ${active} active` : ""}</h3><div class="list">${rows || none}${groupRows}</div><p class="sub">Bridges carry work between cities; each lane takes the colour of the city sending it. Dotted sea routes join repositories of the same Git group.</p></article>`;
 	}
 
 	function pickBridge(id) {

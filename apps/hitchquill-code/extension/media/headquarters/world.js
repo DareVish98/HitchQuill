@@ -206,18 +206,124 @@ function island(city, selected, arranging) {
 				random,
 			).svg;
 	});
-	const name = city.name.length > 18 ? `${city.name.slice(0, 17)}…` : city.name;
-	const labelW = Math.max(64, name.length * 8.6 + 20);
-	const label = `<g class="name"><rect x="${(-labelW / 2).toFixed(1)}" y="44" width="${labelW.toFixed(1)}" height="24" rx="7" fill="${bright ? hue : "#111c26"}" fill-opacity="${bright ? 1 : 0.96}"/><text x="0" y="60.5" text-anchor="middle" fill="${bright ? "#131a22" : hue}">${esc(name)}</text></g>`;
+	const name = city.name.length > 22 ? `${city.name.slice(0, 21)}…` : city.name;
+	const labelW = Math.max(72, name.length * 9.6 + 26);
+	// Under the name: what runs and waits there, so the map reads without the list.
+	const running = city.running ? `${city.running} running` : "";
+	const waiting = city.waiting ? `${city.waiting} waiting` : "";
+	const plain =
+		[running && `● ${running}`, waiting].filter(Boolean).join(" · ") ||
+		(city.live ? "Quiet" : "Idle");
+	const status =
+		running || waiting
+			? [
+					running && `<tspan fill="${hue}">●</tspan> ${running}`,
+					waiting && `<tspan class="waits">${waiting}</tspan>`,
+				]
+					.filter(Boolean)
+					.join(" · ")
+			: plain;
+	const statusLen = plain.length;
+	const statusW = Math.max(52, statusLen * 6.4 + 18);
+	const label = `<g class="name"><rect x="${(-labelW / 2).toFixed(1)}" y="44" width="${labelW.toFixed(1)}" height="28" rx="8" fill="${bright ? hue : "#111c26"}" fill-opacity="${bright ? 1 : 0.96}" stroke="${alpha(hue, bright ? 0xff : 0x55)}" stroke-width="1"/><text x="0" y="63.5" text-anchor="middle" fill="${bright ? "#131a22" : hue}">${esc(name)}</text></g><g class="status${running || waiting ? " busy" : ""}"><rect x="${(-statusW / 2).toFixed(1)}" y="76" width="${statusW.toFixed(1)}" height="18" rx="9" fill="#0b141c" fill-opacity="0.9"/><text x="0" y="88.5" text-anchor="middle">${status}</text></g>`;
 	const [rx, ry] = roof;
 	const badge = city.waiting
 		? `<g class="badge" data-badge="${esc(city.key)}" role="button" tabindex="0" aria-label="${esc(`${city.waiting} waiting in ${city.name}`)}"><circle cx="${(rx + 12).toFixed(1)}" cy="${(ry - 10).toFixed(1)}" r="11" fill="#e5484d" opacity="0.25"/><rect x="${(rx + 3).toFixed(1)}" y="${(ry - 19).toFixed(1)}" width="${city.waiting > 9 ? 24 : 18}" height="17" rx="6" fill="#d9363e"/><text x="${(rx + (city.waiting > 9 ? 15 : 12)).toFixed(1)}" y="${(ry - 6.5).toFixed(1)}" text-anchor="middle" class="count">${city.waiting > 99 ? "99+" : city.waiting}</text></g>`
 		: "";
-	const busy = city.running
-		? `<g class="running"><circle cx="58" cy="-6" r="4" fill="${hue}"/><text x="66" y="-2" class="small" fill="#e8e4de">${city.running}</text></g>`
-		: "";
 	const sleep = city.live ? "" : ` opacity="0.92"`;
-	return `<g class="island${arranging ? " arranging" : ""}${bright ? " on" : ""}" data-city="${esc(city.key)}" role="button" tabindex="0" aria-label="${esc(`${city.name}: ${city.style}, ${city.running} running, ${city.waiting} waiting. Open its headquarters`)}"${sleep}><g transform="translate(${cx.toFixed(1)} ${cy.toFixed(1)}) scale(${ART})">${art}${busy}${label}${badge}</g></g>`;
+	return `<g class="island${arranging ? " arranging" : ""}${bright ? " on" : ""}" data-city="${esc(city.key)}" role="button" tabindex="0" aria-label="${esc(`${city.name}: ${city.style}, ${city.running} running, ${city.waiting} waiting. Open its headquarters`)}"${sleep}><g transform="translate(${cx.toFixed(1)} ${cy.toFixed(1)}) scale(${ART})">${art}${label}${badge}</g></g>`;
+}
+
+/**
+ * Repositories of one Git group, joined by faint sea routes: the shortest
+ * set of routes that links them all (a minimum spanning tree on the map),
+ * so a group of five draws four routes, never every pair. Drawn under the
+ * bridges, which carry the evidence of work across.
+ */
+function groupRoutes(world, cities, options) {
+	const groups = world?.groups ?? [];
+	if (world?.hideRoutes || !groups.length) return "";
+	const at = new Map(cities.map((city) => [city.key, project(city.plot)]));
+	const f = (n) => n.toFixed(1);
+	let svg = "";
+	for (const group of groups) {
+		const keys = group.keys.filter((key) => at.has(key));
+		if (keys.length < 2) continue;
+		// Prim's algorithm: grow the tree by its shortest edge out.
+		const inTree = [keys[0]];
+		const edges = [];
+		while (inTree.length < keys.length) {
+			let best;
+			for (const a of inTree)
+				for (const b of keys) {
+					if (inTree.includes(b)) continue;
+					const [ax, ay] = at.get(a);
+					const [bx, by] = at.get(b);
+					const d = Math.hypot(ax - bx, ay - by);
+					if (!best || d < best.d - 0.5) best = { a, b, d };
+				}
+			if (!best) break;
+			inTree.push(best.b);
+			edges.push(best);
+		}
+		const words = `${group.name} group`;
+		const tagW = Math.max(100, words.length * 12.5 + 32);
+		// The name goes where a route is clearest of every island: each one
+		// takes a box from its tower's top (with its waiting badge) down to
+		// its name and counts, as wide as its name or its base.
+		const boxes = cities
+			.filter((city) => at.has(city.key))
+			.map((city) => {
+				const [x, y] = at.get(city.key);
+				const floors = Math.max(2, Math.min(11, city.floors + 1));
+				const len = Math.min(22, city.name.length);
+				return {
+					x,
+					w: Math.max(200, len * 9.6 + 26),
+					top: y - 12 * floors - 70,
+					bottom: y + 195,
+				};
+			});
+		// How far a tag at a point stays from the nearest box (negative inside).
+		const clearance = ([px, py]) =>
+			Math.min(
+				...boxes.map((box) =>
+					Math.max(
+						Math.abs(px - box.x) - tagW / 2 - box.w,
+						Math.max(box.top - py, py - box.bottom) - 17,
+					),
+				),
+			);
+		let tag;
+		let room = Number.NEGATIVE_INFINITY;
+		for (const edge of edges) {
+			const [ax, ay] = at.get(edge.a);
+			const [bx, by] = at.get(edge.b);
+			for (const t of [0.5, 0.4, 0.6, 0.3, 0.7]) {
+				const point = [ax + (bx - ax) * t, ay + (by - ay) * t];
+				const clear = clearance(point);
+				if (clear > room + 0.01) {
+					room = clear;
+					tag = point;
+				}
+			}
+		}
+		const near = (edge) =>
+			!options.focus || edge.a === options.focus || edge.b === options.focus;
+		const routes = edges
+			.map((edge) => {
+				const [ax, ay] = at.get(edge.a);
+				const [bx, by] = at.get(edge.b);
+				const d = `M${f(ax)} ${f(ay + 4)}L${f(bx)} ${f(by + 4)}`;
+				return `<g class="route${near(edge) ? "" : " far"}"><path class="shoal" d="${d}"/><path class="lane" d="${d}"/></g>`;
+			})
+			.join("");
+		const label = tag
+			? `<g class="tag"><rect x="${f(tag[0] - tagW / 2)}" y="${f(tag[1] - 17)}" width="${f(tagW)}" height="34" rx="17"/><text x="${f(tag[0])}" y="${f(tag[1] + 6.5)}" text-anchor="middle">${esc(words)}</text></g>`
+			: "";
+		svg += `<g class="group" role="img" aria-label="${esc(`Same Git group, ${group.name}: ${keys.length} repositories`)}"><title>${esc(`${keys.length} repositories in the ${group.id} group`)}</title>${routes}${label}</g>`;
+	}
+	return svg ? `<g class="groups">${svg}</g>` : "";
 }
 
 /** What each kind of lane says, for its label and the bridge's details. */
@@ -388,11 +494,12 @@ export function drawWorld(svg, world, options = {}) {
 	const points = cities.map((city) => project(city.plot));
 	const xs = points.map((p) => p[0]);
 	const ys = points.map((p) => p[1]);
-	// Room around the islands: more above, where the towers rise.
+	// Room around the islands: more above, where the towers rise, and below
+	// for each name and what runs there.
 	let minX = Math.min(...xs) - 200;
 	let maxX = Math.max(...xs) + 200;
 	let minY = Math.min(...ys) - 270;
-	let maxY = Math.max(...ys) + 160;
+	let maxY = Math.max(...ys) + 230;
 	// A few islands stay together in the middle, not stretched to the corners.
 	const padX = Math.max(0, 1300 - (maxX - minX)) / 2;
 	const padY = Math.max(0, 760 - (maxY - minY)) / 2;
@@ -440,7 +547,9 @@ export function drawWorld(svg, world, options = {}) {
 		}
 	// Bridges run over the water under the islands, so a city's name and
 	// buildings always show above them.
-	const html = `<g class="sea">${sea}</g>${grid}${bridges(world, cities, {
+	const html = `<g class="sea">${sea}</g>${grid}${groupRoutes(world, cities, {
+		focus: options.focus,
+	})}${bridges(world, cities, {
 		selected: options.bridge,
 		focus: options.focus,
 		activeOnly: options.activeOnly,

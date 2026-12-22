@@ -1985,7 +1985,11 @@ export function AdminApp({ identity }: { identity: Identity }) {
 	);
 	const [days, setDays] = useState(30);
 	const usagePage =
-		page !== "connectors" && page !== "budgets" && page !== "feedback";
+		page !== "connectors" &&
+		page !== "budgets" &&
+		page !== "feedback" &&
+		page !== "cloud" &&
+		page !== "memory";
 	const onDays = useCallback((value: number) => setDays(value), []);
 	const content = (
 		<>

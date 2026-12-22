@@ -33,10 +33,12 @@ function Popover({
 	className,
 	icon,
 	children,
+	ariaLabel,
 }: {
 	label: React.ReactNode;
 	className?: string;
 	icon?: IconName;
+	ariaLabel?: string;
 	children: React.ReactNode;
 }) {
 	const [open, setOpen] = useState(false);
@@ -61,6 +63,7 @@ function Popover({
 			<button
 				type="button"
 				className={className}
+				aria-label={ariaLabel}
 				aria-expanded={open}
 				onClick={() => setOpen(!open)}
 			>
@@ -117,7 +120,11 @@ function Profile({ identity }: { identity: Identity }) {
 		...identity.roles.map((role) => role[0]?.toUpperCase() + role.slice(1)),
 	];
 	return (
-		<Popover label={initials(name)} className="wav">
+		<Popover
+			label={initials(name)}
+			className="wav"
+			ariaLabel={`Account: ${name}`}
+		>
 			<h3>{name}</h3>
 			<p>{roles.join(" · ")}</p>
 			<button
@@ -209,14 +216,21 @@ function App() {
 	);
 	// Back and forward move between sections without loading the page again.
 	useEffect(() => {
-		const onPop = () => setSection(sectionOf(window.location.pathname));
+		const onPop = () => {
+			setSection(sectionOf(window.location.pathname));
+			setError("");
+		};
 		window.addEventListener("popstate", onPop);
 		return () => window.removeEventListener("popstate", onPop);
 	}, []);
+	// Admin opens anew at its Overview when its tab is clicked from a section.
+	const [adminVisit, setAdminVisit] = useState(0);
 	const go = (next: Section) => {
 		const path = { usage: "/", artifacts: "/artifacts", admin: "/admin" }[next];
-		if (sectionOf(window.location.pathname) !== next)
+		if (window.location.pathname !== path) {
 			window.history.pushState(null, "", path);
+			if (next === "admin") setAdminVisit((visit) => visit + 1);
+		}
 		setSection(next);
 		setError("");
 		window.scrollTo(0, 0);
@@ -257,7 +271,8 @@ function App() {
 	];
 
 	return (
-		<div className="web">
+		// Inside the app the page takes the app's own look: none of the site's.
+		<div className={IN_APP ? undefined : "web"}>
 			<a className="skip" href="#main">
 				Skip to content
 			</a>
@@ -311,7 +326,7 @@ function App() {
 					</div>
 				</header>
 			)}
-			<main id="main" className="wmain">
+			<main id="main" className={IN_APP ? undefined : "wmain"}>
 				{unreachable ? (
 					<div className="notice" role="alert">
 						<strong>Can't reach the control plane</strong>
@@ -350,13 +365,19 @@ function App() {
 					</section>
 				) : null}
 				{identity && section === "admin" && admin ? (
-					<AdminApp identity={identity} />
+					<AdminApp key={adminVisit} identity={identity} />
 				) : null}
 				{identity && section === "artifacts" ? (
-					<ArtifactsSection identity={identity} />
+					IN_APP ? (
+						<ArtifactsPage csrfToken={identity.csrfToken} />
+					) : (
+						<ArtifactsSection identity={identity} />
+					)
 				) : null}
 				{identity && section === "usage" ? (
-					<UsagePage identity={identity} onError={onError} />
+					<div className={IN_APP ? "web" : undefined}>
+						<UsagePage identity={identity} onError={onError} />
+					</div>
 				) : null}
 			</main>
 			{IN_APP ? null : (

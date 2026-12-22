@@ -13,7 +13,6 @@ import {
 	Seg,
 	Title,
 	usd,
-	usdWhole,
 } from "./parts";
 import {
 	type BudgetBump,
@@ -92,26 +91,34 @@ export function UsagePage({
 	const [bumps, setBumps] = useState<BudgetBump[]>([]);
 	const [harnesses, setHarnesses] = useState<HarnessCatalogEntry[]>([]);
 	const [policy, setPolicy] = useState<HarnessPolicy | null>(null);
+	const [failed, setFailed] = useState("");
+	const [attempt, setAttempt] = useState(0);
 
 	// "Your usage" is the signed-in person's own. An operator who sends no
 	// person is answered with everyone's, so the person is always named.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: attempt only asks for a retry
 	useEffect(() => {
 		const params = new URLSearchParams({ userId: identity.userId });
 		if (period !== "month") params.set("days", period);
 		let live = true;
+		// The old period's figures go at once, so they never sit on the new axis.
+		setDashboard(null);
+		setFailed("");
 		get(`/v1/usage/dashboard?${params}`)
 			.then(async (response) => {
-				if (!response.ok) throw new Error("Usage dashboard unavailable");
+				if (!response.ok)
+					throw new Error("Your usage couldn't be loaded. Try again.");
 				const body = await jsonOrNull<Dashboard>(response);
 				if (live) setDashboard(body);
 			})
-			.catch((reason) =>
-				onError(reason instanceof Error ? reason.message : String(reason)),
-			);
+			.catch((reason) => {
+				if (live)
+					setFailed(reason instanceof Error ? reason.message : String(reason));
+			});
 		return () => {
 			live = false;
 		};
-	}, [identity.userId, period, onError]);
+	}, [identity.userId, period, attempt]);
 
 	const loadAdminParts = useCallback(async () => {
 		if (!admin) return;
@@ -120,15 +127,16 @@ export function UsagePage({
 			get("/v1/harness-policy"),
 			get("/v1/budget-bumps/mine"),
 		]);
-		if (harnessResponse.ok)
-			setHarnesses(
-				(await jsonOrNull<HarnessCatalogEntry[]>(harnessResponse)) ?? [],
-			);
-		if (bumpsResponse.ok)
-			setBumps(
-				(await jsonOrNull<{ requests: BudgetBump[] }>(bumpsResponse))
-					?.requests ?? [],
-			);
+		if (!harnessResponse.ok) throw new Error("Harness catalog unavailable");
+		if (!bumpsResponse.ok)
+			throw new Error("Budget request history unavailable");
+		setHarnesses(
+			(await jsonOrNull<HarnessCatalogEntry[]>(harnessResponse)) ?? [],
+		);
+		setBumps(
+			(await jsonOrNull<{ requests: BudgetBump[] }>(bumpsResponse))?.requests ??
+				[],
+		);
 		// No policy published yet is normal: it is a 404 or an empty body.
 		setPolicy(
 			policyResponse.ok
@@ -149,16 +157,19 @@ export function UsagePage({
 				),
 			)
 			.catch(() => setCalls([]));
-		loadAdminParts().catch(() => undefined);
-	}, [loadAdminParts]);
+		loadAdminParts().catch((reason) =>
+			onError(reason instanceof Error ? reason.message : String(reason)),
+		);
+	}, [loadAdminParts, onError]);
 
 	const revoke = async (id: string) => {
+		if (!identity.csrfToken) return;
 		const response = await fetch(
 			`/api/v1/harnesses/${encodeURIComponent(id)}`,
 			{
 				method: "DELETE",
 				credentials: "include",
-				headers: { "x-csrf-token": identity.csrfToken ?? "" },
+				headers: { "x-csrf-token": identity.csrfToken },
 			},
 		);
 		if (!response.ok) {
@@ -220,9 +231,21 @@ export function UsagePage({
 		return (
 			<>
 				{header}
-				<section className="wpanel">
-					<SkeletonRows label="Loading your usage" />
-				</section>
+				{failed ? (
+					<div className="notice" role="alert">
+						<strong>Something went wrong</strong>
+						<p>{failed}</p>
+						<div>
+							<button type="button" onClick={() => setAttempt(attempt + 1)}>
+								Try again
+							</button>
+						</div>
+					</div>
+				) : (
+					<section className="wpanel">
+						<SkeletonRows label="Loading your usage" />
+					</section>
+				)}
 			</>
 		);
 
@@ -234,7 +257,7 @@ export function UsagePage({
 				value={
 					totalCalls > 0 && unpriced >= totalCalls
 						? "Price unavailable"
-						: usdWhole(totalCost)
+						: usd(totalCost)
 				}
 				note={
 					unpriced > 0 ? (
@@ -279,25 +302,28 @@ export function UsagePage({
 	}[metric];
 	const top = models.slice(0, 3);
 	const rest = models.slice(3);
+	// The top three keep their table colours; the rest share a neutral one.
 	const parts = [
-		...top.map((item) => ({
+		...top.map((item, i) => ({
+			key: key(item),
 			name: item.model_id,
 			value: Number(item.cost_micros),
-			label: allUnpriced(item)
-				? "No price"
-				: usdWhole(Number(item.cost_micros)),
+			label: allUnpriced(item) ? "No price" : usd(Number(item.cost_micros)),
+			colour: COLORS[i] ?? "#8a8f99",
 		})),
 		...(rest.length
 			? [
 					{
+						key: "other",
 						name: "Other models",
 						value: rest.reduce(
 							(sum, item) => sum + Number(item.cost_micros),
 							0,
 						),
-						label: usdWhole(
+						label: usd(
 							rest.reduce((sum, item) => sum + Number(item.cost_micros), 0),
 						),
+						colour: "#6b6f78",
 					},
 				]
 			: []),
@@ -325,7 +351,7 @@ export function UsagePage({
 					money={metric === "cost_micros"}
 					format={(value) =>
 						metric === "cost_micros"
-							? usdWhole(value)
+							? usd(value)
 							: Math.round(value).toLocaleString()
 					}
 				/>
@@ -338,6 +364,7 @@ export function UsagePage({
 						onClick={() => {
 							setView("models");
 							setDetail(null);
+							window.scrollTo(0, 0);
 						}}
 					>
 						View all
@@ -356,6 +383,7 @@ export function UsagePage({
 							setView("models");
 							const picked = models[index];
 							setDetail(index < 3 && picked ? key(picked) : null);
+							window.scrollTo(0, 0);
 						}}
 					/>
 				)}
@@ -435,6 +463,13 @@ export function UsagePage({
 											) : (
 												usd(item.cost_micros)
 											)}
+											{Number(item.unpriced_requests ?? 0) > 0 &&
+											!allUnpriced(item) ? (
+												<small className="wwarn wnote">
+													+ {Number(item.unpriced_requests).toLocaleString()}{" "}
+													with no price
+												</small>
+											) : null}
 										</td>
 									</tr>
 								);
@@ -463,7 +498,7 @@ export function UsagePage({
 							label={`Daily spend on ${chosen.model_id}`}
 							points={series(chosen.daily, days, "cost_micros")}
 							money
-							format={usdWhole}
+							format={usd}
 						/>
 					)}
 				</Panel>

@@ -83,13 +83,11 @@ export function MemoryPolicy({ identity }: { identity: Identity }) {
 
 	return (
 		<section className="panel" aria-label="Memory">
-			<div className="panel-head">
-				<h2>Memory</h2>
-				<small>
-					Whether HitchQuill may suggest what to remember from how people use
-					it. Nothing is used in a chat until the person accepts it.
-				</small>
-			</div>
+			<h2>Suggested memory</h2>
+			<p>
+				Choose who can opt in to suggestions from idle chats. Each person must
+				accept a suggestion before it is used.
+			</p>
 			<Failure message={error} />
 			{note ? (
 				<p className="hint" role="status">
@@ -101,11 +99,9 @@ export function MemoryPolicy({ identity }: { identity: Identity }) {
 				<div>
 					<strong>Developers</strong>
 					<p>
-						People using the developer view. Without a decision this is on
 						{saved.defaults.developer
-							? ""
-							: " only where the deployment allows it"}
-						.
+							? "Enabled by default."
+							: "Disabled by default."}
 					</p>
 				</div>
 				<Segmented
@@ -120,9 +116,10 @@ export function MemoryPolicy({ identity }: { identity: Identity }) {
 				<div>
 					<strong>Business users</strong>
 					<p>
-						People using the business view. Without a decision this is{" "}
-						{saved.defaults.business ? "on" : "off"}, because HitchQuill reads
-						their own messages from idle chats.
+						{saved.defaults.business
+							? "Enabled by default."
+							: "Disabled by default."}{" "}
+						Suggestions use the person's own messages.
 					</p>
 				</div>
 				<Segmented
@@ -133,12 +130,11 @@ export function MemoryPolicy({ identity }: { identity: Identity }) {
 				/>
 			</div>
 
+			<h3>What this means</h3>
 			<div className="access-foot">
-				<ul className="access-changes" aria-label="What this means">
-					{describeEffect(current).map((line) => (
-						<li key={line}>{line}</li>
-					))}
-				</ul>
+				{describeEffect(current).map((line) => (
+					<p key={line}>{line}</p>
+				))}
 				{saved.version > 0 && saved.updatedBy ? (
 					<p className="hint" role="status">
 						Last saved by {saved.updatedBy}.

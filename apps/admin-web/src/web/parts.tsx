@@ -152,8 +152,11 @@ export function DailyChart({
 	const n = data.length;
 	const top = Math.max(0, ...data.map((p) => p?.value ?? 0));
 	// Four even steps on a round unit, so the gridlines read cleanly.
+	// Counts step in whole numbers; money in round micro-dollar units.
 	const unit = top > 0 ? 0.25 * 10 ** Math.floor(Math.log10(top / 4)) : 1;
-	const step = top > 0 ? Math.ceil(top / 4 / unit) * unit : 1;
+	const raw =
+		top > 0 ? Math.ceil(Number((top / 4 / unit).toFixed(6))) * unit : 1;
+	const step = money ? raw : Math.max(1, Math.ceil(raw));
 	const xy = data.map(
 		(p, i) =>
 			[(i * 720) / Math.max(1, n - 1), 200 - ((p?.value ?? 0) * 50) / step] as [
@@ -247,29 +250,30 @@ export function DailyChart({
 	);
 }
 
-/** Dollars for a chart: whole cents, never four decimals. */
-export const usdWhole = (micros: number) =>
-	new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(
-		micros / 1_000_000,
-	);
-
 /** A ring of the top three and the rest, with a key that can be clicked. */
 export function Ring({
 	parts,
 	count,
 	onPick,
 }: {
-	parts: Array<{ name: string; value: number; label: string }>;
+	parts: Array<{
+		key: string;
+		name: string;
+		value: number;
+		label: string;
+		colour: string;
+	}>;
 	count: number;
 	onPick: (index: number) => void;
 }) {
-	const total = parts.reduce((sum, part) => sum + part.value, 0) || 1;
+	const sum = parts.reduce((total, part) => total + part.value, 0);
+	const total = sum || 1;
 	let start = 0;
 	const stops = parts
-		.map((part, i) => {
+		.map((part) => {
 			const from = start;
 			start += (part.value / total) * 100;
-			return `${COLORS[i]} ${from}% ${start}%`;
+			return `${part.colour} ${from}% ${start}%`;
 		})
 		.join(",");
 	return (
@@ -277,9 +281,11 @@ export function Ring({
 			<div
 				className="wring"
 				style={{
-					background: parts.length
-						? `conic-gradient(${stops})`
-						: "var(--wline)",
+					// Nothing priced yet: a plain ring rather than one colour's.
+					background:
+						parts.length && sum > 0
+							? `conic-gradient(${stops})`
+							: "var(--wline)",
 				}}
 			>
 				<div>
@@ -292,12 +298,14 @@ export function Ring({
 					<button
 						type="button"
 						className="wkey"
-						key={part.name}
+						key={part.key}
 						onClick={() => onPick(i)}
 					>
-						<i style={{ color: COLORS[i] }} />
-						{part.name}
-						<span>{((part.value / total) * 100).toFixed(1)}%</span>
+						<i style={{ color: part.colour }} />
+						<em title={part.name}>{part.name}</em>
+						<span>
+							{sum > 0 ? `${((part.value / total) * 100).toFixed(1)}%` : "—"}
+						</span>
 						<b>{part.label}</b>
 					</button>
 				))}

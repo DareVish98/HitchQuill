@@ -461,6 +461,80 @@ const routes = {
 			defaultEnabled: true,
 		},
 	],
+	// App health: a couple of crashes on an older version. Made up.
+	"/v1/admin/health": () => ({
+		range: {
+			from: new Date(now - 30 * DAY).toISOString(),
+			to: new Date(now).toISOString(),
+		},
+		totals: { events: 3, crashes: 2, startupFailures: 1, usersAffected: 2 },
+		daily: [
+			{ day: new Date(now - 9 * DAY).toISOString().slice(0, 10), events: 1 },
+			{ day: new Date(now - 2 * DAY).toISOString().slice(0, 10), events: 2 },
+		],
+		versions: [
+			{ appVersion: "2.0.1", events: 2, users: 1 },
+			{ appVersion: "2.0.0", events: 1, users: 1 },
+		],
+		users: [
+			{
+				userId: pat,
+				name: "pat.rivera@example.com",
+				events: 2,
+				lastSeen: new Date(now - 2 * DAY).toISOString(),
+				edition: "business",
+			},
+		],
+		causes: [
+			{
+				signal: "SIGTRAP",
+				exitCode: "",
+				errorCode: "",
+				phase: "render",
+				events: 2,
+			},
+		],
+		latest: [
+			{
+				at: new Date(now - 2 * DAY).toISOString(),
+				userId: pat,
+				type: "crash",
+				appVersion: "2.0.1",
+				os: "macOS 26.2",
+				exitCode: null,
+				signal: "SIGTRAP",
+				phase: "render",
+				errorCode: null,
+			},
+		],
+	}),
+	// What people wrote from the app. Made up.
+	"/v1/admin/feedback": () => ({
+		feedback: [
+			{
+				id: "fb-1",
+				status: "open",
+				userId: pat,
+				name: "pat.rivera@example.com",
+				edition: "business",
+				text: "The weekly summary is great. Could it include last week's numbers for comparison?",
+				appVersion: "2.0.1",
+				createdAt: new Date(now - 3 * 3600_000).toISOString(),
+				replies: [],
+			},
+			{
+				id: "fb-2",
+				status: "resolved",
+				userId: "11111111-aaaa-4bbb-8ccc-000000000003",
+				name: "jo.lindqvist@example.com",
+				edition: "developer",
+				text: "Switching folders in the chat list was slow on a big repo.",
+				appVersion: "2.0.0",
+				createdAt: new Date(now - 4 * DAY).toISOString(),
+				replies: [],
+			},
+		],
+	}),
 	"/v1/harnesses": () => [],
 	"/v1/budget-bumps/mine": () => ({ requests: [] }),
 	"/v1/admin/usage/users": () => ({ users: Object.keys(people).map(sum) }),

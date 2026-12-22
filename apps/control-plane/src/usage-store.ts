@@ -2606,7 +2606,7 @@ export class UsageStore implements PriceAdmin {
 		const lookback = days ? Math.min(Math.max(Math.trunc(days), 1), 366) : 0;
 		const since = lookback
 			? `now() - interval '${lookback} days'`
-			: "date_trunc('month',now())";
+			: "(date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')";
 		const unpriced =
 			"count(*) FILTER (WHERE price_snapshot_id IS NULL AND reported_cost_basis IS DISTINCT FROM 'table' AND NOT local_model)::text unpriced_requests";
 		const [totals, breakdown, byDay, denials] = await Promise.all([
@@ -2646,11 +2646,14 @@ export class UsageStore implements PriceAdmin {
 				  GROUP BY 1,2,3 ORDER BY 1`,
 				parameters,
 			),
+			// One person's refusals when the figures are theirs, so the share of
+			// their calls is theirs too.
 			this.pool.query(
 				`SELECT count(*)::text count FROM audit_events
 				  WHERE tenant_id=$1 AND outcome='denied'
+				    ${userId ? "AND actor_id=$2" : ""}
 				    AND occurred_at >= ${since}`,
-				[tenantId],
+				userId ? [tenantId, userId] : [tenantId],
 			),
 		]);
 		const dayRows = byDay.rows as Array<{

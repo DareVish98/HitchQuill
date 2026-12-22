@@ -51,7 +51,7 @@
 .web .whead nav,
 .web .wshell button,
 .web .wseg,
-.web summary,
+.web .wdetails summary,
 .web .wkey,
 .web .wflat,
 .web .wbutton,
@@ -568,6 +568,10 @@
 	padding-left: 0;
 }
 
+.web .wnote {
+	display: block;
+}
+
 .web .wtable td:last-child,
 .web .wtable th:last-child {
 	padding-right: 0;
@@ -1010,4 +1014,12 @@
 	.web .wadmin .figures {
 		grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
 	}
+}
+
+.web .wkey em {
+	font-style: normal;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }

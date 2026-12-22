@@ -764,6 +764,19 @@ suite("PostgreSQL usage, guardrails, and bump workflow", () => {
 			day(20),
 			day(2),
 		]);
+		// Refusals are the person's own on their page, everyone's without one.
+		for (const actor of ["user-1", "user-2", "user-2"])
+			await store.pool.query(
+				`INSERT INTO audit_events
+				 (tenant_id,id,actor_id,actor_role,action,resource_type,resource_id,outcome)
+				 VALUES($1,$2,$3,'user','POST /v1/x','http-endpoint','/v1/x','denied')`,
+				[tenantId, randomUUID(), actor],
+			);
+		const denials = async (userId?: string) =>
+			((await store.dashboard(tenantId, userId, 30)) as { denials: string })
+				.denials;
+		expect(await denials("user-1")).toBe("1");
+		expect(await denials()).toBe("3");
 	});
 
 	it("reconciliation asks for a call again when the server never got its time", async () => {

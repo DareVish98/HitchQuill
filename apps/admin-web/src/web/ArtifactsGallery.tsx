@@ -207,22 +207,28 @@ export function ArtifactsGallery({ csrfToken }: { csrfToken?: string }) {
 	const ownIds = useMemo(() => new Set((mine ?? []).map((i) => i.id)), [mine]);
 	const all = useMemo(() => {
 		const seen = new Map<string, Item>();
-		for (const item of [...(mine ?? []), ...shared]) seen.set(item.id, item);
+		// Your own copy last: only it carries the folder.
+		for (const item of [...shared, ...(mine ?? [])]) seen.set(item.id, item);
 		return seen;
 	}, [mine, shared]);
 	const item = chosen ? all.get(chosen) : undefined;
 	const owned = item ? ownIds.has(item.id) : false;
 
-	// Versions load when an item opens.
+	// Versions load when an item opens. A late answer for an item that is no
+	// longer open is dropped.
 	useEffect(() => {
 		setVersions(null);
-		if (!chosen || !ownIds.has(chosen)) return;
+		if (!chosen || !owned) return;
+		let live = true;
 		load<{ versions: Version[] }>(
 			`/v1/artifacts/${encodeURIComponent(chosen)}/versions`,
 		)
-			.then((body) => setVersions(body.versions))
-			.catch(() => setVersions([]));
-	}, [chosen, ownIds]);
+			.then((body) => live && setVersions(body.versions))
+			.catch(() => live && setVersions([]));
+		return () => {
+			live = false;
+		};
+	}, [chosen, owned]);
 
 	const inPlace = (entry: Item) =>
 		place === "public"
@@ -402,6 +408,7 @@ export function ArtifactsGallery({ csrfToken }: { csrfToken?: string }) {
 						>
 							<a
 								className="wcover-link"
+								aria-label={`Open ${item.title}`}
 								href={item.url}
 								target="_blank"
 								rel="noreferrer"
@@ -542,7 +549,9 @@ export function ArtifactsGallery({ csrfToken }: { csrfToken?: string }) {
 										? "Try other words."
 										: place === "public"
 											? "Nothing has been published to everyone yet."
-											: "Artifacts you publish from HitchQuill show up here."}
+											: place.startsWith("folder:") || place === "none"
+												? "Drag an artifact onto a folder on the left to file it."
+												: "Artifacts you publish from HitchQuill show up here."}
 								</EmptyState>
 							) : (
 								<div className="wcards">

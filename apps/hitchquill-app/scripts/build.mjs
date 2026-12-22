@@ -183,8 +183,8 @@ async function buildAdmin() {
 	writeFileSync(
 		resolve(target, "index.html"),
 		// The admin page is drawn for HitchQuill Code's webviews, which pad the
-		// body 20px at the sides; the app's frame gives it the same room.
-		'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/admin.css"><style>body{padding:0 20px}</style><title>Admin</title></head><body><div id="root"></div><script src="/host.js"></script><script src="/admin.js"></script></body></html>\n',
+		// body; in the app it gets the same edges as Headquarters (40px).
+		'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/admin.css"><style>body{padding:28px 40px 48px}</style><title>Admin</title></head><body><div id="root"></div><script src="/host.js"></script><script src="/admin.js"></script></body></html>\n',
 	);
 }
 

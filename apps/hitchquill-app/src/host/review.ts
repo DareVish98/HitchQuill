@@ -67,6 +67,7 @@ import {
 	RequestError,
 	text,
 } from "./check.js";
+import { refuseOnComputer, remoteOpen } from "./remote.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
 setDeveloperView(true);
@@ -1721,6 +1722,7 @@ async function snapshot(
 // The desktop: opening files and pages, the Trash.
 
 async function desktop(): Promise<typeof import("electron").shell> {
+	refuseOnComputer("Opening files and folders");
 	return (await import("electron")).shell;
 }
 
@@ -2127,7 +2129,7 @@ export const reviewHandlers: Handlers = {
 			const { transcript } = await load(context, chat);
 			if (!transcript.servers.some((server) => server.url === url))
 				throw new RequestError("That server is not this chat's");
-			await (await desktop()).openExternal(url);
+			if (!remoteOpen(url)) await (await desktop()).openExternal(url);
 			return { ok: true };
 		},
 	),
@@ -2176,28 +2178,31 @@ export const reviewHandlers: Handlers = {
 				new Set(kept.trashed ?? []),
 			).find((entry) => entry.id === itemId);
 			if (!item) throw new RequestError("That is not on this chat's list");
-			const shell = await desktop();
 			const shared = item.shared ?? item.url;
 			// Only a web page's link goes to the browser.
 			const link = shared && /^https:\/\//.test(shared) ? shared : undefined;
+			// A browser tab opens a page itself (remoteOpen); the desktop only
+			// for the person at the computer.
+			const openLink = async (url: string) => {
+				if (!remoteOpen(url)) await (await desktop()).openExternal(url);
+			};
 			if (op === "open") {
 				// A changed file opens as it is now; its published page is older.
-				if (link && !(item.path && item.changed))
-					await shell.openExternal(link);
+				if (link && !(item.path && item.changed)) await openLink(link);
 				else if (item.path) {
-					const failure = await shell.openPath(item.path);
+					const failure = await (await desktop()).openPath(item.path);
 					if (failure) throw new RequestError(failure);
 				}
 				return { ok: true };
 			}
 			if (op === "openLink") {
 				if (!link) throw new RequestError("It is not published");
-				await shell.openExternal(link);
+				await openLink(link);
 				return { ok: true };
 			}
 			if (op === "reveal") {
 				if (!item.path) throw new RequestError("It has no file");
-				shell.showItemInFolder(item.path);
+				(await desktop()).showItemInFolder(item.path);
 				return { ok: true };
 			}
 			if (op === "publish") {
@@ -2209,9 +2214,12 @@ export const reviewHandlers: Handlers = {
 				});
 				return { ok: true, url: result.url };
 			}
+			// Deleting is the computer's own: it trashes files there and can
+			// take a page down.
+			refuseOnComputer("Deleting");
 			// The file first: moving it can be undone, taking a page down cannot.
 			if (item.path && existsSync(item.path) && item.kind !== "canvas")
-				await shell.trashItem(item.path);
+				await (await desktop()).trashItem(item.path);
 			if (link && (page === "takedown" || !item.path)) {
 				const listed = await client.listArtifacts({ limit: 100 });
 				const found = listed.items.find((entry) => entry.url === link);

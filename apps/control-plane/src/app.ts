@@ -200,6 +200,26 @@ import {
 	type UsageEventInput,
 	UsageStore,
 } from "./usage-store.js";
+import {
+	BROWSER_ID,
+	BROWSER_PATH,
+	BROWSER_TICKET_PURPOSE,
+	type BrowserTicket,
+	type ComputerRegistry,
+	cleanBrowser,
+	DEVICE_PATH,
+	DEVICE_TICKET_PURPOSE,
+	type DeviceTicket,
+	hashSecret,
+	InMemoryComputerRegistry,
+	PostgresComputerRegistry,
+	PostgresTicketLedger,
+	TICKET_SECONDS as RELAY_TICKET_SECONDS,
+	RelayServer,
+	type RelayServerOptions,
+	relayReplicaUrl,
+	trustProxyFrom,
+} from "./web-relay.js";
 
 declare module "fastify" {
 	interface FastifyInstance {
@@ -960,6 +980,20 @@ export function createApp(
 		/** Opens a Kubernetes exec for a task terminal. Defaults to the
 		 * in-cluster connection when remote tasks come from the environment. */
 		terminalExec?: ExecOpener;
+		/** HitchQuill in the browser (docs/web-app.md): where computers'
+		 * connections are. Defaults to PostgreSQL (in memory in tests). */
+		computerRegistry?: ComputerRegistry;
+		/** This replica's address for the others (default: POD_IP). */
+		relayReplicaUrl?: string;
+		/** The relay's timings and ticket ledger (tests shorten them). */
+		relayOptions?: Pick<
+			RelayServerOptions,
+			| "heartbeatMs"
+			| "browserLifetimeMs"
+			| "deviceLifetimeMs"
+			| "renewGraceMs"
+			| "tickets"
+		>;
 		/** The Databricks credential remote-task pods use through the model
 		 * proxy. Defaults to HITCHQUILL_MODEL_PROXY_DATABRICKS_*. */
 		modelUpstream?: ModelUpstream;
@@ -973,6 +1007,9 @@ export function createApp(
 	} = {},
 ): FastifyInstance {
 	const app = Fastify({
+		// The address a browser asks from is the one the computer shows and
+		// cools down: behind the ingress, read it from the hops trusted.
+		trustProxy: trustProxyFrom(process.env.HITCHQUILL_TRUST_PROXY),
 		logger: {
 			...(options.logStream ? { stream: options.logStream } : {}),
 			serializers: {
@@ -3073,13 +3110,208 @@ export function createApp(
 						),
 				})
 			: undefined;
-	if (terminals) {
+	// ---- HitchQuill in the browser (docs/web-app.md) -------------------
+	// A person's own computer, driven from a browser tab: the app on the
+	// computer dials DEVICE_PATH, the tab BROWSER_PATH, and the relay passes
+	// requests and events between them. Off with HITCHQUILL_RELAY_DISABLED.
+	const computerRegistry: ComputerRegistry | undefined =
+		options.computerRegistry ??
+		(usageStore
+			? new PostgresComputerRegistry(usageStore.pool)
+			: process.env.NODE_ENV === "test" || !process.env.DATABASE_URL
+				? new InMemoryComputerRegistry()
+				: undefined);
+	const relay =
+		computerRegistry && process.env.HITCHQUILL_RELAY_DISABLED !== "true"
+			? new RelayServer({
+					seal: (value, purpose) => auth.sealValue(value, purpose),
+					open: (value, purpose) => auth.openValue(value, purpose),
+					registry: computerRegistry,
+					// One use per ticket across replicas; without a database
+					// there is one replica and the relay checks them itself.
+					...(usageStore
+						? {
+								tickets: new PostgresTicketLedger(usageStore.pool, () =>
+									now().getTime(),
+								),
+							}
+						: {}),
+					...((options.relayReplicaUrl ?? relayReplicaUrl(process.env))
+						? {
+								replicaUrl:
+									options.relayReplicaUrl ?? relayReplicaUrl(process.env),
+							}
+						: {}),
+					now: () => now().getTime(),
+					log: (message, detail) => app.log.warn(detail ?? {}, message),
+					...options.relayOptions,
+					audit: (event) =>
+						void operationalStore
+							.recordAudit({
+								tenantId: event.tenantId,
+								actorId: event.userId,
+								actorRole: "user",
+								action:
+									event.event === "browser action" && event.action
+										? `web app browser ${event.action}`
+										: `web app ${event.event}`,
+								resourceType: "computer",
+								resourceId: event.computerId,
+								outcome: "allowed",
+								...(event.browser
+									? {
+											metadata: {
+												browser: event.browser.id,
+												userAgent: event.browser.agent,
+												address: event.browser.address,
+											},
+										}
+									: {}),
+							})
+							.catch((error) =>
+								app.log.warn({ err: error }, "could not audit the web app"),
+							),
+				})
+			: undefined;
+	const relayOff = (reply: FastifyReply) =>
+		reply.code(503).send({ error: "HitchQuill in the browser is turned off" });
+	const COMPUTER_ID = z.string().regex(/^[0-9a-f-]{36}$/);
+	const notWorker = (context: AuthContext, reply: FastifyReply) => {
+		if (context.runId === undefined) return false;
+		void reply.code(403).send({ error: "not for task tokens" });
+		return true;
+	};
+	// The app on a computer, before it dials in: a ticket for its line.
+	app.post("/v1/relay/device-ticket", async (request, reply) => {
+		const context = requiredAuth(requestAuth, request);
+		if (notWorker(context, reply)) return reply;
+		if (!relay) return relayOff(reply);
+		const body = z
+			.object({
+				computerId: COMPUTER_ID,
+				name: z
+					.string()
+					.trim()
+					.min(1)
+					.max(80)
+					.regex(/^\P{Cc}+$/u),
+				/** Made on the computer when its owner turned this on. */
+				secret: z.string().regex(/^[A-Za-z0-9_-]{32,128}$/),
+			})
+			.parse(request.body);
+		if (!computerRegistry) return relayOff(reply);
+		const owned = await computerRegistry.claim(
+			{
+				tenantId: context.tenantId,
+				userId: context.userId,
+				computerId: body.computerId,
+				name: body.name,
+			},
+			hashSecret(body.secret),
+		);
+		if (!owned)
+			return reply.code(409).send({
+				error: "another device holds that computer id",
+				code: "computer_id_taken",
+			});
+		const ticket: DeviceTicket = {
+			tenantId: context.tenantId,
+			userId: context.userId,
+			computerId: body.computerId,
+			name: body.name,
+			expiresAt: now().getTime() + RELAY_TICKET_SECONDS * 1_000,
+			jti: randomUUID(),
+		};
+		return {
+			path: DEVICE_PATH,
+			ticket: auth.sealValue(ticket, DEVICE_TICKET_PURPOSE),
+		};
+	});
+	// The person's computers, for the browser's picker.
+	app.get("/v1/web/computers", async (request, reply) => {
+		const context = requiredAuth(requestAuth, request);
+		if (notWorker(context, reply)) return reply;
+		if (!relay || !computerRegistry) return relayOff(reply);
+		const computers = await computerRegistry.list(
+			context.tenantId,
+			context.userId,
+			now(),
+		);
+		return {
+			computers: computers.map(({ replicaUrl: _where, ...rest }) => rest),
+			...(context.name ? { name: context.name } : {}),
+		};
+	});
+	app.delete("/v1/web/computers/:id", async (request, reply) => {
+		const context = requiredAuth(requestAuth, request);
+		if (notWorker(context, reply)) return reply;
+		if (!relay || !computerRegistry) return relayOff(reply);
+		const { id } = z.object({ id: COMPUTER_ID }).parse(request.params);
+		const key = {
+			tenantId: context.tenantId,
+			userId: context.userId,
+			computerId: id,
+		};
+		const found = await computerRegistry.find(key, now());
+		if (!found) return reply.code(404).send({ error: "computer not found" });
+		if (found.online)
+			return reply.code(409).send({
+				error:
+					"that computer is connected; turn it off in the app on the computer first",
+			});
+		await computerRegistry.forget(key);
+		return { ok: true };
+	});
+	// A browser tab, before it opens its socket: a ticket for one computer
+	// of its own.
+	app.post("/v1/web/ticket", async (request, reply) => {
+		const context = requiredAuth(requestAuth, request);
+		if (notWorker(context, reply)) return reply;
+		if (!relay || !computerRegistry) return relayOff(reply);
+		const { computerId, browserId } = z
+			.object({
+				computerId: COMPUTER_ID,
+				// The page's own id for this browser, so the computer can
+				// remember browsers it has paired with.
+				// A random UUID the page keeps: nothing that could name a
+				// property (constructor, __proto__) on the computer's side.
+				browserId: z.string().regex(BROWSER_ID),
+			})
+			.parse(request.body);
+		const key = {
+			tenantId: context.tenantId,
+			userId: context.userId,
+			computerId,
+		};
+		if (!(await computerRegistry.find(key, now())))
+			return reply.code(404).send({ error: "computer not found" });
+		const ticket: BrowserTicket = {
+			...key,
+			expiresAt: now().getTime() + RELAY_TICKET_SECONDS * 1_000,
+			jti: randomUUID(),
+			browser: cleanBrowser({
+				id: browserId,
+				agent: request.headers["user-agent"] ?? "",
+				address: request.ip,
+			}),
+		};
+		return {
+			path: BROWSER_PATH,
+			ticket: auth.sealValue(ticket, BROWSER_TICKET_PURPOSE),
+		};
+	});
+	if (terminals || relay) {
 		app.server.on("upgrade", (request, socket, head) => {
-			if (!terminals.handleUpgrade(request, socket, head)) socket.destroy();
+			if (terminals?.handleUpgrade(request, socket, head)) return;
+			if (relay?.handleUpgrade(request, socket, head)) return;
+			socket.destroy();
 		});
-		// Before the server stops taking connections: open terminals would
-		// otherwise keep it waiting.
-		app.addHook("preClose", async () => terminals.close());
+		// Before the server stops taking connections: open terminals and
+		// computers' lines would otherwise keep it waiting.
+		app.addHook("preClose", async () => {
+			terminals?.close();
+			relay?.close();
+		});
 	}
 	/** Cancels the person's own cloud task, or says it already finished.
 	 * The route and a scheduled run's "Stop" both come here. */

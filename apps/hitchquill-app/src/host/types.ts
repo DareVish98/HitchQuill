@@ -35,6 +35,20 @@ export type HostContext = {
 	/** Reads the folder list again at once (after one is added or removed). */
 	forgetFolders?(): void;
 	appVersion: string;
+	/** Using this computer from a browser tab (docs/web-app.md), where the
+	 * app offers it. */
+	remoteControl?: {
+		state(): Promise<RemoteControlState>;
+		set(enabled: boolean): Promise<RemoteControlState>;
+		/** Every browser tab off this computer now, and every browser it
+		 * paired with forgotten: they need a new code to come back. */
+		disconnectAll(): Promise<void>;
+		/** Refuses one browser waiting to pair. */
+		denyPairing(session: string): void;
+		/** The person signed in, out, or as someone else: the line stops, and
+		 * starts again only for a person who turned it on themselves. */
+		accountChanged(): Promise<void>;
+	};
 	/** Installing a newer version of the app, where this copy can. */
 	updates?: {
 		state(): import("./updater.js").UpdateState;
@@ -60,3 +74,22 @@ export function handler<P>(
 ): Handler<never> {
 	return { check, run } as unknown as Handler<never>;
 }
+
+export type RemoteControlState = {
+	/** The person turned it on. */
+	enabled: boolean;
+	/** The build has a team server to go through. */
+	available: boolean;
+	connected: boolean;
+	browsers: number;
+	problem?: string;
+	/** Where the browser opens it (the team server's /app). */
+	url?: string;
+	/** Browsers asking to pair, with the code to type in each. */
+	pairing?: Array<{
+		session: string;
+		code: string;
+		agent: string;
+		address: string;
+	}>;
+};

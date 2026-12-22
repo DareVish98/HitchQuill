@@ -1,0 +1,151 @@
+/* HitchQuill in the browser: the start card, the reconnect banner and the
+ * note for a link the browser would not open by itself. */
+.hq-web-start {
+	display: grid;
+	place-items: center;
+	min-height: 100%;
+	padding: 40px 24px;
+	box-sizing: border-box;
+}
+
+.hq-web-card {
+	width: min(520px, 100%);
+	padding: 32px;
+	border-radius: 14px;
+	background: var(--vscode-sideBar-background, #1b1c1f);
+	border: 1px solid var(--vscode-panel-border, rgba(255, 255, 255, 0.08));
+	color: var(--vscode-foreground, #f5f3f0);
+}
+
+.hq-web-card h1 {
+	margin: 0 0 12px;
+	font-size: 22px;
+	font-weight: 600;
+}
+
+.hq-web-card p {
+	margin: 0 0 10px;
+	line-height: 1.5;
+	color: var(--vscode-descriptionForeground, #b7b3ad);
+}
+
+.hq-web-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 20px;
+}
+
+.hq-web-computers {
+	display: grid;
+	gap: 8px;
+	margin-top: 16px;
+}
+
+button.hq-web-computer {
+	display: grid;
+	grid-template-columns: auto 1fr auto;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	padding: 12px 14px;
+	border-radius: 10px;
+	border: 1px solid var(--vscode-panel-border, rgba(255, 255, 255, 0.08));
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+button.hq-web-computer:hover:not(:disabled),
+button.hq-web-computer:focus-visible {
+	border-color: var(--hq-accent, #ff643e);
+	outline: none;
+}
+
+button.hq-web-computer.offline {
+	opacity: 0.55;
+	cursor: default;
+}
+
+.hq-web-state {
+	font-size: 12px;
+	color: var(--vscode-descriptionForeground, #b7b3ad);
+}
+
+.hq-web-banner {
+	position: fixed;
+	left: 50%;
+	bottom: 40px;
+	transform: translateX(-50%);
+	z-index: 1000;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 10px 16px;
+	border-radius: 10px;
+	background: #3a2a1a;
+	color: #f5f3f0;
+	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.hq-web-banner[hidden] {
+	display: none;
+}
+
+.hq-web-link {
+	position: fixed;
+	right: 24px;
+	bottom: 40px;
+	z-index: 1000;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 10px 14px;
+	border-radius: 10px;
+	background: var(--vscode-sideBar-background, #1b1c1f);
+	border: 1px solid var(--vscode-panel-border, rgba(255, 255, 255, 0.12));
+	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.hq-web-link a {
+	color: var(--hq-accent, #ff643e);
+}
+
+.hq-web-link button {
+	border: 0;
+	background: transparent;
+	color: inherit;
+	cursor: pointer;
+}
+
+/* The top bar has no window buttons to make room for in a browser. */
+.hq-web .titlebar {
+	padding-left: 0;
+}
+
+.hq-web-pair {
+	display: flex;
+	gap: 8px;
+	margin-top: 12px;
+}
+
+.hq-web-pair input {
+	flex: 1;
+	min-width: 0;
+	padding: 8px 10px;
+	border-radius: 6px;
+	border: 1px solid var(--vscode-input-border, #555);
+	background: var(--vscode-input-background, transparent);
+	color: inherit;
+	font: inherit;
+	font-size: 18px;
+	letter-spacing: 0.3em;
+	font-variant-numeric: tabular-nums;
+}
+
+.hq-web-problem {
+	min-height: 1.2em;
+	color: var(--vscode-errorForeground, #f48771);
+}

@@ -60,6 +60,7 @@ import {
 	record,
 	text,
 } from "./check.js";
+import { detached, isRemote, refuseOnComputer } from "./remote.js";
 import type { Folder, Handlers, HostContext } from "./types.js";
 import { handler } from "./types.js";
 
@@ -655,6 +656,8 @@ const DAEMON_WAIT_MS = 8_000;
 async function systemClipboard(): Promise<
 	{ writeText(text: string): void; readText(): string } | undefined
 > {
+	// A browser tab copies and pastes in the browser.
+	if (isRemote()) return undefined;
 	try {
 		const electron = (await import("electron")) as unknown as {
 			clipboard?: { writeText(text: string): void; readText(): string };
@@ -1433,6 +1436,7 @@ export class ScheduledService {
 			const cloudExisting =
 				form.id && !existing ? await this.cloudTask(form.id) : undefined;
 			const before = existing ?? cloudExisting;
+			if (cloudExisting) refuseOnComputer("Changing a cloud task");
 			if (form.id && !before)
 				throw new ScheduledTaskError(
 					"That task no longer exists. It may have been deleted elsewhere.",
@@ -1697,6 +1701,7 @@ export class ScheduledService {
 		const cloud = this.cloud();
 		if (!cloud?.pickFiles || !cloud.describeFiles)
 			throw new ScheduledTaskError(NO_CLOUD);
+		refuseOnComputer("Choosing files");
 		const paths = await cloud.pickFiles(startAt);
 		if (!paths?.length) return;
 		this.filesDraft = { key, paths, ...(await cloud.describeFiles(paths)) };
@@ -2003,11 +2008,23 @@ export const scheduledHandlers: Handlers = {
 			allowChanges: flag(input.allowChanges, "allowChanges"),
 			allowPosting: flag(input.allowPosting, "allowPosting"),
 		}),
-		({ form, ...consent }, context) =>
-			scheduledService(context).save(form, consent),
+		async ({ form, ...consent }, context) => {
+			const service = scheduledService(context);
+			if (!isRemote()) return service.save(form, consent);
+			// From a browser tab a task is saved paused, new or edited: only
+			// the person at the computer turns it on (scheduled.setEnabled).
+			if (!form.id) return service.save({ ...form, enabled: false }, consent);
+			const saved = await service.save(
+				{ ...form, runAfterSave: false },
+				consent,
+			);
+			if (saved.id) await service.setEnabled(saved.id, false);
+			return saved;
+		},
 	),
 	"scheduled.runNow": handler(taskId, async ({ id: task }, context) => {
-		await scheduledService(context).runNow(task);
+		// The run goes on after the request: not as the browser's (remote.ts).
+		await detached(() => scheduledService(context).runNow(task));
 		return { ok: true };
 	}),
 	"scheduled.setEnabled": handler(

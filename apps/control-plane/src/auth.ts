@@ -77,6 +77,14 @@ export function clientScopeAllows(
 		)
 	)
 		return true;
+	// HitchQuill in the browser: the app on a computer asks for its line to
+	// the server (docs/web-app.md). The handler gives only the person's own.
+	if (
+		scopes.includes("tasks") &&
+		method === "POST" &&
+		path === "/v1/relay/device-ticket"
+	)
+		return true;
 	// The files a task brings: upload, and delete one (the user's own).
 	if (
 		scopes.includes("tasks") &&

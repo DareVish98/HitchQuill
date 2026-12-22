@@ -8,6 +8,7 @@ import { chatHandlers } from "./chat.js";
 import { headquartersHandlers } from "./headquarters.js";
 import { libraryHandlers } from "./library.js";
 import { orchestrationHandlers } from "./orchestrations.js";
+import { remoteControlHandlers } from "./remote-control.js";
 import { reviewHandlers } from "./review.js";
 import { scheduledHandlers } from "./scheduled.js";
 import type { Handlers } from "./types.js";
@@ -25,6 +26,7 @@ export function allHandlers(): Handlers {
 		orchestrationHandlers,
 		scheduledHandlers,
 		libraryHandlers,
+		remoteControlHandlers,
 	])
 		for (const [name, entry] of Object.entries(group)) {
 			if (Object.hasOwn(merged, name))

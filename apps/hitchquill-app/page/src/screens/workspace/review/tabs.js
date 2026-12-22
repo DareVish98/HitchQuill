@@ -18,6 +18,11 @@ import {
 
 /** The tabs, in the shell's order (Cloud needs a HitchQuill server; the app
  * has none, so it is left out, as the shell does without one). */
+/** Whether this page is HitchQuill in a browser tab (page/src/web/). */
+export function inBrowserTab() {
+	return Boolean(/** @type {any} */ (globalThis).hqWeb);
+}
+
 export function tabsFor(hasPlan) {
 	return [
 		["made", "Made for you"],
@@ -25,7 +30,9 @@ export function tabsFor(hasPlan) {
 		...(hasPlan ? [["plan", "Plan"]] : []),
 		["files", "Files"],
 		["terminal", "Terminal"],
-		["browser", "Browser"],
+		// The app's own browser is a window on the computer: from a browser
+		// tab (docs/web-app.md) links open in the person's own browser instead.
+		...(inBrowserTab() ? [] : [["browser", "Browser"]]),
 		["details", "Details"],
 	];
 }

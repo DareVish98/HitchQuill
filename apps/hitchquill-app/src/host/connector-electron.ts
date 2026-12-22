@@ -7,6 +7,7 @@ import { resolve } from "node:path";
 import { app, safeStorage, shell } from "electron";
 import { EncryptedFileStore } from "./account-secrets.js";
 import { type ConnectorDeps, openableSignInUrl } from "./connector-auth.js";
+import { refuseOnComputer } from "./remote.js";
 
 export function electronConnectorDeps(): ConnectorDeps {
 	return {
@@ -21,6 +22,7 @@ export function electronConnectorDeps(): ConnectorDeps {
 			},
 		),
 		async openBrowser(url) {
+			refuseOnComputer("Signing in to a connector");
 			if (!openableSignInUrl(url)) return false;
 			try {
 				await shell.openExternal(url);

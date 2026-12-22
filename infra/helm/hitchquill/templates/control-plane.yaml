@@ -44,6 +44,16 @@ spec:
             - name: http
               containerPort: 4310
           env:
+            # Where other replicas reach this one, to pass a browser tab to the
+            # replica its computer is connected to (docs/web-app.md).
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            {{- with .Values.config.trustProxy }}
+            - name: HITCHQUILL_TRUST_PROXY
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.config.oidcIssuer }}
             - name: HITCHQUILL_OIDC_ISSUER
               value: {{ . | quote }}

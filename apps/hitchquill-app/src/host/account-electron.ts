@@ -19,6 +19,7 @@ import { signInToDatabricks } from "../../../../packages/sdk-typescript/src/loca
 import { loadBuildConfig } from "./account-config.js";
 import { EncryptedFileStore } from "./account-secrets.js";
 import type { AccountDeps } from "./account-service.js";
+import { isRemote, refuseOnComputer, remoteOpen } from "./remote.js";
 
 /** dist/: the main bundle, with the build's config.json beside it. */
 const here = dirname(fileURLToPath(import.meta.url));
@@ -54,6 +55,7 @@ export function electronAccountDeps(): AccountDeps {
 		env,
 		fetch: globalThis.fetch,
 		async openBrowser(url) {
+			if (isRemote()) return remoteOpen(url);
 			if (!/^https:\/\/|^http:\/\/localhost[:/]/.test(url)) return false;
 			try {
 				await shell.openExternal(url);
@@ -62,7 +64,10 @@ export function electronAccountDeps(): AccountDeps {
 				return false;
 			}
 		},
-		clipboard: (text) => clipboard.writeText(text),
+		clipboard: (text) => {
+			refuseOnComputer("The clipboard");
+			clipboard.writeText(text);
+		},
 		notify(notice) {
 			if (!Notification.isSupported()) return Promise.resolve("unsupported");
 			return new Promise((done) => {

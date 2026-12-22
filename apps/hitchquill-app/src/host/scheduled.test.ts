@@ -30,6 +30,7 @@ vi.mock(
 );
 
 import { dispatch } from "./dispatch.js";
+import { dispatchRemote, ON_COMPUTER } from "./remote.js";
 import {
 	CLOUD_ACT_KINDS,
 	catchUpPrompt,
@@ -46,7 +47,7 @@ import {
 	scheduledHandlers,
 	templateText,
 } from "./scheduled.js";
-import type { HostContext } from "./types.js";
+import { type HostContext, handler } from "./types.js";
 
 const SCHEDULE = { kind: "daily", time: "09:00", timezone: "UTC" };
 
@@ -187,6 +188,57 @@ beforeEach(() => {
 
 afterEach(() => {
 	rmSync(dir, { recursive: true, force: true });
+});
+
+describe("scheduled tasks from a browser tab", () => {
+	it("saves a task paused, new or edited, and runs nothing on an edit", async () => {
+		const saved: Array<Record<string, unknown>> = [];
+		const paused: Array<[string, boolean]> = [];
+		const save = vi
+			.spyOn(ScheduledService.prototype, "save")
+			.mockImplementation(async (task) => {
+				saved.push(task as never);
+				return { id: "t1" };
+			});
+		const enable = vi
+			.spyOn(ScheduledService.prototype, "setEnabled")
+			.mockImplementation(async (task, on) => {
+				paused.push([task, on]);
+			});
+		try {
+			const fromBrowser = (task: Record<string, unknown>) =>
+				dispatchRemote(
+					scheduledHandlers,
+					{ kind: "scheduled.save", form: task },
+					context,
+					undefined,
+					new Set(["scheduled.save"]),
+				);
+			await fromBrowser(form({ enabled: true, runAfterSave: true }));
+			expect(saved[0]).toMatchObject({ enabled: false });
+			expect(paused).toEqual([]);
+			// An enabled task edited from a browser: saved, then paused.
+			await fromBrowser(form({ id: "t1", runAfterSave: true }));
+			expect(saved[1]).toMatchObject({ runAfterSave: false });
+			expect(paused).toEqual([["t1", false]]);
+			// On the computer, a new task is on as asked, and an edit keeps it.
+			await dispatch(
+				scheduledHandlers,
+				{ kind: "scheduled.save", form: form({ enabled: true }) },
+				context,
+			);
+			await dispatch(
+				scheduledHandlers,
+				{ kind: "scheduled.save", form: form({ id: "t1" }) },
+				context,
+			);
+			expect(saved[2]).toMatchObject({ enabled: true });
+			expect(paused).toHaveLength(1);
+		} finally {
+			save.mockRestore();
+			enable.mockRestore();
+		}
+	});
 });
 
 describe("the form's checks", () => {
@@ -603,6 +655,30 @@ describe("cloud tasks, with a server", () => {
 			},
 		};
 	}
+
+	it("lets a browser tab neither change nor move a cloud task", async () => {
+		const tasks = service(cloud());
+		await tasks.snapshot();
+		const fromBrowser = (task: Record<string, unknown>) =>
+			dispatchRemote(
+				{
+					"test.save": handler(
+						() => ({}),
+						() => tasks.save(checkForm(task), consent()),
+					),
+				},
+				{ kind: "test.save" },
+				context,
+				undefined,
+				new Set(["test.save"]),
+			);
+		for (const place of ["cloud", "computer"]) {
+			const answer = await fromBrowser(form({ id: "cloud-1", place }));
+			expect(
+				answer.ok && (answer.result as { error?: string }).error,
+			).toContain(ON_COMPUTER);
+		}
+	});
 
 	it("lists cloud tasks with their answer and answers the run page", async () => {
 		const server = cloud();

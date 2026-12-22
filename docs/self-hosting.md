@@ -83,7 +83,10 @@ checkout instead of pulling them, run `docker compose build` first.
 The admin site is at `https://<your-hostname>/`. Caddy sends `/health`,
 `/install`, `/download*`, `/auth*`, `/v1*` and `/artifact*` to the control
 plane, `/api/*` to the control plane on behalf of the admin site, and
-everything else to the admin site.
+everything else to the admin site. The admin site also serves the HitchQuill
+app for the browser at `https://<your-hostname>/app/`: turn on "Use this
+computer from the browser" in the app's profile menu to use it (see
+[HitchQuill in the browser](web-app.md)).
 
 ### 4. Point the app at it
 
@@ -239,6 +242,7 @@ All control-plane settings are environment variables.
 | `HITCHQUILL_ADMIN_USERS`                                                                                                                                                                                            | Comma-separated admin emails or subject IDs                                                                              |
 | `HITCHQUILL_COOKIE_ENCRYPTION_KEY`                                                                                                                                                                                  | 32-byte base64 key for sessions, app tokens and view grants. Changing it signs everyone out                              |
 | `HITCHQUILL_SESSION_TTL_SECONDS`, `HITCHQUILL_CLIENT_TOKEN_TTL_SECONDS`                                                                                                                                             | Browser session and app token lifetimes (app tokens default to the session lifetime, 8 hours)                            |
+| `HITCHQUILL_TRUST_PROXY` | The proxies whose `X-Forwarded-For` the control plane believes: a hop count, or addresses/CIDR ranges, comma separated (the self-host compose file sets `1` for Caddy). Unset trusts none |
 | `HITCHQUILL_SECRET_KEYS`, `HITCHQUILL_SECRET_REWRAP`                                                                                                                                                                | Keys for stored sign-ins and secrets used by cloud tasks; see [Cloud tasks](remote-tasks.md#stored-sign-ins-and-secrets) |
 | `HITCHQUILL_CONNECTION_HOSTS`                                                                                                                                                                                       | Extra hosts (`host` or `*.suffix`) allowed for stored Databricks sign-ins                                                |
 | `HITCHQUILL_PRICE_SEED`, `HITCHQUILL_PRICE_SEED_FILE`                                                                                                                                                               | Model prices: `off`, or a seed file (default `apps/control-plane/seed/model-prices.json`)                                |

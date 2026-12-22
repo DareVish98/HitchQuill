@@ -15,6 +15,8 @@ import { watchMcpTokens } from "./host/connector-auth.js";
 import { dispatch } from "./host/dispatch.js";
 import { Folders } from "./host/folders.js";
 import { allHandlers } from "./host/index.js";
+import { isRemote, remoteOpen } from "./host/remote.js";
+import { remoteControlService } from "./host/remote-service.js";
 import {
 	resumeAfterUpdate,
 	resumeMarkerPath,
@@ -60,6 +62,10 @@ const folders = new Folders({
 	log: (message) => console.log(`[daemon] ${message}`),
 });
 
+const ON = " works only in HitchQuill on the computer, not from the browser";
+/** For openPath, which answers with an error message rather than throwing. */
+const onComputer = (what: string) => Promise.resolve(`${what}${ON}`);
+
 const attaching = new Set<string>();
 const context: HostContext = {
 	async client(folder) {
@@ -84,16 +90,29 @@ const context: HostContext = {
 		for (const window of BrowserWindow.getAllWindows())
 			if (!window.isDestroyed())
 				window.webContents.send("hq:event", { topic, ...payload });
+		// And to the browser tabs using this computer, if any.
+		remote.event({ topic, ...payload });
 	},
 	settings,
 	async openExternal(target) {
+		// From a browser tab: the tab opens links itself, and files are not
+		// opened at a computer nobody is sitting at.
+		if (remoteOpen(target)) return;
 		if (/^https:\/\//.test(target)) await shell.openExternal(target);
 		else if (target.startsWith("/")) shell.showItemInFolder(target);
 	},
-	openPath: (path) => shell.openPath(path),
-	trashItem: (path) => shell.trashItem(path),
-	showItemInFolder: (path) => shell.showItemInFolder(path),
+	openPath: async (path) =>
+		isRemote() ? onComputer("Opening files") : shell.openPath(path),
+	trashItem: async (path) => {
+		if (isRemote()) throw new Error(`Moving files to the Trash${ON}`);
+		await shell.trashItem(path);
+	},
+	showItemInFolder: (path) => {
+		if (isRemote()) throw new Error(`Showing files in Finder${ON}`);
+		shell.showItemInFolder(path);
+	},
 	async pickFile(options = {}) {
+		if (isRemote()) throw new Error(`Choosing a file${ON}`);
 		const window = BrowserWindow.getFocusedWindow();
 		const pick = {
 			...(options.title ? { title: options.title } : {}),
@@ -213,6 +232,16 @@ function openWindow() {
 	return window;
 }
 
+// ---- Using this computer from the browser (docs/web-app.md) -----------
+// Off until the person turns it on; then the computer keeps a line open to
+// the team server, and browser tabs of the same person use it through there.
+const remote = remoteControlService({
+	context,
+	handlers,
+	log: (message) => console.log(`[browser] ${message}`),
+});
+context.remoteControl = remote;
+
 ipcMain.handle("hq:request", async (event, input: unknown) => {
 	if (!event.senderFrame?.url.startsWith("file://"))
 		throw new Error("Not the HitchQuill page");
@@ -227,6 +256,9 @@ app.whenReady().then(async () => {
 	await settleUpdate();
 	openWindow();
 	watchForUpdates();
+	void remote
+		.resume()
+		.catch((error) => console.log(`[browser] not started: ${String(error)}`));
 	// The installer stopped the folders' agents to update them: their chats
 	// carry on now, in agents of this version.
 	void resumeAfterUpdate({

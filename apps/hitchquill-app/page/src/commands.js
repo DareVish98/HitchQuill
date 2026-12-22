@@ -12,7 +12,12 @@ import {
 	setupProvider,
 	showShortcuts,
 } from "./account/dialogs.js";
-import { restartDaemons, signIn, signOut } from "./account/index.js";
+import {
+	restartDaemons,
+	signIn,
+	signOut,
+	toggleRemoteControl,
+} from "./account/index.js";
 
 /** @typedef {import("./context.js").ScreenContext} ScreenContext */
 
@@ -47,6 +52,8 @@ export const COMMANDS = {
 	},
 	"hitchquill.signOut": () => signOut(),
 	"hitchquill.restartDaemon": () => restartDaemons(),
+	// This app only: using this computer from a browser (docs/web-app.md).
+	"hitchquill.remoteControl": () => toggleRemoteControl(),
 };
 
 /** @param {{ command: string }} item */

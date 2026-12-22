@@ -5,7 +5,9 @@
 // Run it with HOME set to an empty folder (scripts/release-mac-app.sh does),
 // so it never touches the person's own chats or daemons.
 import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const [app, version] = process.argv.slice(2);
@@ -44,10 +46,14 @@ async function until(what, check, ms = 60_000) {
 }
 
 const port = await freePort();
+// Its own empty profile: macOS gives the app the person's real Application
+// Support folder whatever HOME says, and saved sign-ins there make the app
+// wait on a keychain prompt that no one is there to answer.
+const profile = mkdtempSync(join(tmpdir(), "hitchquill-smoke-profile-"));
 const log = [];
 const child = spawn(
 	join(app, "Contents/MacOS/HitchQuill"),
-	[`--remote-debugging-port=${port}`],
+	[`--remote-debugging-port=${port}`, `--user-data-dir=${profile}`],
 	{
 		env: { ...process.env, HITCHQUILL_SKIP_LOGIN: "1" },
 		stdio: ["ignore", "pipe", "pipe"],
@@ -160,4 +166,5 @@ try {
 			stdio: "ignore",
 		},
 	);
+	rmSync(profile, { recursive: true, force: true });
 }

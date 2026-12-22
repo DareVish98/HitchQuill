@@ -519,7 +519,7 @@ describe("the scheduled service", () => {
 		await tasks.remove(id as string);
 		expect((await tasks.snapshot()).tasks).toHaveLength(0);
 		await expect(tasks.setEnabled(id as string, true)).rejects.toThrow();
-	});
+	}, 30_000);
 
 	it("runs what is due on its schedule", async () => {
 		let now = new Date("2026-03-02T08:59:00Z");

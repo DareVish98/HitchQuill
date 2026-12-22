@@ -313,3 +313,23 @@ export function Ring({
 		</>
 	);
 }
+
+/** A model id as people say it: claude-opus-5-5 → Claude Opus 5.5,
+ * gpt-6-sol → GPT-6 Sol. Ids it does not recognise come back as they are. */
+export function modelName(id: string): string {
+	const parts = id.split(/[-_]/).filter(Boolean);
+	if (parts.length < 2) return id;
+	const words: string[] = [];
+	for (const part of parts) {
+		const previous = words.at(-1);
+		if (/^\d+(\.\d+)?$/.test(part) && previous !== undefined) {
+			if (/\d$/.test(previous)) words[words.length - 1] = `${previous}.${part}`;
+			else if (previous === "GPT") words[words.length - 1] = `GPT-${part}`;
+			else words.push(part);
+		} else if (/^gpt$/i.test(part)) words.push("GPT");
+		else if (/^[a-z]+$/i.test(part))
+			words.push(`${part.charAt(0).toUpperCase()}${part.slice(1)}`);
+		else return id;
+	}
+	return words.join(" ");
+}

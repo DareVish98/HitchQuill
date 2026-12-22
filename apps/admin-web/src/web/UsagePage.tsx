@@ -7,6 +7,7 @@ import {
 	DailyChart,
 	daysFrom,
 	Flat,
+	modelName,
 	Panel,
 	type Point,
 	Ring,
@@ -185,7 +186,7 @@ export function UsagePage({
 	const days = useMemo(() => daysFrom(periodStart(period)), [period]);
 	const models = dashboard?.breakdown ?? [];
 	const key = (item: (typeof models)[number]) =>
-		`${item.provider_id}/${item.model_id}`;
+		`${item.provider_id}/${modelName(item.model_id)}`;
 	const totalCalls = models.reduce(
 		(sum, item) => sum + Number(item.requests),
 		0,
@@ -306,7 +307,7 @@ export function UsagePage({
 	const parts = [
 		...top.map((item, i) => ({
 			key: key(item),
-			name: item.model_id,
+			name: modelName(item.model_id),
 			value: Number(item.cost_micros),
 			label: allUnpriced(item) ? "No price" : usd(Number(item.cost_micros)),
 			colour: COLORS[i] ?? "#8a8f99",
@@ -484,7 +485,7 @@ export function UsagePage({
 		<>
 			{chosen ? (
 				<Panel
-					title={chosen.model_id}
+					title={modelName(chosen.model_id)}
 					right={
 						<Flat icon="close" onClick={() => setDetail(null)}>
 							Close
@@ -495,7 +496,7 @@ export function UsagePage({
 						<p>Pricing is pending for this model.</p>
 					) : (
 						<DailyChart
-							label={`Daily spend on ${chosen.model_id}`}
+							label={`Daily spend on ${modelName(chosen.model_id)}`}
 							points={series(chosen.daily, days, "cost_micros")}
 							money
 							format={usd}

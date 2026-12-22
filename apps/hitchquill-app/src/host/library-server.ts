@@ -175,3 +175,6 @@ async function syncConnectors(context: HostContext): Promise<void> {
 		throw error;
 	}
 }
+
+/** The server sign-in's token, for clients the app makes of its own. */
+export const serverToken = token;

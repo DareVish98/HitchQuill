@@ -149,6 +149,43 @@ function writeBuildConfig() {
 	}
 }
 
+/** The Admin screen: the admin website's pages (apps/admin-web), drawn in
+ * the app and served as hq-admin:// (src/admin-protocol.ts). Their server
+ * calls go to the app's host, which makes them with the person's sign-in. */
+async function buildAdmin() {
+	const target = resolve(out, "admin");
+	mkdirSync(target, { recursive: true });
+	await build({
+		entryPoints: [resolve(repo, "apps/admin-web/src/app/main.tsx")],
+		bundle: true,
+		platform: "browser",
+		format: "iife",
+		target: "es2022",
+		jsx: "automatic",
+		minify: true,
+		define: { "process.env.NODE_ENV": '"production"' },
+		loader: {
+			".woff2": "file",
+			".woff": "file",
+			".svg": "file",
+			".png": "file",
+		},
+		outfile: resolve(target, "admin.js"),
+		legalComments: "linked",
+		logLevel: "warning",
+	});
+	// The pages talk to "the editor" (acquireVsCodeApi): here, the app's page
+	// around them, which answers with the host's admin.call.
+	writeFileSync(
+		resolve(target, "host.js"),
+		"window.acquireVsCodeApi = () => ({ postMessage: (message) => window.parent.postMessage(message, '*') });\n",
+	);
+	writeFileSync(
+		resolve(target, "index.html"),
+		'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/admin.css"><title>Admin</title></head><body><div id="root"></div><script src="/host.js"></script><script src="/admin.js"></script></body></html>\n',
+	);
+}
+
 async function buildAll() {
 	rmSync(out, { recursive: true, force: true });
 	mkdirSync(out, { recursive: true });
@@ -159,7 +196,9 @@ async function buildAll() {
 			bundle: true,
 			platform: "node",
 			format: "esm",
-			external: ["electron", "node-pty"],
+			// "vscode" is only required by the shared MCP sign-in when no browser
+			// opener is passed, which the app always passes.
+			external: ["electron", "node-pty", "vscode"],
 			banner: { js: requireBanner },
 			outfile: resolve(out, "main.mjs"),
 			logLevel: "warning",
@@ -184,6 +223,7 @@ async function buildAll() {
 			logLevel: "warning",
 		}),
 		buildPage(),
+		buildAdmin(),
 	]);
 }
 

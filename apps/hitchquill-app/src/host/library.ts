@@ -28,6 +28,7 @@ import {
 	notificationSettings,
 } from "./library-notifications.js";
 import { serverFetch, signedIn, signOut } from "./library-server.js";
+import { signInHandlers, signInsData } from "./library-signins.js";
 import { skillHandlers, skillsData } from "./library-skills.js";
 import { usageData, usageHandlers } from "./library-usage.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
@@ -40,6 +41,25 @@ const NO_SIGNINS = {
 	consent: "",
 	defaultHost: "",
 };
+
+/** Sections that read many chats or folders, so they take a moment. */
+const SLOW = new Set<Section>(["history", "skills", "connectors", "canvases"]);
+/** What each slow section last showed, per window context. */
+const shown = new WeakMap<HostContext, Map<Section, unknown>>();
+
+async function fresh(
+	section: Section,
+	context: HostContext,
+	refresh: boolean,
+): Promise<unknown> {
+	const data = await sectionData(section, context, refresh);
+	if (SLOW.has(section)) {
+		const sections = shown.get(context) ?? new Map<Section, unknown>();
+		shown.set(context, sections);
+		sections.set(section, data);
+	}
+	return data;
+}
 
 /** One section's data, in the shape the shell's host sends it. */
 export async function sectionData(
@@ -57,7 +77,7 @@ export async function sectionData(
 		case "canvases":
 			return canvasesData(context, refresh);
 		case "usage":
-			return usageData(context);
+			return usageData(context, new Date(), refresh);
 		case "activity":
 			return activityData(context);
 		case "memory":
@@ -69,7 +89,7 @@ export async function sectionData(
 		case "agents":
 			return agentsData(context);
 		case "signins":
-			return NO_SIGNINS;
+			return (await serverUrl(context)) ? signInsData(context) : NO_SIGNINS;
 		// Their own screens in the app; the page goes there instead.
 		case "orchestrations":
 			return { items: [] };
@@ -146,8 +166,20 @@ const own: Handlers = {
 			refresh: flag(input.refresh, "refresh"),
 		}),
 		async ({ section, refresh }, context) => {
+			const last = SLOW.has(section)
+				? shown.get(context)?.get(section)
+				: undefined;
+			if (last !== undefined && !refresh) {
+				// Opening a section shows what it showed last at once; the
+				// fresh answer follows. After a change (refresh) it waits.
+				void fresh(section, context, false).then(
+					(data) => context.send("library", { type: "data", section, data }),
+					() => undefined,
+				);
+				return { data: last };
+			}
 			try {
-				return { data: await sectionData(section, context, refresh) };
+				return { data: await fresh(section, context, refresh) };
 			} catch (error) {
 				return { error: errorText(error) };
 			}
@@ -205,6 +237,7 @@ const own: Handlers = {
 };
 
 export const libraryHandlers: Handlers = {
+	...signInHandlers,
 	...historyHandlers,
 	...skillHandlers,
 	...connectorHandlers,

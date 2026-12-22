@@ -8,16 +8,20 @@ import { execFile, spawn } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { registerAdminScheme, serveAdmin } from "./admin-protocol.js";
 import { accountService } from "./host/account.js";
+import { watchMcpTokens } from "./host/connector-auth.js";
 import { dispatch } from "./host/dispatch.js";
 import { Folders } from "./host/folders.js";
 import { allHandlers } from "./host/index.js";
-import { startScheduled } from "./host/scheduled.js";
+import { startScheduled, useScheduledCloud } from "./host/scheduled.js";
+import { appScheduledCloud } from "./host/scheduled-cloud.js";
 import type { HostContext } from "./host/types.js";
 import { bundleOf, UpdateInstaller } from "./host/updater.js";
 import { Settings } from "./settings.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
+registerAdminScheme();
 const handlers = allHandlers();
 const settings = new Settings(
 	resolve(app.getPath("userData"), "settings.json"),
@@ -64,6 +68,10 @@ const context: HostContext = {
 				.then((account) => account.attach(folder))
 				.catch(() => attaching.delete(key));
 		}
+		// Its MCP servers get the sign-ins kept here, now and as they renew.
+		watchMcpTokens(context, client, (message) =>
+			console.log(`[connectors] ${message}`),
+		);
 		return client;
 	},
 	folders: () => folders.list(),
@@ -207,10 +215,13 @@ ipcMain.handle("hq:request", async (event, input: unknown) => {
 });
 
 app.whenReady().then(async () => {
+	serveAdmin(resolve(here, "admin"));
 	await settings.load();
 	await settleUpdate();
 	openWindow();
 	watchForUpdates();
+	// Cloud tasks a team server holds show in Scheduled, as in HitchQuill Code.
+	useScheduledCloud(appScheduledCloud(context));
 	// Scheduled tasks run from launch, not from when the screen first opens.
 	void startScheduled(context).catch((error) =>
 		console.log(`[scheduled] not started: ${String(error)}`),

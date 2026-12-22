@@ -22,6 +22,7 @@ function note(body, title, detail, actions = []) {
 
 /** @param {HTMLElement} body @param {ScreenContext} context @param {() => boolean} gone */
 async function draw(body, context, gone) {
+	body.closest(".hq-admin")?.classList.remove("hq-admin-in");
 	let status;
 	try {
 		status = await context.request("admin.status");
@@ -72,29 +73,59 @@ async function draw(body, context, gone) {
 		);
 		return;
 	}
-	const open = async (page) => {
-		try {
-			await context.request("admin.open", { page });
-			context.toast("Opened in your browser.");
-		} catch (error) {
-			context.toast(String(error?.message ?? error));
+	frame(body, context, gone);
+}
+
+/** The admin website's pages in the app (hq-admin://, src/admin-protocol.ts):
+ * every call they make comes here and goes to the server with the person's
+ * own sign-in (admin.call), so there is no browser or second sign-in.
+ * @param {HTMLElement} body @param {ScreenContext} context @param {() => boolean} gone */
+function frame(body, context, gone) {
+	body.closest(".hq-admin")?.classList.add("hq-admin-in");
+	const view = document.createElement("iframe");
+	view.className = "hq-admin-frame";
+	view.title = "Admin";
+	view.src = "hq-admin://app/admin";
+	const answer = async (event) => {
+		if (gone()) {
+			window.removeEventListener("message", answer);
+			return;
 		}
-	};
-	const lead = element("p", "hq-admin-lead");
-	lead.textContent = `Usage and policy for everyone on ${status.host}. Each page opens from the server in your browser.`;
-	const grid = element("div", "hq-admin-grid");
-	for (const page of status.pages ?? []) {
-		const card = element("button", "hq-admin-card");
-		card.type = "button";
-		card.dataset.page = page.id;
-		card.append(
-			element("span", "hq-admin-card-title", page.label),
-			element("span", "hq-admin-card-about", page.about),
+		if (event.source !== view.contentWindow) return;
+		const message = event.data;
+		if (message?.type === "signIn") {
+			try {
+				await context.request("account.signIn");
+			} catch (error) {
+				context.toast(String(error?.message ?? error));
+			}
+			view.src = "hq-admin://app/admin";
+			return;
+		}
+		if (message?.type !== "adminRequest" || typeof message.id !== "number")
+			return;
+		let reply;
+		try {
+			reply = await context.request("admin.call", {
+				path: message.path,
+				method: message.method,
+				contentType: message.contentType,
+				body: message.body,
+			});
+		} catch (error) {
+			reply = {
+				status: 502,
+				contentType: "application/json",
+				body: JSON.stringify({ error: String(error?.message ?? error) }),
+			};
+		}
+		view.contentWindow?.postMessage(
+			{ type: "adminResponse", id: message.id, ...reply },
+			"*",
 		);
-		card.addEventListener("click", () => void open(page.id));
-		grid.append(card);
-	}
-	body.append(lead, grid);
+	};
+	window.addEventListener("message", answer);
+	body.append(view);
 }
 
 export default {
@@ -125,6 +156,7 @@ export default {
 		});
 		return () => {
 			gone = true;
+			window.dispatchEvent(new MessageEvent("message", { data: null }));
 			off?.();
 			page.remove();
 		};

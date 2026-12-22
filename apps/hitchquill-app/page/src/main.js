@@ -227,6 +227,11 @@ function updatePart() {
 	restart.classList.add("hq-footer-update");
 	return [restart];
 }
+// A note the host has for the person (a sign-in that needs renewing).
+on("toast", (message) => {
+	if (typeof message?.message === "string") toast(message.message);
+});
+
 on("update", (message) => {
 	state.update = message.state ?? { status: "idle" };
 	footer();

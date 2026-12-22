@@ -386,10 +386,10 @@ describe("usage", () => {
 describe("admin", () => {
 	it("links each admin page in the server's app view", () => {
 		expect(adminLink("https://hq.example.com/", "overview")).toBe(
-			"https://hq.example.com/admin?in=app",
+			"https://hq.example.com/admin",
 		);
 		expect(adminLink("https://hq.example.com", "budgets")).toBe(
-			"https://hq.example.com/admin/budgets?in=app",
+			"https://hq.example.com/admin/budgets",
 		);
 		expect(ADMIN_PAGES.map(([id]) => id)).toContain("feedback");
 	});

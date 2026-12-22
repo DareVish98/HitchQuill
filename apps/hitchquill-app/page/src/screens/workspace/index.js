@@ -115,7 +115,12 @@ class Workspace {
 
 	/** @param {any} arg */
 	async start(arg) {
-		await this.list.load();
+		// With the list from the last visit, the screen and the chat open at
+		// once and the fresh list follows; only a first visit waits for it.
+		if (this.list.data) {
+			this.list.render();
+			void this.list.load();
+		} else await this.list.load();
 		if (arg?.newChat || arg?.sessionId) await this.apply(arg);
 		else {
 			// Coming back to Workspace shows the chat that was open last.

@@ -1474,3 +1474,19 @@ aside .connections .conn .dot {
 	height: 8px;
 	border-radius: 50%;
 }
+
+/* ---------- light theme: the few colours above that are fixed for dark ---------- */
+
+body.vscode-light #experiences {
+	color: #4b5058;
+}
+
+body.vscode-light .hq-city .approve {
+	color: #c2410c;
+	background: #ff643e14;
+	border-color: #ff643e66;
+}
+
+body.vscode-light #experiences button.warn {
+	color: #b45309;
+}

@@ -6,6 +6,7 @@
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { HitchQuillClient, supervisedTransport } from "@hitchquill/client";
+import { knownRepoRoots } from "@shell/repoCandidates";
 import { listCities, type RepoCity } from "@shell/repoCities";
 import type { Folder } from "./types.js";
 
@@ -34,7 +35,17 @@ export class Folders {
 		if (fresh || !this.cities || Date.now() - this.cities.at > 30_000)
 			this.cities = {
 				at: Date.now(),
-				list: await listCities({ roots: [this.home, ...this.options.added()] }),
+				list: await listCities({
+					// Every repository HitchQuill has worked in, as HitchQuill
+					// Code shows them: the app is central, not one folder's.
+					roots: [
+						this.home,
+						...this.options.added(),
+						...(this.options.env.HITCHQUILL_APP_FOLDER === undefined
+							? await knownRepoRoots().catch(() => [])
+							: []),
+					],
+				}),
 			};
 		return this.cities.list;
 	}

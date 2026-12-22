@@ -5,6 +5,21 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
 	resolve: {
 		alias: [
+			// As tsconfig.json maps it (esbuild reads that; vitest does not).
+			{
+				find: /^@hitchquill\/sdk$/,
+				replacement: resolve(
+					import.meta.dirname,
+					"../../packages/sdk-typescript/src/index.ts",
+				),
+			},
+			{
+				find: /^@hitchquill\/core\/(.*)$/,
+				replacement: resolve(
+					import.meta.dirname,
+					"../../packages/core/src/$1.ts",
+				),
+			},
 			{
 				find: /^@shell\/(.*)$/,
 				replacement: resolve(

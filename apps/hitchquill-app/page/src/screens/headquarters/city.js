@@ -1674,13 +1674,33 @@ export function createCity(app, bridge) {
 		else svg.unpauseAnimations?.();
 	}
 
+	/** When the person last moved, dragged or scrolled on the map: frames
+	 * run at the display's pace for a moment after, so panning is smooth. */
+	let touched = 0;
+	const wake = () => {
+		touched = performance.now();
+	};
+
+	/** How long to wait between frames now. A loop that asked for every
+	 * display frame (120 a second on a ProMotion screen) kept the GPU busy
+	 * even when it drew nothing. */
+	function frameGap() {
+		if (!state || !map || document.hidden || !onScreen) return 250;
+		if (journey || performance.now() - touched < 600) return 16;
+		// 20 frames a second is smooth for the city's slow traffic; behind
+		// other windows it only needs to stay alive, not to be watched.
+		if (!document.hasFocus()) return 250;
+		return ui.prefs.low || ui.prefs.reduce ? 100 : 50;
+	}
+
 	function frame(now) {
 		if (disposed) return;
-		requestAnimationFrame(frame);
+		const gap = frameGap();
+		if (gap <= 16) requestAnimationFrame(frame);
+		else setTimeout(() => requestAnimationFrame(frame), gap - 4);
 		// Nothing moves while the window or this screen is hidden.
 		if (!state || !map || document.hidden || !onScreen) return;
-		const slow = ui.prefs.low || ui.prefs.reduce;
-		if (now - last < (slow ? 100 : 32)) return;
+		if (now - last < gap - 8) return;
 		const dt = Math.min(0.2, (now - last) / 1000);
 		last = now;
 		if (!state.still && !ui.prefs.reduce && !reducedMotion.matches) time += dt;
@@ -2158,6 +2178,8 @@ export function createCity(app, bridge) {
 		const onMap = () => ui.mode === "Outside" || ui.mode === "Campus";
 		const pickAt = (event) =>
 			onMap() ? map.pick(event.offsetX, event.offsetY) : undefined;
+		for (const kind of ["pointerdown", "pointermove", "wheel"])
+			cv.addEventListener(kind, wake, { passive: true });
 		cv.addEventListener("pointerdown", (event) => {
 			if (journey?.kind === "flyover") endJourney();
 			if (journey?.kind === "follow") journey.manual = true;

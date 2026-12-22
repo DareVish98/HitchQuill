@@ -54,6 +54,9 @@ import { installListStyles } from "./styles.js";
  */
 
 const STATE_KEY = "hq.workspace.list";
+/** The list as it was last loaded: coming back to Workspace draws it at
+ * once, then the fresh list replaces it. */
+let lastList;
 const SHOW_LIMIT = 50;
 const CITY_LIMIT = 5;
 const RECENT_LIMIT = 10;
@@ -128,7 +131,8 @@ export class ChatList {
 		root.classList.add("ws-nav");
 		root.setAttribute("aria-label", "Chats");
 		this.buildChrome();
-		this.tree.append(element("p", "list-loading", "Loading chats…"));
+		if (lastList) this.data = lastList;
+		else this.tree.append(element("p", "list-loading", "Loading chats…"));
 
 		this.offRun = context.on("run", (message) => {
 			if (message.end || message.event?.type === "approval_request")
@@ -187,6 +191,7 @@ export class ChatList {
 				fresh ? { fresh: true } : {},
 			);
 			this.data = data;
+			lastList = data;
 			this.hooks.loaded(data);
 			this.render();
 		} catch (error) {

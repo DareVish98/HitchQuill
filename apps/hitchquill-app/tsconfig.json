@@ -12,8 +12,9 @@
 			"@hitchquill/client": ["../../packages/client/src/index.ts"],
 			"@hitchquill/protocol": ["../../packages/protocol/src/index.ts"],
 			"@hitchquill/core/*": ["../../packages/core/src/*.ts"],
-			"@shell/*": ["../hitchquill-code/extension/src/*"]
+			"@shell/*": ["../hitchquill-code/extension/src/*"],
+			"@hitchquill/sdk": ["../../packages/sdk-typescript/src/index.ts"]
 		}
 	},
-	"include": ["src/**/*.ts"]
+	"include": ["src/**/*.ts", "../../vendor/code-oss/src/vscode-dts/vscode.d.ts"]
 }

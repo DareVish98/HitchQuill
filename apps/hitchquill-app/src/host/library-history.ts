@@ -29,6 +29,7 @@ import {
 	type Reply,
 	redraw,
 } from "./library-common.js";
+import { within } from "./scheduled.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
 export type ConversationSnapshot = {
@@ -172,18 +173,23 @@ async function sessionsIn(client: HitchQuillClient): Promise<Summary[]> {
 	) as Summary[];
 }
 
+/** How long History waits for another city's chats. */
+const CITY_WAIT_MS = 6_000;
+
 export async function historyData(context: HostContext) {
 	const root = await homeFolder(context);
 	const folders = await context.folders();
 	const others = folders.filter((folder) => folder.path !== root);
 	const [home, ...rest] = await Promise.all([
 		homeClient(context).then(sessionsIn),
+		// One city's daemon failing, or still starting (up to 90 seconds),
+		// leaves the others listed; it shows on the next refresh.
 		...others.map((folder) =>
-			context
-				.client(folder.path)
-				.then(sessionsIn)
-				// One city's daemon failing leaves the others listed.
-				.catch((): Summary[] => []),
+			within(
+				context.client(folder.path).then(sessionsIn),
+				CITY_WAIT_MS,
+				[] as Summary[],
+			),
 		),
 	]);
 	homes.clear();

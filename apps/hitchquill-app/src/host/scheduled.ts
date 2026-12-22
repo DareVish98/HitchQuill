@@ -627,7 +627,11 @@ async function defaultDataDir(home: string): Promise<string> {
 
 /** A daemon's answer, or `fallback` when it has not answered in `ms`: a
  * daemon that hangs must not leave the screen loading for ever. */
-function within<T>(answer: Promise<T>, ms: number, fallback: T): Promise<T> {
+export function within<T>(
+	answer: Promise<T>,
+	ms: number,
+	fallback: T,
+): Promise<T> {
 	return new Promise<T>((done) => {
 		const timer = setTimeout(() => done(fallback), ms);
 		timer.unref?.();

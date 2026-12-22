@@ -365,7 +365,7 @@ function App() {
 					</section>
 				) : null}
 				{identity && section === "admin" && admin ? (
-					<AdminApp key={adminVisit} identity={identity} />
+					<AdminApp key={adminVisit} identity={identity} site />
 				) : null}
 				{identity && section === "artifacts" ? (
 					IN_APP ? (

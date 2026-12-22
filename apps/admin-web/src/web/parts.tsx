@@ -250,7 +250,8 @@ export function DailyChart({
 	);
 }
 
-/** A ring of the top three and the rest, with a key that can be clicked. */
+/** A ring of the top models and the rest. Pointing at a segment or a key
+ * shows that model in the middle; clicking opens it. */
 export function Ring({
 	parts,
 	count,
@@ -266,50 +267,111 @@ export function Ring({
 	count: number;
 	onPick: (index: number) => void;
 }) {
+	const [hover, setHover] = useState<number | null>(null);
 	const sum = parts.reduce((total, part) => total + part.value, 0);
-	const total = sum || 1;
-	let start = 0;
-	const stops = parts
-		.map((part) => {
-			const from = start;
-			start += (part.value / total) * 100;
-			return `${part.colour} ${from}% ${start}%`;
-		})
-		.join(",");
+	const share = (value: number) => (sum > 0 ? value / sum : 0);
+	// Each segment at least 2.5% of the ring, so a small model still shows.
+	const shown = parts.map((part) =>
+		sum > 0 && part.value > 0 ? Math.max(share(part.value), 0.025) : 0,
+	);
+	const scale = shown.reduce((a, b) => a + b, 0) || 1;
+	const radius = 40;
+	const around = 2 * Math.PI * radius;
+	const gap = parts.filter((part) => part.value > 0).length > 1 ? 1.6 : 0;
+	let offset = 0;
+	const picked = hover === null ? undefined : parts[hover];
+	const percent = (value: number) =>
+		sum > 0 ? `${(share(value) * 100).toFixed(1)}%` : "—";
 	return (
 		<>
-			<div
-				className="wring"
-				style={{
-					// Nothing priced yet: a plain ring rather than one colour's.
-					background:
-						parts.length && sum > 0
-							? `conic-gradient(${stops})`
-							: "var(--wline)",
-				}}
-			>
-				<div>
-					<b>{count}</b>
-					<small>{count === 1 ? "model" : "models"}</small>
+			<div className="wring">
+				<svg viewBox="0 0 100 100" aria-hidden="true">
+					<circle className="wring-track" cx="50" cy="50" r={radius} />
+					{parts.map((part, i) => {
+						const length = ((shown[i] ?? 0) / scale) * around;
+						const from = offset;
+						offset += length;
+						if (length <= 0) return null;
+						return (
+							// biome-ignore lint/a11y/noStaticElementInteractions: a pointer shortcut; the key's buttons below do the same by keyboard.
+							<circle
+								key={part.key}
+								cx="50"
+								cy="50"
+								r={radius}
+								stroke={part.colour}
+								strokeDasharray={`${Math.max(length - gap, 0.5)} ${around}`}
+								strokeDashoffset={-from}
+								className={
+									hover === null ? undefined : hover === i ? "on" : "dim"
+								}
+								onPointerEnter={() => setHover(i)}
+								onPointerLeave={() => setHover(null)}
+								onClick={() => onPick(i)}
+							/>
+						);
+					})}
+				</svg>
+				<div className="wring-mid" aria-live="polite">
+					{picked ? (
+						<>
+							<b>{percent(picked.value)}</b>
+							<small title={picked.name}>{picked.name}</small>
+							<em>{picked.label}</em>
+						</>
+					) : (
+						<>
+							<b>{count}</b>
+							<small>{count === 1 ? "model" : "models"}</small>
+						</>
+					)}
 				</div>
 			</div>
 			<div className="wkeys">
 				{parts.map((part, i) => (
 					<button
 						type="button"
-						className="wkey"
+						className={`wkey${hover === null ? "" : hover === i ? " on" : " dim"}`}
 						key={part.key}
 						onClick={() => onPick(i)}
+						onPointerEnter={() => setHover(i)}
+						onPointerLeave={() => setHover(null)}
+						onFocus={() => setHover(i)}
+						onBlur={() => setHover(null)}
 					>
 						<i style={{ color: part.colour }} />
 						<em title={part.name}>{part.name}</em>
-						<span>
-							{sum > 0 ? `${((part.value / total) * 100).toFixed(1)}%` : "—"}
-						</span>
+						<span>{percent(part.value)}</span>
 						<b>{part.label}</b>
+						<s
+							style={{
+								width: `${share(part.value) * 100}%`,
+								background: part.colour,
+							}}
+						/>
 					</button>
 				))}
 			</div>
 		</>
 	);
+}
+
+/** A model id as people say it: claude-opus-5-5 → Claude Opus 5.5,
+ * gpt-6-sol → GPT-6 Sol. Ids it does not recognise come back as they are. */
+export function modelName(id: string): string {
+	const parts = id.split(/[-_]/).filter(Boolean);
+	if (parts.length < 2) return id;
+	const words: string[] = [];
+	for (const part of parts) {
+		const previous = words.at(-1);
+		if (/^\d+(\.\d+)?$/.test(part) && previous !== undefined) {
+			if (/\d$/.test(previous)) words[words.length - 1] = `${previous}.${part}`;
+			else if (previous === "GPT") words[words.length - 1] = `GPT-${part}`;
+			else words.push(part);
+		} else if (/^gpt$/i.test(part)) words.push("GPT");
+		else if (/^[a-z]+$/i.test(part))
+			words.push(`${part.charAt(0).toUpperCase()}${part.slice(1)}`);
+		else return id;
+	}
+	return words.join(" ");
 }

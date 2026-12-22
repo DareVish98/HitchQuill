@@ -34,6 +34,13 @@
 	--wmut: #a6aab4;
 }
 
+/* Inside an app the app's theme gives the colours; these are the website's own. */
+html[data-in-app="on"] .web {
+	--wline: var(--line-soft, var(--line));
+	--wpanel: var(--surface);
+	--wmut: var(--text-3, var(--text-2));
+}
+
 :root:not([data-in-app="on"]) body {
 	background: var(--bg);
 	color: var(--text);
@@ -481,33 +488,79 @@
 }
 
 .web .wring {
-	margin: 18px auto 12px;
-	width: 146px;
+	position: relative;
+	margin: 14px auto 14px;
+	width: 168px;
 	aspect-ratio: 1;
-	border-radius: 100%;
-	padding: 15px;
-	transform: rotate(-35deg);
 }
 
-.web .wring div {
-	border-radius: 100%;
-	background: var(--wpanel);
+.web .wring svg {
 	width: 100%;
 	height: 100%;
-	display: grid;
-	place-content: center;
-	text-align: center;
-	transform: rotate(35deg);
+	transform: rotate(-90deg);
+	overflow: visible;
 }
 
-.web .wring b {
+.web .wring circle {
+	fill: none;
+	stroke-width: 11;
+	stroke-linecap: butt;
+	cursor: pointer;
+	transition:
+		opacity 0.15s,
+		stroke-width 0.15s;
+}
+
+.web .wring .wring-track {
+	stroke: var(--wline);
+	cursor: default;
+}
+
+.web .wring circle.on {
+	stroke-width: 14;
+}
+
+.web .wring circle.dim,
+.web .wkey.dim {
+	opacity: 0.35;
+}
+
+.web .wring-mid {
+	position: absolute;
+	inset: 26px;
+	display: grid;
+	place-content: center;
+	justify-items: center;
+	gap: 2px;
+	text-align: center;
+	pointer-events: none;
+	min-width: 0;
+}
+
+.web .wring-mid b {
 	font-size: 25px;
 	letter-spacing: -1px;
+	line-height: 1.1;
+}
+
+.web .wring-mid small {
+	color: var(--wmut);
+	max-width: 104px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.web .wring-mid em {
+	font-style: normal;
+	font-weight: 600;
+	font-size: 12px;
 }
 
 .web .wkey {
+	position: relative;
 	width: 100%;
-	padding: 5px 3px;
+	padding: 6px 3px 8px;
 	font-weight: 500;
 	color: #eee;
 	border: 0;
@@ -535,6 +588,26 @@
 	width: 80px;
 	text-align: right;
 	flex: none;
+}
+
+/* The model's share, as a thin bar under its row. */
+.web .wkey s {
+	position: absolute;
+	left: 3px;
+	bottom: 2px;
+	height: 2px;
+	max-width: calc(100% - 6px);
+	border-radius: 2px;
+	opacity: 0.55;
+	transition: opacity 0.15s;
+}
+
+.web .wkey.on s {
+	opacity: 1;
+}
+
+.web .wkey {
+	transition: opacity 0.15s;
 }
 
 .web .wscroll {

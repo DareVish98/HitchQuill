@@ -60,7 +60,7 @@ import {
 	record,
 	text,
 } from "./check.js";
-import { isRemote, refuseOnComputer } from "./remote.js";
+import { detached, isRemote, refuseOnComputer } from "./remote.js";
 import type { Folder, Handlers, HostContext } from "./types.js";
 import { handler } from "./types.js";
 
@@ -2011,7 +2011,8 @@ export const scheduledHandlers: Handlers = {
 			scheduledService(context).save(form, consent),
 	),
 	"scheduled.runNow": handler(taskId, async ({ id: task }, context) => {
-		await scheduledService(context).runNow(task);
+		// The run goes on after the request: not as the browser's (remote.ts).
+		await detached(() => scheduledService(context).runNow(task));
 		return { ok: true };
 	}),
 	"scheduled.setEnabled": handler(

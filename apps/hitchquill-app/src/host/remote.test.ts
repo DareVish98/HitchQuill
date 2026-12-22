@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { appHandlers } from "./app.js";
+import { chatHandlers } from "./chat.js";
 import { dispatch } from "./dispatch.js";
+import { allHandlers } from "./index.js";
+import type { RelayClient } from "./relay-client.js";
 import {
-	dispatchRemote,
+	ALLOWED_REMOTELY,
+	auditAction,
+	detached,
+	dispatchRemote as dispatchRemoteWith,
 	isRemote,
 	ON_COMPUTER,
 	REFUSED_REMOTELY,
@@ -10,7 +16,11 @@ import {
 	remoteOpen,
 } from "./remote.js";
 import { remoteControlHandlers } from "./remote-control.js";
+import { REMOTE_USERS, remoteControlService } from "./remote-service.js";
+import { scheduledHandlers } from "./scheduled.js";
+import { dialogFilesUi } from "./scheduled-cloud.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
+import { workspaceHandlers } from "./workspace.js";
 
 function contextFor(opened: string[] = []): HostContext {
 	const values = new Map<string, unknown>();
@@ -57,12 +67,49 @@ const probe: Handlers = {
 		() => ({}),
 		() => undefined,
 	),
+	// Work a request leaves running, with and without `detached`.
+	"probe.later": handler(
+		(input) => ({ detach: input.detach === true }),
+		({ detach }) => {
+			const start = () =>
+				new Promise<boolean>((resolve) =>
+					setTimeout(() => resolve(isRemote()), 20),
+				);
+			later = detach ? detached(start) : start();
+			return { ok: true };
+		},
+	),
+	"probe.addFolder": handler(
+		() => ({}),
+		async (_params, context) =>
+			(
+				workspaceHandlers["workspace.addFolder"] as unknown as {
+					run(params: unknown, context: HostContext): Promise<unknown>;
+				}
+			).run({}, context),
+	),
+	"probe.filesDialog": handler(
+		() => ({}),
+		async () => dialogFilesUi().ask({ hasRepository: true }),
+	),
 };
+let later: Promise<boolean> | undefined;
 const handlers: Handlers = {
 	...appHandlers,
+	...chatHandlers,
+	...scheduledHandlers,
+	...workspaceHandlers,
 	...remoteControlHandlers,
 	...probe,
 };
+/** The allow-list, and this file's probes. */
+const ALLOWED_HERE = new Set([...ALLOWED_REMOTELY, ...Object.keys(probe)]);
+const dispatchRemote = (
+	all: Handlers,
+	input: unknown,
+	context: HostContext,
+	report?: (action: string) => void,
+) => dispatchRemoteWith(all, input, context, report, ALLOWED_HERE);
 
 describe("requests from a browser tab", () => {
 	it("are answered by the same handlers, and know they came from a browser", async () => {
@@ -151,7 +198,7 @@ describe("requests from a browser tab", () => {
 		});
 		expect(
 			await dispatchRemote(handlers, { kind: "fs.readFile" }, context),
-		).toEqual({ ok: false, error: "That request is not allowed" });
+		).toEqual({ ok: false, error: `That ${ON_COMPUTER}` });
 		expect(
 			await dispatchRemote(
 				handlers,
@@ -185,7 +232,9 @@ describe("requests from a browser tab", () => {
 				enabled = on;
 				return { enabled, available: true, connected: false, browsers: 0 };
 			},
-			disconnectAll: () => undefined,
+			disconnectAll: async () => undefined,
+			denyPairing: () => undefined,
+			accountChanged: async () => undefined,
 		};
 		expect(
 			await dispatchRemote(
@@ -203,5 +252,378 @@ describe("requests from a browser tab", () => {
 		expect(
 			await dispatchRemote(handlers, { kind: "account.remote.state" }, context),
 		).toMatchObject({ ok: true, result: { enabled: true } });
+	});
+});
+
+describe("what a browser tab may ask for", () => {
+	it("is an allow-list of real requests, kept apart from the refused ones", () => {
+		const real = new Set(Object.keys(allHandlers()));
+		for (const kind of ALLOWED_REMOTELY) {
+			expect(real.has(kind), kind).toBe(true);
+			expect(REFUSED_REMOTELY.has(kind), kind).toBe(false);
+		}
+		// Anything new is refused until someone decides it is safe.
+		const context = contextFor();
+		return dispatchRemoteWith(
+			{
+				...handlers,
+				"chat.brandNew": handler(
+					() => ({}),
+					() => "ran",
+				),
+			},
+			{ kind: "chat.brandNew" },
+			context,
+		).then((answer) =>
+			expect(answer).toEqual({ ok: false, error: `That ${ON_COMPUTER}` }),
+		);
+	});
+
+	it("never makes a chat unrestricted, approves for longer than once, or sets up a trusted task", async () => {
+		const context = contextFor();
+		const refused = async (input: Record<string, unknown>) => {
+			const answer = await dispatchRemote(handlers, input, context);
+			expect(answer.ok, JSON.stringify(input)).toBe(false);
+			expect(!answer.ok && answer.error, JSON.stringify(input)).toContain(
+				ON_COMPUTER,
+			);
+		};
+		const chat = { folder: "/home/me", sessionId: "s1" };
+		await refused({
+			kind: "chat.permission",
+			...chat,
+			permissionMode: "unrestricted",
+		});
+		await refused({
+			kind: "chat.send",
+			...chat,
+			prompt: "go",
+			permissionMode: "unrestricted",
+		});
+		await refused({
+			kind: "chat.resume",
+			...chat,
+			intent: "retry",
+			permissionMode: "unrestricted",
+		});
+		await refused({
+			kind: "orchestrations.start",
+			folder: "/home/me",
+			objective: "x",
+			permissionMode: "unrestricted",
+		});
+		const decision = {
+			kind: "chat.decide",
+			...chat,
+			runId: "r1",
+			requestId: "q1",
+			decision: "approve",
+		};
+		await refused({ ...decision, choice: "always" });
+		await refused({ ...decision, grantMinutes: 30 });
+		await refused({
+			...decision,
+			grant: { commandPattern: "rm *", effects: ["execute"] },
+		});
+		await refused({
+			kind: "scheduled.save",
+			form: { name: "x", permissions: "trusted" },
+		});
+		await refused({
+			kind: "scheduled.save",
+			form: { name: "x", postMessages: true },
+		});
+		await refused({ kind: "scheduled.save", form: {}, allowChanges: true });
+		await refused({ kind: "scheduled.save", form: {}, allowPosting: true });
+		await refused({ kind: "scheduled.newWebhook", id: "t1" });
+		await refused({ kind: "scheduled.setEnabled", id: "t1", enabled: true });
+		// A one-time decision and a reviewed permission are the browser's to
+		// make (they fail here only for want of a daemon).
+		for (const input of [
+			decision,
+			{ kind: "chat.permission", ...chat, permissionMode: "review" },
+		]) {
+			const answer = await dispatchRemote(handlers, input, context);
+			expect(!answer.ok && answer.error).not.toContain(ON_COMPUTER);
+		}
+	});
+
+	it("reports approvals, permission changes and scheduled tasks for the audit log", async () => {
+		expect(auditAction("chat.decide", { decision: "approve" })).toBe(
+			"approved a tool call",
+		);
+		expect(auditAction("chat.decide", { decision: "deny" })).toBe(
+			"denied a tool call",
+		);
+		expect(auditAction("orchestrations.decide", { approved: false })).toBe(
+			"denied a tool call",
+		);
+		expect(auditAction("chat.permission", {})).toBe(
+			"changed a chat's permissions",
+		);
+		expect(auditAction("scheduled.save", {})).toBe("saved a scheduled task");
+		expect(auditAction("scheduled.runNow", {})).toBe("ran a scheduled task");
+		expect(auditAction("chat.list", {})).toBeUndefined();
+		const reported: string[] = [];
+		await dispatchRemote(
+			handlers,
+			{ kind: "account.signOut" },
+			contextFor(),
+			(action) => reported.push(action),
+		);
+		expect(reported).toEqual(["refused a request"]);
+	});
+
+	it("never opens a dialog on the computer", async () => {
+		const context = contextFor();
+		expect(
+			await dispatchRemoteWith(
+				handlers,
+				{ kind: "workspace.addFolder" },
+				context,
+			),
+		).toEqual({ ok: false, error: `That ${ON_COMPUTER}` });
+		// Even if it were allowed, it refuses before any dialog.
+		expect(
+			await dispatchRemote(handlers, { kind: "probe.addFolder" }, context),
+		).toEqual({
+			ok: false,
+			error: `Adding a project folder ${ON_COMPUTER}`,
+		});
+		// The cloud task's files questions, asked during a browser's request.
+		expect(
+			await dispatchRemote(handlers, { kind: "probe.filesDialog" }, context),
+		).toEqual({
+			ok: false,
+			error: `Choosing files for a cloud task ${ON_COMPUTER}`,
+		});
+	});
+
+	it("never drives the app's own browser window", async () => {
+		const context = contextFor();
+		for (const kind of [
+			"browser.state",
+			"browser.open",
+			"browser.go",
+			"browser.back",
+			"browser.forward",
+			"browser.reload",
+			"browser.stop",
+			"browser.select",
+			"browser.close",
+			"browser.external",
+			"browser.place",
+		]) {
+			expect(REFUSED_REMOTELY.has(kind), kind).toBe(true);
+			expect(
+				await dispatchRemote(
+					handlers,
+					{ kind, url: "https://example.test" },
+					context,
+				),
+			).toEqual({ ok: false, error: `That ${ON_COMPUTER}` });
+		}
+	});
+
+	it("does not take work a request left running for the browser's", async () => {
+		const context = contextFor();
+		await dispatchRemote(handlers, { kind: "probe.later" }, context);
+		expect(await later).toBe(false);
+		await dispatchRemote(
+			handlers,
+			{ kind: "probe.later", detach: true },
+			context,
+		);
+		expect(await later).toBe(false);
+	});
+});
+
+/** A line that records what the service does with it. */
+function fakeLine() {
+	const made: Array<ConstructorParameters<typeof RelayClient>[0]> = [];
+	const log = {
+		started: 0,
+		stopped: 0,
+		disconnected: [] as string[],
+		audited: [] as Array<[string, string]>,
+		all: 0,
+	};
+	const makeLine = (options: ConstructorParameters<typeof RelayClient>[0]) => {
+		made.push(options);
+		return {
+			start: () => {
+				log.started++;
+			},
+			stop: () => {
+				log.stopped++;
+			},
+			current: () => ({ connected: true, browsers: 1 }),
+			disconnectAll: () => {
+				log.all++;
+			},
+			disconnect: (session: string) => log.disconnected.push(session),
+			audit: (session: string, action: string) =>
+				log.audited.push([session, action]),
+			event: () => undefined,
+		} as unknown as RelayClient;
+	};
+	return { made, log, makeLine };
+}
+
+function service(user: { now: string | undefined }) {
+	const context = contextFor();
+	const line = fakeLine();
+	const shown: string[] = [];
+	const remote = remoteControlService({
+		context,
+		handlers,
+		log: (message) => shown.push(message),
+		name: "Studio Mac",
+		makeLine: line.makeLine,
+		user: async () => user.now,
+		account: async () => ({
+			serverUrl: () => "https://hq.example.test",
+			relayServer: async () => ({
+				serverUrl: "https://hq.example.test",
+				token: "t",
+			}),
+		}),
+	});
+	context.remoteControl = remote;
+	const codeShown = () => /(\d{6})$/.exec(shown.at(-1) ?? "")?.[1] ?? "";
+	return { context, remote, line, shown, codeShown };
+}
+
+const browserFrom = (session: string, id = "browser-one-1234") => ({
+	session,
+	browser: { id, agent: "TestBrowser/1.0", address: "203.0.113.9" },
+});
+
+describe("using this computer from the browser", () => {
+	it("is each person's own: someone else signing in, or signing out, stops it", async () => {
+		const user = { now: "tenant/alice" as string | undefined };
+		const { remote, line, context } = service(user);
+		expect((await remote.set(true)).enabled).toBe(true);
+		expect(line.log.started).toBe(1);
+		// Bob signs in on this computer: Alice's line ends, and Bob has not
+		// turned it on.
+		user.now = "tenant/bob";
+		await remote.accountChanged();
+		expect(line.log.stopped).toBe(1);
+		expect((await remote.state()).enabled).toBe(false);
+		expect(line.log.started).toBe(1);
+		// Signed out: nothing runs.
+		user.now = undefined;
+		await remote.accountChanged();
+		expect(line.log.started).toBe(1);
+		// Alice again: her own setting.
+		user.now = "tenant/alice";
+		await remote.accountChanged();
+		expect(line.log.started).toBe(2);
+		expect(
+			Object.keys(context.settings.get<object>(REMOTE_USERS) ?? {}),
+		).toEqual(["tenant/alice"]);
+	});
+
+	it("lets a browser in only after it types the code shown on the computer", async () => {
+		const { remote, line, codeShown } = service({ now: "tenant/alice" });
+		await remote.set(true);
+		const tab = browserFrom("s1");
+		expect(await remote.answer({ kind: "app.info" }, tab)).toEqual({
+			ok: false,
+			error: "Pair this browser first: type the code shown on Studio Mac",
+		});
+		expect(await remote.answer({ kind: "remote.pairing" }, tab)).toMatchObject({
+			ok: true,
+			result: { paired: false, computer: "Studio Mac" },
+		});
+		const code = codeShown();
+		expect(code).toMatch(/^\d{6}$/);
+		// The computer's own window shows it too.
+		expect((await remote.state()).pairing).toEqual([
+			expect.objectContaining({ session: "s1", code }),
+		]);
+		const wrong = code === "000000" ? "111111" : "000000";
+		expect(
+			await remote.answer({ kind: "remote.pair", code: wrong }, tab),
+		).toMatchObject({ ok: false });
+		expect(
+			await remote.answer({ kind: "remote.pair", code }, tab),
+		).toMatchObject({ ok: true, result: { paired: true } });
+		expect(line.log.audited).toContainEqual(["s1", "paired"]);
+		expect(await remote.answer({ kind: "app.info" }, tab)).toMatchObject({
+			ok: true,
+			result: { remote: true },
+		});
+		// The same browser in a new tab is known.
+		expect(
+			await remote.answer({ kind: "app.info" }, browserFrom("s2")),
+		).toMatchObject({ ok: true });
+		// Another browser is not.
+		expect(
+			await remote.answer(
+				{ kind: "app.info" },
+				browserFrom("s3", "browser-two-5678"),
+			),
+		).toMatchObject({ ok: false });
+	});
+
+	it("sends a browser away after too many wrong codes, or when refused on the computer", async () => {
+		const { remote, line, codeShown } = service({ now: "tenant/alice" });
+		await remote.set(true);
+		const tab = browserFrom("s1");
+		await remote.answer({ kind: "remote.pairing" }, tab);
+		const wrong = codeShown() === "000000" ? "111111" : "000000";
+		for (let i = 0; i < 5; i++)
+			await remote.answer({ kind: "remote.pair", code: wrong }, tab);
+		expect(line.log.disconnected).toEqual(["s1"]);
+		expect(line.log.audited).toContainEqual(["s1", "pairing refused"]);
+		const other = browserFrom("s2");
+		await remote.answer({ kind: "remote.pairing" }, other);
+		remote.denyPairing("s2");
+		expect(line.log.disconnected).toEqual(["s1", "s2"]);
+		expect((await remote.state()).pairing).toBeUndefined();
+	});
+
+	it("makes a disconnected browser pair again, and forgets browsers when turned off", async () => {
+		const { remote, line, codeShown } = service({ now: "tenant/alice" });
+		await remote.set(true);
+		const pairUp = async (session: string) => {
+			await remote.answer({ kind: "remote.pairing" }, browserFrom(session));
+			await remote.answer(
+				{ kind: "remote.pair", code: codeShown() },
+				browserFrom(session),
+			);
+		};
+		await pairUp("s1");
+		expect(
+			await remote.answer({ kind: "app.info" }, browserFrom("s1")),
+		).toMatchObject({ ok: true });
+		await remote.disconnectAll();
+		expect(line.log.all).toBe(1);
+		expect(
+			await remote.answer({ kind: "app.info" }, browserFrom("s2")),
+		).toMatchObject({ ok: false });
+		await pairUp("s2");
+		await remote.set(false);
+		await remote.set(true);
+		expect(
+			await remote.answer({ kind: "app.info" }, browserFrom("s3")),
+		).toMatchObject({ ok: false });
+	});
+
+	it("reports what a paired browser does for the audit log", async () => {
+		const { remote, line, codeShown } = service({ now: "tenant/alice" });
+		await remote.set(true);
+		await remote.answer({ kind: "remote.pairing" }, browserFrom("s1"));
+		await remote.answer(
+			{ kind: "remote.pair", code: codeShown() },
+			browserFrom("s1"),
+		);
+		await remote.answer(
+			{ kind: "chat.permission", permissionMode: "unrestricted" },
+			browserFrom("s1"),
+		);
+		expect(line.log.audited).toContainEqual(["s1", "refused a request"]);
 	});
 });

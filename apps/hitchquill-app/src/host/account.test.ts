@@ -122,6 +122,27 @@ function setup(build: Record<string, unknown> = {}) {
 		openExternal: async () => undefined,
 		appVersion: "2.0.0",
 	};
+	// The browser line (remote-service.ts) is told of every change of person.
+	const remoteChanges: number[] = [];
+	context.remoteControl = {
+		state: async () => ({
+			enabled: false,
+			available: true,
+			connected: false,
+			browsers: 0,
+		}),
+		set: async () => ({
+			enabled: false,
+			available: true,
+			connected: false,
+			browsers: 0,
+		}),
+		disconnectAll: async () => undefined,
+		denyPairing: () => undefined,
+		accountChanged: async () => {
+			remoteChanges.push(Date.now());
+		},
+	};
 	const store = new MemoryStore();
 	const requests: string[] = [];
 	setAccountDeps(async () => ({
@@ -133,6 +154,8 @@ function setup(build: Record<string, unknown> = {}) {
 			if (String(url).endsWith("/auth/me"))
 				return new Response(
 					JSON.stringify({
+						tenantId: "tenant-1",
+						userId: "sam",
 						name: "Sam Rivera",
 						email: "sam@example.test",
 						roles: ["admin"],
@@ -156,7 +179,17 @@ function setup(build: Record<string, unknown> = {}) {
 	}));
 	const call = (kind: string, fields: Record<string, unknown> = {}) =>
 		dispatch(accountHandlers, { kind, ...fields }, context);
-	return { client, values, sent, opened, clipboard, store, requests, call };
+	return {
+		client,
+		values,
+		sent,
+		opened,
+		clipboard,
+		store,
+		requests,
+		call,
+		remoteChanges,
+	};
 }
 
 const SERVER = {
@@ -376,6 +409,16 @@ describe("account requests", () => {
 			store.values.get("hitchquill.provider.databricksOAuthRefreshToken"),
 		).toBeUndefined();
 		expect(await call("account.workingRuns")).toEqual({ count: 1 });
+	});
+
+	it("stops using this computer from the browser on sign-out", async () => {
+		const { call, remoteChanges, values, store } = setup(SERVER);
+		await store.store("hitchquill.artifacts.serverToken", "t");
+		await values.set("account", { userId: "tenant-1/sam", name: "Sam" });
+		const before = remoteChanges.length;
+		await call("account.signOut");
+		expect(remoteChanges.length).toBeGreaterThan(before);
+		expect(values.get("account")).toBeUndefined();
 	});
 
 	it("saves a provider with its key in secure storage and tests it", async () => {

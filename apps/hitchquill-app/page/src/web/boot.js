@@ -135,7 +135,6 @@ async function start() {
 function connect(computer) {
 	card(`Connecting to ${computer.name}…`, ["Your chats run on this computer."]);
 	const line = new Line(computer);
-	hq.attach(line);
 	/** @type {any} */ (window).hqWeb = {
 		computer,
 		/** Back to the list of computers. */
@@ -163,6 +162,8 @@ function connect(computer) {
 			if (!loaded) {
 				loaded = true;
 				document.title = `HitchQuill · ${computer.name}`;
+				// The page's own requests wait until this browser has paired.
+				void pairThenStart(line, computer);
 			}
 			return;
 		}
@@ -192,6 +193,81 @@ function connect(computer) {
 		banner.hidden = false;
 	});
 	void line.open();
+}
+
+/**
+ * A browser the computer does not know yet types the code the computer shows
+ * (in HitchQuill's window, or the headless host's log). Only then does the
+ * page start: until it has paired, the computer answers nothing else.
+ * @param {Line} line @param {import("./transport.js").Computer} computer
+ */
+async function pairThenStart(line, computer) {
+	let state;
+	try {
+		state = await line.request({ kind: "remote.pairing" });
+	} catch (error) {
+		card(
+			"Can't use this computer",
+			[String(error?.message ?? error)],
+			[
+				action("Choose another computer", () =>
+					/** @type {any} */ (window).hqWeb.switchComputer(),
+				),
+			],
+		);
+		return;
+	}
+	if (state?.paired) {
+		hq.attach(line);
+		return;
+	}
+	const form = /** @type {HTMLFormElement} */ (el("form", "hq-web-pair"));
+	const input = /** @type {HTMLInputElement} */ (el("input"));
+	input.inputMode = "numeric";
+	input.autocomplete = "one-time-code";
+	input.maxLength = 6;
+	input.pattern = "[0-9]{6}";
+	input.required = true;
+	input.setAttribute("aria-label", "Code shown on the computer");
+	const problem = el("p", "hq-web-problem");
+	problem.setAttribute("role", "alert");
+	const submit = /** @type {HTMLButtonElement} */ (
+		el("button", "t-btn t-primary", "Connect")
+	);
+	submit.type = "submit";
+	form.append(input, submit);
+	form.addEventListener("submit", async (event) => {
+		event.preventDefault();
+		submit.disabled = true;
+		problem.textContent = "";
+		try {
+			await line.request({ kind: "remote.pair", code: input.value.trim() });
+			hq.attach(line);
+			card(`Connecting to ${computer.name}…`, [
+				"Your chats run on this computer.",
+			]);
+		} catch (error) {
+			problem.textContent = String(error?.message ?? error);
+			submit.disabled = false;
+			input.select();
+		}
+	});
+	const box = el("div");
+	box.append(form, problem);
+	card(
+		`Allow this browser to use ${computer.name}`,
+		[
+			`${computer.name} is showing a six-digit code in HitchQuill. Type it here. It works for ${state?.minutes ?? 5} minutes.`,
+			"This is asked once per browser, and again after you disconnect browsers on the computer.",
+		],
+		[
+			action("Choose another computer", () =>
+				/** @type {any} */ (window).hqWeb.switchComputer(),
+			),
+		],
+		box,
+	);
+	input.focus();
 }
 
 void start();

@@ -41,6 +41,8 @@ import type { HostContext } from "./types.js";
 
 /** Who is signed in, as the team server last said (not a secret). */
 export type Identity = {
+	/** "<tenant>/<user>" on the team server: whose opt-ins apply. */
+	userId?: string;
 	name?: string;
 	email?: string;
 	admin?: boolean;
@@ -260,7 +262,13 @@ export class AccountService {
 				roles?: unknown;
 				name?: unknown;
 				email?: unknown;
+				tenantId?: unknown;
+				userId?: unknown;
 			}>("/auth/me", token);
+			const userId =
+				typeof me.tenantId === "string" && typeof me.userId === "string"
+					? `${me.tenantId}/${me.userId}`
+					: undefined;
 			const name =
 				typeof me.name === "string" && me.name.trim()
 					? me.name.trim()
@@ -270,12 +278,17 @@ export class AccountService {
 					? me.email.trim()
 					: undefined;
 			const identity: Identity = {
+				...(userId ? { userId } : {}),
 				...((name ?? email) ? { name: name ?? email } : {}),
 				...(email ? { email } : {}),
 				admin: Array.isArray(me.roles) && me.roles.includes("admin"),
 				edition: me.edition === "business" ? "business" : "developer",
 			};
+			const before = this.identity().userId;
 			await this.context.settings.set("account", identity);
+			// Someone else now: the browser line is theirs only if they say so.
+			if (before !== identity.userId)
+				await this.context.remoteControl?.accountChanged();
 			return identity;
 		} catch {
 			return this.identity();
@@ -284,6 +297,8 @@ export class AccountService {
 
 	private async forgetIdentity(): Promise<void> {
 		await this.context.settings.set("account", undefined);
+		// Signed out: no browser reaches this computer any more.
+		await this.context.remoteControl?.accountChanged();
 	}
 
 	async status() {

@@ -13,7 +13,10 @@ class FakeSocket implements SocketLike {
 	sent: any[] = [];
 	closed: { code?: number; reason?: string } | undefined;
 	private readonly listeners = new Map<string, Array<(event: any) => void>>();
-	constructor(readonly url: string) {}
+	constructor(
+		readonly url: string,
+		readonly protocols: string[] = [],
+	) {}
 	addEventListener(type: string, listener: (event: any) => void) {
 		this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
 	}
@@ -52,7 +55,7 @@ function harness(
 			{ serverUrl: string; token: string } | { problem: string }
 		>;
 		status?: number;
-		answer?: (request: any) => Promise<RelayAnswer>;
+		answer?: (request: any, from: any) => Promise<RelayAnswer>;
 	} = {},
 ) {
 	const sockets: FakeSocket[] = [];
@@ -79,8 +82,8 @@ function harness(
 				{ status, headers: { "content-type": "application/json" } },
 			);
 		}) as typeof fetch,
-		socket: (url) => {
-			const socket = new FakeSocket(url);
+		socket: (url, protocols) => {
+			const socket = new FakeSocket(url, protocols);
 			sockets.push(socket);
 			return socket;
 		},
@@ -104,9 +107,12 @@ describe("the computer's line to the team server", () => {
 			computerId: "0b9f6c2e-5d1a-4c3b-9e8f-7a6b5c4d3e2f",
 			name: "Studio Mac",
 		});
-		expect(sockets[0]?.url).toBe(
-			"wss://hq.example.test/v1/relay/device?ticket=t%2F1%2B2",
-		);
+		// The ticket travels as a subprotocol, never in the URL.
+		expect(sockets[0]?.url).toBe("wss://hq.example.test/v1/relay/device");
+		expect(sockets[0]?.protocols).toEqual([
+			"hitchquill.relay.v1",
+			"hitchquill.ticket.t/1+2",
+		]);
 		sockets[0]?.open();
 		expect(states.at(-1)).toEqual({ connected: true, browsers: 0 });
 		client.stop();
@@ -178,8 +184,8 @@ describe("the computer's line to the team server", () => {
 		client.stop();
 	});
 
-	it("redials when the line drops, but not when a newer line replaced it", async () => {
-		const { client, sockets } = harness();
+	it("redials when the line drops, but not when a newer line replaced it, and then says so", async () => {
+		const { client, sockets, states } = harness();
 		client.start();
 		await until(() => sockets.length === 1);
 		sockets[0]?.open();
@@ -189,6 +195,81 @@ describe("the computer's line to the team server", () => {
 		sockets[1]?.drop(4000);
 		await new Promise((resolve) => setTimeout(resolve, 40));
 		expect(sockets).toHaveLength(2);
+		// Not "connected" while another copy holds the line.
+		expect(states.at(-1)).toEqual({
+			connected: false,
+			browsers: 0,
+			problem:
+				"Another copy of HitchQuill on this computer is connected instead",
+		});
+		client.stop();
+	});
+
+	it("renews its line with a fresh ticket when the server asks, keeping its tabs", async () => {
+		const { client, sockets, tickets } = harness();
+		client.start();
+		await until(() => sockets.length === 1);
+		const old = sockets[0] as FakeSocket;
+		old.open();
+		old.frame({ type: "browser", session: "s1", state: "open" });
+		old.frame({ type: "renew" });
+		await until(() => sockets.length === 2);
+		expect(tickets).toHaveLength(2);
+		const fresh = sockets[1] as FakeSocket;
+		// A request that came in on the old line is still answered.
+		old.frame({
+			type: "request",
+			session: "s1",
+			id: 1,
+			request: { kind: "x" },
+		});
+		await until(() => old.sent.length === 1);
+		fresh.open();
+		// The server replaces the old line; the client stays up on the new one.
+		old.drop(4000);
+		fresh.frame({ type: "browser", session: "s1", state: "open" });
+		fresh.frame({
+			type: "request",
+			session: "s1",
+			id: 2,
+			request: { kind: "y" },
+		});
+		await until(() => fresh.sent.length === 1);
+		expect(client.current()).toEqual({ connected: true, browsers: 1 });
+		client.stop();
+	});
+
+	it("tells its answer which browser asked, and reports for the audit log", async () => {
+		const seen: any[] = [];
+		const { client, sockets } = harness({
+			answer: async (_request, from) => {
+				seen.push(from);
+				return { ok: true, result: null };
+			},
+		});
+		client.start();
+		await until(() => sockets.length === 1);
+		const socket = sockets[0] as FakeSocket;
+		socket.open();
+		socket.frame({
+			type: "browser",
+			session: "s1",
+			state: "open",
+			browser: { id: "browser-1", agent: "Test/1", address: "203.0.113.9" },
+		});
+		socket.frame({ type: "request", session: "s1", id: 1, request: {} });
+		await until(() => seen.length === 1);
+		expect(seen[0]).toEqual({
+			session: "s1",
+			browser: { id: "browser-1", agent: "Test/1", address: "203.0.113.9" },
+		});
+		client.audit("s1", "approved a tool call");
+		client.disconnect("s1");
+		expect(socket.sent.slice(-2)).toEqual([
+			{ type: "audit", session: "s1", action: "approved a tool call" },
+			{ type: "disconnect", session: "s1" },
+		]);
+		expect(client.current().browsers).toBe(0);
 		client.stop();
 	});
 

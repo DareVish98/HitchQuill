@@ -205,13 +205,16 @@ import {
 	BROWSER_TICKET_PURPOSE,
 	type BrowserTicket,
 	type ComputerRegistry,
+	cleanBrowser,
 	DEVICE_PATH,
 	DEVICE_TICKET_PURPOSE,
 	type DeviceTicket,
 	InMemoryComputerRegistry,
 	PostgresComputerRegistry,
+	PostgresTicketLedger,
 	TICKET_SECONDS as RELAY_TICKET_SECONDS,
 	RelayServer,
+	type RelayServerOptions,
 	relayReplicaUrl,
 } from "./web-relay.js";
 
@@ -979,6 +982,15 @@ export function createApp(
 		computerRegistry?: ComputerRegistry;
 		/** This replica's address for the others (default: POD_IP). */
 		relayReplicaUrl?: string;
+		/** The relay's timings and ticket ledger (tests shorten them). */
+		relayOptions?: Pick<
+			RelayServerOptions,
+			| "heartbeatMs"
+			| "browserLifetimeMs"
+			| "deviceLifetimeMs"
+			| "renewGraceMs"
+			| "tickets"
+		>;
 		/** The Databricks credential remote-task pods use through the model
 		 * proxy. Defaults to HITCHQUILL_MODEL_PROXY_DATABRICKS_*. */
 		modelUpstream?: ModelUpstream;
@@ -3109,6 +3121,15 @@ export function createApp(
 					seal: (value, purpose) => auth.sealValue(value, purpose),
 					open: (value, purpose) => auth.openValue(value, purpose),
 					registry: computerRegistry,
+					// One use per ticket across replicas; without a database
+					// there is one replica and the relay checks them itself.
+					...(usageStore
+						? {
+								tickets: new PostgresTicketLedger(usageStore.pool, () =>
+									now().getTime(),
+								),
+							}
+						: {}),
 					...((options.relayReplicaUrl ?? relayReplicaUrl(process.env))
 						? {
 								replicaUrl:
@@ -3117,16 +3138,29 @@ export function createApp(
 						: {}),
 					now: () => now().getTime(),
 					log: (message, detail) => app.log.warn(detail ?? {}, message),
+					...options.relayOptions,
 					audit: (event) =>
 						void operationalStore
 							.recordAudit({
 								tenantId: event.tenantId,
 								actorId: event.userId,
 								actorRole: "user",
-								action: `web app ${event.event}`,
+								action:
+									event.event === "browser action" && event.action
+										? `web app browser ${event.action}`
+										: `web app ${event.event}`,
 								resourceType: "computer",
 								resourceId: event.computerId,
 								outcome: "allowed",
+								...(event.browser
+									? {
+											metadata: {
+												browser: event.browser.id,
+												userAgent: event.browser.agent,
+												address: event.browser.address,
+											},
+										}
+									: {}),
 							})
 							.catch((error) =>
 								app.log.warn({ err: error }, "could not audit the web app"),
@@ -3163,6 +3197,7 @@ export function createApp(
 			computerId: body.computerId,
 			name: body.name,
 			expiresAt: now().getTime() + RELAY_TICKET_SECONDS * 1_000,
+			jti: randomUUID(),
 		};
 		return {
 			path: DEVICE_PATH,
@@ -3210,8 +3245,13 @@ export function createApp(
 		const context = requiredAuth(requestAuth, request);
 		if (notWorker(context, reply)) return reply;
 		if (!relay || !computerRegistry) return relayOff(reply);
-		const { computerId } = z
-			.object({ computerId: COMPUTER_ID })
+		const { computerId, browserId } = z
+			.object({
+				computerId: COMPUTER_ID,
+				// The page's own id for this browser, so the computer can
+				// remember browsers it has paired with.
+				browserId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+			})
 			.parse(request.body);
 		const key = {
 			tenantId: context.tenantId,
@@ -3223,6 +3263,12 @@ export function createApp(
 		const ticket: BrowserTicket = {
 			...key,
 			expiresAt: now().getTime() + RELAY_TICKET_SECONDS * 1_000,
+			jti: randomUUID(),
+			browser: cleanBrowser({
+				id: browserId,
+				agent: request.headers["user-agent"] ?? "",
+				address: request.ip,
+			}),
 		};
 		return {
 			path: BROWSER_PATH,

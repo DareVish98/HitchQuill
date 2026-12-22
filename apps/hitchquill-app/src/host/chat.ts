@@ -15,6 +15,7 @@
  * in the page from a file the person picked), and every folder goes through
  * `context.client(folder)`, which only allows the app's folders.
  */
+
 import type { HitchQuillClient, RunHandle } from "@hitchquill/client";
 import { PromptParams, type Session } from "@hitchquill/protocol";
 import {
@@ -30,6 +31,7 @@ import {
 	record,
 	text,
 } from "./check.js";
+import { detached } from "./remote.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
 /** The runs this window streams, by run id. */
@@ -537,7 +539,7 @@ export const chatHandlers: Handlers = {
 			effort: params.effort,
 		});
 		if (!handle.route || handle.route === "queue" || handle.route === "steer")
-			void stream(context, params.folder, handle);
+			detached(() => void stream(context, params.folder, handle));
 		return {
 			runId: handle.runId,
 			queued: handle.queued,
@@ -567,7 +569,7 @@ export const chatHandlers: Handlers = {
 				...(runId ? { runId } : {}),
 				...(permissionMode ? { permissionMode } : {}),
 			});
-			void stream(context, folder, handle);
+			detached(() => void stream(context, folder, handle));
 			return { runId: handle.runId };
 		},
 	),
@@ -581,7 +583,7 @@ export const chatHandlers: Handlers = {
 				sessionId,
 				runId,
 			});
-			void stream(context, folder, handle);
+			detached(() => void stream(context, folder, handle));
 			return { following: true };
 		},
 	),

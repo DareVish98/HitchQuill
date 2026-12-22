@@ -233,3 +233,41 @@
 .footer .hq-footer-connection > .codicon {
 	font-size: 13px;
 }
+
+/* A browser asking to pair (docs/web-app.md): the code to type there. */
+.hq-pairing {
+	position: fixed;
+	right: 16px;
+	bottom: 40px;
+	z-index: 1000;
+	display: grid;
+	gap: 10px;
+	max-width: 340px;
+}
+
+.hq-pairing-row {
+	display: grid;
+	gap: 6px;
+	padding: 14px 16px;
+	border-radius: 10px;
+	border: 1px solid var(--vscode-focusBorder, #ff643e);
+	background: var(--vscode-editorWidget-background, #1f1b1c);
+	box-shadow: 0 8px 28px rgb(0 0 0 / 35%);
+}
+
+.hq-pairing-row p,
+.hq-pairing-row small {
+	margin: 0;
+	opacity: 0.85;
+}
+
+.hq-pairing-code {
+	font-size: 26px;
+	font-weight: 650;
+	letter-spacing: 0.12em;
+	font-variant-numeric: tabular-nums;
+}
+
+.hq-pairing-row .t-btn {
+	justify-self: start;
+}

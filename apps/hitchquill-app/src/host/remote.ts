@@ -9,22 +9,214 @@
  * - Anything that acts on the computer's own desktop (Finder, opening a
  *   file, the Trash, file pickers, the clipboard) is refused
  *   (`refuseOnComputer`): nobody is sitting at it.
- * - Sign-ins, secrets, security settings, updates and quitting are refused
- *   by name (REFUSED_REMOTELY): a browser session can drive the app, not
- *   change how it is protected.
+ * - Only the requests named in ALLOWED_REMOTELY run at all; everything
+ *   else, and anything new, is refused until it is added there. Sign-ins,
+ *   secrets, security settings, updates, quitting and the app's own browser
+ *   window are refused by name as well (REFUSED_REMOTELY), so a slip in the
+ *   allow-list cannot let them through.
+ * - Some allowed requests are refused for what they ask (`remoteProblem`):
+ *   nothing from a browser may make a chat unrestricted, give a standing
+ *   approval, or make a scheduled task trusted or posting. Those outlive
+ *   the browser session, so they are decided at the computer.
+ * - What a browser does that matters later (approvals, permission changes,
+ *   scheduled tasks) is reported for the server's audit log (`auditAction`).
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { RequestError } from "./check.js";
 import { dispatch } from "./dispatch.js";
 import type { Handlers, HostContext } from "./types.js";
 
-type RemoteCall = { open: string[] };
+/** One browser request; `done` once it has been answered, so work it left
+ * running is not taken for the browser's from then on. */
+type RemoteCall = { open: string[]; done: boolean };
 
 const calls = new AsyncLocalStorage<RemoteCall>();
 
-/** Requests a browser tab may not make: they change how the app is
- * protected, sign in or out (those flows finish on the computer), or act on
- * the app itself. */
+/** Requests a browser tab may make. Read-only views, chatting, and managing
+ * chats, folders, memory and scheduled tasks; never anything that signs in,
+ * changes how the app is protected, or needs someone at the computer. */
+export const ALLOWED_REMOTELY: ReadonlySet<string> = new Set([
+	"account.connection",
+	"account.feedback.mine",
+	"account.feedback.reply",
+	"account.feedback.send",
+	"account.notify",
+	"account.provider.test",
+	"account.reconcileUsage",
+	"account.remote.state",
+	"account.restartDaemons",
+	"account.setThemeColours",
+	"account.status",
+	"account.workingRuns",
+	"admin.status",
+	"app.folders",
+	"app.info",
+	"app.openLink",
+	"app.setPreference",
+	"app.update.state",
+	"chat.answer",
+	"chat.autoTitle",
+	"chat.compact",
+	"chat.create",
+	"chat.decide",
+	"chat.delete",
+	"chat.endWait",
+	"chat.export",
+	"chat.follow",
+	"chat.fork",
+	"chat.get",
+	"chat.interrupt",
+	"chat.list",
+	"chat.models",
+	"chat.nextPrompt",
+	"chat.older",
+	"chat.open",
+	"chat.permission",
+	"chat.plan",
+	"chat.preferences",
+	"chat.queue",
+	"chat.queueEdit",
+	"chat.queueMove",
+	"chat.queueRemove",
+	"chat.rename",
+	"chat.reroute",
+	"chat.restore",
+	"chat.resume",
+	"chat.rewind",
+	"chat.send",
+	"chat.settings",
+	"chat.skills",
+	"chat.stop",
+	"chat.taskCancel",
+	"chat.taskDetail",
+	"chat.taskRetry",
+	"chat.usage",
+	"headquarters.attention",
+	"headquarters.autoLayout",
+	"headquarters.cityLook",
+	"headquarters.decide",
+	"headquarters.dismissAway",
+	"headquarters.districts",
+	"headquarters.follow",
+	"headquarters.followEvents",
+	"headquarters.islandMove",
+	"headquarters.islandsAuto",
+	"headquarters.look",
+	"headquarters.memoryUrl",
+	"headquarters.model",
+	"headquarters.persona",
+	"headquarters.recover",
+	"headquarters.routes",
+	"headquarters.setStill",
+	"headquarters.setView",
+	"headquarters.swap",
+	"headquarters.world",
+	"library.artifactVersions",
+	"library.budgetCancel",
+	"library.budgetDismiss",
+	"library.budgetRefresh",
+	"library.budgetRequest",
+	"library.cancelAgent",
+	"library.chooseArtifactVersion",
+	"library.clearTasks",
+	"library.data",
+	"library.deleteArtifact",
+	"library.deleteConversation",
+	"library.deleteFolder",
+	"library.forkConversation",
+	"library.memoryAccept",
+	"library.memoryDismiss",
+	"library.memoryEdit",
+	"library.memoryForget",
+	"library.memoryForgetAll",
+	"library.memoryPromote",
+	"library.memorySetLearning",
+	"library.moveConversation",
+	"library.moveConversationToRoot",
+	"library.newFolder",
+	"library.openWebsite",
+	"library.publishCanvas",
+	"library.publishMade",
+	"library.publishPicked",
+	"library.renameConversation",
+	"library.renameFolder",
+	"library.replyFeedback",
+	"library.restartDaemon",
+	"library.resumeChat",
+	"library.resumeConversation",
+	"library.reviewTask",
+	"library.searchHistory",
+	"library.sendFeedback",
+	"library.setArtifactVisibility",
+	"library.setNotification",
+	"library.startAgent",
+	"library.stopChat",
+	"library.testNotification",
+	"library.toggleSkill",
+	"library.updateArtifact",
+	"library.usageNode",
+	"orchestrations.answer",
+	"orchestrations.decide",
+	"orchestrations.dismiss",
+	"orchestrations.followUp",
+	"orchestrations.followUpDraft",
+	"orchestrations.list",
+	"orchestrations.models",
+	"orchestrations.saveTemplate",
+	"orchestrations.start",
+	"orchestrations.step",
+	"orchestrations.stop",
+	"orchestrations.tell",
+	"orchestrations.templates",
+	"review.ciJob",
+	"review.deliverable",
+	"review.diff",
+	"review.jiraLoad",
+	"review.jiraSave",
+	"review.jiraSearch",
+	"review.jiraSprints",
+	"review.openLinked",
+	"review.pipeline",
+	"review.processOutput",
+	"review.removeMergeRequest",
+	"review.removeServer",
+	"review.snapshot",
+	"review.worker",
+	"review.workers",
+	"scheduled.chats",
+	"scheduled.clearFiles",
+	"scheduled.cloudAct",
+	"scheduled.cloudLog",
+	"scheduled.cloudTask",
+	"scheduled.copyTemplate",
+	"scheduled.createFolder",
+	"scheduled.openLink",
+	"scheduled.remove",
+	"scheduled.runNow",
+	"scheduled.save",
+	"scheduled.snapshot",
+	"scheduled.stop",
+	"workspace.createFolder",
+	"workspace.delete",
+	"workspace.deleteFolder",
+	"workspace.dismissFailure",
+	"workspace.export",
+	"workspace.fork",
+	"workspace.list",
+	"workspace.moveChats",
+	"workspace.moveFolder",
+	"workspace.pin",
+	"workspace.removeFolder",
+	"workspace.rename",
+	"workspace.renameFolder",
+	"workspace.restartDaemon",
+	"workspace.summary",
+]);
+
+/** Requests a browser tab may never make, named so that adding one to the
+ * allow-list by mistake still refuses it: they change how the app is
+ * protected, sign in or out (those flows finish on the computer), act on the
+ * app itself, or drive a window on the computer. */
 export const REFUSED_REMOTELY: ReadonlySet<string> = new Set([
 	"account.cancelSignIn",
 	"account.copySupportDetails",
@@ -36,11 +228,28 @@ export const REFUSED_REMOTELY: ReadonlySet<string> = new Set([
 	"account.signOut",
 	"account.updates.open",
 	"account.remote.set",
+	"account.remote.disconnect",
+	"account.remote.denyPairing",
+	"admin.call",
+	"admin.open",
 	"app.update.install",
 	"app.update.restart",
+	"browser.back",
+	"browser.close",
+	"browser.external",
+	"browser.forward",
+	"browser.go",
+	"browser.open",
+	"browser.place",
+	"browser.reload",
+	"browser.select",
+	"browser.state",
+	"browser.stop",
 	"library.addMcp",
+	"library.attachProcess",
 	"library.manageCustomAgents",
 	"library.manageMcp",
+	"library.setConnector",
 	"library.setMcpToken",
 	"library.signIn",
 	"library.signInArtifacts",
@@ -50,6 +259,11 @@ export const REFUSED_REMOTELY: ReadonlySet<string> = new Set([
 	"library.signinAgain",
 	"library.signinRemove",
 	"library.trustSkill",
+	"scheduled.chooseFiles",
+	"scheduled.newWebhook",
+	"scheduled.pasteTemplate",
+	"scheduled.setEnabled",
+	"workspace.addFolder",
 ]);
 
 export const ON_COMPUTER =
@@ -57,14 +271,15 @@ export const ON_COMPUTER =
 
 /** Whether the request being answered came from a browser tab. */
 export function isRemote(): boolean {
-	return calls.getStore() !== undefined;
+	const call = calls.getStore();
+	return call !== undefined && !call.done;
 }
 
 /** For a browser tab's request, hands an https link back to the tab to open
  * and says so; false otherwise (the caller opens it here as usual). */
 export function remoteOpen(url: string): boolean {
 	const call = calls.getStore();
-	if (!call) return false;
+	if (!call || call.done) return false;
 	if (!/^https:\/\//.test(url))
 		throw new RequestError(`Opening files ${ON_COMPUTER}`);
 	if (call.open.length < 5) call.open.push(url);
@@ -76,6 +291,72 @@ export function refuseOnComputer(what: string): void {
 	if (isRemote()) throw new RequestError(`${what} ${ON_COMPUTER}`);
 }
 
+/** Starts work that outlives the request (a run's stream, a scheduled
+ * run) outside it, so what that work opens later is not taken for the
+ * browser's. */
+export function detached<T>(start: () => T): T {
+	return calls.exit(start);
+}
+
+type Input = Record<string, unknown>;
+
+const asRecord = (value: unknown): Input =>
+	value && typeof value === "object" && !Array.isArray(value)
+		? (value as Input)
+		: {};
+
+/** Why a browser tab may not make this request, or undefined if it may. */
+export function remoteProblem(
+	kind: string,
+	input: Input,
+	allowed: ReadonlySet<string> = ALLOWED_REMOTELY,
+): string | undefined {
+	if (REFUSED_REMOTELY.has(kind) || !allowed.has(kind))
+		return `That ${ON_COMPUTER}`;
+	// No chat or orchestration made unrestricted from a browser.
+	if (input.permissionMode === "unrestricted")
+		return `Unrestricted chats ${ON_COMPUTER}`;
+	// One decision at a time: standing approvals are given at the computer.
+	if (
+		kind === "chat.decide" &&
+		(input.grant !== undefined ||
+			input.grantMinutes !== undefined ||
+			input.choice === "always")
+	)
+		return `Approving for longer than this once ${ON_COMPUTER}`;
+	// A task that runs on its own with changes or posts, set up or edited
+	// from a browser, would keep running after the browser is gone.
+	if (kind === "scheduled.save") {
+		const form = asRecord(input.form);
+		if (
+			input.allowChanges === true ||
+			input.allowPosting === true ||
+			form.permissions === "trusted" ||
+			form.postMessages === true
+		)
+			return `Scheduled tasks that make changes or post messages ${ON_COMPUTER}`;
+	}
+	return undefined;
+}
+
+/** What to tell the server's audit log a browser did, if anything. */
+export function auditAction(kind: string, input: Input): string | undefined {
+	if (kind === "chat.decide" || kind === "orchestrations.decide")
+		return input.decision === "deny" || input.approved === false
+			? "denied a tool call"
+			: "approved a tool call";
+	if (kind === "headquarters.decide")
+		return input.approve === true
+			? "approved a tool call"
+			: "denied a tool call";
+	if (kind === "chat.answer" || kind === "orchestrations.answer")
+		return "answered a question";
+	if (kind === "chat.permission") return "changed a chat's permissions";
+	if (kind === "scheduled.save") return "saved a scheduled task";
+	if (kind === "scheduled.runNow") return "ran a scheduled task";
+	return undefined;
+}
+
 export type RemoteAnswer =
 	{ ok: true; result: unknown; open?: string[] } | { ok: false; error: string };
 
@@ -85,18 +366,28 @@ export async function dispatchRemote(
 	handlers: Handlers,
 	input: unknown,
 	context: HostContext,
+	report?: (action: string) => void,
+	/** The allow-list (tests add their own probes). */
+	allowed: ReadonlySet<string> = ALLOWED_REMOTELY,
 ): Promise<RemoteAnswer> {
-	const call: RemoteCall = { open: [] };
+	const call: RemoteCall = { open: [], done: false };
 	try {
-		const kind =
-			input && typeof input === "object" && !Array.isArray(input)
-				? (input as { kind?: unknown }).kind
-				: undefined;
-		if (typeof kind === "string" && REFUSED_REMOTELY.has(kind))
-			throw new RequestError(`That ${ON_COMPUTER}`);
-		const result = await calls.run(call, () =>
-			dispatch(handlers, input, context),
-		);
+		if (!input || typeof input !== "object" || Array.isArray(input))
+			throw new RequestError("Not a request");
+		const record = asRecord(input);
+		const kind = typeof record.kind === "string" ? record.kind : "";
+		const problem = remoteProblem(kind, record, allowed);
+		if (problem) {
+			report?.("refused a request");
+			throw new RequestError(problem);
+		}
+		const result = await calls
+			.run(call, () => dispatch(handlers, input, context))
+			.finally(() => {
+				call.done = true;
+			});
+		const action = auditAction(kind, record);
+		if (action) report?.(action);
 		return {
 			ok: true,
 			result: result === undefined ? null : result,

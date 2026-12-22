@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type pg from "pg";
@@ -15,17 +16,29 @@ import WebSocket, { type RawData, WebSocketServer } from "ws";
  *
  * Both sides first get a ticket from an authenticated route (a WebSocket
  * from a browser cannot carry an Authorization header) and open the socket
- * with `?ticket=`.
+ * with it as a subprotocol (`hitchquill.ticket.<ticket>` beside
+ * `hitchquill.relay.v1`), so it never appears in a URL or an access log.
+ * Tickets last TICKET_SECONDS and open one socket only, on any replica
+ * (TicketLedger).
+ *
+ * Sockets do not live for ever: a tab is asked to renew after
+ * BROWSER_LIFETIME_MS and a computer after DEVICE_LIFETIME_MS (a fresh ticket,
+ * so a person whose sign-in has ended loses access), and both are closed with
+ * CLOSE.renew if they have not after RENEW_GRACE_MS.
  *
  * Browser -> server: {"type":"request","id":1,"request":{"kind":"chat.list"}}
  * Server -> browser: {"type":"response","id":1,"ok":true,"result":...,"open":["https://..."]}
  *                    {"type":"event","message":{"topic":"run",...}}
  *                    {"type":"computer","state":"online","name":"..."}
+ *                    {"type":"renew"}
  * Server -> computer: {"type":"request","session":"s1","id":1,"request":{...}}
- *                     {"type":"browser","session":"s1","state":"open"|"closed"}
+ *                     {"type":"browser","session":"s1","state":"open"|"closed",
+ *                      "browser":{"id":"...","agent":"...","address":"..."}}
+ *                     {"type":"renew"}
  * Computer -> server: {"type":"response","session":"s1","id":1,"ok":true,"result":...}
  *                     {"type":"event","message":{...}}
  *                     {"type":"disconnect","session":"s1"}
+ *                     {"type":"audit","session":"s1","action":"approved a tool call"}
  *
  * Several replicas: the one holding a computer's line records itself in the
  * registry. A tab that lands on another replica is joined to it through
@@ -38,7 +51,16 @@ export const PEER_PATH = "/v1/relay/peer";
 export const DEVICE_TICKET_PURPOSE = "relay-device";
 export const BROWSER_TICKET_PURPOSE = "relay-browser";
 export const PEER_TICKET_PURPOSE = "relay-peer";
-export const TICKET_SECONDS = 60;
+export const TICKET_SECONDS = 15;
+/** The subprotocol both ends speak; the ticket travels beside it. */
+export const RELAY_PROTOCOL = "hitchquill.relay.v1";
+export const TICKET_PROTOCOL_PREFIX = "hitchquill.ticket.";
+/** How long a tab or a computer keeps one socket before it must renew. */
+export const BROWSER_LIFETIME_MS = 15 * 60_000;
+export const DEVICE_LIFETIME_MS = 60 * 60_000;
+export const RENEW_GRACE_MS = 60_000;
+/** What a tab may send before its computer's replica has answered. */
+export const MAX_EARLY_BYTES = 4 * 1024 * 1024;
 /** A computer that has not been heard from for this long is offline. */
 export const ONLINE_MS = 90_000;
 export const HEARTBEAT_MS = 30_000;
@@ -56,6 +78,8 @@ export const CLOSE = {
 	disconnected: 4001,
 	tooMany: 4029,
 	refused: 4003,
+	/** The socket's time is up: open a new one with a fresh ticket. */
+	renew: 4010,
 } as const;
 
 export type DeviceTicket = {
@@ -64,13 +88,23 @@ export type DeviceTicket = {
 	computerId: string;
 	name: string;
 	expiresAt: number;
+	/** Single use: recorded in the TicketLedger when its socket opens. */
+	jti: string;
 };
+
+/** The browser a tab runs in, as the computer is told of it: an id the page
+ * keeps (so the computer can remember a browser it has paired with), its
+ * user agent and its address, as the server saw them when it asked for the
+ * ticket. */
+export type BrowserInfo = { id: string; agent: string; address: string };
 
 export type BrowserTicket = {
 	tenantId: string;
 	userId: string;
 	computerId: string;
 	expiresAt: number;
+	jti: string;
+	browser: BrowserInfo;
 };
 
 export type PeerTicket = BrowserTicket & { session: string };
@@ -99,6 +133,50 @@ export interface ComputerRegistry {
 	list(tenantId: string, userId: string, at: Date): Promise<ComputerRow[]>;
 	find(key: Key, at: Date): Promise<ComputerRow | undefined>;
 	forget(key: Key): Promise<boolean>;
+}
+
+/** Tickets already used, so one opens one socket on whichever replica it
+ * reaches first. */
+export interface TicketLedger {
+	/** True the first time; false for a ticket seen before. */
+	use(jti: string, expiresAt: number): Promise<boolean>;
+}
+
+export class InMemoryTicketLedger implements TicketLedger {
+	private readonly used = new Map<string, number>();
+	constructor(private readonly now: () => number = Date.now) {}
+	async use(jti: string, expiresAt: number): Promise<boolean> {
+		const at = this.now();
+		for (const [id, until] of this.used) if (until < at) this.used.delete(id);
+		if (this.used.has(jti)) return false;
+		this.used.set(jti, expiresAt);
+		return true;
+	}
+}
+
+export class PostgresTicketLedger implements TicketLedger {
+	private pruned = 0;
+	constructor(
+		private readonly pool: pg.Pool,
+		private readonly now: () => number = Date.now,
+	) {}
+	async use(jti: string, expiresAt: number): Promise<boolean> {
+		const at = this.now();
+		if (at - this.pruned > 60_000) {
+			this.pruned = at;
+			await this.pool
+				.query("DELETE FROM relay_tickets WHERE expires_at < $1", [
+					new Date(at),
+				])
+				.catch(() => undefined);
+		}
+		const result = await this.pool.query(
+			`INSERT INTO relay_tickets(jti, expires_at) VALUES($1,$2)
+			 ON CONFLICT (jti) DO NOTHING`,
+			[jti, new Date(expiresAt)],
+		);
+		return (result.rowCount ?? 0) === 1;
+	}
 }
 
 type Row = {
@@ -252,8 +330,26 @@ export type RelayAudit = {
 		| "computer connected"
 		| "computer disconnected"
 		| "browser connected"
-		| "browser disconnected";
+		| "browser disconnected"
+		| "browser disconnected by owner"
+		/** Something the computer reports a browser did (see AUDIT_ACTIONS). */
+		| "browser action";
+	browser?: BrowserInfo;
+	action?: string;
 };
+
+/** What the computer may report a browser did, for the audit log. */
+export const AUDIT_ACTIONS = new Set([
+	"paired",
+	"pairing refused",
+	"approved a tool call",
+	"denied a tool call",
+	"answered a question",
+	"changed a chat's permissions",
+	"saved a scheduled task",
+	"ran a scheduled task",
+	"refused a request",
+]);
 
 export type RelayServerOptions = {
 	seal: (value: unknown, purpose: string) => string;
@@ -266,13 +362,20 @@ export type RelayServerOptions = {
 	audit?: (event: RelayAudit) => void;
 	log?: (message: string, detail?: Record<string, unknown>) => void;
 	heartbeatMs?: number;
+	/** Single use of tickets across replicas. Without one, tickets are
+	 * checked here only (one replica). */
+	tickets?: TicketLedger;
+	browserLifetimeMs?: number;
+	deviceLifetimeMs?: number;
+	renewGraceMs?: number;
 	/** Opens a socket to another replica (tests hand in their own). */
-	openPeer?: (url: string) => WebSocket;
+	openPeer?: (url: string, protocols: string[]) => WebSocket;
 };
 
 /** One browser tab's side, whether its socket is here or on a peer. */
 type Session = {
 	id: string;
+	browser: BrowserInfo;
 	send(frame: string): void;
 	close(code: number, reason: string): void;
 	pending: Set<string>;
@@ -283,12 +386,97 @@ type Device = {
 	name: string;
 	socket: WebSocket;
 	sessions: Map<string, Session>;
-	beat?: NodeJS.Timeout;
+	stopBeat?: () => void;
 };
 
-let sessionCounter = 0;
-const newSession = () =>
-	`s${Date.now().toString(36)}${(++sessionCounter).toString(36)}`;
+const newSession = (): string => randomUUID();
+
+/** The ticket a socket was opened with, from its subprotocols. */
+export function ticketFromProtocols(
+	header: string | string[] | undefined,
+): string | undefined {
+	const values = (Array.isArray(header) ? header.join(",") : (header ?? ""))
+		.split(",")
+		.map((value) => value.trim());
+	if (!values.includes(RELAY_PROTOCOL)) return undefined;
+	const ticket = values.find((value) =>
+		value.startsWith(TICKET_PROTOCOL_PREFIX),
+	);
+	return ticket?.slice(TICKET_PROTOCOL_PREFIX.length) || undefined;
+}
+
+/** The subprotocols to open a relay socket with. */
+export function relayProtocols(ticket: string): string[] {
+	return [RELAY_PROTOCOL, `${TICKET_PROTOCOL_PREFIX}${ticket}`];
+}
+
+/** Headers a request has only when it came in through the ingress. */
+const FORWARDED = [
+	"forwarded",
+	"x-forwarded-for",
+	"x-forwarded-host",
+	"x-forwarded-proto",
+	"x-real-ip",
+	"x-envoy-external-address",
+];
+
+/** Whether a request came through a proxy rather than straight from a pod. */
+export function cameThroughIngress(request: IncomingMessage): boolean {
+	return FORWARDED.some((name) => request.headers[name] !== undefined);
+}
+
+/** Pings a socket and ends it when the other side stops answering. Returns
+ * the function that stops it. */
+function keepAlive(
+	socket: WebSocket,
+	ms: number,
+	onBeat?: () => void,
+): () => void {
+	let alive = true;
+	socket.on("pong", () => {
+		alive = true;
+	});
+	const timer = setInterval(() => {
+		if (!alive) {
+			socket.terminate();
+			return;
+		}
+		alive = false;
+		if (socket.readyState === WebSocket.OPEN) socket.ping();
+		onBeat?.();
+	}, ms);
+	timer.unref();
+	const stop = () => clearInterval(timer);
+	socket.on("close", stop);
+	return stop;
+}
+
+/** Asks a socket to renew after `lifetime`, and closes it `grace` later if it
+ * is still open. */
+function limitLifetime(
+	socket: WebSocket,
+	lifetime: number,
+	grace: number,
+): void {
+	const ask = setTimeout(() => {
+		sendJson(socket, { type: "renew" });
+		const end = setTimeout(() => {
+			if (socket.readyState === WebSocket.OPEN)
+				socket.close(CLOSE.renew, "renew the connection");
+		}, grace);
+		end.unref();
+		socket.on("close", () => clearTimeout(end));
+	}, lifetime);
+	ask.unref();
+	socket.on("close", () => clearTimeout(ask));
+}
+
+const byteLength = (data: RawData): number =>
+	Array.isArray(data)
+		? data.reduce((sum, part) => sum + part.length, 0)
+		: data instanceof ArrayBuffer
+			? data.byteLength
+			: data.length;
 
 function textOf(data: RawData): string | undefined {
 	if (Array.isArray(data)) return Buffer.concat(data).toString("utf8");
@@ -323,11 +511,25 @@ export class RelayServer {
 	private readonly wss = new WebSocketServer({
 		noServer: true,
 		maxPayload: MAX_FRAME_BYTES,
+		// Answer with the relay's protocol, never the ticket.
+		handleProtocols: (protocols) =>
+			protocols.has(RELAY_PROTOCOL) ? RELAY_PROTOCOL : false,
 	});
 	private readonly devices = new Map<string, Device>();
 	private closing = false;
+	private readonly localTickets: TicketLedger;
 
-	constructor(private readonly options: RelayServerOptions) {}
+	constructor(private readonly options: RelayServerOptions) {
+		this.localTickets = new InMemoryTicketLedger(() => this.now());
+	}
+
+	private get heartbeat(): number {
+		return this.options.heartbeatMs ?? HEARTBEAT_MS;
+	}
+
+	private get grace(): number {
+		return this.options.renewGraceMs ?? RENEW_GRACE_MS;
+	}
 
 	private now(): number {
 		return (this.options.now ?? Date.now)();
@@ -355,11 +557,19 @@ export class RelayServer {
 			);
 			socket.destroy();
 		};
+		// Until the socket is ours, a client that leaves must not throw.
+		socket.on("error", () => undefined);
 		if (this.closing) {
 			refuse(503, "Service Unavailable");
 			return true;
 		}
-		const ticketText = url.searchParams.get("ticket") ?? "";
+		// Replicas talk to each other pod to pod, never through the ingress.
+		if (kind === "peer" && cameThroughIngress(request)) {
+			refuse(403, "Forbidden");
+			return true;
+		}
+		const ticketText =
+			ticketFromProtocols(request.headers["sec-websocket-protocol"]) ?? "";
 		const purpose =
 			kind === "device"
 				? DEVICE_TICKET_PURPOSE
@@ -373,7 +583,12 @@ export class RelayServer {
 			refuse(401, "Unauthorized");
 			return true;
 		}
-		if (!ticket || ticket.expiresAt < this.now()) {
+		if (
+			!ticket ||
+			typeof ticket.expiresAt !== "number" ||
+			ticket.expiresAt < this.now() ||
+			typeof ticket.jti !== "string"
+		) {
 			refuse(401, "Unauthorized");
 			return true;
 		}
@@ -382,11 +597,27 @@ export class RelayServer {
 			refuse(403, "Forbidden");
 			return true;
 		}
-		this.wss.handleUpgrade(request, socket, head, (client) => {
-			if (kind === "device") this.attachDevice(client, ticket as DeviceTicket);
-			else if (kind === "peer") this.attachPeer(client, ticket as PeerTicket);
-			else void this.attachBrowser(client, ticket as BrowserTicket);
-		});
+		const ledger = this.options.tickets ?? this.localTickets;
+		void ledger
+			.use(ticket.jti, ticket.expiresAt)
+			.catch(() => false)
+			.then((fresh) => {
+				if (!fresh) {
+					refuse(401, "Unauthorized");
+					return;
+				}
+				if (socket.destroyed) return;
+				this.wss.handleUpgrade(request, socket, head, (client) => {
+					// Before anything else: a bad frame emits "error", and an
+					// "error" with no listener would end the process.
+					client.on("error", () => undefined);
+					if (kind === "device")
+						this.attachDevice(client, ticket as DeviceTicket);
+					else if (kind === "peer")
+						this.attachPeer(client, ticket as PeerTicket);
+					else this.attachBrowser(client, ticket as BrowserTicket);
+				});
+			});
 		return true;
 	}
 
@@ -408,7 +639,7 @@ export class RelayServer {
 			// tabs move over to it.
 			old.socket.removeAllListeners("close");
 			old.socket.close(CLOSE.replaced, "replaced by a newer connection");
-			if (old.beat) clearInterval(old.beat);
+			old.stopBeat?.();
 		}
 		const device: Device = {
 			key,
@@ -443,31 +674,31 @@ export class RelayServer {
 					name: device.name,
 				}),
 			);
-			sendJson(socket, { type: "browser", session: session.id, state: "open" });
+			sendJson(socket, {
+				type: "browser",
+				session: session.id,
+				state: "open",
+				browser: session.browser,
+			});
 		}
-		let alive = true;
-		socket.on("pong", () => {
-			alive = true;
-		});
-		device.beat = setInterval(() => {
-			if (!alive) {
-				socket.terminate();
-				return;
-			}
-			alive = false;
-			socket.ping();
+		const stopBeat = keepAlive(socket, this.heartbeat, () => {
 			void this.options.registry
 				.seen(key, new Date(this.now()))
 				.catch(() => undefined);
-		}, this.options.heartbeatMs ?? HEARTBEAT_MS);
-		device.beat.unref();
+		});
+		device.stopBeat = stopBeat;
+		limitLifetime(
+			socket,
+			this.options.deviceLifetimeMs ?? DEVICE_LIFETIME_MS,
+			this.grace,
+		);
 		socket.on("message", (data, binary) => {
 			if (binary) return;
 			const frame = parse(data);
 			if (frame) this.fromDevice(device, frame);
 		});
 		socket.on("close", () => {
-			if (device.beat) clearInterval(device.beat);
+			device.stopBeat?.();
 			if (this.devices.get(id) !== device) return;
 			this.devices.delete(id);
 			for (const session of device.sessions.values())
@@ -478,7 +709,6 @@ export class RelayServer {
 				.catch(() => undefined);
 			this.options.audit?.({ ...key, event: "computer disconnected" });
 		});
-		socket.on("error", () => undefined);
 	}
 
 	private fromDevice(device: Device, frame: Record<string, unknown>): void {
@@ -517,10 +747,24 @@ export class RelayServer {
 				}),
 			);
 		} else if (frame.type === "disconnect") {
+			this.options.audit?.({
+				...device.key,
+				event: "browser disconnected by owner",
+				browser: session.browser,
+			});
 			session.close(
 				CLOSE.disconnected,
 				"disconnected from the computer by its owner",
 			);
+		} else if (frame.type === "audit") {
+			if (typeof frame.action !== "string" || !AUDIT_ACTIONS.has(frame.action))
+				return;
+			this.options.audit?.({
+				...device.key,
+				event: "browser action",
+				action: frame.action,
+				browser: session.browser,
+			});
 		}
 	}
 
@@ -541,8 +785,13 @@ export class RelayServer {
 			type: "browser",
 			session: session.id,
 			state: "open",
+			browser: session.browser,
 		});
-		this.options.audit?.({ ...device.key, event: "browser connected" });
+		this.options.audit?.({
+			...device.key,
+			event: "browser connected",
+			browser: session.browser,
+		});
 		return true;
 	}
 
@@ -553,7 +802,11 @@ export class RelayServer {
 			session: session.id,
 			state: "closed",
 		});
-		this.options.audit?.({ ...device.key, event: "browser disconnected" });
+		this.options.audit?.({
+			...device.key,
+			event: "browser disconnected",
+			browser: session.browser,
+		});
 	}
 
 	/** A request from a tab, on its way to the computer. */
@@ -597,9 +850,14 @@ export class RelayServer {
 		});
 	}
 
-	private socketSession(socket: WebSocket, id = newSession()): Session {
+	private socketSession(
+		socket: WebSocket,
+		browser: BrowserInfo,
+		id = newSession(),
+	): Session {
 		return {
 			id,
+			browser,
 			pending: new Set(),
 			send: (frame) => {
 				if (socket.readyState === WebSocket.OPEN) socket.send(frame);
@@ -610,68 +868,139 @@ export class RelayServer {
 		};
 	}
 
-	/** Serves a tab whose computer is connected here. */
-	private serveLocal(socket: WebSocket, device: Device, id?: string): void {
-		const session = this.socketSession(socket, id);
+	/** Serves a tab whose computer is connected here. `early` is what the tab
+	 * sent before it was known to be. */
+	private serveLocal(
+		socket: WebSocket,
+		device: Device,
+		browser: BrowserInfo,
+		options: { id?: string; early?: RawData[] } = {},
+	): void {
+		const session = this.socketSession(socket, browser, options.id);
 		if (!this.join(device, session)) return;
-		socket.on("message", (data, binary) => {
-			if (binary) return;
+		const take = (data: RawData) => {
 			const frame = parse(data);
 			// The tab's computer may have reconnected since: use its line now.
 			const current = this.devices.get(keyOf(device.key));
 			if (frame && current?.sessions.has(session.id))
 				this.fromBrowser(current, session, frame);
+		};
+		socket.on("message", (data, binary) => {
+			if (!binary) take(data);
 		});
 		socket.on("close", () => {
 			const current = this.devices.get(keyOf(device.key));
 			if (current) this.leave(current, session);
 		});
-		socket.on("error", () => undefined);
+		for (const data of options.early ?? []) take(data);
 	}
 
-	private async attachBrowser(
-		socket: WebSocket,
-		ticket: BrowserTicket,
-	): Promise<void> {
+	private attachBrowser(socket: WebSocket, ticket: BrowserTicket): void {
 		const key: Key = {
 			tenantId: ticket.tenantId,
 			userId: ticket.userId,
 			computerId: ticket.computerId,
 		};
+		const browser = cleanBrowser(ticket.browser);
+		keepAlive(socket, this.heartbeat);
+		limitLifetime(
+			socket,
+			this.options.browserLifetimeMs ?? BROWSER_LIFETIME_MS,
+			this.grace,
+		);
 		const local = this.devices.get(keyOf(key));
 		if (local) {
-			this.serveLocal(socket, local);
+			this.serveLocal(socket, local, browser);
 			return;
 		}
-		const row = await this.options.registry
+		// Until the registry says where the computer is, keep what the tab
+		// sends (with every handler already in place), up to a limit.
+		const early: RawData[] = [];
+		let earlyBytes = 0;
+		let route: ((data: RawData) => void) | undefined;
+		const onMessage = (data: RawData, binary: boolean) => {
+			if (binary) return;
+			if (route) {
+				route(data);
+				return;
+			}
+			earlyBytes += byteLength(data);
+			if (earlyBytes > MAX_EARLY_BYTES || early.length >= MAX_PENDING) {
+				socket.close(1013, "too much sent before the computer answered");
+				return;
+			}
+			early.push(data);
+		};
+		socket.on("message", onMessage);
+		void this.options.registry
 			.find(key, new Date(this.now()))
-			.catch(() => undefined);
-		if (
-			!row?.online ||
-			!row.replicaUrl ||
-			row.replicaUrl === this.options.replicaUrl
-		) {
-			socket.close(CLOSE.offline, "the computer is offline");
-			return;
-		}
-		// The computer is on another replica: join the tab to it there.
+			.catch(() => undefined)
+			.then((row) => {
+				// The tab may have gone while we looked.
+				if (socket.readyState !== WebSocket.OPEN) return;
+				// Or its computer may have connected here meanwhile.
+				const here = this.devices.get(keyOf(key));
+				if (here) {
+					socket.off("message", onMessage);
+					this.serveLocal(socket, here, browser, {
+						early: early.splice(0),
+					});
+					return;
+				}
+				if (
+					!row?.online ||
+					!row.replicaUrl ||
+					row.replicaUrl === this.options.replicaUrl
+				) {
+					socket.close(CLOSE.offline, "the computer is offline");
+					return;
+				}
+				this.pipeToPeer(socket, key, browser, row.replicaUrl, early, (next) => {
+					route = next;
+				});
+			});
+	}
+
+	/** Joins a tab here to its computer on another replica. */
+	private pipeToPeer(
+		socket: WebSocket,
+		key: Key,
+		browser: BrowserInfo,
+		replicaUrl: string,
+		early: RawData[],
+		setRoute: (route: (data: RawData) => void) => void,
+	): void {
 		const peerTicket: PeerTicket = {
 			...key,
+			browser,
 			session: newSession(),
+			jti: randomUUID(),
 			expiresAt: this.now() + TICKET_SECONDS * 1_000,
 		};
-		const target = `${row.replicaUrl.replace(/^http/, "ws").replace(/\/+$/, "")}${PEER_PATH}?ticket=${encodeURIComponent(this.options.seal(peerTicket, PEER_TICKET_PURPOSE))}`;
-		const peer = (this.options.openPeer ?? defaultOpenPeer)(target);
-		const early: string[] = [];
-		peer.on("open", () => {
-			for (const frame of early.splice(0)) peer.send(frame);
+		const target = `${replicaUrl.replace(/^http/, "ws").replace(/\/+$/, "")}${PEER_PATH}`;
+		const peer = (this.options.openPeer ?? defaultOpenPeer)(
+			target,
+			relayProtocols(this.options.seal(peerTicket, PEER_TICKET_PURPOSE)),
+		);
+		peer.on("error", () => {
+			if (socket.readyState === WebSocket.OPEN)
+				socket.close(CLOSE.offline, "the computer is offline");
 		});
-		socket.on("message", (data, binary) => {
-			if (binary) return;
-			const text = textOf(data) ?? "";
-			if (peer.readyState === WebSocket.OPEN) peer.send(text);
-			else if (peer.readyState === WebSocket.CONNECTING && early.length < 64)
-				early.push(text);
+		let waiting = early.reduce((sum, data) => sum + byteLength(data), 0);
+		setRoute((data) => {
+			if (peer.readyState === WebSocket.OPEN) peer.send(textOf(data) ?? "");
+			else if (peer.readyState === WebSocket.CONNECTING) {
+				waiting += byteLength(data);
+				if (waiting > MAX_EARLY_BYTES || early.length >= MAX_PENDING) {
+					socket.close(1013, "too much sent before the computer answered");
+					return;
+				}
+				early.push(data);
+			}
+		});
+		peer.on("open", () => {
+			for (const data of early.splice(0)) peer.send(textOf(data) ?? "");
+			keepAlive(peer, this.heartbeat);
 		});
 		peer.on("message", (data, binary) => {
 			if (!binary && socket.readyState === WebSocket.OPEN)
@@ -684,36 +1013,58 @@ export class RelayServer {
 					reason.toString() || "the computer went offline",
 				);
 		});
-		peer.on("error", () => {
-			if (socket.readyState === WebSocket.OPEN)
-				socket.close(CLOSE.offline, "the computer is offline");
+		socket.on("close", () => {
+			if (
+				peer.readyState === WebSocket.OPEN ||
+				peer.readyState === WebSocket.CONNECTING
+			)
+				peer.close();
 		});
-		socket.on("close", () => peer.close());
-		socket.on("error", () => undefined);
 	}
 
 	/** Another replica's tab, for a computer connected here. */
 	private attachPeer(socket: WebSocket, ticket: PeerTicket): void {
+		keepAlive(socket, this.heartbeat);
 		const device = this.devices.get(keyOf(ticket));
-		if (!device) {
+		if (!device || typeof ticket.session !== "string") {
 			socket.close(CLOSE.offline, "the computer is offline");
 			return;
 		}
-		this.serveLocal(socket, device, ticket.session);
+		this.serveLocal(socket, device, cleanBrowser(ticket.browser), {
+			id: ticket.session,
+		});
 	}
 
 	close(): void {
 		this.closing = true;
 		for (const device of this.devices.values()) {
-			if (device.beat) clearInterval(device.beat);
+			device.stopBeat?.();
 			device.socket.close(1012, "the server is restarting");
 		}
 		for (const client of this.wss.clients) client.close(1012, "restarting");
 	}
 }
 
-function defaultOpenPeer(url: string): WebSocket {
-	return new WebSocket(url, { maxPayload: MAX_FRAME_BYTES });
+function defaultOpenPeer(url: string, protocols: string[]): WebSocket {
+	return new WebSocket(url, protocols, { maxPayload: MAX_FRAME_BYTES });
+}
+
+const CONTROL = /\p{Cc}/gu;
+
+/** A browser's description, as the computer may show it. */
+export function cleanBrowser(value: unknown): BrowserInfo {
+	const record =
+		value && typeof value === "object"
+			? (value as Record<string, unknown>)
+			: {};
+	const text = (field: unknown, max: number) =>
+		typeof field === "string" ? field.replace(CONTROL, "").slice(0, max) : "";
+	const id = text(record.id, 64);
+	return {
+		id: /^[A-Za-z0-9_-]{8,64}$/.test(id) ? id : "",
+		agent: text(record.agent, 200),
+		address: text(record.address, 64),
+	};
 }
 
 function sendJson(socket: WebSocket, value: unknown): void {

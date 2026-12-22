@@ -4,7 +4,11 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appHandlers } from "./host/app.js";
 import { RelayClient } from "./host/relay-client.js";
-import { dispatchRemote } from "./host/remote.js";
+import {
+	ALLOWED_REMOTELY,
+	dispatchRemote,
+	ON_COMPUTER,
+} from "./host/remote.js";
 import { type Handlers, type HostContext, handler } from "./host/types.js";
 
 // HitchQuill in the browser, end to end (docs/web-app.md): the real control
@@ -156,7 +160,14 @@ beforeAll(async () => {
 		server: async () => ({ serverUrl: `http://${base}`, token: jwt("alice") }),
 		computerId: COMPUTER,
 		name: "Studio Mac",
-		answer: (request) => dispatchRemote(handlers, request, context),
+		answer: (request) =>
+			dispatchRemote(
+				handlers,
+				request,
+				context,
+				undefined,
+				new Set([...ALLOWED_REMOTELY, "test.slow", "test.emit"]),
+			),
 		changed: () => {
 			for (const watcher of events.splice(0)) watcher();
 		},
@@ -173,9 +184,12 @@ afterAll(async () => {
 });
 
 /** A tab's socket, through the gateway: /api goes, the page's own origin
- * comes along (a browser sends it). */
-function gatewaySocket(url: string): WebSocket {
+ * comes along (a browser sends it), and the ticket rides in its protocols. */
+function gatewaySocket(url: string, protocols: string[]): WebSocket {
+	// The ticket never appears in the address.
+	expect(url).not.toContain("ticket");
 	return new WebSocket(url.replace("/api/v1/", "/v1/"), {
+		protocols,
 		headers: { origin: `http://${base}` },
 	} as unknown as string[]);
 }
@@ -239,7 +253,7 @@ describe("HitchQuill in the browser, end to end", () => {
 				/only in HitchQuill on the computer/,
 			);
 			await expect(hq.request({ kind: "nope.nothing" })).rejects.toThrow(
-				"That request is not allowed",
+				ON_COMPUTER,
 			);
 
 			// Several at once, answered out of order, each to its own caller.
@@ -302,6 +316,7 @@ describe("HitchQuill in the browser, end to end", () => {
 		const { tmpdir } = await import("node:os");
 		const { startHeadless } = await import("./headless.js");
 		const dir = await mkdtemp(resolve(tmpdir(), "hq-headless-"));
+		const logged: string[] = [];
 		const host = await startHeadless({
 			env: {
 				HITCHQUILL_ARTIFACT_SERVER_URL: `http://${base}`,
@@ -311,7 +326,7 @@ describe("HitchQuill in the browser, end to end", () => {
 				HITCHQUILL_SKIP_DEFAULT_CONFIG: "1",
 			},
 			argv: ["--name", "Build box"],
-			log: () => undefined,
+			log: (message) => logged.push(message),
 		});
 		try {
 			for (let i = 0; i < 200 && !(await host.remote.state()).connected; i++)
@@ -328,8 +343,22 @@ describe("HitchQuill in the browser, end to end", () => {
 				expect(box).toMatchObject({ online: true });
 				const hq = deferredBridge();
 				const line = new Line(box, { socket: gatewaySocket });
-				hq.attach(line);
 				void line.open();
+				// A browser the box does not know gets nothing but pairing...
+				const pairing = await line.request({ kind: "remote.pairing" });
+				expect(pairing).toMatchObject({ paired: false, computer: "Build box" });
+				await expect(line.request({ kind: "app.info" })).rejects.toThrow(
+					/Pair this browser first/,
+				);
+				// ...until it types the code the box shows (its log, headless).
+				const code = /(\d{6})$/.exec(
+					logged.find((message) => message.includes("type this code")) ?? "",
+				)?.[1];
+				expect(code).toMatch(/^\d{6}$/);
+				expect(await line.request({ kind: "remote.pair", code })).toMatchObject(
+					{ paired: true },
+				);
+				hq.attach(line);
 				// The real host's own handlers, answering from the box.
 				const info = await hq.request({ kind: "app.info" });
 				expect(info).toMatchObject({

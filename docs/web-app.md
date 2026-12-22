@@ -176,28 +176,58 @@ Each is one PR, tests passing and the full lint clean.
 
 - **Server** (`apps/control-plane/src/web-relay.ts`):
   - `POST /v1/relay/device-ticket` and the `/v1/relay/device` WebSocket: a
-    computer's line, signed in with its client token through a one-minute
-    sealed ticket (tokens never go in a URL); one line per computer, a newer
-    one replaces the older; heartbeat every 30 s.
+    computer's line, signed in with its client token; one line per computer,
+    a newer one replaces the older; pinged every 30 s.
   - `GET /v1/web/computers`, `DELETE /v1/web/computers/:id`,
     `POST /v1/web/ticket` and the `/v1/web/socket` WebSocket: the browser's
     side, signed in through the gateway. A ticket names one computer of the
-    person's own; the socket also checks the page's origin. At most five tabs
-    per computer, 64 requests in flight per tab, 16 MiB per frame.
+    person's own and the browser asking (its page-kept id, user agent and
+    address); the socket also checks the page's origin. At most five tabs
+    per computer, 64 requests in flight per tab, 16 MiB per frame, 4 MiB
+    sent before the computer's replica has answered.
+  - Tickets last 15 seconds, open one socket only (on any replica: the
+    `relay_tickets` table), and travel in the WebSocket subprotocol
+    (`hitchquill.ticket.<ticket>` beside `hitchquill.relay.v1`), never in a
+    URL, so access logs never see them.
+  - Sockets do not live for ever: a tab is asked to renew after 15 minutes
+    and a computer after an hour, with a fresh ticket (so a person whose
+    sign-in has ended, or who was removed, loses access), and is closed a
+    minute later if it has not. Tabs and replica-to-replica sockets are
+    pinged like computers' lines, so a half-open tab does not hold a place.
   - The `relay_computers` table (migration 0041) says which replica holds a
     computer's line; a tab that lands on another replica is piped to it over
-    `/v1/relay/peer` (`POD_IP`, set by the Helm chart). Audit entries for
-    connect, disconnect and forget.
+    `/v1/relay/peer` (`POD_IP`, set by the Helm chart), which refuses any
+    request that came through the ingress. Audit entries for connect,
+    disconnect (by the tab or by the owner), forget, and what the computer
+    reports a browser did (pairing, approvals, permission changes,
+    scheduled tasks, refusals), with the browser's id, user agent and
+    address.
   - Turned off with `HITCHQUILL_RELAY_DISABLED=true`.
 - **Desktop app** (`apps/hitchquill-app`):
   - "Use this computer from the browser" in the profile menu, off by
-    default; the footer shows "Used from a browser · Disconnect" while a tab
-    is connected.
-  - `src/host/relay-client.ts` dials out and reconnects with backoff;
-    `src/host/remote.ts` marks the browser's requests. Sign-in, sign-out,
-    updates, quitting, MCP and connector setup refuse from the browser;
-    opening files, folders, Finder and file pickers refuse with "works only in
-    HitchQuill on the computer"; https links open in the browser tab instead.
+    default, and each person's own: the setting is kept per server user, the
+    line stops on sign-out or when someone else signs in, and starts again
+    only for a person who turned it on themselves.
+  - **Pairing.** A browser the computer does not know first types a
+    six-digit code the computer shows (in the app's window, or the headless
+    host's log), valid for 5 minutes and 5 tries; nothing else is answered
+    until then. A stolen web session elsewhere cannot see the code. Paired
+    browsers are remembered per person. The footer shows "Used from a
+    browser" with **Disconnect**, which sends every tab away and forgets
+    every paired browser (each needs a new code), and **Turn off**.
+  - `src/host/relay-client.ts` dials out, renews when asked and reconnects
+    with backoff; `src/host/remote.ts` decides what a browser may do.
+    Requests are an allow-list (`ALLOWED_REMOTELY`): anything not on it,
+    including anything new, is refused. Sign-in and sign-out, updates,
+    quitting, MCP and connector setup, the app's own browser window, and
+    anything that opens a dialog on the computer are refused by name as well.
+    Nothing from a browser may make a chat or orchestration unrestricted,
+    approve for longer than once, or set up or edit a scheduled task that
+    makes changes or posts messages, or a webhook, or turn a task on: those
+    outlive the browser session, so they are decided at the computer.
+    Opening files, folders, Finder and file pickers refuse with "works only
+    in HitchQuill on the computer"; https links open in the browser tab
+    instead.
 - **Web page** (`page/src/web/`, `page/web.html`, built with
   `node scripts/build.mjs --web`): the computer picker (remembers the last
   one; `?pick` shows the list), "offline" and "none yet" states with the
@@ -208,10 +238,15 @@ Each is one PR, tests passing and the full lint clean.
 - **Headless host** (`src/headless.ts`, `node dist/headless.mjs`): the same
   host with no window, for a machine without the app (a dev box, Linux). It
   is always on for the browser. Scheduled tasks do not run in it yet.
-- **Tests**: `web-relay.test.ts` (pairing, wrong person, tickets, origin,
-  offline, reconnect, limits, two replicas, audit),
+- **Tests**: `web-relay.test.ts` (wrong person, single-use tickets kept
+  out of URLs, origin, the ingress refused on the peer path, a broken frame
+  during the registry lookup, renewal, pings, offline, reconnect, limits, two
+  replicas, audit),
   `web-relay.integration.test.ts` (Postgres registry),
-  `remote.test.ts` and `relay-client.test.ts` (refusals, reconnects), and
+  `remote.test.ts` (the allow-list, refused arguments, dialogs, the app's
+  browser, pairing, per-person opt-in, Disconnect), `relay-client.test.ts`
+  (renewal, being replaced, reconnects), `account.test.ts` (sign-out stops
+  the line), and
   `web-app.e2e.test.ts`: a real control plane, the page's own transport and
   the headless host end to end.
 

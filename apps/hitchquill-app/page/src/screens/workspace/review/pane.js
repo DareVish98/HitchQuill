@@ -19,6 +19,7 @@ import {
 	detailsPanel,
 	filesPanel,
 	identityHeader,
+	inBrowserTab,
 	madePanel,
 	planPanel,
 	renderTabs,
@@ -428,8 +429,13 @@ export class ReviewPane {
 			void this.context
 				.request("app.openLink", { url })
 				.catch((error) => this.context.toast(this.why(error)));
-		else if (/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(url))
-			void this.act({ type: "openBrowser", url });
+		else if (/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(url)) {
+			if (inBrowserTab())
+				this.context.toast(
+					"That address is on the computer; open it in HitchQuill there",
+				);
+			else void this.act({ type: "openBrowser", url });
+		}
 	}
 
 	/** A right-click menu, as the app's own dropdown.
@@ -602,7 +608,14 @@ export class ReviewPane {
 					return;
 				case "openBrowser":
 					// The app's own browser (browser.js), on the address asked for
-					// or this chat's newest running server.
+					// or this chat's newest running server. Not from a browser tab:
+					// it is a window on the computer.
+					if (inBrowserTab()) {
+						this.context.toast(
+							"The app's browser opens on the computer; use HitchQuill there",
+						);
+						return;
+					}
 					await openInBrowser(this, action.url ?? defaultBrowserUrl(snapshot));
 					return;
 				case "removeServer":

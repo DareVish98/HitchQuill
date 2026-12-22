@@ -17,4 +17,12 @@ CREATE TABLE IF NOT EXISTS relay_computers (
   PRIMARY KEY (tenant_id, user_id, computer_id)
 );
 
+-- Relay tickets already used: each opens one socket, on whichever replica
+-- it reaches first. Rows outlive their ticket by seconds and are pruned.
+CREATE TABLE IF NOT EXISTS relay_tickets (
+  jti text PRIMARY KEY CHECK (char_length(jti) BETWEEN 1 AND 64),
+  expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS relay_tickets_expires_at ON relay_tickets (expires_at);
+
 COMMIT;

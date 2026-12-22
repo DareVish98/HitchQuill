@@ -15,7 +15,33 @@ export const CLOSE = {
 	replaced: 4000,
 	disconnected: 4001,
 	tooMany: 4029,
+	renew: 4010,
 };
+/** The subprotocols a socket opens with: the ticket travels in one, never in
+ * the URL (control-plane/src/web-relay.ts relayProtocols). */
+const RELAY_PROTOCOL = "hitchquill.relay.v1";
+const TICKET_PROTOCOL_PREFIX = "hitchquill.ticket.";
+/** How long a socket replaced by a fresh one may finish its answers. */
+const RETIRE_MS = 60_000;
+
+const BROWSER_KEY = "hq.web.browser";
+let memoryBrowserId = "";
+
+/** This browser's own id, kept so the computer can remember that it paired
+ * with it. Random, and nothing else about the browser. */
+export function browserId() {
+	try {
+		let id = localStorage.getItem(BROWSER_KEY) ?? "";
+		if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) {
+			id = crypto.randomUUID();
+			localStorage.setItem(BROWSER_KEY, id);
+		}
+		return id;
+	} catch {
+		memoryBrowserId ||= crypto.randomUUID();
+		return memoryBrowserId;
+	}
+}
 
 /** @typedef {{ computerId: string, name: string, online: boolean, seenAt?: string }} Computer */
 /** @typedef {"connecting" | "online" | "offline" | "disconnected" | "too-many"} LineState */
@@ -61,7 +87,7 @@ export const listComputers = () => api("/v1/web/computers");
  * line's own state. It redials when the line drops, with a growing wait.
  */
 export class Line {
-	/** @param {Computer} computer @param {{ socket?: (url: string) => WebSocket, origin?: string, opened?: (url: string) => Window | null }} [options] */
+	/** @param {Computer} computer @param {{ socket?: (url: string, protocols: string[]) => WebSocket, origin?: string, opened?: (url: string) => Window | null }} [options] */
 	constructor(computer, options = {}) {
 		this.computer = computer;
 		this.options = options;
@@ -70,7 +96,7 @@ export class Line {
 		/** @type {WebSocket | undefined} */
 		this.socket = undefined;
 		this.next = 1;
-		/** @type {Map<string, { resolve: (value: any) => void, reject: (error: Error) => void, timer: number }>} */
+		/** @type {Map<string, { resolve: (value: any) => void, reject: (error: Error) => void, timer: number, socket?: WebSocket }>} */
 		this.pending = new Map();
 		/** @type {Set<(message: any) => void>} */
 		this.events = new Set();
@@ -83,6 +109,12 @@ export class Line {
 		this.waiting = [];
 		/** Whether the line was ever up (a later reconnect reloads the page). */
 		this.wasOnline = false;
+		/** The socket a fresh one is taking over from (renewing), which
+		 * still brings in the answers it was sent requests for. */
+		/** @type {WebSocket | undefined} */
+		this.retiring = undefined;
+		/** @type {WebSocket | undefined} */
+		this.renewing = undefined;
 	}
 
 	/** @param {LineState} state @param {string} [detail] */
@@ -100,17 +132,35 @@ export class Line {
 		return () => this.watchers.delete(watcher);
 	}
 
+	/** A ticket for this computer, and the socket's address. */
+	async ticket() {
+		const { path, ticket } = await api("/v1/web/ticket", {
+			method: "POST",
+			body: JSON.stringify({
+				computerId: this.computer.computerId,
+				browserId: browserId(),
+			}),
+		});
+		const origin = this.options.origin ?? location.origin;
+		return {
+			url: `${origin.replace(/^http/, "ws")}${API}${path}`,
+			protocols: [RELAY_PROTOCOL, `${TICKET_PROTOCOL_PREFIX}${ticket}`],
+		};
+	}
+
+	/** @param {string} url @param {string[]} protocols */
+	dial(url, protocols) {
+		return (
+			this.options.socket ?? ((target, list) => new WebSocket(target, list))
+		)(url, protocols);
+	}
+
 	async open() {
 		if (this.stopped) return;
 		this.set("connecting");
-		let url;
+		let target;
 		try {
-			const { path, ticket } = await api("/v1/web/ticket", {
-				method: "POST",
-				body: JSON.stringify({ computerId: this.computer.computerId }),
-			});
-			const origin = this.options.origin ?? location.origin;
-			url = `${origin.replace(/^http/, "ws")}${API}${path}?ticket=${encodeURIComponent(ticket)}`;
+			target = await this.ticket();
 		} catch (error) {
 			const status = /** @type {any} */ (error)?.status;
 			// Signed out at the gateway: loading the page again signs in.
@@ -121,27 +171,79 @@ export class Line {
 			this.retry(String(/** @type {any} */ (error)?.message ?? error));
 			return;
 		}
-		const socket = (this.options.socket ?? ((target) => new WebSocket(target)))(
-			url,
-		);
+		const socket = this.dial(target.url, target.protocols);
 		this.socket = socket;
+		this.listen(socket);
+	}
+
+	/** The server asked for a fresh socket (its time is up): open one beside
+	 * this, move to it once it is up, and let this one finish its answers. */
+	async renew() {
+		if (this.stopped || this.renewing || !this.socket) return;
+		let target;
+		try {
+			target = await this.ticket();
+		} catch {
+			// The server closes the old one in a minute; the page then
+			// reconnects as after any drop.
+			return;
+		}
+		const socket = this.dial(target.url, target.protocols);
+		this.renewing = socket;
+		this.listen(socket);
+	}
+
+	/** @param {WebSocket} socket */
+	listen(socket) {
 		socket.addEventListener("message", (event) => {
-			if (this.socket !== socket || typeof event.data !== "string") return;
+			if (typeof event.data !== "string") return;
+			const from =
+				socket === this.socket
+					? "current"
+					: socket === this.renewing
+						? "renewing"
+						: socket === this.retiring
+							? "retiring"
+							: undefined;
+			if (!from) return;
 			let frame;
 			try {
 				frame = JSON.parse(event.data);
 			} catch {
 				return;
 			}
+			if (from === "renewing") {
+				// Up: the fresh socket takes over.
+				if (frame.type === "computer" && frame.state === "online") {
+					this.retiring = this.socket;
+					this.socket = socket;
+					this.renewing = undefined;
+					this.retireWhenDone();
+				}
+				return;
+			}
+			// The old socket brings in only its own answers.
+			if (from === "retiring") {
+				if (frame.type === "response") this.received(frame);
+				this.retireWhenDone();
+				return;
+			}
 			this.received(frame);
 		});
 		// A socket that fails before it opens may say so only as an error.
 		socket.addEventListener("error", () => {
-			if (this.socket === socket && socket.readyState !== 1)
-				dropped({ code: 1006, reason: "" });
+			if (socket.readyState !== 1) dropped({ code: 1006, reason: "" });
 		});
 		socket.addEventListener("close", (event) => dropped(event));
 		const dropped = (/** @type {{ code: number, reason: string }} */ event) => {
+			if (socket === this.renewing) {
+				this.renewing = undefined;
+				return;
+			}
+			if (socket === this.retiring) {
+				this.retiring = undefined;
+				return;
+			}
 			if (this.socket !== socket) return;
 			this.socket = undefined;
 			this.failAll(
@@ -157,10 +259,25 @@ export class Line {
 				this.set("too-many", event.reason);
 				return;
 			}
+			if (event.code === CLOSE.renew) this.failures = 0;
 			this.retry(
 				event.code === CLOSE.offline ? "offline" : event.reason || "offline",
 			);
 		};
+	}
+
+	/** Closes the replaced socket once nothing waits on it (or a minute on). */
+	retireWhenDone() {
+		const old = this.retiring;
+		if (!old) return;
+		const close = () => {
+			if (this.retiring !== old) return;
+			this.retiring = undefined;
+			old.close(1000);
+		};
+		if (![...this.pending.values()].some((entry) => entry.socket === old))
+			close();
+		else window.setTimeout(close, RETIRE_MS);
 	}
 
 	/** @param {string} detail */
@@ -184,6 +301,10 @@ export class Line {
 		this.stopped = true;
 		this.socket?.close(1000);
 		this.socket = undefined;
+		this.renewing?.close(1000);
+		this.renewing = undefined;
+		this.retiring?.close(1000);
+		this.retiring = undefined;
 		this.failAll("Closed");
 	}
 
@@ -198,6 +319,10 @@ export class Line {
 
 	/** @param {any} frame */
 	received(frame) {
+		if (frame.type === "renew") {
+			void this.renew();
+			return;
+		}
 		if (frame.type === "computer" && frame.state === "online") {
 			if (typeof frame.name === "string") this.computer.name = frame.name;
 			this.failures = 0;
@@ -234,7 +359,7 @@ export class Line {
 					this.pending.delete(id);
 					reject(new Error("The computer did not answer in time"));
 				}, REQUEST_MS);
-				this.pending.set(id, { resolve, reject, timer });
+				this.pending.set(id, { resolve, reject, timer, socket: this.socket });
 				try {
 					this.socket?.send(JSON.stringify({ type: "request", id, request }));
 				} catch (error) {

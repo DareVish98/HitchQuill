@@ -8,6 +8,7 @@
  * chats are read from its session file instead, as HitchQuill Code does. The
  * home folder's daemon is the app's own and always asked.
  */
+
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
@@ -22,6 +23,7 @@ import {
 import { cityLook, PERSONAL_CITY } from "@shell/cityIdentity";
 import { listCities, type RepoCity } from "@shell/repoCities";
 import { flag, id, list, optionalId, RequestError, text } from "./check.js";
+import { refuseOnComputer } from "./remote.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
 const PINNED = "workspace.pinned";
@@ -811,6 +813,8 @@ export const workspaceHandlers: Handlers = {
 	"workspace.addFolder": handler(
 		() => ({}),
 		async (_params, context) => {
+			// A dialog on an unattended computer helps nobody (remote.ts).
+			refuseOnComputer("Adding a project folder");
 			// Picked in the system's own dialog: the page never names a path.
 			const { dialog } = await import("electron");
 			const picked = await dialog.showOpenDialog({

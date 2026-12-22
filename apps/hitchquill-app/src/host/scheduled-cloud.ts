@@ -4,6 +4,7 @@
  * and macOS file dialogs. Tasks a team server holds show in Scheduled as they
  * do in HitchQuill Code.
  */
+
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { HitchQuillAgent } from "@hitchquill/sdk";
@@ -16,6 +17,7 @@ import {
 } from "@shell/taskFiles";
 import { accountService } from "./account.js";
 import { serverToken } from "./library-server.js";
+import { refuseOnComputer } from "./remote.js";
 import type { ScheduledCloud } from "./scheduled.js";
 import { createCloudRun } from "./scheduled-cloud-run.js";
 import type { HostContext } from "./types.js";
@@ -53,6 +55,8 @@ async function electron(): Promise<Electron | undefined> {
 export function dialogFilesUi(): FilesUi {
 	return {
 		async ask({ hasRepository }) {
+			// Never a dialog on the computer for a browser's request.
+			refuseOnComputer("Choosing files for a cloud task");
 			const ui = await electron();
 			if (!ui) return "cancel";
 			const { response } = await ui.dialog.showMessageBox({
@@ -67,6 +71,8 @@ export function dialogFilesUi(): FilesUi {
 			return response === 0 ? "none" : response === 1 ? "choose" : "cancel";
 		},
 		async pick(startAt) {
+			// Never a dialog on the computer for a browser's request.
+			refuseOnComputer("Choosing files for a cloud task");
 			const ui = await electron();
 			if (!ui) return undefined;
 			const result = await ui.dialog.showOpenDialog({
@@ -77,6 +83,8 @@ export function dialogFilesUi(): FilesUi {
 			return result.canceled ? undefined : result.filePaths;
 		},
 		async confirm(review: FilesReview): Promise<ConfirmAnswer> {
+			// Never a dialog on the computer for a browser's request.
+			refuseOnComputer("Choosing files for a cloud task");
 			const ui = await electron();
 			if (!ui) return "cancel";
 			const extras = [
@@ -110,6 +118,8 @@ export function dialogFilesUi(): FilesUi {
 			return "cancel";
 		},
 		async refuse(message) {
+			// Never a dialog on the computer for a browser's request.
+			refuseOnComputer("Choosing files for a cloud task");
 			const ui = await electron();
 			if (!ui) return false;
 			const { response } = await ui.dialog.showMessageBox({

@@ -152,7 +152,7 @@ export async function startAccount(screenContext) {
  * current for the profile menu and the footer. In a browser tab it is not
  * offered: only the person at the computer turns it on or off. */
 let remote =
-	/** @type {{ enabled: boolean, available: boolean, connected: boolean, browsers: number, problem?: string, url?: string } | undefined} */ (
+	/** @type {{ enabled: boolean, available: boolean, connected: boolean, browsers: number, problem?: string, url?: string, pairing?: Array<{ session: string, code: string, agent: string, address: string }> } | undefined} */ (
 		undefined
 	);
 
@@ -162,11 +162,68 @@ async function watchRemoteControl(screenContext) {
 	screenContext.on("remote", (message) => {
 		remote = message.state;
 		changed();
+		showPairing(screenContext);
 	});
 	remote = await screenContext
 		.request("account.remote.state")
 		.catch(() => undefined);
 	changed();
+	showPairing(screenContext);
+}
+
+/** Browsers asking to use this computer, each with the code to type there,
+ * in a card that stays until it has paired or been refused. Nobody but the
+ * person at this computer sees the code. @param {ScreenContext} screenContext */
+function showPairing(screenContext) {
+	const waiting = remote?.pairing ?? [];
+	let box = document.getElementById("hq-pairing");
+	if (!waiting.length) {
+		box?.remove();
+		return;
+	}
+	if (!box) {
+		box = element("aside", "hq-pairing");
+		box.id = "hq-pairing";
+		box.setAttribute("role", "alertdialog");
+		box.setAttribute("aria-label", "A browser asks to use this computer");
+		document.body.append(box);
+	}
+	box.replaceChildren(
+		...waiting.map((pairing) => {
+			const row = element("div", "hq-pairing-row");
+			row.append(
+				element("strong", undefined, "A browser asks to use this computer"),
+				element(
+					"p",
+					undefined,
+					`To allow it, type this code there. If you did not just open HitchQuill in a browser, refuse it.`,
+				),
+				element(
+					"div",
+					"hq-pairing-code",
+					`${pairing.code.slice(0, 3)} ${pairing.code.slice(3)}`,
+				),
+				element(
+					"small",
+					undefined,
+					[pairing.agent, pairing.address && `from ${pairing.address}`]
+						.filter(Boolean)
+						.join(" · "),
+				),
+			);
+			const refuse = element("button", "t-btn", "Refuse");
+			refuse.type = "button";
+			refuse.addEventListener("click", async () => {
+				remote = await screenContext
+					.request("account.remote.denyPairing", { session: pairing.session })
+					.catch(() => remote);
+				changed();
+				showPairing(screenContext);
+			});
+			row.append(refuse);
+			return row;
+		}),
+	);
 }
 
 /** Turns using this computer from the browser on or off, saying what it
@@ -199,7 +256,7 @@ export async function toggleRemoteControl() {
 	const choice = await ctxNow.prompt({
 		kind: "choice",
 		title: "Use this computer from the browser?",
-		prompt: `You can then open HitchQuill at ${remote.url ?? "your team server's /app page"} in a browser, signed in as you, and work with the chats on this computer: they run here, on your files, as they do in this window.\n\nOnly you can connect, and only while HitchQuill is open here. Approvals still ask before anything runs. Sign-ins, secrets and security settings stay here. You can turn it off or disconnect a browser at any time.`,
+		prompt: `You can then open HitchQuill at ${remote.url ?? "your team server's /app page"} in a browser, signed in as you, and work with the chats on this computer: they run here, on your files, as they do in this window.\n\nOnly you can connect, only while HitchQuill is open here, and each browser first types a code shown here. Approvals still ask before anything runs; unrestricted chats, standing approvals and trusted scheduled tasks are set only here. Sign-ins, secrets and security settings stay here. You can turn it off or disconnect browsers at any time.`,
 		buttons: ["Turn on"],
 		tone: "info",
 	});
@@ -217,11 +274,14 @@ export async function toggleRemoteControl() {
 	}
 }
 
-/** Sends every browser tab using this computer away. */
+/** Sends every browser tab using this computer away. Each must type a new
+ * code from this computer to come back. */
 export async function disconnectBrowsers() {
 	remote = await context().request("account.remote.disconnect");
 	changed();
-	tell("Disconnected the browser.");
+	tell(
+		"Disconnected. A browser needs a new code from this computer to connect again.",
+	);
 }
 
 let askedDatabricks = false;
@@ -538,8 +598,13 @@ export function footerParts(runCommand) {
 		);
 		const off = element("button", "hq-footer-remote-off", "Disconnect");
 		off.type = "button";
+		off.title = "Send the browser away; it needs a new code to come back";
 		off.addEventListener("click", () => void disconnectBrowsers());
-		used.append(off);
+		const stop = element("button", "hq-footer-remote-off", "Turn off");
+		stop.type = "button";
+		stop.title = "Stop using this computer from the browser";
+		stop.addEventListener("click", () => void toggleRemoteControl());
+		used.append(off, stop);
 		parts.push(used);
 	}
 	const line = footerConnection({

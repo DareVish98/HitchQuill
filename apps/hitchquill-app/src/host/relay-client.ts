@@ -12,6 +12,12 @@
 
 type Frame = Record<string, unknown>;
 
+/** A browser tab connected to this computer, as the server describes it. */
+export type BrowserSession = {
+	session: string;
+	browser: { id: string; agent: string; address: string };
+};
+
 export type RelayAnswer =
 	{ ok: true; result: unknown; open?: string[] } | { ok: false; error: string };
 
@@ -38,10 +44,13 @@ export type RelayClientOptions = {
 	server(): Promise<{ serverUrl: string; token: string } | { problem: string }>;
 	computerId: string;
 	name: string;
-	answer(request: unknown): Promise<RelayAnswer>;
+	answer(request: unknown, from: BrowserSession): Promise<RelayAnswer>;
 	changed(state: RelayState): void;
+	/** A tab connected or left. */
+	opened?(from: BrowserSession): void;
+	closed?(session: string): void;
 	fetch?: typeof fetch;
-	socket?: (url: string) => SocketLike;
+	socket?: (url: string, protocols: string[]) => SocketLike;
 	log?: (message: string) => void;
 	/** Waits before redialling, growing to the last. */
 	waits?: number[];
@@ -51,6 +60,10 @@ const OPEN = 1;
 const DEFAULT_WAITS = [1_000, 2_000, 5_000, 10_000, 30_000, 60_000];
 /** Close codes the server uses (web-relay.ts CLOSE). */
 const REPLACED = 4000;
+const RENEW = 4010;
+/** The subprotocols the ticket travels in (web-relay.ts relayProtocols). */
+const RELAY_PROTOCOL = "hitchquill.relay.v1";
+const TICKET_PROTOCOL_PREFIX = "hitchquill.ticket.";
 /** Below the server's 16 MiB frame limit (web-relay.ts MAX_FRAME_BYTES),
  * counting a character as up to one byte and leaving room. */
 const MAX_ANSWER_CHARS = 15 * 1024 * 1024;
@@ -60,7 +73,9 @@ export class RelayClient {
 	private running = false;
 	private failures = 0;
 	private timer: ReturnType<typeof setTimeout> | undefined;
-	private readonly sessions = new Set<string>();
+	private readonly sessions = new Map<string, BrowserSession>();
+	/** The line being replaced by a fresh one (renewing). */
+	private retiring: SocketLike | undefined;
 	private state: RelayState = { connected: false, browsers: 0 };
 
 	constructor(private readonly options: RelayClientOptions) {}
@@ -83,14 +98,36 @@ export class RelayClient {
 		const socket = this.socket;
 		this.socket = undefined;
 		socket?.close(1000, "turned off on the computer");
+		this.retiring?.close(1000, "turned off on the computer");
+		this.retiring = undefined;
+		for (const session of this.sessions.keys()) this.options.closed?.(session);
 		this.sessions.clear();
 		this.set({ connected: false, browsers: 0 });
 	}
 
+	/** One tab off this computer. */
+	disconnect(session: string): void {
+		this.sendFrame({ type: "disconnect", session });
+		if (this.sessions.delete(session)) this.options.closed?.(session);
+		this.set({ ...this.state, browsers: this.sessions.size });
+	}
+
+	/** Tells the server's audit log what a tab did (web-relay.ts AUDIT_ACTIONS). */
+	audit(session: string, action: string): void {
+		this.sendFrame({ type: "audit", session, action });
+	}
+
+	/** The tabs connected now. */
+	connected(): BrowserSession[] {
+		return [...this.sessions.values()];
+	}
+
 	/** Every browser tab off this computer now (they may connect again). */
 	disconnectAll(): void {
-		for (const session of this.sessions)
+		for (const session of this.sessions.keys()) {
 			this.sendFrame({ type: "disconnect", session });
+			this.options.closed?.(session);
+		}
 		this.sessions.clear();
 		this.set({ ...this.state, browsers: 0 });
 	}
@@ -116,6 +153,7 @@ export class RelayClient {
 
 	private later(problem?: string): void {
 		this.socket = undefined;
+		for (const session of this.sessions.keys()) this.options.closed?.(session);
 		this.sessions.clear();
 		this.set({
 			connected: false,
@@ -130,13 +168,17 @@ export class RelayClient {
 		(this.timer as { unref?: () => void }).unref?.();
 	}
 
-	private async dial(): Promise<void> {
+	private async dial(renewing = false): Promise<void> {
 		this.timer = undefined;
 		if (!this.running) return;
 		let url: string;
+		let ticket: string;
+		// A renewal that fails leaves the old line until the server ends it.
+		const fail = (problem: string) =>
+			renewing ? undefined : this.later(problem);
 		try {
 			const server = await this.options.server();
-			if ("problem" in server) return this.later(server.problem);
+			if ("problem" in server) return fail(server.problem);
 			const response = await (this.options.fetch ?? fetch)(
 				`${server.serverUrl.replace(/\/+$/, "")}/v1/relay/device-ticket`,
 				{
@@ -155,72 +197,115 @@ export class RelayClient {
 				},
 			);
 			if (!response.ok)
-				return this.later(
+				return fail(
 					response.status === 503
 						? "The team server has HitchQuill in the browser turned off"
 						: response.status === 401 || response.status === 403
 							? "Sign in to HitchQuill again to use this computer from the browser"
 							: `The team server answered ${response.status}`,
 				);
-			const { path, ticket } = (await response.json()) as {
+			const issued = (await response.json()) as {
 				path: string;
 				ticket: string;
 			};
+			ticket = issued.ticket;
 			const base = new URL(server.serverUrl);
 			base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
-			url = `${base.origin}${path}?ticket=${encodeURIComponent(ticket)}`;
+			// The ticket goes in a subprotocol, never in the URL.
+			url = `${base.origin}${issued.path}`;
 		} catch (error) {
-			return this.later(
+			return fail(
 				`Can't reach the team server: ${error instanceof Error ? error.message : String(error)}`,
 			);
 		}
 		if (!this.running) return;
 		const socket = (
 			this.options.socket ??
-			((target: string) => new WebSocket(target) as unknown as SocketLike)
-		)(url);
+			((target: string, protocols: string[]) =>
+				new WebSocket(target, protocols) as unknown as SocketLike)
+		)(url, [RELAY_PROTOCOL, `${TICKET_PROTOCOL_PREFIX}${ticket}`]);
+		// Renewing: the old line stays until the server replaces it with
+		// this one and moves the tabs over.
+		if (renewing) this.retiring = this.socket;
 		this.socket = socket;
 		socket.addEventListener("open", () => {
 			if (this.socket !== socket) return;
+			this.retiring = undefined;
 			this.failures = 0;
 			this.set({ connected: true, browsers: this.sessions.size });
 			this.options.log?.("connected to the team server");
 		});
 		socket.addEventListener("message", (event) => {
-			if (this.socket !== socket || typeof event.data !== "string") return;
+			// A renewing line's old socket still carries what the server sent
+			// before it switched.
+			const ours = this.socket === socket || this.retiring === socket;
+			if (!ours || typeof event.data !== "string") return;
 			let frame: Frame;
 			try {
 				frame = JSON.parse(event.data);
 			} catch {
 				return;
 			}
-			void this.received(frame);
+			void this.received(frame, socket);
 		});
 		socket.addEventListener("close", (event) => {
 			if (this.socket !== socket) return;
 			this.options.log?.(`line closed (${event.code})`);
-			// Replaced by a newer line of this same computer: that one serves.
+			// Replaced by another line of this same computer (another copy of
+			// the app): that one serves, and this one stops trying.
 			if (event.code === REPLACED) {
-				this.socket = undefined;
+				this.running = false;
+				this.later(
+					"Another copy of HitchQuill on this computer is connected instead",
+				);
 				return;
 			}
-			this.later(event.code === 1000 ? undefined : "Reconnecting…");
+			// Time for a fresh ticket: dial again straight away.
+			if (event.code === RENEW) this.failures = 0;
+			this.later(
+				event.code === 1000 || event.code === RENEW
+					? undefined
+					: "Reconnecting…",
+			);
 		});
 		socket.addEventListener("error", () => undefined);
 	}
 
-	private async received(frame: Frame): Promise<void> {
+	private async received(frame: Frame, via: SocketLike): Promise<void> {
+		if (frame.type === "renew") {
+			// The server wants a fresh ticket for this line.
+			if (via === this.socket) void this.dial(true);
+			return;
+		}
 		const session = typeof frame.session === "string" ? frame.session : "";
 		if (frame.type === "browser" && session) {
-			if (frame.state === "open") this.sessions.add(session);
-			else this.sessions.delete(session);
+			if (frame.state === "open") {
+				const browser =
+					frame.browser && typeof frame.browser === "object"
+						? (frame.browser as Record<string, unknown>)
+						: {};
+				const text = (value: unknown) =>
+					typeof value === "string" ? value : "";
+				const from: BrowserSession = {
+					session,
+					browser: {
+						id: text(browser.id),
+						agent: text(browser.agent),
+						address: text(browser.address),
+					},
+				};
+				const known = this.sessions.has(session);
+				this.sessions.set(session, from);
+				if (!known) this.options.opened?.(from);
+			} else if (this.sessions.delete(session)) this.options.closed?.(session);
 			this.set({ ...this.state, browsers: this.sessions.size });
 			return;
 		}
 		if (frame.type !== "request" || !session) return;
 		// A tab the person disconnected here gets nothing more.
-		if (!this.sessions.has(session)) return;
-		const answer = await this.options.answer(frame.request).catch(
+		const from = this.sessions.get(session);
+		if (!from) return;
+		const answer = await this.options.answer(frame.request, from).catch(
 			(error): RelayAnswer => ({
 				ok: false,
 				error: error instanceof Error ? error.message : String(error),
@@ -252,6 +337,8 @@ export class RelayClient {
 				ok: false,
 				error: "That answer is too large to send to the browser",
 			});
-		if (this.socket?.readyState === OPEN) this.socket.send(body);
+		// On the line the request came in on, or the one that replaced it.
+		const out = via.readyState === OPEN ? via : this.socket;
+		if (out?.readyState === OPEN) out.send(body);
 	}
 }

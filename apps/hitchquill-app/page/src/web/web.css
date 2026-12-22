@@ -124,3 +124,28 @@ button.hq-web-computer.offline {
 .hq-web .titlebar {
 	padding-left: 0;
 }
+
+.hq-web-pair {
+	display: flex;
+	gap: 8px;
+	margin-top: 12px;
+}
+
+.hq-web-pair input {
+	flex: 1;
+	min-width: 0;
+	padding: 8px 10px;
+	border-radius: 6px;
+	border: 1px solid var(--vscode-input-border, #555);
+	background: var(--vscode-input-background, transparent);
+	color: inherit;
+	font: inherit;
+	font-size: 18px;
+	letter-spacing: 0.3em;
+	font-variant-numeric: tabular-nums;
+}
+
+.hq-web-problem {
+	min-height: 1.2em;
+	color: var(--vscode-errorForeground, #f48771);
+}

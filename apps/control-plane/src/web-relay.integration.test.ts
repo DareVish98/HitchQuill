@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { UsageStore } from "./usage-store.js";
-import { ONLINE_MS, PostgresComputerRegistry } from "./web-relay.js";
+import {
+	ONLINE_MS,
+	PostgresComputerRegistry,
+	PostgresTicketLedger,
+} from "./web-relay.js";
 
 const databaseUrl = process.env.HITCHQUILL_TEST_DATABASE_URL;
 const suite = databaseUrl ? describe : describe.skip;
@@ -47,6 +51,18 @@ suite("PostgreSQL computer registry (HitchQuill in the browser)", () => {
 		expect((await registry.find(key, later))?.online).toBe(false);
 		expect(await registry.forget(key)).toBe(true);
 		expect(await registry.find(key, later)).toBeUndefined();
+	});
+
+	it("lets a ticket open one socket, across replicas", async () => {
+		// Two replicas, one database.
+		const first = new PostgresTicketLedger(database.pool);
+		const second = new PostgresTicketLedger(database.pool);
+		const jti = randomUUID();
+		const until = Date.now() + 15_000;
+		expect(await first.use(jti, until)).toBe(true);
+		expect(await second.use(jti, until)).toBe(false);
+		expect(await first.use(jti, until)).toBe(false);
+		expect(await second.use(randomUUID(), until)).toBe(true);
 	});
 
 	it("refuses an id or a name the table does not allow", async () => {

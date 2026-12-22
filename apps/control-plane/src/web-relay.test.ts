@@ -10,11 +10,20 @@ import { redactUrl } from "./request-policy.js";
 import {
 	BROWSER_PATH,
 	CLOSE,
+	type ComputerRegistry,
+	cameThroughIngress,
+	cleanBrowser,
 	DEVICE_PATH,
 	InMemoryComputerRegistry,
+	InMemoryTicketLedger,
 	MAX_BROWSERS,
+	PEER_PATH,
+	RELAY_PROTOCOL,
+	relayProtocols,
 	relayReplicaUrl,
 	sameOrigin,
+	TICKET_SECONDS,
+	ticketFromProtocols,
 } from "./web-relay.js";
 
 // Two real control planes (replicas) sharing one registry, a "computer" that
@@ -92,8 +101,9 @@ async function freePort(): Promise<number> {
 }
 
 async function listening(
-	registry = new InMemoryComputerRegistry(),
+	registry: ComputerRegistry = new InMemoryComputerRegistry(),
 	store = new InMemoryOperationalRepository(),
+	relayOptions: Parameters<typeof createApp>[0]["relayOptions"] = {},
 ) {
 	const port = await freePort();
 	const app = createApp({
@@ -101,6 +111,7 @@ async function listening(
 		operationalRepository: store,
 		computerRegistry: registry,
 		relayReplicaUrl: `http://127.0.0.1:${port}`,
+		relayOptions,
 	});
 	servers.push(app);
 	await app.listen({ port, host: "127.0.0.1" });
@@ -112,23 +123,40 @@ type Frame = Record<string, any>;
 function open(
 	url: string,
 	headers: Record<string, string> = {},
+	protocols: string[] = [],
 ): {
 	socket: WebSocket;
 	frames: Frame[];
 	opened: Promise<boolean>;
+	status: Promise<number | undefined>;
 	closed: Promise<{ code: number; reason: string }>;
 } {
-	const socket = new WebSocket(url, { headers });
+	const socket = new WebSocket(url, protocols, { headers });
 	sockets.push(socket);
 	const frames: Frame[] = [];
 	socket.on("message", (data) => frames.push(JSON.parse(String(data))));
+	let refused: ((status: number | undefined) => void) | undefined;
+	const status = new Promise<number | undefined>((resolve) => {
+		refused = resolve;
+	});
+	socket.on("error", () => undefined);
 	return {
 		socket,
 		frames,
+		status,
 		opened: new Promise((resolve) => {
-			socket.once("open", () => resolve(true));
-			socket.once("unexpected-response", () => resolve(false));
-			socket.once("error", () => resolve(false));
+			socket.once("open", () => {
+				refused?.(101);
+				resolve(true);
+			});
+			socket.once("unexpected-response", (_request, response) => {
+				refused?.(response.statusCode);
+				resolve(false);
+			});
+			socket.once("error", () => {
+				refused?.(undefined);
+				resolve(false);
+			});
 		}),
 		closed: new Promise((resolve) =>
 			socket.once("close", (code, reason) =>
@@ -168,7 +196,9 @@ async function computer(
 	expect(issued.statusCode).toBe(200);
 	expect(issued.json().path).toBe(DEVICE_PATH);
 	const line = open(
-		`ws://${base}${DEVICE_PATH}?ticket=${encodeURIComponent(issued.json().ticket)}`,
+		`ws://${base}${DEVICE_PATH}`,
+		{},
+		relayProtocols(issued.json().ticket),
 	);
 	line.socket.on("message", (data) => {
 		const frame = JSON.parse(String(data));
@@ -190,6 +220,8 @@ async function computer(
 	return line;
 }
 
+const BROWSER_ID = "browser-abc-123";
+
 async function browserTicket(
 	app: FastifyInstance,
 	sub = "alice",
@@ -198,8 +230,11 @@ async function browserTicket(
 	return app.inject({
 		method: "POST",
 		url: "/v1/web/ticket",
-		headers: await signJwt(sub),
-		payload: { computerId },
+		headers: {
+			...(await signJwt(sub)),
+			"user-agent": "TestBrowser/1.0",
+		},
+		payload: { computerId, browserId: BROWSER_ID },
 	});
 }
 
@@ -212,10 +247,11 @@ async function tab(
 	expect(issued.statusCode).toBe(200);
 	expect(issued.json().path).toBe(BROWSER_PATH);
 	return open(
-		`ws://${base}${BROWSER_PATH}?ticket=${encodeURIComponent(issued.json().ticket)}`,
+		`ws://${base}${BROWSER_PATH}`,
 		options.origin === null
 			? {}
 			: { origin: options.origin ?? `http://${base}` },
+		relayProtocols(issued.json().ticket),
 	);
 }
 
@@ -248,6 +284,17 @@ describe("HitchQuill in the browser: the relay", () => {
 		await until(() =>
 			line.frames.some((f) => f.type === "browser" && f.state === "open"),
 		);
+		// ... and of which browser it is, as the server saw it.
+		expect(
+			line.frames.find((f) => f.type === "browser" && f.state === "open")
+				?.browser,
+		).toEqual({
+			id: BROWSER_ID,
+			agent: "TestBrowser/1.0",
+			address: "127.0.0.1",
+		});
+		// The socket speaks the relay's protocol, never echoes the ticket.
+		expect(browser.socket.protocol).toBe(RELAY_PROTOCOL);
 
 		browser.socket.send(
 			JSON.stringify({
@@ -353,9 +400,11 @@ describe("HitchQuill in the browser: the relay", () => {
 	it("refuses a socket without a good ticket, an expired one, or from another site", async () => {
 		const { app, base } = await listening();
 		await computer(app, base);
-		const forged = open(`ws://${base}${BROWSER_PATH}?ticket=nope`, {
-			origin: `http://${base}`,
-		});
+		const forged = open(
+			`ws://${base}${BROWSER_PATH}`,
+			{ origin: `http://${base}` },
+			relayProtocols("nope"),
+		);
 		expect(await forged.opened).toBe(false);
 		// A device ticket does not open a browser socket (purposes differ).
 		const issued = await app.inject({
@@ -365,8 +414,9 @@ describe("HitchQuill in the browser: the relay", () => {
 			payload: { computerId: COMPUTER, name: "Studio Mac" },
 		});
 		const swapped = open(
-			`ws://${base}${BROWSER_PATH}?ticket=${encodeURIComponent(issued.json().ticket)}`,
+			`ws://${base}${BROWSER_PATH}`,
 			{ origin: `http://${base}` },
+			relayProtocols(issued.json().ticket),
 		);
 		expect(await swapped.opened).toBe(false);
 		const elsewhere = await tab(app, base, {
@@ -539,7 +589,20 @@ describe("HitchQuill in the browser: the relay", () => {
 		const line = await computer(app, base);
 		const browser = await tab(app, base);
 		await until(() => browser.frames.length > 0);
-		browser.socket.close();
+		await until(() => line.frames.some((f) => f.type === "browser"));
+		const session = line.frames.find((f) => f.type === "browser")?.session;
+		// What the computer reports a browser did; anything else is ignored.
+		line.socket.send(
+			JSON.stringify({
+				type: "audit",
+				session,
+				action: "changed a chat's permissions",
+			}),
+		);
+		line.socket.send(
+			JSON.stringify({ type: "audit", session, action: "made something up" }),
+		);
+		line.socket.send(JSON.stringify({ type: "disconnect", session }));
 		await browser.closed;
 		line.socket.close();
 		await line.closed;
@@ -548,6 +611,7 @@ describe("HitchQuill in the browser: the relay", () => {
 				action: row.action,
 				resource: row.resource,
 				actor: row.actor,
+				metadata: (row as { metadata?: Record<string, unknown> }).metadata,
 			}));
 		for (let i = 0; i < 100; i++) {
 			if (
@@ -562,15 +626,166 @@ describe("HitchQuill in the browser: the relay", () => {
 			String(row.action).startsWith("web app "),
 		);
 		expect(rows.map((row) => row.action).sort()).toEqual([
+			"web app browser changed a chat's permissions",
 			"web app browser connected",
 			"web app browser disconnected",
+			"web app browser disconnected by owner",
 			"web app computer connected",
 			"web app computer disconnected",
 		]);
+		const connected = rows.find(
+			(row) => row.action === "web app browser connected",
+		);
+		if (connected?.metadata !== undefined)
+			expect(connected.metadata).toMatchObject({
+				browser: BROWSER_ID,
+				userAgent: "TestBrowser/1.0",
+			});
 		for (const row of rows) {
 			expect(row.resource).toBe(COMPUTER);
 			expect(row.actor).toBe("alice");
 		}
+	});
+
+	it("survives a broken frame from a tab while it looks up the computer, and drops a tab that left meanwhile", async () => {
+		// The registry answers slowly, as a database can.
+		const inner = new InMemoryComputerRegistry();
+		const waiting: Array<() => void> = [];
+		let slow = false;
+		const registry: ComputerRegistry = {
+			connected: (key, at) => inner.connected(key, at),
+			seen: (key, at) => inner.seen(key, at),
+			disconnected: (key, url) => inner.disconnected(key, url),
+			list: (tenant, user, at) => inner.list(tenant, user, at),
+			forget: (key) => inner.forget(key),
+			find: async (key, at) => {
+				if (slow)
+					await new Promise<void>((resolve) => waiting.push(() => resolve()));
+				return inner.find(key, at);
+			},
+		};
+		const a = await listening(registry);
+		const b = await listening(registry);
+		const line = await computer(a.app, a.base);
+		const tickets = [
+			(await browserTicket(b.app)).json().ticket,
+			(await browserTicket(b.app)).json().ticket,
+		];
+		slow = true;
+		const socketFor = (ticket: string) =>
+			open(
+				`ws://${b.base}${BROWSER_PATH}`,
+				{ origin: `http://${b.base}` },
+				relayProtocols(ticket),
+			);
+		// A tab on the other replica sends a frame that is not valid
+		// WebSocket (reserved bits set) before the lookup ends.
+		const broken = socketFor(tickets[0]);
+		expect(await broken.opened).toBe(true);
+		const raw = (
+			broken.socket as unknown as { _socket: import("node:net").Socket }
+		)._socket;
+		raw.write(Buffer.from([0xf1, 0x80, 0, 0, 0, 0]));
+		await broken.closed;
+		// Another tab leaves before the lookup ends.
+		const gone = socketFor(tickets[1]);
+		expect(await gone.opened).toBe(true);
+		gone.socket.close();
+		await gone.closed;
+		await until(() => waiting.length === 2);
+		slow = false;
+		for (const resume of waiting.splice(0)) resume();
+		await new Promise((resolve) => setTimeout(resolve, 150));
+		// Neither reached the computer, and the replica still serves.
+		expect(line.frames.filter((f) => f.type === "browser")).toEqual([]);
+		const next = await tab(b.app, b.base);
+		expect(await next.opened).toBe(true);
+		await until(() => next.frames.some((f) => f.type === "computer"));
+	});
+
+	it("opens one socket per ticket, never from a URL, and only with the relay's protocol", async () => {
+		const { app, base } = await listening();
+		await computer(app, base);
+		expect(TICKET_SECONDS).toBeLessThanOrEqual(15);
+		const issued = await browserTicket(app);
+		const ticket = issued.json().ticket;
+		const first = open(
+			`ws://${base}${BROWSER_PATH}`,
+			{ origin: `http://${base}` },
+			relayProtocols(ticket),
+		);
+		expect(await first.opened).toBe(true);
+		const again = open(
+			`ws://${base}${BROWSER_PATH}`,
+			{ origin: `http://${base}` },
+			relayProtocols(ticket),
+		);
+		expect(await again.opened).toBe(false);
+		expect(await again.status).toBe(401);
+		const fresh = (await browserTicket(app)).json().ticket;
+		const inUrl = open(
+			`ws://${base}${BROWSER_PATH}?ticket=${encodeURIComponent(fresh)}`,
+			{ origin: `http://${base}` },
+		);
+		expect(await inUrl.opened).toBe(false);
+		const noProtocol = open(
+			`ws://${base}${BROWSER_PATH}`,
+			{ origin: `http://${base}` },
+			[`hitchquill.ticket.${fresh}`],
+		);
+		expect(await noProtocol.opened).toBe(false);
+	});
+
+	it("refuses the replica-to-replica path from the ingress", async () => {
+		const { app, base } = await listening();
+		await computer(app, base);
+		const viaIngress = open(
+			`ws://${base}${PEER_PATH}`,
+			{ "x-forwarded-for": "203.0.113.9" },
+			relayProtocols("anything"),
+		);
+		expect(await viaIngress.status).toBe(403);
+		const direct = open(
+			`ws://${base}${PEER_PATH}`,
+			{},
+			relayProtocols("anything"),
+		);
+		expect(await direct.status).toBe(401);
+	});
+
+	it("asks a tab and a computer to renew, and closes them if they do not", async () => {
+		const { app, base } = await listening(undefined, undefined, {
+			browserLifetimeMs: 100,
+			deviceLifetimeMs: 150,
+			renewGraceMs: 100,
+		});
+		const line = await computer(app, base);
+		const browser = await tab(app, base);
+		expect(await browser.opened).toBe(true);
+		await until(() => browser.frames.some((f) => f.type === "renew"));
+		expect((await browser.closed).code).toBe(CLOSE.renew);
+		await until(() => line.frames.some((f) => f.type === "renew"));
+		expect((await line.closed).code).toBe(CLOSE.renew);
+	});
+
+	it("ends a tab that stops answering pings", async () => {
+		const { app, base } = await listening(undefined, undefined, {
+			heartbeatMs: 50,
+		});
+		await computer(app, base);
+		const issued = await browserTicket(app);
+		// A client that never answers pings (autoPong off).
+		const socket = new WebSocket(
+			`ws://${base}${BROWSER_PATH}`,
+			relayProtocols(issued.json().ticket),
+			{ headers: { origin: `http://${base}` }, autoPong: false },
+		);
+		sockets.push(socket);
+		socket.on("error", () => undefined);
+		const closed = new Promise<number>((resolve) =>
+			socket.once("close", (code) => resolve(code)),
+		);
+		expect(await closed).toBe(1006);
 	});
 });
 
@@ -586,6 +801,31 @@ describe("the relay's small rules", () => {
 		expect(clientScopeAllows(["tasks"], "GET", "/v1/web/computers")).toBe(
 			false,
 		);
+	});
+
+	it("reads a ticket only beside the relay's protocol, and cleans a browser's description", () => {
+		expect(
+			ticketFromProtocols(`${RELAY_PROTOCOL}, hitchquill.ticket.v1.a.b.c`),
+		).toBe("v1.a.b.c");
+		expect(ticketFromProtocols("hitchquill.ticket.v1.a.b.c")).toBeUndefined();
+		expect(ticketFromProtocols(undefined)).toBeUndefined();
+		expect(
+			cleanBrowser({ id: "../x", agent: "a\u0000b".repeat(200), address: 5 }),
+		).toEqual({ id: "", agent: "ab".repeat(100), address: "" });
+		const ingress = (headers: Record<string, string>) =>
+			cameThroughIngress({
+				headers,
+			} as unknown as import("node:http").IncomingMessage);
+		expect(ingress({ "x-forwarded-for": "1.2.3.4" })).toBe(true);
+		expect(ingress({ "x-envoy-external-address": "1.2.3.4" })).toBe(true);
+		expect(ingress({ host: "10.0.0.5:4310" })).toBe(false);
+	});
+
+	it("uses each ticket once", async () => {
+		const ledger = new InMemoryTicketLedger();
+		expect(await ledger.use("a", Date.now() + 1_000)).toBe(true);
+		expect(await ledger.use("a", Date.now() + 1_000)).toBe(false);
+		expect(await ledger.use("b", Date.now() + 1_000)).toBe(true);
 	});
 
 	it("keeps tickets out of logs", () => {

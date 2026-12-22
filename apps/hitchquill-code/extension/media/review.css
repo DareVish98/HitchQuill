@@ -59,7 +59,7 @@ code {
 .rv-tab {
 	border: 0;
 	border-radius: 5px;
-	padding: 3px 6px;
+	padding: 3px 7px;
 	background: transparent;
 	color: var(--t-muted);
 	font-weight: var(--t-weight-medium);

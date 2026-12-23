@@ -829,3 +829,26 @@ describe("a task page's run history", () => {
 		).rejects.toThrow("history.limit");
 	});
 });
+
+describe("serverCosts", () => {
+	it("uses the server's totals for a cloud task over the runs loaded here", async () => {
+		const { serverCosts } = await import("./scheduled.js");
+		expect(
+			serverCosts(
+				{
+					costMicros30d: 2_000_000_000,
+					costMicros7d: 500_000_000,
+					costMicrosAll: 9_000_000_000,
+				},
+				{ d7: 31_000_000, d30: 31_000_000, all: 31_000_000 },
+			),
+		).toEqual({ d7: 500_000_000, d30: 2_000_000_000, all: 9_000_000_000 });
+		expect(
+			serverCosts(
+				{ costMicros30d: 2_000_000_000 },
+				{ d7: 31_000_000, d30: 31_000_000, all: 31_000_000 },
+			),
+		).toEqual({ d7: 31_000_000, d30: 2_000_000_000, all: 2_000_000_000 });
+		expect(serverCosts({})).toBeUndefined();
+	});
+});

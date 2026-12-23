@@ -128,6 +128,9 @@ export type ScheduledTask = ScheduledTaskFields & {
 	/** What its runs' model calls cost over the last 30 days, for the runs
 	 * whose cloud task has ended. Absent where it was not worked out. */
 	costMicros30d?: number;
+	/** The same over the last 7 days, and over every run it has had. */
+	costMicros7d?: number;
+	costMicrosAll?: number;
 };
 
 export type ScheduledRunStatus = "started" | "skipped" | "waiting" | "failed";
@@ -236,7 +239,10 @@ export interface ScheduledTaskStore {
 		userId: string,
 		taskId: string,
 		limit: number,
+		offset?: number,
 	): Promise<ScheduledRun[] | undefined>;
+	/** How many runs a task has had, for paging through them. */
+	countRuns?(tenantId: string, taskId: string): Promise<number>;
 	/** Starts a run now, whatever the schedule says. */
 	runNow(
 		tenantId: string,
@@ -412,11 +418,12 @@ const prefixed = (columns: string, alias: string) =>
 		.join(",");
 /** What a task's ended runs cost in the last 30 days; `table` is how the
  * scheduled_tasks row is named in the query. */
-const costColumn = (table: string) =>
+const costColumn = (table: string, name: string, days?: number) =>
 	`(SELECT COALESCE(sum(cr.cost_micros),0) FROM scheduled_task_runs cr
-	   WHERE cr.tenant_id=${table}.tenant_id AND cr.task_id=${table}.id
-	     AND cr.created_at > now() - interval '30 days') AS cost_micros_30d`;
-const TASK_SELECT = `${TASK_COLUMNS},${costColumn("scheduled_tasks")}`;
+	   WHERE cr.tenant_id=${table}.tenant_id AND cr.task_id=${table}.id${
+				days ? ` AND cr.created_at > now() - interval '${days} days'` : ""
+			}) AS ${name}`;
+const TASK_SELECT = `${TASK_COLUMNS},${costColumn("scheduled_tasks", "cost_micros_30d", 30)},${costColumn("scheduled_tasks", "cost_micros_7d", 7)},${costColumn("scheduled_tasks", "cost_micros_all")}`;
 
 function taskOf(row: Record<string, unknown>): ScheduledTask {
 	const task: ScheduledTask = {
@@ -458,6 +465,10 @@ function taskOf(row: Record<string, unknown>): ScheduledTask {
 	};
 	if (row.cost_micros_30d !== undefined && row.cost_micros_30d !== null)
 		task.costMicros30d = Number(row.cost_micros_30d);
+	if (row.cost_micros_7d !== undefined && row.cost_micros_7d !== null)
+		task.costMicros7d = Number(row.cost_micros_7d);
+	if (row.cost_micros_all !== undefined && row.cost_micros_all !== null)
+		task.costMicrosAll = Number(row.cost_micros_all);
 	return task;
 }
 
@@ -578,7 +589,12 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 				)
 			).rows[0];
 			await client.query("COMMIT");
-			return { ...taskOf(row), costMicros30d: 0 };
+			return {
+				...taskOf(row),
+				costMicros30d: 0,
+				costMicros7d: 0,
+				costMicrosAll: 0,
+			};
 		} catch (error) {
 			await client.query("ROLLBACK").catch(() => undefined);
 			throw error;
@@ -781,17 +797,28 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 		userId: string,
 		taskId: string,
 		limit: number,
+		offset = 0,
 	): Promise<ScheduledRun[] | undefined> {
 		if (!(await this.get(tenantId, userId, taskId))) return undefined;
 		const rows = (
 			await this.pool.query(
 				`SELECT ${RUN_COLUMNS} FROM scheduled_task_runs
 				  WHERE tenant_id=$1 AND task_id=$2
-				  ORDER BY slot DESC LIMIT $3`,
-				[tenantId, taskId, limit],
+				  ORDER BY slot DESC LIMIT $3 OFFSET $4`,
+				[tenantId, taskId, limit, offset],
 			)
 		).rows;
 		return rows.map(runOf);
+	}
+
+	async countRuns(tenantId: string, taskId: string): Promise<number> {
+		const row = (
+			await this.pool.query(
+				"SELECT count(*)::int AS n FROM scheduled_task_runs WHERE tenant_id=$1 AND task_id=$2",
+				[tenantId, taskId],
+			)
+		).rows[0];
+		return Number(row?.n ?? 0);
 	}
 
 	async runNow(
@@ -1452,8 +1479,8 @@ export class InMemoryScheduledTasks implements ScheduledTaskStore {
 			: undefined;
 	}
 
-	private costOf(task: MemoryTask): number {
-		const since = this.now().getTime() - COST_WINDOW_MS;
+	private costOf(task: MemoryTask, windowMs = COST_WINDOW_MS): number {
+		const since = this.now().getTime() - windowMs;
 		return this.runs
 			.filter(
 				(run) =>
@@ -1479,6 +1506,8 @@ export class InMemoryScheduledTasks implements ScheduledTaskStore {
 			webhook: Boolean(task.webhookTokenHash),
 			schedule: { ...rest.schedule } as Schedule,
 			costMicros30d: this.costOf(task),
+			costMicros7d: this.costOf(task, 7 * 24 * 60 * 60_000),
+			costMicrosAll: this.costOf(task, Number.POSITIVE_INFINITY),
 		};
 	}
 
@@ -1652,13 +1681,20 @@ export class InMemoryScheduledTasks implements ScheduledTaskStore {
 		userId: string,
 		taskId: string,
 		limit: number,
+		offset = 0,
 	) {
 		if (!this.own(tenantId, userId, taskId)) return undefined;
 		return this.runs
 			.filter((run) => run.tenantId === tenantId && run.taskId === taskId)
 			.sort((a, b) => b.slot.localeCompare(a.slot))
-			.slice(0, limit)
+			.slice(offset, offset + limit)
 			.map((run) => this.plainRun(run));
+	}
+
+	async countRuns(tenantId: string, taskId: string): Promise<number> {
+		return this.runs.filter(
+			(run) => run.tenantId === tenantId && run.taskId === taskId,
+		).length;
 	}
 
 	private addRun(

@@ -792,6 +792,12 @@ const scheduledTaskView = (task: ScheduledTask) => ({
 	...(task.costMicros30d !== undefined
 		? { costMicros30d: task.costMicros30d }
 		: {}),
+	...(task.costMicros7d !== undefined
+		? { costMicros7d: task.costMicros7d }
+		: {}),
+	...(task.costMicrosAll !== undefined
+		? { costMicrosAll: task.costMicrosAll }
+		: {}),
 });
 
 const scheduledRunView = (run: ScheduledRun) => ({
@@ -4622,19 +4628,25 @@ export function createApp(
 			return reply.code(refusal?.code ?? 503).send({ error: refusal?.error });
 		const id = scheduledId(request);
 		if (!id) return reply.code(404).send({ error: "scheduled task not found" });
-		const { limit } = z
-			.object({ limit: z.coerce.number().int().min(1).max(100).default(20) })
+		const { limit, offset } = z
+			.object({
+				limit: z.coerce.number().int().min(1).max(100).default(20),
+				offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
+			})
 			.parse(request.query);
 		const runs = await scheduledTasks.listRuns(
 			context.tenantId,
 			context.userId,
 			id,
 			limit,
+			offset,
 		);
 		if (!runs)
 			return reply.code(404).send({ error: "scheduled task not found" });
+		const total = await scheduledTasks.countRuns?.(context.tenantId, id);
 		// How each started run is doing now, from the task's own record.
 		return {
+			...(typeof total === "number" ? { total } : {}),
 			runs: await Promise.all(
 				runs.map(async (run) => {
 					const remote = run.runId

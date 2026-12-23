@@ -94,6 +94,9 @@ export type ScheduledTask = {
 	webhookFilter?: "any" | "gitlab-merge-request-opened";
 	/** Cloud only: what its runs cost in the last 30 days. */
 	costMicros30d?: number;
+	/** The same over 7 days and over every run (cloud tasks, from the server). */
+	costMicros7d?: number;
+	costMicrosAll?: number;
 	createdAt: string;
 	updatedAt: string;
 	/** Every moment up to this one has been started or deliberately skipped. */

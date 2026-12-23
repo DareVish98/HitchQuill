@@ -265,6 +265,8 @@ export type CloudScheduledTask = {
 	/** What its runs' model calls cost over the last 30 days, in millionths of
 	 * a dollar, for runs whose cloud task has ended. */
 	costMicros30d?: number;
+	costMicros7d?: number;
+	costMicrosAll?: number;
 };
 
 /** "any": every delivery starts a run; "gitlab-merge-request-opened": only a
@@ -778,12 +780,23 @@ export class HitchQuillAgent {
 	async listScheduledRuns(
 		id: string,
 		limit = 10,
+		offset = 0,
 	): Promise<CloudScheduledRun[]> {
-		return (
-			await this.json<{ runs: CloudScheduledRun[] }>(
-				`/v1/scheduled-tasks/${encodeURIComponent(id)}/runs?limit=${limit}`,
-			)
-		).runs;
+		return (await this.scheduledRunsPage(id, limit, offset)).runs;
+	}
+
+	/** One page of a task's runs, newest first, with how many it has had
+	 * (when the server says). */
+	async scheduledRunsPage(
+		id: string,
+		limit = 10,
+		offset = 0,
+	): Promise<{ runs: CloudScheduledRun[]; total?: number }> {
+		return this.json<{ runs: CloudScheduledRun[]; total?: number }>(
+			`/v1/scheduled-tasks/${encodeURIComponent(id)}/runs?limit=${limit}${
+				offset ? `&offset=${offset}` : ""
+			}`,
+		);
 	}
 
 	async listWaitingScheduledRuns(): Promise<CloudWaitingRun[]> {

@@ -747,7 +747,10 @@ async function scan(context: HostContext, list: City[]): Promise<void> {
 			daemon.listRuns({ status: "waiting", limit: 50 }).catch(() => []),
 		]);
 		const live = new Set<string>();
-		for (const run of [...running, ...waiting].slice(0, MAX_RUNS)) {
+		for (const run of [
+			...running.filter((run) => liveRun(run)),
+			...waiting,
+		].slice(0, MAX_RUNS)) {
 			const trackId = `${city.key}:${run.identity.runId}`;
 			live.add(trackId);
 			const chat = chats.get(run.identity.threadId);
@@ -964,7 +967,7 @@ export async function worldView(
 					daemon.listRuns({ status: "running", limit: 200 }),
 				]);
 				return {
-					running: runs.length,
+					running: runs.filter((run) => liveRun(run)).length,
 					waiting: approvals.items.length,
 					live: true,
 				};
@@ -1379,3 +1382,16 @@ export const headquartersHandlers: Handlers = {
 		},
 	),
 };
+
+/** A run left marked running by a computer that stopped mid-turn (a quit,
+ * a crash, a restart weeks ago) is not work in progress. A live run writes
+ * to its record as it goes, so one untouched for hours is a leftover. */
+export const STALE_RUN_MS = 3 * 60 * 60_000;
+
+export function liveRun(
+	run: { status?: string; updatedAt?: string },
+	now = Date.now(),
+): boolean {
+	const at = Date.parse(run.updatedAt ?? "");
+	return Number.isFinite(at) && now - at < STALE_RUN_MS;
+}

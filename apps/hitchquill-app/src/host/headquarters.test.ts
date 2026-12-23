@@ -526,3 +526,13 @@ describe("the world", () => {
 		expect(settings.get("hitchquill.headquarters.cityLooks")).toEqual({});
 	});
 });
+
+describe("liveRun", () => {
+	it("does not count a run left marked running long ago", async () => {
+		const { liveRun } = await import("./headquarters.js");
+		const now = Date.parse("2026-12-23T21:00:00Z");
+		expect(liveRun({ updatedAt: "2026-12-23T20:55:00Z" }, now)).toBe(true);
+		expect(liveRun({ updatedAt: "2026-11-26T11:21:04Z" }, now)).toBe(false);
+		expect(liveRun({}, now)).toBe(false);
+	});
+});

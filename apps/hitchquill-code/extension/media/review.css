@@ -45,6 +45,7 @@ code {
 	   the full name on hover) so every one stays in sight: a second row
 	   pushed the panel down and a scroll strip hid Files, Terminal and Details. */
 	flex-wrap: nowrap;
+	container-type: inline-size;
 }
 .rv-tab {
 	flex: 0 1 auto;
@@ -68,6 +69,13 @@ code {
 	transition:
 		background-color var(--t-fast) var(--t-ease),
 		color var(--t-fast) var(--t-ease);
+}
+/* A panel just too narrow for six whole names: tighter tabs first, so every
+   name still shows; only narrower than that does a name get cut short. */
+@container (max-width: 440px) {
+	.rv-tab {
+		padding: 3px 5px;
+	}
 }
 .rv-tab:hover {
 	color: var(--t-fg);

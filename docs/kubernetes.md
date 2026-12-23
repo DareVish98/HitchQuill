@@ -136,3 +136,59 @@ If task pods call services behind a private CA, put its PEM file in
 `infra/certs/` before building the images. The images copy it to
 `/usr/local/share/hitchquill/`; set `HITCHQUILL_REMOTE_TASKS_EXTRA_CA_FILE` to
 the copied path. See [`infra/certs`](../infra/certs/README.md).
+
+## Cloud workspaces
+
+A cloud workspace is a person's own pod and volume running HitchQuill on the
+server, so the web app at `/app/` works with their computer off
+([design](design/cloud-workspace.md)). Workspaces need cloud tasks: they run
+in the same namespace, as the same `hitchquill-worker` service account, with
+the same hardening, and their pods carry the worker label, so the worker
+NetworkPolicy above covers them. Off by default.
+
+```yaml
+workspaces:
+  enabled: true
+  image: ghcr.io/darevish98/hitchquill-workspace:<version>
+  users: []          # empty: everyone; or emails / user ids for a pilot
+  maxRunning: 20
+  storage: 10Gi
+```
+
+| Value | Variable | Default | Purpose |
+|---|---|---|---|
+| `workspaces.enabled` | `HITCHQUILL_WORKSPACES_ENABLED` | off | The feature flag |
+| `workspaces.users` | `HITCHQUILL_WORKSPACES_USERS` | everyone | Comma-separated emails or user ids allowed a workspace |
+| `workspaces.image` | `HITCHQUILL_WORKSPACES_IMAGE` | the `toolchain` profile's image, else the task image | Must contain `/app/hitchquill/headless.mjs` |
+| `workspaces.maxRunning` | `HITCHQUILL_WORKSPACES_MAX_RUNNING` | 20 | Workspaces starting or running at once; past it, a start answers "the server is full" |
+| `workspaces.storage` | `HITCHQUILL_WORKSPACES_STORAGE` | 10Gi | Each person's volume |
+| `workspaces.storageClass` | `HITCHQUILL_WORKSPACES_STORAGE_CLASS` | the cluster's default | Storage class of the volumes |
+| `workspaces.idleMinutes` | `HITCHQUILL_WORKSPACES_IDLE_MINUTES` | 30 | Stop a workspace not busy and not used this long (an open tab alone does not count) |
+| `workspaces.maxHours` | `HITCHQUILL_WORKSPACES_MAX_HOURS` | 12 | Stop any workspace after this long |
+| `workspaces.cpuRequest`, `cpuLimit` | `HITCHQUILL_WORKSPACES_CPU_REQUEST`, `_CPU_LIMIT` | 500m, 2 | Pod CPU |
+| `workspaces.memoryRequest`, `memoryLimit` | `HITCHQUILL_WORKSPACES_MEMORY_REQUEST`, `_MEMORY_LIMIT` | 2Gi, 6Gi | Pod memory |
+| `workspaces.gitlabOauth.clientId` | `HITCHQUILL_GITLAB_OAUTH_CLIENT_ID` | | GitLab OAuth application for "Connect GitLab" in the browser |
+| (runtime Secret) | `HITCHQUILL_GITLAB_OAUTH_CLIENT_SECRET` | | Its secret |
+| `workspaces.gitlabOauth.baseUrl` | `HITCHQUILL_GITLAB_OAUTH_BASE_URL` | the first Git host | The GitLab it signs in to |
+| | `HITCHQUILL_GITLAB_OAUTH_REDIRECT_URI` | `<public url>/api/v1/web/oauth/gitlab/callback` | Register this as the application's redirect |
+
+The chart's Role also lets the control plane create, get and delete
+PersistentVolumeClaims and delete pods. Size the namespace's
+resource quota for `maxRunning` workspaces (each requests `cpuRequest` and
+`memoryRequest`) beside your tasks, and add a `requests.storage` quota for the
+volumes.
+
+What the control plane does:
+
+- **Start** (`POST /v1/web/workspace/start`): makes the person's volume on
+  first use, a Secret with a token for this start only, and a Job. The pod
+  dials the relay as the person's "Cloud" computer.
+- **Token**: `hitchquill-ws.…` acts as the person with a client token's scopes
+  (no admin), plus the pod's heartbeat, its Git token and the model proxy. It
+  stops working the moment the workspace stops.
+- **Stop**: when asked, after `idleMinutes` without use, after `maxHours`, or
+  when its pod has gone. The Job, its Secret and its token go; the volume stays.
+- **Git**: the pod's credential helper asks `GET /v1/workspace/git-token` for a
+  current token from the person's GitLab sign-in on the server (Library,
+  Sign-ins: OAuth, or a pasted personal access token). Nothing Git-related is
+  kept in the pod.

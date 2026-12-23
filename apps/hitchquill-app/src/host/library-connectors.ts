@@ -10,6 +10,7 @@ import { flag, id, oneOf, optionalText, RequestError, text } from "./check.js";
 import {
 	checkHealthyServers,
 	configPaths,
+	connectorDeps,
 	type McpSummary,
 	readMcpServers,
 	saveBearerToken,
@@ -31,7 +32,61 @@ import {
 	setConnector,
 	startSignIn,
 } from "./library-server.js";
+import { detached, remoteOpen } from "./remote.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
+
+/**
+ * A connector sign-in in a cloud workspace: nobody is at this host, so the
+ * sign-in page opens in the person's tab (the answer carries it) and the
+ * sign-in carries on after this request has answered, until the redirect
+ * comes back through the team server (`connectors.oauthComplete`). The
+ * outcome is a `connectors.signIn` event.
+ */
+async function signInFromTab(
+	context: HostContext,
+	client: Awaited<ReturnType<typeof homeClient>>,
+	server: McpSummary,
+): Promise<Reply> {
+	let opened!: (url: string) => void;
+	const page = new Promise<string>((resolve) => {
+		opened = resolve;
+	});
+	const done = detached(() =>
+		signInWithBrowser(context, client, server, async (url) => {
+			opened(url);
+			return true;
+		}),
+	).then(
+		(outcome) => {
+			context.send("connectors.signIn", {
+				server: server.id,
+				connected: outcome.connected,
+				...(outcome.error ? { error: outcome.error } : {}),
+			});
+			return undefined;
+		},
+		(error) => {
+			context.send("connectors.signIn", {
+				server: server.id,
+				connected: false,
+				error: errorText(error),
+			});
+			return errorText(error);
+		},
+	);
+	const first = await Promise.race([page, done]);
+	if (typeof first !== "string" || !/^https:\/\//.test(first))
+		return failed(
+			`Could not sign in to ${server.id}: ${first ?? "the sign-in did not start"}`,
+			["connectors"],
+		);
+	if (!remoteOpen(first))
+		return failed(`Open this address to sign in to ${server.id}: ${first}`);
+	return ok(
+		`Finish signing in to ${server.id} in the new tab. It connects once you're done.`,
+		["connectors"],
+	);
+}
 
 /** A server's state in one word, as the shell's tree has it. */
 export function mcpState(server: McpSummary): string {
@@ -174,6 +229,8 @@ async function manage(
 			await client.removeMcp({ id: serverId });
 			return ok(`Removed ${serverId}.`, ["connectors"]);
 		case "Sign in with browser": {
+			if ((await connectorDeps(context)).relayRedirect)
+				return signInFromTab(context, client, server);
 			let outcome: Awaited<ReturnType<typeof signInWithBrowser>>;
 			try {
 				outcome = await signInWithBrowser(context, client, server);

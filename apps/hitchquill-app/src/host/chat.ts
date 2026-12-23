@@ -31,6 +31,7 @@ import {
 	record,
 	text,
 } from "./check.js";
+import { refuseIfMoved } from "./moved-chats.js";
 import { detached } from "./remote.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
@@ -531,6 +532,7 @@ export const chatHandlers: Handlers = {
 			(await clientFor(context, folder)).createSession(title ? { title } : {}),
 	),
 	"chat.send": handler(checkSend, async (params, context) => {
+		refuseIfMoved(context, params.sessionId);
 		const client = await clientFor(context, params.folder);
 		const handle = await client.prompt(promptParams(params));
 		await savePreferences(context, params.sessionId, {
@@ -563,6 +565,7 @@ export const chatHandlers: Handlers = {
 			),
 		}),
 		async ({ folder, sessionId, runId, intent, permissionMode }, context) => {
+			refuseIfMoved(context, sessionId);
 			const handle = await (await clientFor(context, folder)).resumeSession({
 				sessionId,
 				intent,

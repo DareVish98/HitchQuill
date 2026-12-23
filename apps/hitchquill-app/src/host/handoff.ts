@@ -1,0 +1,348 @@
+/**
+ * Moving a chat between a person's computer and their cloud workspace
+ * (docs/design/cloud-workspace.md, "Moving a chat"). The page asks the
+ * chat's host to export it, the other host to import it, and the first to
+ * mark it moved:
+ *
+ * - `chat.handoff.export`: the chat as JSON (secrets taken out) plus where
+ *   its work is. A checkout with unpushed or uncommitted work is pushed to a
+ *   snapshot branch first (`hitchquill/start-<id>`, as cloud tasks do), so
+ *   the other host can fetch it; the checkout itself is left untouched.
+ * - `chat.handoff.import`: finds that repository here (a cloud workspace
+ *   clones it), checks out the chat's work (a worktree of its own on a
+ *   computer, so nobody's checkout is switched under them) and makes the
+ *   chat from the export.
+ * - `chat.handoff.done`: the original stops taking messages (moved-chats.ts).
+ */
+import { mkdir } from "node:fs/promises";
+import { basename, resolve } from "node:path";
+import {
+	defaultRun,
+	httpsRepositoryUrl,
+	inspectLocalRepository,
+	pushSnapshot,
+	type Run,
+} from "@hitchquill/sdk";
+import { id, oneOf, RequestError, record, text } from "./check.js";
+import { addRepository } from "./cloud-workspace.js";
+import { markMoved, refuseIfMoved } from "./moved-chats.js";
+import { type Handlers, type HostContext, handler } from "./types.js";
+
+/** Below the relay's frame limit, leaving room for the rest of the frame. */
+export const MAX_EXPORT_CHARS = 12 * 1024 * 1024;
+const BRANCH = /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$/;
+const COMMIT = /^[0-9a-f]{7,64}$/;
+const LIVE = new Set([
+	"queued",
+	"running",
+	"waiting_approval",
+	"waiting_input",
+]);
+
+export type HandoffRepo = {
+	remote: string;
+	branch?: string;
+	commit: string;
+	snapshot: boolean;
+};
+
+export type HandoffBundle = {
+	version: 1;
+	title: string;
+	session: string;
+	repo?: HandoffRepo;
+	from: {
+		environment: "cloud" | "computer";
+		name: string;
+		folder: string;
+		sessionId: string;
+	};
+};
+
+/** Test seams: git, and the snapshot code cloud tasks use. */
+export type HandoffDeps = {
+	run: Run;
+	inspect: typeof inspectLocalRepository;
+	snapshot: typeof pushSnapshot;
+};
+let deps: HandoffDeps = {
+	run: defaultRun,
+	inspect: inspectLocalRepository,
+	snapshot: pushSnapshot,
+};
+export function setHandoffDeps(next: Partial<HandoffDeps>): void {
+	deps = { ...deps, ...next };
+}
+
+const environmentOf = (context: HostContext) =>
+	context.environment ?? { kind: "computer" as const, name: "This computer" };
+
+const homeOf = async (context: HostContext) =>
+	(await context.folders()).find((folder) => folder.home)?.path;
+
+function sameRepository(a: string, b: string): boolean {
+	const plain = (value: string) =>
+		httpsRepositoryUrl(value)
+			.toLowerCase()
+			.replace(/\/+$/, "")
+			.replace(/\.git$/, "");
+	try {
+		return plain(a) === plain(b);
+	} catch {
+		return false;
+	}
+}
+
+/** Where the chat's work is, pushed so another host can fetch it. */
+async function repoOf(
+	path: string,
+	sessionId: string,
+): Promise<HandoffRepo | undefined> {
+	let local: Awaited<ReturnType<typeof inspectLocalRepository>>;
+	try {
+		local = await deps.inspect(path, deps.run);
+	} catch {
+		return undefined; // not a git checkout
+	}
+	if (!local.dirty && local.pushed) {
+		const branch = (
+			await deps
+				.run("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: path })
+				.catch(() => "")
+		).trim();
+		return {
+			remote: local.repository,
+			...(branch && branch !== "HEAD" && BRANCH.test(branch) ? { branch } : {}),
+			commit: local.baseRef,
+			snapshot: false,
+		};
+	}
+	const snapshot = await deps.snapshot(path, {
+		run: deps.run,
+		id: sessionId.replace(/[^A-Za-z0-9]/g, "").slice(0, 12) || undefined,
+	});
+	return {
+		remote: local.repository,
+		...(snapshot.branch ? { branch: snapshot.branch } : {}),
+		commit: snapshot.commit,
+		snapshot: Boolean(snapshot.branch),
+	};
+}
+
+export function checkBundle(value: unknown): HandoffBundle {
+	const bundle = record(value, "bundle");
+	if (bundle.version !== 1)
+		throw new RequestError("This chat was exported by another version");
+	const session = text(bundle.session, "session", { max: MAX_EXPORT_CHARS });
+	const from = record(bundle.from, "from");
+	let repo: HandoffRepo | undefined;
+	if (bundle.repo !== undefined && bundle.repo !== null) {
+		const raw = record(bundle.repo, "repo");
+		const remote = text(raw.remote, "remote", { max: 2048 });
+		if (!/^https:\/\//.test(remote))
+			throw new RequestError("The chat's repository is not an https address");
+		const commit = text(raw.commit, "commit", { max: 64 });
+		if (!COMMIT.test(commit)) throw new RequestError("commit is not a commit");
+		const branch =
+			raw.branch === undefined || raw.branch === null
+				? undefined
+				: text(raw.branch, "branch", { max: 200 });
+		if (branch !== undefined && !BRANCH.test(branch))
+			throw new RequestError("branch is not a branch name");
+		repo = {
+			remote,
+			commit,
+			snapshot: raw.snapshot === true,
+			...(branch ? { branch } : {}),
+		};
+	}
+	return {
+		version: 1,
+		title: text(bundle.title, "title", { max: 200 }).trim() || "Chat",
+		session,
+		...(repo ? { repo } : {}),
+		from: {
+			environment: oneOf(from.environment, "environment", [
+				"cloud",
+				"computer",
+			] as const),
+			name: text(from.name, "name", { max: 80 }),
+			folder: text(from.folder, "folder", { max: 4096, empty: true }),
+			sessionId: id(from.sessionId, "sessionId"),
+		},
+	};
+}
+
+/** The folder here whose origin is that repository, if any. */
+async function checkoutOf(
+	context: HostContext,
+	remote: string,
+): Promise<string | undefined> {
+	for (const folder of await context.folders()) {
+		if (folder.home) continue;
+		const origin = await deps
+			.run("git", ["remote", "get-url", "origin"], { cwd: folder.path })
+			.catch(() => "");
+		if (origin.trim() && sameRepository(origin.trim(), remote))
+			return folder.path;
+	}
+	return undefined;
+}
+
+/** The chat's work, checked out where the imported chat will run. */
+async function checkOut(
+	context: HostContext,
+	checkout: string,
+	repo: HandoffRepo,
+	sessionId: string,
+): Promise<{ worktree?: string; branch: string; note?: string }> {
+	const git = (args: string[]) =>
+		deps.run("git", args, {
+			cwd: checkout,
+			env: { GIT_TERMINAL_PROMPT: "0" },
+			timeoutMs: 5 * 60_000,
+		});
+	const ref = repo.branch ?? repo.commit;
+	const branch = repo.branch ?? `hitchquill/handoff-${sessionId.slice(0, 8)}`;
+	try {
+		await git(["fetch", "--no-tags", "origin", ref]);
+	} catch {
+		return {
+			branch,
+			note: `Its work (${ref}) could not be fetched here; the chat starts from what is checked out.`,
+		};
+	}
+	const dirty = Boolean((await git(["status", "--porcelain"])).trim());
+	// A workspace's own clone is HitchQuill's: switch it when nothing is
+	// changed there. A computer's checkout is the person's: always a
+	// worktree beside it, so nothing of theirs moves.
+	if (environmentOf(context).kind === "cloud" && !dirty) {
+		await git(["checkout", "-B", branch, "FETCH_HEAD"]);
+		return { branch };
+	}
+	const worktree = resolve(
+		context.dataDir ?? resolve(checkout, ".."),
+		"worktrees",
+		`${basename(checkout)}-${sessionId.slice(0, 8)}`,
+	);
+	await mkdir(resolve(worktree, ".."), { recursive: true });
+	await git(["worktree", "add", "-B", branch, worktree, "FETCH_HEAD"]);
+	return { worktree, branch };
+}
+
+export const handoffHandlers: Handlers = {
+	"chat.handoff.export": handler(
+		(input) => ({
+			folder:
+				input.folder === undefined || input.folder === null
+					? undefined
+					: text(input.folder, "folder", { max: 4096 }),
+			sessionId: id(input.sessionId, "sessionId"),
+		}),
+		async ({ folder, sessionId }, context) => {
+			refuseIfMoved(context, sessionId);
+			const client = await context.client(folder);
+			const session = await client.getSession(sessionId);
+			if (!session) throw new RequestError("That chat is gone");
+			if (session.runs.some((run) => LIVE.has(run.status)))
+				throw new RequestError("Stop this chat before moving it");
+			const exported = await client.exportSession({
+				sessionId,
+				format: "json",
+				shareSafe: true,
+			});
+			if (exported.content.length > MAX_EXPORT_CHARS)
+				throw new RequestError(
+					"This chat is too long to move. Compact it first, or fork the part you need.",
+				);
+			const home = await homeOf(context);
+			const where = session.workLocation?.path ?? folder;
+			const repo =
+				where && where !== home ? await repoOf(where, sessionId) : undefined;
+			const environment = environmentOf(context);
+			const bundle: HandoffBundle = {
+				version: 1,
+				title: session.title || "Chat",
+				session: exported.content,
+				...(repo ? { repo } : {}),
+				from: {
+					environment: environment.kind,
+					name: environment.name,
+					folder: folder ?? home ?? "",
+					sessionId,
+				},
+			};
+			return { bundle };
+		},
+	),
+	"chat.handoff.import": handler(
+		(input) => ({ bundle: checkBundle(input.bundle) }),
+		async ({ bundle }, context) => {
+			const notes: string[] = [];
+			let folder: string | undefined;
+			let placed: Awaited<ReturnType<typeof checkOut>> | undefined;
+			if (bundle.repo) {
+				folder = await checkoutOf(context, bundle.repo.remote);
+				if (!folder && context.cloud)
+					folder = (await addRepository(context, bundle.repo.remote)).folder;
+				if (folder) {
+					placed = await checkOut(
+						context,
+						folder,
+						bundle.repo,
+						bundle.from.sessionId,
+					);
+					if (placed.note) notes.push(placed.note);
+				} else
+					notes.push(
+						`${bundle.repo.remote} isn't checked out here, so the chat is in Personal.`,
+					);
+			}
+			const client = await context.client(folder);
+			const session = await client.importSession({
+				session: bundle.session,
+				title: bundle.title,
+			});
+			const worktree = placed?.worktree;
+			if (worktree && bundle.repo && placed)
+				await client
+					.setWorkLocation({
+						sessionId: session.id,
+						workLocation: {
+							mode: "existing",
+							path: worktree,
+							branch: placed.branch,
+							baseRef: bundle.repo.commit,
+							baseCommit: bundle.repo.commit,
+							nameSource: "auto",
+						},
+					})
+					.catch(() => notes.push(`Its work is checked out in ${worktree}.`));
+			return {
+				folder: folder ?? (await homeOf(context)),
+				sessionId: session.id,
+				...(notes.length ? { notes } : {}),
+			};
+		},
+	),
+	"chat.handoff.done": handler(
+		(input) => {
+			const to = record(input.to, "to");
+			return {
+				sessionId: id(input.sessionId, "sessionId"),
+				to: {
+					environment: oneOf(to.environment, "environment", [
+						"cloud",
+						"computer",
+					] as const),
+					name: text(to.name, "name", { max: 80 }),
+					sessionId: id(to.sessionId, "sessionId"),
+				},
+			};
+		},
+		async ({ sessionId, to }, context) => {
+			await markMoved(context, sessionId, to);
+			return { ok: true };
+		},
+	),
+};

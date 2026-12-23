@@ -173,6 +173,50 @@ spec:
               value: {{ .Values.remoteTasks.maxPerUser | quote }}
             - name: HITCHQUILL_REMOTE_TASKS_ALLOW_COMMANDS
               value: {{ .Values.remoteTasks.allowCommands | quote }}
+            {{- if .Values.workspaces.enabled }}
+            - name: HITCHQUILL_WORKSPACES_ENABLED
+              value: "true"
+            - name: HITCHQUILL_WORKSPACES_USERS
+              value: {{ join "," .Values.workspaces.users | quote }}
+            {{- with .Values.workspaces.image }}
+            - name: HITCHQUILL_WORKSPACES_IMAGE
+              value: {{ . | quote }}
+            {{- end }}
+            - name: HITCHQUILL_WORKSPACES_MAX_RUNNING
+              value: {{ .Values.workspaces.maxRunning | quote }}
+            - name: HITCHQUILL_WORKSPACES_STORAGE
+              value: {{ .Values.workspaces.storage | quote }}
+            {{- with .Values.workspaces.storageClass }}
+            - name: HITCHQUILL_WORKSPACES_STORAGE_CLASS
+              value: {{ . | quote }}
+            {{- end }}
+            - name: HITCHQUILL_WORKSPACES_IDLE_MINUTES
+              value: {{ .Values.workspaces.idleMinutes | quote }}
+            - name: HITCHQUILL_WORKSPACES_MAX_HOURS
+              value: {{ .Values.workspaces.maxHours | quote }}
+            - name: HITCHQUILL_WORKSPACES_CPU_REQUEST
+              value: {{ .Values.workspaces.cpuRequest | quote }}
+            - name: HITCHQUILL_WORKSPACES_CPU_LIMIT
+              value: {{ .Values.workspaces.cpuLimit | quote }}
+            - name: HITCHQUILL_WORKSPACES_MEMORY_REQUEST
+              value: {{ .Values.workspaces.memoryRequest | quote }}
+            - name: HITCHQUILL_WORKSPACES_MEMORY_LIMIT
+              value: {{ .Values.workspaces.memoryLimit | quote }}
+            {{- with .Values.workspaces.gitlabOauth.clientId }}
+            - name: HITCHQUILL_GITLAB_OAUTH_CLIENT_ID
+              value: {{ . | quote }}
+            - name: HITCHQUILL_GITLAB_OAUTH_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.secretRefs.runtime }}
+                  key: {{ $.Values.secretRefs.gitlabOauthClientSecretKey | default "HITCHQUILL_GITLAB_OAUTH_CLIENT_SECRET" }}
+                  optional: true
+            {{- end }}
+            {{- with .Values.workspaces.gitlabOauth.baseUrl }}
+            - name: HITCHQUILL_GITLAB_OAUTH_BASE_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
             {{- end }}
           readinessProbe:
             httpGet:

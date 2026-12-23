@@ -6,6 +6,8 @@
  * has expired and cannot be renewed is marked as needing one, so its row
  * stops saying "Connected" on the strength of an old handshake.
  */
+
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { HitchQuillClient } from "@hitchquill/client";
 import { CATALOG_SERVER_PREFIX } from "@shell/edition";
@@ -13,6 +15,7 @@ import {
 	type McpOAuthSecrets,
 	type McpOAuthTokenStatus,
 	mcpOAuthTokenStatus,
+	type OAuthCallback,
 	type OpenBrowser,
 	parseMcpOAuthClient,
 	signInMcpOAuth,
@@ -23,6 +26,10 @@ import type { HostContext } from "./types.js";
 export type ConnectorDeps = {
 	secrets: McpOAuthSecrets & { delete(key: string): PromiseLike<void> };
 	openBrowser: OpenBrowser;
+	/** A cloud workspace (no browser here): providers redirect to this page
+	 * on the team server, which hands `code` and `state` back through
+	 * `connectors.oauthComplete`. */
+	relayRedirect?: string;
 };
 
 /** A server as the daemon lists it. */
@@ -159,6 +166,8 @@ export async function signInWithBrowser(
 	context: HostContext,
 	client: HitchQuillClient,
 	server: McpSummary,
+	/** Opens the sign-in page, instead of the deps' browser. */
+	open?: OpenBrowser,
 ): Promise<{ connected: boolean; error?: string }> {
 	if (server.provenance?.trust !== "trusted")
 		throw new Error(
@@ -176,7 +185,9 @@ export async function signInWithBrowser(
 	pendingSignIns.get(signInKey)?.abort();
 	const cancel = new AbortController();
 	pendingSignIns.set(signInKey, cancel);
-	const { secrets, openBrowser } = await connectorDeps(context);
+	const deps = await connectorDeps(context);
+	const { secrets } = deps;
+	const preRegistered = catalogOAuthClient(server.id, config);
 	let token: string;
 	try {
 		token = await signInMcpOAuth(
@@ -185,8 +196,13 @@ export async function signInWithBrowser(
 			scopesOf(config),
 			secrets,
 			cancel.signal,
-			catalogOAuthClient(server.id, config),
-			openBrowser,
+			preRegistered,
+			open ?? deps.openBrowser,
+			// A pre-registered app keeps its own (loopback) redirect: there the
+			// person pastes the address they land on (completePastedSignIn).
+			deps.relayRedirect && !preRegistered?.redirectUri
+				? async () => relayedCallback(deps.relayRedirect as string)
+				: undefined,
 		);
 	} finally {
 		if (pendingSignIns.get(signInKey) === cancel)
@@ -375,4 +391,107 @@ export function watchMcpTokens(
 	};
 	run();
 	setInterval(run, SYNC_EVERY_MS).unref?.();
+}
+
+/** Sign-ins waiting for their redirect to come back through the team
+ * server, by `state`. */
+const relayed = new Map<
+	string,
+	{ resolve(code: string): void; reject(error: Error): void }
+>();
+const RELAYED_MS = 10 * 60_000;
+
+/** A sign-in's redirect, relayed: the provider sends the browser to the team
+ * server's page (`redirectUri`), and that page posts `code` and `state` back
+ * here (`completeRelayedSignIn`). Only a state this host made is taken. */
+export function relayedCallback(redirectUri: string): OAuthCallback {
+	const state = randomUUID();
+	let resolveCode!: (code: string) => void;
+	let rejectCode!: (error: Error) => void;
+	const code = new Promise<string>((resolve, reject) => {
+		resolveCode = resolve;
+		rejectCode = reject;
+	});
+	void code.catch(() => undefined);
+	const timer = setTimeout(() => {
+		if (relayed.delete(state)) rejectCode(new Error("MCP sign-in timed out"));
+	}, RELAYED_MS);
+	(timer as { unref?: () => void }).unref?.();
+	relayed.set(state, {
+		resolve: (value) => {
+			clearTimeout(timer);
+			resolveCode(value);
+		},
+		reject: (error) => {
+			clearTimeout(timer);
+			rejectCode(error);
+		},
+	});
+	return {
+		state,
+		redirectUri,
+		code,
+		setIssuer() {},
+		startUrl: (target) => target,
+		close() {
+			const waiting = relayed.get(state);
+			if (!waiting) return;
+			relayed.delete(state);
+			waiting.reject(new Error("OAuth sign-in cancelled"));
+		},
+	};
+}
+
+/** The redirect of a relayed sign-in: false when no sign-in here waits for
+ * that state (a stale tab, or someone else's link). */
+export function completeRelayedSignIn(input: {
+	state: string;
+	code?: string;
+	error?: string;
+}): boolean {
+	const waiting = relayed.get(input.state);
+	if (!waiting) return false;
+	relayed.delete(input.state);
+	if (input.code) waiting.resolve(input.code);
+	else
+		waiting.reject(
+			new Error(
+				input.error && /^[a-z_]{1,40}$/.test(input.error)
+					? `OAuth authorization failed: ${input.error}`
+					: "OAuth callback omitted the code",
+			),
+		);
+	return true;
+}
+
+/** A sign-in whose provider redirects to a loopback address (a pre-registered
+ * app): the browser could not reach this host, so the person pastes the
+ * address it landed on, and the host makes that request to its own loopback
+ * server. Only a loopback callback with a state and a code is followed. */
+export async function completePastedSignIn(
+	address: string,
+	fetcher: typeof fetch = fetch,
+): Promise<boolean> {
+	let url: URL;
+	try {
+		url = new URL(address.trim());
+	} catch {
+		return false;
+	}
+	if (
+		url.protocol !== "http:" ||
+		!["127.0.0.1", "localhost"].includes(url.hostname) ||
+		!url.port ||
+		url.username ||
+		url.password ||
+		!url.searchParams.get("state") ||
+		!(url.searchParams.get("code") || url.searchParams.get("error"))
+	)
+		return false;
+	url.hostname = "127.0.0.1";
+	const response = await fetcher(url, {
+		redirect: "manual",
+		signal: AbortSignal.timeout(10_000),
+	}).catch(() => undefined);
+	return response?.ok === true;
 }

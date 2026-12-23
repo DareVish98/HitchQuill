@@ -160,6 +160,7 @@ import {
 	SessionExportParams,
 	SessionExportResult,
 	SessionForkParams,
+	SessionImportParams,
 	SessionListParams,
 	SessionPermissionModeParams,
 	SessionRenameParams,
@@ -1702,6 +1703,17 @@ export class HitchQuillClient {
 		params: Parameters<typeof SessionForkParams.parse>[0],
 	): Promise<Session> {
 		return this.rpc.request("session/fork", SessionForkParams.parse(params));
+	}
+
+	/** A chat exported from another HitchQuill (`exportSession`, json), as a
+	 * new chat in this daemon. */
+	importSession(
+		params: Parameters<typeof SessionImportParams.parse>[0],
+	): Promise<Session> {
+		return this.rpc.request(
+			"session/import",
+			SessionImportParams.parse(params),
+		);
 	}
 
 	/** Truncate the chat in place to just before `toMessageId` (optionally

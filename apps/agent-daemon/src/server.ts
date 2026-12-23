@@ -298,6 +298,7 @@ import {
 	SessionForkParams,
 	SessionGetParams,
 	SessionHistoryPageParams,
+	SessionImportParams,
 	SessionListParams,
 	SessionPermissionModeParams,
 	SessionRenameParams,
@@ -4949,6 +4950,22 @@ export class AgentServer {
 							throughMessageId: params.throughMessageId,
 							title: params.title,
 							sideChat: params.sideChat,
+						}),
+					);
+					break;
+				}
+				case "session/import": {
+					const params = SessionImportParams.parse(request.params);
+					let exported: unknown;
+					try {
+						exported = JSON.parse(params.session);
+					} catch {
+						throw new Error("That is not an exported chat");
+					}
+					this.respond(
+						request.id,
+						await this.sessions.importSession(exported, {
+							...(params.title ? { title: params.title } : {}),
 						}),
 					);
 					break;

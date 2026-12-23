@@ -95,6 +95,9 @@ export async function buildPage(
 			// In a browser (docs/web-app.md) the page starts with the line to a
 			// computer (page/src/web/), then runs main.js over it.
 			resolve(root, web ? "page/src/web/index.js" : "page/src/main.js"),
+			// Where a connector's sign-in comes back to in a cloud workspace
+			// (docs/design/cloud-workspace.md): /app/oauth-callback.html.
+			...(web ? [resolve(root, "page/src/web/oauth-callback.js")] : []),
 			...extra,
 		],
 		bundle: true,
@@ -116,6 +119,11 @@ export async function buildPage(
 		resolve(root, web ? "page/web.html" : "page/index.html"),
 		resolve(target, "index.html"),
 	);
+	if (web)
+		cpSync(
+			resolve(root, "page/oauth-callback.html"),
+			resolve(target, "oauth-callback.html"),
+		);
 	cpSync(resolve(media, "tokens.css"), resolve(target, "tokens.css"));
 	cpSync(
 		resolve(titlebar, "media/hitchquillShell.css"),

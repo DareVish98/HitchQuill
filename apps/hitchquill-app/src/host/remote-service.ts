@@ -24,6 +24,26 @@ import { accountService } from "./account.js";
 import { RequestError } from "./check.js";
 import { type BrowserSession, RelayClient } from "./relay-client.js";
 import { dispatchRemote, isRemote, type RemoteAnswer } from "./remote.js";
+
+/** Requests that only read or keep a view fresh. A tab that makes nothing
+ * else is not using the workspace (the desktop app keeps one open all
+ * day), so they do not count towards `lastActiveAt`. */
+export const PASSIVE_REQUESTS: ReadonlySet<string> = new Set([
+	"workspace.list",
+	"app.info",
+	"app.folders",
+	"account.status",
+	"account.remote.state",
+	"account.workingRuns",
+	"headquarters.attention",
+	"orchestrations.list",
+	"review.workers",
+	"chat.follow",
+	"remote.pairing",
+	"remote.pair",
+	"peers.ping",
+]);
+
 import type { Handlers, HostContext, RemoteControlState } from "./types.js";
 
 /** Settings key: each person's opt-in and paired browsers. */
@@ -99,6 +119,12 @@ export function remoteControlService(options: {
 	log: (message: string) => void;
 	/** The computer's name (default: its host name). */
 	name?: string;
+	/** A cloud workspace (docs/design/cloud-workspace.md): the server made
+	 * it for its one owner and lets only their tabs reach it, so there is no
+	 * pairing code, and the tab is the host's keyboard (remote.ts "cloud"). */
+	cloud?: boolean;
+	/** The id the line claims, when the server chose it (a workspace's). */
+	computerId?: string;
 	/** Test seams. */
 	makeLine?: (
 		options: ConstructorParameters<typeof RelayClient>[0],
@@ -120,6 +146,8 @@ export function remoteControlService(options: {
 	event(message: Record<string, unknown>): void;
 	/** Answers one browser request (the line's `answer`; tests call it). */
 	answer(request: unknown, from: BrowserSession): Promise<RemoteAnswer>;
+	/** When a tab last asked for something that is not a passive read. */
+	lastActiveAt(): number | undefined;
 } {
 	const { context, handlers } = options;
 	const now = options.now ?? Date.now;
@@ -135,6 +163,8 @@ export function remoteControlService(options: {
 	const cooling = new Map<string, number>();
 	const name = options.name ?? computerName();
 	const account = options.account ?? (() => accountService(context));
+	const cloud = options.cloud === true;
+	let activeAt: number | undefined;
 
 	async function currentUser(): Promise<string | undefined> {
 		if (options.user) return options.user();
@@ -161,8 +191,15 @@ export function remoteControlService(options: {
 	async function computerIdentity(
 		fresh = false,
 	): Promise<{ computerId: string; secret: string }> {
-		let id = context.settings.get<string>("computerId");
+		let id = options.computerId ?? context.settings.get<string>("computerId");
 		let secret = context.settings.get<string>("computerSecret");
+		if (options.computerId && !fresh) {
+			if (!secret || !/^[A-Za-z0-9_-]{43}$/.test(secret)) {
+				secret = randomBytes(32).toString("base64url");
+				await context.settings.set("computerSecret", secret);
+			}
+			return { computerId: options.computerId, secret };
+		}
 		if (fresh || !id || !/^[0-9a-f-]{36}$/.test(id)) {
 			id = randomUUID();
 			secret = undefined;
@@ -209,8 +246,9 @@ export function remoteControlService(options: {
 	}
 
 	const paired = (from: BrowserSession) =>
-		BROWSER_ID.test(from.browser.id) &&
-		own(settingOf(lineUser).browsers, from.browser.id);
+		cloud ||
+		(BROWSER_ID.test(from.browser.id) &&
+			own(settingOf(lineUser).browsers, from.browser.id));
 
 	const minutes = (ms: number) => Math.max(1, Math.ceil(ms / 60_000));
 	// By browser id: behind a proxy many people can share an address, and
@@ -341,7 +379,12 @@ export function remoteControlService(options: {
 			request && typeof request === "object" && !Array.isArray(request)
 				? (request as { kind?: unknown }).kind
 				: undefined;
+		if (typeof kind === "string" && !PASSIVE_REQUESTS.has(kind))
+			activeAt = now();
 		try {
+			// A workspace's tabs are its owner's, let in by the server.
+			if (cloud && (kind === "remote.pairing" || kind === "remote.pair"))
+				return { ok: true, result: { paired: true, computer: name } };
 			// Pairing first: these two are all an unpaired browser may ask.
 			if (kind === "remote.pairing") {
 				if (paired(from)) return { ok: true, result: { paired: true } };
@@ -367,8 +410,13 @@ export function remoteControlService(options: {
 				error: error instanceof Error ? error.message : String(error),
 			};
 		}
-		return dispatchRemote(handlers, request, context, (action) =>
-			line?.audit(from.session, action),
+		return dispatchRemote(
+			handlers,
+			request,
+			context,
+			(action) => line?.audit(from.session, action),
+			undefined,
+			cloud ? "cloud" : "computer",
 		);
 	}
 
@@ -451,6 +499,7 @@ export function remoteControlService(options: {
 		},
 		accountChanged: sync,
 		resume: sync,
+		lastActiveAt: () => activeAt,
 		event(message) {
 			if (!line) return;
 			// Only paired tabs hear what happens on this computer, and never a

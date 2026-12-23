@@ -1,0 +1,404 @@
+import { generateKeyPairSync, sign } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+// Cloud workspaces, end to end (docs/design/cloud-workspace.md): the real
+// control plane with workspaces on and a Kubernetes API that only remembers;
+// the headless host in workspace mode, signed in with the token the server
+// put in the pod's Secret, with a real daemon; a computer's headless host
+// beside it; and the page's own transport and router (page/src/hosts.js) as
+// a browser tab runs them. A chat starts on the computer and continues in
+// the cloud.
+
+const here = import.meta.dirname;
+const controlPlane = resolve(here, "../../control-plane/src/app.ts");
+const transportPath = resolve(here, "../page/src/web/transport.js");
+const hostsPath = resolve(here, "../page/src/hosts.js");
+// The daemon the hosts start, as `pnpm build` makes it (CI builds first).
+const daemonEntry = resolve(here, "../dist/hitchquill-agent.js");
+
+const ISSUER = "https://identity.example.test";
+const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const jwk = keys.publicKey.export({ format: "jwk" });
+const authOptions = {
+	issuer: ISSUER,
+	audience: "hitchquill-control-plane",
+	tenantId: "tenant-1",
+	clientId: "client-1",
+	redirectUri: "https://hitchquill.example.test/auth/callback",
+	cookieKey: Buffer.alloc(32, 9).toString("base64"),
+	fetch: (async (input: string | URL | Request) =>
+		String(input).endsWith("openid-configuration")
+			? new Response(
+					JSON.stringify({
+						issuer: ISSUER,
+						authorization_endpoint: `${ISSUER}/authorize`,
+						token_endpoint: `${ISSUER}/token`,
+						jwks_uri: `${ISSUER}/keys`,
+					}),
+				)
+			: new Response(
+					JSON.stringify({ keys: [{ ...jwk, kid: "test-key", alg: "RS256" }] }),
+				)) as typeof fetch,
+};
+
+function jwt(sub: string): string {
+	const encoded = (value: unknown) =>
+		Buffer.from(JSON.stringify(value)).toString("base64url");
+	const header = encoded({ alg: "RS256", kid: "test-key" });
+	const payload = encoded({
+		iss: ISSUER,
+		aud: "hitchquill-control-plane",
+		exp: Math.floor(Date.now() / 1_000) + 600,
+		sub,
+		tid: "tenant-1",
+		preferred_username: `${sub}@example.test`,
+	});
+	const signature = sign(
+		"RSA-SHA256",
+		Buffer.from(`${header}.${payload}`),
+		keys.privateKey,
+	).toString("base64url");
+	return `${header}.${payload}.${signature}`;
+}
+
+async function freePort(): Promise<number> {
+	return new Promise((done) => {
+		const server = createServer();
+		server.listen(0, "127.0.0.1", () => {
+			const { port } = server.address() as { port: number };
+			server.close(() => done(port));
+		});
+	});
+}
+
+const wait = async (ready: () => boolean | Promise<boolean>, ms = 10_000) => {
+	const until = Date.now() + ms;
+	while (!(await ready())) {
+		if (Date.now() > until) throw new Error("timed out");
+		await new Promise((done) => setTimeout(done, 20));
+	}
+};
+
+const realFetch = globalThis.fetch;
+let app: { close(): Promise<void>; listen(o: object): Promise<string> };
+let base = "";
+/** The Secrets the server made: the pod's token is in the last one. */
+const secrets: Array<{ stringData?: Record<string, string> }> = [];
+const jobs = new Map<string, unknown>();
+
+/** What the gateway does for a signed-in browser: /api/x goes to the
+ * control plane as /x, with the person's token. */
+function gatewayFetch(sub: string): typeof fetch {
+	return (async (input: string | URL | Request, init: RequestInit = {}) => {
+		const path = String(input);
+		if (!path.startsWith("/api/")) return realFetch(input, init);
+		return realFetch(`http://${base}${path.slice("/api".length)}`, {
+			...init,
+			headers: {
+				...(init.headers as Record<string, string>),
+				authorization: `Bearer ${jwt(sub)}`,
+			},
+		});
+	}) as typeof fetch;
+}
+
+function gatewaySocket(url: string, protocols: string[]): WebSocket {
+	return new WebSocket(url.replace("/api/v1/", "/v1/"), {
+		protocols,
+		headers: { origin: `http://${base}` },
+	} as unknown as string[]);
+}
+
+beforeAll(async () => {
+	if (!existsSync(daemonEntry))
+		throw new Error(
+			"Build the app first (pnpm build): this test runs the real daemon",
+		);
+	process.env.NODE_ENV = "test";
+	const { createApp } = await import(/* @vite-ignore */ controlPlane);
+	const { InMemoryOperationalRepository } = await import(
+		/* @vite-ignore */ resolve(
+			here,
+			"../../control-plane/src/operational-store.ts",
+		)
+	);
+	const { InMemoryWorkspaceStore } = await import(
+		/* @vite-ignore */ resolve(here, "../../control-plane/src/workspaces.ts")
+	);
+	const port = await freePort();
+	base = `127.0.0.1:${port}`;
+	app = createApp({
+		authOptions,
+		operationalRepository: new InMemoryOperationalRepository(),
+		logStream: { write: () => undefined },
+		publicBaseUrl: "https://hitchquill.example.test",
+		workspaces: {
+			config: {
+				enabled: true,
+				users: [],
+				namespace: "hq",
+				image: "image",
+				apiUrl: `http://${base}`,
+				serviceAccountName: "hitchquill-worker",
+				gitHosts: ["git.example.test"],
+				modelProxy: false,
+				maxRunning: 20,
+				storage: "10Gi",
+				idleMinutes: 30,
+				maxHours: 12,
+				cpuRequest: "500m",
+				cpuLimit: "2",
+				memoryRequest: "2Gi",
+				memoryLimit: "6Gi",
+			},
+			store: new InMemoryWorkspaceStore(),
+			kube: {
+				async createSecret(_namespace: string, body: any) {
+					secrets.push(body);
+				},
+				async createJob(_namespace: string, body: any) {
+					jobs.set(body.metadata.name, body);
+					return { uid: `uid-${body.metadata.name}` };
+				},
+				async getJob(_namespace: string, name: string) {
+					return jobs.has(name)
+						? {
+								uid: `uid-${name}`,
+								labels: {},
+								active: 1,
+								succeeded: 0,
+								failed: 0,
+							}
+						: undefined;
+				},
+				async patchSecret() {},
+				async deleteJob(_namespace: string, name: string) {
+					jobs.delete(name);
+				},
+				async deleteSecret() {},
+				async createPersistentVolumeClaim() {},
+				async findRunningPod() {
+					return undefined;
+				},
+				async podFailure() {
+					return undefined;
+				},
+			},
+		},
+	});
+	await app.listen({ port, host: "127.0.0.1" });
+}, 30_000);
+
+afterAll(async () => {
+	globalThis.fetch = realFetch;
+	await app?.close();
+});
+
+/** The page's transport and router, as a tab of `sub` has them. */
+async function tab(sub = "alice") {
+	const g = globalThis as Record<string, unknown>;
+	g.window = globalThis;
+	g.location = { origin: `http://${base}`, reload: () => undefined };
+	g.fetch = gatewayFetch(sub);
+	const transport = await import(/* @vite-ignore */ transportPath);
+	const hosts = await import(/* @vite-ignore */ hostsPath);
+	return { ...transport, ...hosts } as any;
+}
+
+/** A Line as a router host. */
+const lineHost = (
+	id: string,
+	name: string,
+	environment: string,
+	line: any,
+) => ({
+	id,
+	name,
+	environment,
+	bridge: {
+		request: (message: Record<string, unknown>) => line.request(message),
+		onEvent: (listener: (message: unknown) => void) => {
+			line.events.add(listener);
+			return () => line.events.delete(listener);
+		},
+	},
+});
+
+describe("cloud workspaces, end to end", () => {
+	it("starts the person's workspace, runs its chats there, and takes a computer's chat over", async () => {
+		const { startHeadless } = await import("./headless.js");
+		const { api, listComputers, Line, Hosts, moveChat } = await tab();
+		const stops: Array<() => Promise<unknown> | unknown> = [];
+		try {
+			// The browser asks for the workspace; the server makes its pod.
+			expect(await api("/v1/web/workspace")).toMatchObject({ enabled: true });
+			const started = await api("/v1/web/workspace/start", { method: "POST" });
+			expect(started.workspace.state).toBe("starting");
+			const token = secrets.at(-1)?.stringData?.["workspace-token"];
+			expect(token).toMatch(/^hitchquill-ws\./);
+			const job = [...jobs.values()].at(-1) as any;
+			const podEnv = Object.fromEntries(
+				job.spec.template.spec.containers[0].env
+					.filter((entry: any) => "value" in entry)
+					.map((entry: any) => [entry.name, entry.value]),
+			);
+
+			// The pod: the headless host in workspace mode, as the Job runs it.
+			const disk = await mkdtemp(resolve(tmpdir(), "hq-workspace-"));
+			await mkdir(resolve(disk, "run"), { recursive: true });
+			const tokenFile = resolve(disk, "run", "workspace-token");
+			await writeFile(tokenFile, String(token), { mode: 0o600 });
+			const cloud = await startHeadless({
+				env: {
+					...podEnv,
+					HITCHQUILL_API_TOKEN_FILE: tokenFile,
+					HITCHQUILL_HEADLESS_DIR: resolve(disk, "home/.hitchquill/headless"),
+					HITCHQUILL_APP_FOLDER: resolve(disk, "Personal"),
+					HOME: resolve(disk, "home"),
+					HITCHQUILL_PROVIDER: "fake",
+					HITCHQUILL_SKIP_DEFAULT_CONFIG: "1",
+					PATH: process.env.PATH,
+				},
+				argv: ["--workspace"],
+				daemonEntry,
+				log: () => {},
+			});
+			stops.push(() => cloud.remote.set(false));
+
+			// A computer of the same person, with the relay on.
+			const mac = resolve(await mkdtemp(resolve(tmpdir(), "hq-mac-")));
+			const logged: string[] = [];
+			const computer = await startHeadless({
+				env: {
+					HITCHQUILL_ARTIFACT_SERVER_URL: `http://${base}`,
+					HITCHQUILL_API_TOKEN: jwt("alice"),
+					HITCHQUILL_HEADLESS_DIR: resolve(mac, ".headless"),
+					HITCHQUILL_APP_FOLDER: mac,
+					HOME: mac,
+					HITCHQUILL_PROVIDER: "fake",
+					HITCHQUILL_SKIP_DEFAULT_CONFIG: "1",
+					PATH: process.env.PATH,
+				},
+				argv: ["--name", "Studio Mac"],
+				daemonEntry,
+				log: (message) => {
+					logged.push(message);
+				},
+			});
+			stops.push(() => computer.remote.set(false));
+
+			// Both come online; the workspace is listed as the cloud.
+			let found: any[] = [];
+			await wait(async () => {
+				found = (await listComputers()).computers;
+				return (
+					found.some((item) => item.kind === "cloud" && item.online) &&
+					found.some((item) => item.name === "Studio Mac" && item.online)
+				);
+			});
+			const cloudRow = found.find((item) => item.kind === "cloud");
+			const macRow = found.find((item) => item.name === "Studio Mac");
+			expect(cloudRow).toMatchObject({ name: "Cloud" });
+			expect(macRow).toMatchObject({ kind: "computer" });
+
+			// The workspace lets its owner's tab in with no code.
+			const cloudLine = new Line(cloudRow, { socket: gatewaySocket });
+			stops.push(() => cloudLine.stop());
+			void cloudLine.open();
+			expect(await cloudLine.request({ kind: "remote.pairing" })).toMatchObject(
+				{ paired: true },
+			);
+			// The computer still asks for its code.
+			const macLine = new Line(macRow, { socket: gatewaySocket });
+			stops.push(() => macLine.stop());
+			void macLine.open();
+			expect(await macLine.request({ kind: "remote.pairing" })).toMatchObject({
+				paired: false,
+			});
+			const code = /(\d{6})$/.exec(
+				logged.find((message) => message.includes("type this code")) ?? "",
+			)?.[1];
+			await macLine.request({ kind: "remote.pair", code });
+
+			// One router, as web/boot.js builds it: cloud first, then the Mac.
+			const hosts = new Hosts();
+			hosts.add(lineHost("cloud", "Cloud", "cloud", cloudLine));
+			hosts.add(lineHost(macRow.computerId, "Studio Mac", "computer", macLine));
+			expect(await hosts.request({ kind: "app.info" })).toMatchObject({
+				environment: "cloud",
+			});
+
+			// A chat on the Mac, listed beside the workspace's own.
+			const made = await hosts.request({
+				kind: "chat.create",
+				host: macRow.computerId,
+				folder: mac,
+				title: "Plan the release",
+			});
+			const inCloud = await hosts.request({
+				kind: "chat.create",
+				host: "cloud",
+				title: "Cloud notes",
+			});
+			const sidebar = await hosts.request({ kind: "workspace.list" });
+			const titles = sidebar.chats.map((chat: any) => [chat.title, chat.host]);
+			expect(titles).toContainEqual(["Plan the release", macRow.computerId]);
+			expect(titles).toContainEqual(["Cloud notes", "cloud"]);
+			expect(
+				sidebar.cities.find((city: any) => city.host === macRow.computerId),
+			).toMatchObject({
+				environment: "computer",
+				environmentName: "Studio Mac",
+			});
+			expect(inCloud.id ?? inCloud.sessionId).toBeTruthy();
+
+			// Continue in Cloud: the chat moves, and the Mac's copy stops.
+			const moved = await moveChat(
+				hosts,
+				{ folder: mac, sessionId: made.id },
+				"cloud",
+			);
+			expect(moved.host).toBe("cloud");
+			const after = await hosts.request({ kind: "workspace.list" });
+			expect(
+				after.chats.find((chat: any) => chat.sessionId === moved.sessionId),
+			).toMatchObject({ title: "Plan the release", host: "cloud" });
+			expect(
+				after.chats.find((chat: any) => chat.sessionId === made.id),
+			).toMatchObject({
+				movedTo: { name: "Cloud", sessionId: moved.sessionId },
+			});
+			await expect(
+				hosts.request({
+					kind: "chat.send",
+					folder: mac,
+					sessionId: made.id,
+					prompt: "still here?",
+				}),
+			).rejects.toThrow(/continues in Cloud/);
+
+			// Stopping the workspace ends its token: the pod can do nothing more.
+			await api("/v1/web/workspace", { method: "DELETE" });
+			const heartbeat = await realFetch(
+				`http://${base}/v1/workspace/heartbeat`,
+				{
+					method: "POST",
+					headers: {
+						authorization: `Bearer ${token}`,
+						"content-type": "application/json",
+					},
+					body: JSON.stringify({ busy: false, tabs: 0 }),
+				},
+			);
+			expect([401, 409]).toContain(heartbeat.status);
+		} finally {
+			for (const stop of stops.reverse()) await stop();
+			globalThis.fetch = realFetch;
+		}
+	}, 60_000);
+});

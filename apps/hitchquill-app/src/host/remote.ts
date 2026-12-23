@@ -28,7 +28,19 @@ import type { Handlers, HostContext } from "./types.js";
 
 /** One browser request; `done` once it has been answered, so work it left
  * running is not taken for the browser's from then on. */
-type RemoteCall = { open: string[]; done: boolean };
+type RemoteCall = { open: string[]; done: boolean; policy: RemotePolicy };
+
+/**
+ * Whose keyboard a browser tab is. On a person's own **computer** the tab is
+ * a second way in, and what outlives the browser session (standing
+ * approvals, unrestricted chats, tasks that post) is decided at the
+ * computer. In a **cloud** workspace (docs/design/cloud-workspace.md) there
+ * is no computer: the tab is the only keyboard, so it may set up connectors,
+ * scheduled tasks and permission modes; only what needs a desktop (Finder,
+ * files opened here, pickers, the app's own browser window, updates,
+ * quitting, signing this host in or out) stays refused.
+ */
+export type RemotePolicy = "computer" | "cloud";
 
 const calls = new AsyncLocalStorage<RemoteCall>();
 
@@ -65,6 +77,9 @@ export const ALLOWED_REMOTELY: ReadonlySet<string> = new Set([
 	"chat.follow",
 	"chat.fork",
 	"chat.get",
+	"chat.handoff.done",
+	"chat.handoff.export",
+	"chat.handoff.import",
 	"chat.interrupt",
 	"chat.list",
 	"chat.models",
@@ -266,6 +281,31 @@ export const REFUSED_REMOTELY: ReadonlySet<string> = new Set([
 	"workspace.addFolder",
 ]);
 
+/** What a cloud workspace's tab may do beyond a computer's: it is the
+ * workspace's only keyboard. */
+const CLOUD_ONLY = [
+	"connectors.oauthComplete",
+	"library.manageCustomAgents",
+	"library.manageMcp",
+	"library.setConnector",
+	"library.setMcpToken",
+	"library.signinRemove",
+	"library.trustSkill",
+	"scheduled.newWebhook",
+	"scheduled.setEnabled",
+	"workspace.addRepository",
+	"workspace.repositories",
+];
+export const ALLOWED_IN_CLOUD: ReadonlySet<string> = new Set([
+	...ALLOWED_REMOTELY,
+	...CLOUD_ONLY,
+]);
+/** Refused in a cloud workspace whatever the allow-list says: they need a
+ * desktop, or would sign this host in or out of the team server. */
+export const REFUSED_IN_CLOUD: ReadonlySet<string> = new Set(
+	[...REFUSED_REMOTELY].filter((kind) => !CLOUD_ONLY.includes(kind)),
+);
+
 export const ON_COMPUTER =
 	"works only in HitchQuill on the computer, not from the browser";
 
@@ -273,6 +313,14 @@ export const ON_COMPUTER =
 export function isRemote(): boolean {
 	const call = calls.getStore();
 	return call !== undefined && !call.done;
+}
+
+/** Whether it came from a browser tab that is not the host's own keyboard:
+ * a tab using someone's computer, not a cloud workspace's. What outlives the
+ * browser session is decided at the computer for these only. */
+export function isRemoteOnComputer(): boolean {
+	const call = calls.getStore();
+	return call !== undefined && !call.done && call.policy === "computer";
 }
 
 /** For a browser tab's request, hands an https link back to the tab to open
@@ -309,9 +357,15 @@ const asRecord = (value: unknown): Input =>
 export function remoteProblem(
 	kind: string,
 	input: Input,
-	allowed: ReadonlySet<string> = ALLOWED_REMOTELY,
+	allowed?: ReadonlySet<string>,
+	policy: RemotePolicy = "computer",
 ): string | undefined {
-	if (REFUSED_REMOTELY.has(kind) || !allowed.has(kind))
+	if (policy === "cloud") {
+		if (REFUSED_IN_CLOUD.has(kind) || !(allowed ?? ALLOWED_IN_CLOUD).has(kind))
+			return "That isn't available in a cloud workspace";
+		return undefined;
+	}
+	if (REFUSED_REMOTELY.has(kind) || !(allowed ?? ALLOWED_REMOTELY).has(kind))
 		return `That ${ON_COMPUTER}`;
 	// No chat or orchestration made unrestricted from a browser.
 	if (input.permissionMode === "unrestricted")
@@ -383,15 +437,16 @@ export async function dispatchRemote(
 	context: HostContext,
 	report?: (action: string) => void,
 	/** The allow-list (tests add their own probes). */
-	allowed: ReadonlySet<string> = ALLOWED_REMOTELY,
+	allowed?: ReadonlySet<string>,
+	policy: RemotePolicy = "computer",
 ): Promise<RemoteAnswer> {
-	const call: RemoteCall = { open: [], done: false };
+	const call: RemoteCall = { open: [], done: false, policy };
 	try {
 		if (!input || typeof input !== "object" || Array.isArray(input))
 			throw new RequestError("Not a request");
 		const record = asRecord(input);
 		const kind = typeof record.kind === "string" ? record.kind : "";
-		const problem = remoteProblem(kind, record, allowed);
+		const problem = remoteProblem(kind, record, allowed, policy);
 		if (problem) {
 			report?.("refused a request");
 			throw new RequestError(problem);

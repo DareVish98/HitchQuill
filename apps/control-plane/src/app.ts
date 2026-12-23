@@ -53,7 +53,9 @@ import {
 	clientScopeAllows,
 	identitiesOf,
 	OidcAuth,
+	safeReturnTo,
 	workerScopeAllows,
+	workspaceScopeAllows,
 } from "./auth.js";
 import {
 	ClientEventInput,
@@ -62,8 +64,10 @@ import {
 } from "./client-events.js";
 import { registerCloudConnectionRoutes } from "./cloud-connection-routes.js";
 import {
+	ConnectionError,
 	type ConnectionRows,
 	ConnectionService,
+	gitlabRefresher,
 	InMemoryConnectionRows,
 	PostgresConnectionRows,
 	type TaskConnectionLink,
@@ -85,6 +89,7 @@ import {
 import {
 	createKubeApi,
 	httpKubeRequest,
+	type KubeApi,
 	type KubeConnection,
 	taskClusterConnection,
 } from "./kube-client.js";
@@ -125,7 +130,10 @@ import {
 	RateLimiter,
 	rateLimitConfig,
 } from "./rate-limit.js";
-import { remoteJobConfigFromEnvironment } from "./remote-job.js";
+import {
+	gitHostsFromEnvironment,
+	remoteJobConfigFromEnvironment,
+} from "./remote-job.js";
 import { isUnpriced, taskStopReason } from "./remote-task-limits.js";
 import {
 	cleanPrograms,
@@ -220,6 +228,15 @@ import {
 	relayReplicaUrl,
 	trustProxyFrom,
 } from "./web-relay.js";
+import {
+	InMemoryWorkspaceStore,
+	PostgresWorkspaceStore,
+	type WorkspaceConfig,
+	WorkspaceService,
+	type WorkspaceStore,
+	workspaceComputerId,
+	workspaceConfigFromEnvironment,
+} from "./workspaces.js";
 
 declare module "fastify" {
 	interface FastifyInstance {
@@ -997,6 +1014,16 @@ export function createApp(
 		/** The Databricks credential remote-task pods use through the model
 		 * proxy. Defaults to HITCHQUILL_MODEL_PROXY_DATABRICKS_*. */
 		modelUpstream?: ModelUpstream;
+		/** Cloud workspaces (docs/design/cloud-workspace.md). Defaults to the
+		 * environment (HITCHQUILL_WORKSPACES_*, on top of the remote tasks'
+		 * cluster settings). */
+		workspaces?: {
+			config?: WorkspaceConfig;
+			kube?: KubeApi;
+			store?: WorkspaceStore;
+		};
+		/** Test seam: how the server talks to GitLab for its sign-in. */
+		gitlabFetch?: typeof fetch;
 		/** Test seam: where log lines go (defaults to stdout). */
 		logStream?: { write(line: string): void };
 		/** Per-user request limits (default: environment, then built-in values). */
@@ -1187,6 +1214,21 @@ export function createApp(
 			),
 		});
 	};
+	// Where a GitLab sign-in made in the browser comes back to (the website
+	// serves the server's routes under /api).
+	const publicOrigin = (
+		options.publicBaseUrl ??
+		process.env.HITCHQUILL_PUBLIC_BASE_URL ??
+		originOf(process.env.HITCHQUILL_OIDC_REDIRECT_URI) ??
+		""
+	).replace(/\/+$/, "");
+	const gitlabRedirectUri =
+		process.env.HITCHQUILL_GITLAB_OAUTH_REDIRECT_URI ??
+		(publicOrigin
+			? `${publicOrigin}/api/v1/web/oauth/gitlab/callback`
+			: undefined);
+	const gitHosts = gitHostsFromEnvironment(process.env);
+	const gitlabFetch = options.gitlabFetch ?? fetch;
 	const cloudConnections: ConnectionService | undefined =
 		options.cloudConnections ??
 		(secretBox
@@ -1195,8 +1237,93 @@ export function createApp(
 					box: secretBox,
 					audit: recordSecurityAudit,
 					now,
+					gitHosts,
+					gitlabRefresher: gitlabRefresher({
+						fetch: gitlabFetch,
+						...(process.env.HITCHQUILL_GITLAB_OAUTH_CLIENT_SECRET
+							? {
+									clientSecret:
+										process.env.HITCHQUILL_GITLAB_OAUTH_CLIENT_SECRET,
+								}
+							: {}),
+						...(gitlabRedirectUri ? { redirectUri: gitlabRedirectUri } : {}),
+					}),
 				})
 			: undefined);
+	// ---- Cloud workspaces (docs/design/cloud-workspace.md) --------------
+	const workspaceConfig =
+		options.workspaces?.config ?? workspaceConfigFromEnvironment(process.env);
+	let workspaceKube: KubeApi | undefined = options.workspaces?.kube;
+	if (!workspaceKube && workspaceConfig.enabled && !options.workspaces)
+		try {
+			workspaceKube = createKubeApi(
+				httpKubeRequest(taskClusterConnection(process.env).connection),
+			);
+		} catch (error) {
+			app.log.error(
+				{ err: error },
+				"cloud workspaces cannot reach their cluster; starting one will fail",
+			);
+		}
+	const workspaces = new WorkspaceService({
+		store:
+			options.workspaces?.store ??
+			(usageStore
+				? new PostgresWorkspaceStore(usageStore.pool)
+				: new InMemoryWorkspaceStore()),
+		config: workspaceConfig,
+		...(workspaceKube ? { kube: workspaceKube } : {}),
+		issueToken: (input) => auth.issueWorkspaceToken(input),
+		derive: (purpose, value) => auth.deriveValue(purpose, value),
+		now,
+		log: (message, detail) => app.log.warn(detail ?? {}, message),
+		audit: (event) =>
+			void operationalStore
+				.recordAudit({
+					tenantId: event.tenantId,
+					actorId: event.userId,
+					actorRole: "user",
+					action: `workspace ${event.action}`,
+					resourceType: "workspace",
+					resourceId: event.workspaceId,
+					outcome: "allowed",
+					...(event.metadata
+						? {
+								metadata: Object.fromEntries(
+									Object.entries(event.metadata).map(([key, value]) => [
+										key,
+										typeof value === "number" || typeof value === "boolean"
+											? value
+											: String(value),
+									]),
+								),
+							}
+						: {}),
+				})
+				.catch((error) =>
+					app.log.warn({ err: error }, "could not audit a workspace"),
+				),
+	});
+	/** The person's workspace's computer id on the relay (whether or not
+	 * workspaces are on: nobody else may ever claim it). */
+	const cloudComputerId = (tenantId: string, userId: string) =>
+		workspaceComputerId(
+			(purpose, value) => auth.deriveValue(purpose, value),
+			tenantId,
+			userId,
+		);
+	const workspaceReaper = workspaceConfig.enabled
+		? setInterval(
+				() =>
+					void workspaces
+						.reap()
+						.catch((error) =>
+							app.log.error({ err: error }, "workspace reaper failed"),
+						),
+				60_000,
+			)
+		: undefined;
+	workspaceReaper?.unref();
 	const taskSecrets: TaskSecrets | undefined =
 		options.taskSecrets ??
 		(secretBox
@@ -1359,6 +1486,7 @@ export function createApp(
 		if (adminListTimer) clearInterval(adminListTimer);
 		if (developerListTimer) clearInterval(developerListTimer);
 		if (maintenanceTimer) clearInterval(maintenanceTimer);
+		if (workspaceReaper) clearInterval(workspaceReaper);
 		await stopEventSubscription?.();
 		await operationalStore.close();
 		await usageStore?.close();
@@ -1510,9 +1638,21 @@ export function createApp(
 			return reply
 				.code(403)
 				.send({ error: "token scope does not permit this endpoint" });
+		// A cloud workspace's token works only while the start it was issued
+		// for is running: stopping the workspace revokes it.
+		if (
+			context.workspace !== undefined &&
+			!(await workspaces.tokenValid(context))
+		)
+			return reply.code(401).send({ error: "this workspace has stopped" });
+		const workspaceRoute =
+			context.workspace !== undefined &&
+			workspaceScopeAllows(request.method, request.url) &&
+			(routePattern ?? "").startsWith("/v1/");
 		if (
 			context.scopes &&
 			!workerRoute &&
+			!workspaceRoute &&
 			!isArtifactApiRoute(routePattern) &&
 			!clientScopeAllows(context.scopes, request.method, request.url)
 		)
@@ -1520,7 +1660,7 @@ export function createApp(
 				.code(403)
 				.send({ error: "token scope does not permit this endpoint" });
 		requestAuth.set(request, context);
-		if (workerRoute) return;
+		if (workerRoute || workspaceRoute) return;
 		const isMutation = !["GET", "HEAD", "OPTIONS"].includes(request.method);
 		if (
 			isMutation &&
@@ -3181,6 +3321,14 @@ export function createApp(
 		void reply.code(403).send({ error: "not for task tokens" });
 		return true;
 	};
+	/** A pod's token (a task's or a workspace's) may not open the person's
+	 * computers or start and stop workspaces: those are for the person. */
+	const notPod = (context: AuthContext, reply: FastifyReply) => {
+		if (notWorker(context, reply)) return true;
+		if (context.workspace === undefined) return false;
+		void reply.code(403).send({ error: "not for workspace tokens" });
+		return true;
+	};
 	// The app on a computer, before it dials in: a ticket for its line.
 	app.post("/v1/relay/device-ticket", async (request, reply) => {
 		const context = requiredAuth(requestAuth, request);
@@ -3200,14 +3348,30 @@ export function createApp(
 			})
 			.parse(request.body);
 		if (!computerRegistry) return relayOff(reply);
+		// The person's cloud workspace has one computer id, which only its own
+		// pod may claim; the pod never holds the secret it is bound to.
+		const cloudId = cloudComputerId(context.tenantId, context.userId);
+		if (context.workspace !== undefined && body.computerId !== cloudId)
+			return reply
+				.code(403)
+				.send({ error: "a workspace may only open its own line" });
+		if (context.workspace === undefined && body.computerId === cloudId)
+			return reply
+				.code(403)
+				.send({ error: "that computer id belongs to your cloud workspace" });
+		const name = context.workspace !== undefined ? "Cloud" : body.name;
+		const secret =
+			context.workspace !== undefined
+				? workspaces.deviceSecret(context.workspace.id)
+				: body.secret;
 		const owned = await computerRegistry.claim(
 			{
 				tenantId: context.tenantId,
 				userId: context.userId,
 				computerId: body.computerId,
-				name: body.name,
+				name,
 			},
-			hashSecret(body.secret),
+			hashSecret(secret),
 		);
 		if (!owned)
 			return reply.code(409).send({
@@ -3218,7 +3382,7 @@ export function createApp(
 			tenantId: context.tenantId,
 			userId: context.userId,
 			computerId: body.computerId,
-			name: body.name,
+			name,
 			expiresAt: now().getTime() + RELAY_TICKET_SECONDS * 1_000,
 			jti: randomUUID(),
 		};
@@ -3230,21 +3394,49 @@ export function createApp(
 	// The person's computers, for the browser's picker.
 	app.get("/v1/web/computers", async (request, reply) => {
 		const context = requiredAuth(requestAuth, request);
-		if (notWorker(context, reply)) return reply;
+		if (notPod(context, reply)) return reply;
 		if (!relay || !computerRegistry) return relayOff(reply);
 		const computers = await computerRegistry.list(
 			context.tenantId,
 			context.userId,
 			now(),
 		);
+		const cloudId = cloudComputerId(context.tenantId, context.userId);
+		const listed: Array<Record<string, unknown>> = computers
+			.filter((computer) => computer.computerId !== cloudId)
+			.map(({ replicaUrl: _where, ...rest }) => ({
+				...rest,
+				kind: "computer",
+			}));
+		if (workspaces.enabledFor(context)) {
+			const line = computers.find(
+				(computer) => computer.computerId === cloudId,
+			);
+			const row = await workspaces.status(context.tenantId, context.userId);
+			const workspace = workspaces.view(
+				row,
+				context.tenantId,
+				context.userId,
+				Boolean(line?.online),
+			);
+			listed.unshift({
+				computerId: cloudId,
+				name: "Cloud",
+				online: workspace.online,
+				...(line?.connectedAt ? { connectedAt: line.connectedAt } : {}),
+				...(line?.seenAt ? { seenAt: line.seenAt } : {}),
+				kind: "cloud",
+				workspace,
+			});
+		}
 		return {
-			computers: computers.map(({ replicaUrl: _where, ...rest }) => rest),
+			computers: listed,
 			...(context.name ? { name: context.name } : {}),
 		};
 	});
 	app.delete("/v1/web/computers/:id", async (request, reply) => {
 		const context = requiredAuth(requestAuth, request);
-		if (notWorker(context, reply)) return reply;
+		if (notPod(context, reply)) return reply;
 		if (!relay || !computerRegistry) return relayOff(reply);
 		const { id } = z.object({ id: COMPUTER_ID }).parse(request.params);
 		const key = {
@@ -3266,7 +3458,7 @@ export function createApp(
 	// of its own.
 	app.post("/v1/web/ticket", async (request, reply) => {
 		const context = requiredAuth(requestAuth, request);
-		if (notWorker(context, reply)) return reply;
+		if (notPod(context, reply)) return reply;
 		if (!relay || !computerRegistry) return relayOff(reply);
 		const { computerId, browserId } = z
 			.object({
@@ -3299,6 +3491,285 @@ export function createApp(
 			path: BROWSER_PATH,
 			ticket: auth.sealValue(ticket, BROWSER_TICKET_PURPOSE),
 		};
+	});
+	// ---- Cloud workspaces (docs/design/cloud-workspace.md) -------------
+	const workspaceOff = (reply: FastifyReply) =>
+		reply.code(503).send({
+			error: "cloud workspaces are not turned on for you on this server",
+			code: "workspaces_off",
+		});
+	const workspaceOnline = async (tenantId: string, userId: string) =>
+		Boolean(
+			computerRegistry &&
+				(
+					await computerRegistry
+						.find(
+							{
+								tenantId,
+								userId,
+								computerId: cloudComputerId(tenantId, userId),
+							},
+							now(),
+						)
+						.catch(() => undefined)
+				)?.online,
+		);
+	app.get("/v1/web/workspace", async (request, reply) => {
+		const context = requiredAuth(requestAuth, request);
+		if (notPod(context, reply)) return reply;
+		if (!workspaces.enabledFor(context))
+			return { enabled: false, workspace: null };
+		const row = await workspaces.status(context.tenantId, context.userId);
+		return {
+			enabled: true,
+			workspace: workspaces.view(
+				row,
+				context.tenantId,
+				context.userId,
+				await workspaceOnline(context.tenantId, context.userId),
+			),
+		};
+	});
+	app.post("/v1/web/workspace/start", async (request, reply) => {
+		const context = requiredAuth(requestAuth, request);
+		if (notPod(context, reply)) return reply;
+		if (!workspaces.enabledFor(context)) return workspaceOff(reply);
+		if (
+			!limiter.take(
+				`workspace-start:${context.tenantId}:${context.userId}`,
+				30,
+				3_600_000,
+				now().getTime(),
+			).allowed
+		)
+			return reply
+				.code(429)
+				.send({ error: "too many starts; try again later" });
+		const outcome = await workspaces.start(context);
+		if (!outcome.ok)
+			return outcome.code === "workspaces_full"
+				? reply.code(429).send({ code: outcome.code, error: outcome.error })
+				: workspaceOff(reply);
+		return reply.code(202).send({
+			workspace: workspaces.view(
+				outcome.row,
+				context.tenantId,
+				context.userId,
+				await workspaceOnline(context.tenantId, context.userId),
+			),
+		});
+	});
+	app.delete("/v1/web/workspace", async (request, reply) => {
+		const context = requiredAuth(requestAuth, request);
+		if (notPod(context, reply)) return reply;
+		if (!workspaces.enabledFor(context)) return workspaceOff(reply);
+		const row = await workspaces.stop(context.tenantId, context.userId, {
+			reason: "asked",
+		});
+		return {
+			workspace: workspaces.view(row, context.tenantId, context.userId, false),
+		};
+	});
+	// The pod: how it is, every minute or so.
+	app.post("/v1/workspace/heartbeat", async (request, reply) => {
+		const context = requiredAuth(requestAuth, request);
+		if (context.workspace === undefined)
+			return reply.code(403).send({ error: "only for a workspace" });
+		const body = z
+			.object({
+				busy: z.boolean(),
+				tabs: z.number().int().min(0).max(1000),
+				activeAt: z.string().datetime({ offset: true }).optional(),
+			})
+			.parse(request.body);
+		const result = await workspaces.heartbeat(context, body);
+		if (!result.ok)
+			return reply.code(409).send({ error: "this workspace has stopped" });
+		return result;
+	});
+	// The pod's Git credential helper: a current token for one Git host,
+	// from the person's GitLab sign-in on the server. Never stored in the pod.
+	app.get("/v1/workspace/git-token", async (request, reply) => {
+		const context = requiredAuth(requestAuth, request);
+		if (context.workspace === undefined)
+			return reply.code(403).send({ error: "only for a workspace" });
+		const { host } = z
+			.object({ host: z.string().min(1).max(253) })
+			.parse(request.query);
+		const hostname = host.toLowerCase().replace(/:\d+$/, "");
+		if (!gitHosts.includes(hostname))
+			return reply
+				.code(400)
+				.send({ error: "that is not a Git host this server allows" });
+		if (!cloudConnections)
+			return reply.code(404).send({
+				error: "this server keeps no sign-ins (no HITCHQUILL_SECRET_KEYS)",
+				code: "git_sign_in_needed",
+			});
+		const signIn = (
+			await cloudConnections.list(context.tenantId, context.userId)
+		).find(
+			(connection) =>
+				connection.kind === "gitlab" &&
+				new URL(connection.host).hostname === hostname,
+		);
+		if (!signIn)
+			return reply.code(404).send({
+				error: "Connect GitLab in Library, Sign-ins, to clone and push here.",
+				code: "git_sign_in_needed",
+			});
+		const token = await cloudConnections.accessToken(
+			context.tenantId,
+			signIn.id,
+			{ actor: context.userId, purpose: "workspace" },
+		);
+		if (!token.ok)
+			return token.needsSignIn
+				? reply
+						.code(404)
+						.send({ error: token.reason, code: "git_sign_in_needed" })
+				: reply.code(502).send({ error: token.reason });
+		return {
+			token: token.token,
+			username: "oauth2",
+			expiresAt: token.expiresAt,
+		};
+	});
+	// GitLab sign-in on the server, in the browser: an authorisation code with
+	// PKCE against the server's GitLab OAuth application.
+	const gitlabOauth = () => {
+		const clientId = process.env.HITCHQUILL_GITLAB_OAUTH_CLIENT_ID;
+		const base = (
+			process.env.HITCHQUILL_GITLAB_OAUTH_BASE_URL ??
+			(gitHosts[0] ? `https://${gitHosts[0]}` : "")
+		).replace(/\/+$/, "");
+		return clientId && base && gitlabRedirectUri
+			? { clientId, base, redirectUri: gitlabRedirectUri }
+			: undefined;
+	};
+	type GitlabState = {
+		tenantId: string;
+		userId: string;
+		verifier: string;
+		returnTo: string;
+		expiresAt: number;
+	};
+	app.get("/v1/web/oauth/gitlab/start", async (request, reply) => {
+		const context = requiredAuth(requestAuth, request);
+		// A person in a browser only: no token of any kind.
+		if (context.scopes !== undefined)
+			return reply
+				.code(403)
+				.send({ error: "sign in to GitLab in the browser" });
+		const oauth = gitlabOauth();
+		if (!oauth || !cloudConnections)
+			return reply.code(503).send({
+				error: "GitLab sign-in is not set up on this server",
+				code: "gitlab_oauth_off",
+			});
+		const { returnTo } = z
+			.object({ returnTo: z.string().max(500).optional() })
+			.parse(request.query);
+		const verifier = randomBytes(32).toString("base64url");
+		const state: GitlabState = {
+			tenantId: context.tenantId,
+			userId: context.userId,
+			verifier,
+			returnTo: safeReturnTo(returnTo ?? "/app/"),
+			expiresAt: now().getTime() + 10 * 60_000,
+		};
+		const url = new URL(`${oauth.base}/oauth/authorize`);
+		url.searchParams.set("client_id", oauth.clientId);
+		url.searchParams.set("redirect_uri", oauth.redirectUri);
+		url.searchParams.set("response_type", "code");
+		url.searchParams.set("scope", "api read_repository write_repository");
+		url.searchParams.set("state", auth.sealValue(state, "gitlab-oauth-state"));
+		url.searchParams.set(
+			"code_challenge",
+			createHash("sha256").update(verifier).digest("base64url"),
+		);
+		url.searchParams.set("code_challenge_method", "S256");
+		return reply.redirect(url.toString(), 302);
+	});
+	app.get("/v1/web/oauth/gitlab/callback", async (request, reply) => {
+		const context = requiredAuth(requestAuth, request);
+		if (context.scopes !== undefined)
+			return reply
+				.code(403)
+				.send({ error: "sign in to GitLab in the browser" });
+		const oauth = gitlabOauth();
+		if (!oauth || !cloudConnections)
+			return reply.code(503).send({
+				error: "GitLab sign-in is not set up on this server",
+				code: "gitlab_oauth_off",
+			});
+		const query = z
+			.object({
+				code: z.string().min(1).max(2048).optional(),
+				state: z.string().min(1).max(4096),
+				error: z.string().max(200).optional(),
+			})
+			.parse(request.query);
+		let state: GitlabState;
+		try {
+			state = auth.openValue<GitlabState>(query.state, "gitlab-oauth-state");
+		} catch {
+			return reply.code(400).send({ error: "this sign-in link is not valid" });
+		}
+		if (state.expiresAt <= now().getTime())
+			return reply
+				.code(400)
+				.send({ error: "this sign-in took too long; start it again" });
+		if (state.tenantId !== context.tenantId || state.userId !== context.userId)
+			return reply
+				.code(403)
+				.send({ error: "this sign-in was started by someone else" });
+		if (query.error || !query.code)
+			return reply.code(400).send({ error: "GitLab did not sign you in" });
+		let refreshToken: string | undefined;
+		try {
+			const response = await gitlabFetch(`${oauth.base}/oauth/token`, {
+				method: "POST",
+				headers: { "content-type": "application/x-www-form-urlencoded" },
+				body: new URLSearchParams({
+					grant_type: "authorization_code",
+					code: query.code,
+					client_id: oauth.clientId,
+					redirect_uri: oauth.redirectUri,
+					code_verifier: state.verifier,
+					...(process.env.HITCHQUILL_GITLAB_OAUTH_CLIENT_SECRET
+						? {
+								client_secret:
+									process.env.HITCHQUILL_GITLAB_OAUTH_CLIENT_SECRET,
+							}
+						: {}),
+				}),
+				signal: AbortSignal.timeout(30_000),
+			});
+			const json = (await response.json().catch(() => ({}))) as {
+				refresh_token?: unknown;
+			};
+			if (response.ok && typeof json.refresh_token === "string")
+				refreshToken = json.refresh_token;
+		} catch {
+			// Answered below.
+		}
+		if (!refreshToken)
+			return reply
+				.code(502)
+				.send({ error: "GitLab did not finish the sign-in; try again" });
+		try {
+			await cloudConnections.replaceGitlab(context.tenantId, context.userId, {
+				host: oauth.base,
+				clientId: oauth.clientId,
+				refreshToken,
+			});
+		} catch (error) {
+			if (error instanceof ConnectionError)
+				return reply.code(error.status).send({ error: error.message });
+			throw error;
+		}
+		return reply.redirect(state.returnTo, 302);
 	});
 	if (terminals || relay) {
 		app.server.on("upgrade", (request, socket, head) => {
@@ -3865,6 +4336,10 @@ export function createApp(
 		now,
 		allow: (key, max, windowMs) =>
 			limiter.take(key, max, windowMs, now().getTime()).allowed,
+		// The workspace's own pod shows the person's sign-ins too: in a
+		// workspace the browser is the keyboard.
+		workspaceUser: (context) =>
+			context.runId === undefined && workspaces.enabledFor(context),
 	});
 	app.get("/v1/scheduled-tasks", async (request, reply) => {
 		const context = requiredAuth(requestAuth, request);
@@ -4365,6 +4840,7 @@ export function createApp(
 	registerModelProxy(app, {
 		upstream: modelUpstream,
 		context: (request) => requiredAuth(requestAuth, request),
+		workspaceRunning: (context) => workspaces.tokenValid(context),
 		getRun: (tenantId, runId) => operationalStore.getRun(tenantId, runId),
 		addTokens: async ({ tenantId, userId, runId }, tokens) => {
 			// Read the total again just before adding to it, so concurrent calls

@@ -5,6 +5,7 @@ import {
 	ConnectionError,
 	type ConnectionRows,
 	type ConnectionService,
+	GITLAB_PAT_CLIENT,
 	SLACK_HOST,
 	type TaskConnectionLink,
 } from "./cloud-connections.js";
@@ -46,6 +47,9 @@ export type ConnectionRouteDeps = {
 	now: () => Date;
 	/** Rate limiting: true while under the limit. */
 	allow: (key: string, max: number, windowMs: number) => boolean;
+	/** Whether the person has a cloud workspace: they may then keep a GitLab
+	 * sign-in, and see and remove their sign-ins, even without cloud tasks. */
+	workspaceUser?: (context: AuthContext) => boolean;
 };
 
 const notSetUp = (reply: FastifyReply) =>
@@ -80,6 +84,16 @@ const ConnectionCreate = z
 			value.clientId ?? (value.kind === "slack" ? "" : "databricks-cli"),
 		refreshToken: value.refreshToken,
 	}));
+
+/** A GitLab personal access token pasted in Library, Sign-ins, for a cloud
+ * workspace to clone and push with when the server has no GitLab OAuth app. */
+const GitlabTokenCreate = z
+	.object({
+		kind: z.literal("gitlab"),
+		host: z.string().min(1).max(300),
+		token: z.string().min(1).max(512),
+	})
+	.strict();
 
 const SignInAgain = z
 	.object({ refreshToken: z.string().min(1).max(4096) })
@@ -119,8 +133,10 @@ export function registerCloudConnectionRoutes(deps: ConnectionRouteDeps) {
 	const gate = (
 		request: FastifyRequest,
 		reply: FastifyReply,
+		forWorkspace = false,
 	): AuthContext | undefined => {
 		const context = deps.auth(request);
+		if (forWorkspace && deps.workspaceUser?.(context)) return context;
 		const refusal = deps.refusal(context);
 		if (refusal) {
 			void reply.code(refusal.code).send({ error: refusal.error });
@@ -137,7 +153,7 @@ export function registerCloudConnectionRoutes(deps: ConnectionRouteDeps) {
 
 	// ------------------------------------------------------------ connections
 	app.get("/v1/cloud-connections", async (request, reply) => {
-		const context = gate(request, reply);
+		const context = gate(request, reply, true);
 		if (!context) return reply;
 		if (!deps.connections) return notSetUp(reply);
 		return {
@@ -150,13 +166,34 @@ export function registerCloudConnectionRoutes(deps: ConnectionRouteDeps) {
 	});
 
 	app.post("/v1/cloud-connections", async (request, reply) => {
-		const context = gate(request, reply);
+		const gitlabKind =
+			(request.body as { kind?: unknown } | undefined)?.kind === "gitlab";
+		const context = gate(request, reply, gitlabKind);
 		if (!context) return reply;
 		if (!deps.connections) return notSetUp(reply);
 		if (!deps.allow(`connection-create:${context.userId}`, 10, 3_600_000))
 			return reply
 				.code(429)
 				.send({ error: "too many sign-ins; try again later" });
+		if (gitlabKind) {
+			const gitlab = GitlabTokenCreate.safeParse(request.body);
+			if (!gitlab.success)
+				return reply.code(400).send({ error: "the sign-in is not valid" });
+			try {
+				const connection = await deps.connections.replaceGitlab(
+					context.tenantId,
+					context.userId,
+					{
+						host: gitlab.data.host,
+						clientId: GITLAB_PAT_CLIENT,
+						refreshToken: gitlab.data.token,
+					},
+				);
+				return reply.code(201).send({ connection });
+			} catch (error) {
+				return fail(reply, error);
+			}
+		}
 		const parsed = ConnectionCreate.safeParse(request.body);
 		if (!parsed.success)
 			return reply.code(400).send({ error: "the sign-in is not valid" });
@@ -201,7 +238,7 @@ export function registerCloudConnectionRoutes(deps: ConnectionRouteDeps) {
 	});
 
 	app.delete("/v1/cloud-connections/:id", async (request, reply) => {
-		const context = gate(request, reply);
+		const context = gate(request, reply, true);
 		if (!context) return reply;
 		if (!deps.connections) return notSetUp(reply);
 		const id = idParam(request);

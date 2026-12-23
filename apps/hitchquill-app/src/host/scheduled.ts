@@ -60,7 +60,12 @@ import {
 	record,
 	text,
 } from "./check.js";
-import { detached, isRemote, refuseOnComputer } from "./remote.js";
+import {
+	detached,
+	isRemote,
+	isRemoteOnComputer,
+	refuseOnComputer,
+} from "./remote.js";
 import type { Folder, Handlers, HostContext } from "./types.js";
 import { handler } from "./types.js";
 
@@ -2010,7 +2015,7 @@ export const scheduledHandlers: Handlers = {
 		}),
 		async ({ form, ...consent }, context) => {
 			const service = scheduledService(context);
-			if (!isRemote()) return service.save(form, consent);
+			if (!isRemoteOnComputer()) return service.save(form, consent);
 			// From a browser tab a task is saved paused, new or edited: only
 			// the person at the computer turns it on (scheduled.setEnabled).
 			if (!form.id) return service.save({ ...form, enabled: false }, consent);

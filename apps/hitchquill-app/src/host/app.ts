@@ -1,6 +1,7 @@
 /** Requests about the app itself: its folders, version and preferences. */
 import { oneOf, text } from "./check.js";
 import { isRemote } from "./remote.js";
+import { computerName } from "./remote-service.js";
 import { type Handlers, handler } from "./types.js";
 
 /** Preferences the page may read and write, and the values each allows. */
@@ -27,6 +28,9 @@ export const appHandlers: Handlers = {
 			// Asked from a browser tab (docs/web-app.md): the page leaves out
 			// what only works at the computer.
 			remote: isRemote(),
+			// Where this host runs (docs/design/cloud-workspace.md).
+			environment: context.environment?.kind ?? "computer",
+			environmentName: context.environment?.name ?? computerName(),
 			folders: await context.folders(),
 			preferences: Object.fromEntries(
 				Object.keys(PREFERENCES).map((key) => [key, context.settings.get(key)]),

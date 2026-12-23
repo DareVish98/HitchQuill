@@ -52,6 +52,8 @@ secretRefs:
   runtime: hitchquill-runtime-secrets
   # Server-side GitLab project/deploy token; never distributed to clients.
   updateGitlabTokenKey: HITCHQUILL_UPDATE_GITLAB_TOKEN
+  # The cloud workspaces' GitLab OAuth application secret (workspaces.gitlabOauth).
+  gitlabOauthClientSecretKey: HITCHQUILL_GITLAB_OAUTH_CLIENT_SECRET
 
 externalSecret:
   enabled: false
@@ -85,3 +87,33 @@ remoteTasks:
   # Your cluster's pod, service and node ranges, so task pods cannot reach
   # other workloads over HTTPS.
   blockedCidrs: []
+
+# Cloud workspaces (docs/design/cloud-workspace.md): each person's own pod and
+# volume running HitchQuill on the server, so the web app works with their
+# computer off. Needs remoteTasks.enabled (workspaces run where task pods run,
+# with the same hardening and network policy). Off by default.
+workspaces:
+  enabled: false
+  # Empty: everyone. Otherwise emails or user ids, for a pilot.
+  users: []
+  # The worker image plus the app's headless host (infra/workspace.Dockerfile).
+  image: ""
+  maxRunning: 20
+  storage: 10Gi
+  # Empty: the cluster's default storage class.
+  storageClass: ""
+  idleMinutes: 30
+  maxHours: 12
+  cpuRequest: 500m
+  cpuLimit: "2"
+  memoryRequest: 2Gi
+  memoryLimit: 6Gi
+  # GitLab sign-in in the browser: an OAuth application on your GitLab with
+  # the redirect <public url>/api/v1/web/oauth/gitlab/callback and the scopes
+  # api, read_repository and write_repository. Its secret comes from the
+  # runtime secret (gitlabOauthClientSecretKey). Without it, people paste a
+  # personal access token instead.
+  gitlabOauth:
+    clientId: ""
+    # Default: the first of the Git hosts tasks may use.
+    baseUrl: ""

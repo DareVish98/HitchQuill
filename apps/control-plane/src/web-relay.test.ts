@@ -906,17 +906,28 @@ describe("HitchQuill in the browser: the relay", () => {
 });
 
 describe("the relay's small rules", () => {
-	it("lets the app's own token ask for its line, and nothing more of the web routes", () => {
+	it("lets the app's own token ask for its line and open the person's other computers, nothing more", () => {
 		expect(
 			clientScopeAllows(["tasks"], "POST", "/v1/relay/device-ticket"),
 		).toBe(true);
 		expect(
 			clientScopeAllows(["artifacts"], "POST", "/v1/relay/device-ticket"),
 		).toBe(false);
-		expect(clientScopeAllows(["tasks"], "POST", "/v1/web/ticket")).toBe(false);
-		expect(clientScopeAllows(["tasks"], "GET", "/v1/web/computers")).toBe(
+		// The app opens the cloud workspace as a tab does
+		// (docs/design/cloud-workspace.md).
+		expect(clientScopeAllows(["tasks"], "POST", "/v1/web/ticket")).toBe(true);
+		expect(clientScopeAllows(["tasks"], "GET", "/v1/web/computers")).toBe(true);
+		expect(clientScopeAllows(["artifacts"], "POST", "/v1/web/ticket")).toBe(
 			false,
 		);
+		// Forgetting a computer is done on the website, not by the app's token.
+		expect(
+			clientScopeAllows(
+				["tasks"],
+				"DELETE",
+				"/v1/web/computers/0b9f6c2e-5d1a-4c3b-9e8f-7a6b5c4d3e2f",
+			),
+		).toBe(false);
 	});
 
 	it("reads a ticket only beside the relay's protocol, and cleans a browser's description", () => {

@@ -35,6 +35,12 @@ export type HostContext = {
 	/** Reads the folder list again at once (after one is added or removed). */
 	forgetFolders?(): void;
 	appVersion: string;
+	/** Where this host runs: a person's computer (the app, or the headless
+	 * host on a dev box) or their cloud workspace on the team server. */
+	environment?: { kind: "cloud" | "computer"; name: string };
+	/** A cloud workspace's own ties to the team server
+	 * (docs/design/cloud-workspace.md); absent on a computer. */
+	cloud?: CloudWorkspace;
 	/** Using this computer from a browser tab (docs/web-app.md), where the
 	 * app offers it. */
 	remoteControl?: {
@@ -92,4 +98,24 @@ export type RemoteControlState = {
 		agent: string;
 		address: string;
 	}>;
+};
+
+/** What a cloud workspace host knows of its team server. */
+export type CloudWorkspace = {
+	serverUrl: string;
+	/** The server's address as a browser sees it (sign-in links). */
+	publicUrl?: string;
+	/** The workspace token (never sent to a page). */
+	token(): Promise<string>;
+	/** Git hosts repositories may come from (lowercase host names). */
+	gitHosts: string[];
+	/** Where repositories are cloned (`/workspace/repos`). */
+	reposDir: string;
+	/** Runs a command (tests replace it). */
+	run?: (
+		command: string,
+		args: string[],
+		options?: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number },
+	) => Promise<string>;
+	fetch?: typeof fetch;
 };

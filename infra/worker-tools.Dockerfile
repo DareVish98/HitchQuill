@@ -58,6 +58,7 @@ COPY apps/hitchquill-app/package.json apps/hitchquill-app/tsconfig.json apps/hit
 COPY apps/hitchquill-app/src apps/hitchquill-app/src
 COPY apps/hitchquill-app/scripts/electron-stub.mjs apps/hitchquill-app/scripts/electron-stub.mjs
 COPY apps/hitchquill-code/extension/src apps/hitchquill-code/extension/src
+COPY apps/hitchquill-code/extension/media/chat-ui.mjs apps/hitchquill-code/extension/media/icons.mjs apps/hitchquill-code/extension/media/
 ARG BANNER="import { createRequire as __r } from 'node:module'; const require = __r(import.meta.url);"
 RUN corepack pnpm --filter @hitchquill/protocol --filter @hitchquill/core \
         --filter @hitchquill/harness-sdk --filter @hitchquill/harness-opencode \

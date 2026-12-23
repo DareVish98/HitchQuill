@@ -16,8 +16,9 @@ import { dispatch } from "./host/dispatch.js";
 import { Folders } from "./host/folders.js";
 import { allHandlers } from "./host/index.js";
 import { syncMcpServers } from "./host/mcp-sync.js";
+import { PeersBridge, peersBrowserId } from "./host/peers.js";
 import { isRemote, remoteOpen } from "./host/remote.js";
-import { remoteControlService } from "./host/remote-service.js";
+import { computerName, remoteControlService } from "./host/remote-service.js";
 import {
 	resumeAfterUpdate,
 	resumeMarkerPath,
@@ -95,6 +96,7 @@ const context: HostContext = {
 		// And to the browser tabs using this computer, if any.
 		remote.event({ topic, ...payload });
 	},
+	environment: { kind: "computer", name: computerName() },
 	settings,
 	async openExternal(target) {
 		// From a browser tab: the tab opens links itself, and files are not
@@ -244,6 +246,36 @@ const remote = remoteControlService({
 });
 context.remoteControl = remote;
 
+// ---- The person's other places (docs/design/cloud-workspace.md) -------
+// Their cloud workspace and other computers, opened as a browser tab would
+// open them, so the page lists their chats beside this computer's. Only to
+// this app's own window: never to browser tabs using this computer.
+const toWindows = (channel: string, payload: unknown) => {
+	for (const window of BrowserWindow.getAllWindows())
+		if (!window.isDestroyed()) window.webContents.send(channel, payload);
+};
+const peers = new PeersBridge({
+	server: async () => (await accountService(context)).relayServer(),
+	ownComputerId: () => settings.get<string>("computerId"),
+	browserId: () => peersBrowserId(settings),
+	event: (peerId, message) => toWindows("hq:peer-event", { peerId, message }),
+	changed: (list) => toWindows("hq:event", { topic: "peers", peers: list }),
+});
+
+ipcMain.handle("hq:peers", async (event, input: unknown) => {
+	if (!event.senderFrame?.url.startsWith("file://"))
+		throw new Error("Not the HitchQuill page");
+	const call =
+		input && typeof input === "object"
+			? (input as { action?: unknown; peerId?: unknown; message?: unknown })
+			: {};
+	const peerId = typeof call.peerId === "string" ? call.peerId : "";
+	if (call.action === "list") return peers.list();
+	if (call.action === "start") return peers.start(peerId);
+	if (call.action === "request") return peers.request(peerId, call.message);
+	throw new Error("Not a peers request");
+});
+
 ipcMain.handle("hq:request", async (event, input: unknown) => {
 	if (!event.senderFrame?.url.startsWith("file://"))
 		throw new Error("Not the HitchQuill page");
@@ -272,6 +304,9 @@ app.whenReady().then(async () => {
 			if (count) console.log(`[updates] resumed ${count} chat(s)`);
 		})
 		.catch((error) => console.log(`[updates] ${String(error)}`));
+	// The person's other places come and go (a workspace starts, a laptop
+	// sleeps): the page hears of it through the `peers` event.
+	setInterval(() => void peers.list().catch(() => undefined), 60_000).unref();
 	// Cloud tasks a team server holds show in Scheduled, as in HitchQuill Code.
 	useScheduledCloud(appScheduledCloud(context));
 	// Scheduled tasks run from launch, not from when the screen first opens.

@@ -17,7 +17,8 @@ import { makeContext } from "./context.js";
 import { button, element, toast } from "./dom.js";
 import { drawBar } from "./frame/bar.js";
 import { Router } from "./frame/router.js";
-import { on, request } from "./host.js";
+import { on, pageHosts, request } from "./host.js";
+import { onPeers, peerList, startCloud } from "./peers.js";
 import { SCREENS } from "./screens/index.js";
 
 const info = await request("app.info");
@@ -171,16 +172,61 @@ function openAccount(anchor) {
 	});
 }
 
-/** In the browser (web/boot.js): the computer this tab uses, and a way to
- * another one. */
+/** Where this page's chats run: in the browser, the cloud workspace or the
+ * computer this tab uses; with several places (cloud workspaces on), one
+ * entry for each, and the computers still waiting for this browser's code. */
 function computerPart() {
 	const web = /** @type {any} */ (window).hqWeb;
+	const hosts = pageHosts();
+	const parts = [];
+	if (hosts?.hosts.length) {
+		// In the app this computer is the page itself; only the other places
+		// need naming.
+		for (const host of hosts
+			.list()
+			.filter((item) => info.remote || !item.primary)) {
+			const entry = element(
+				"span",
+				"hq-footer-computer",
+				`${host.environment === "cloud" ? "☁" : "💻"} ${host.name}`,
+			);
+			entry.title =
+				host.environment === "cloud"
+					? "Chats here run on the team server."
+					: `Chats here run on ${host.name}.`;
+			parts.push(entry);
+		}
+		for (const computer of web?.unpaired ?? []) {
+			const pair = button(`💻 Show ${computer.name}`, () => web.pair(computer));
+			pair.title = `Type the code ${computer.name} shows to see its chats here.`;
+			parts.push(pair);
+		}
+		const cloud = peerList().find((peer) => peer.kind === "cloud");
+		if (cloud && !cloud.online) {
+			const go = button(
+				cloud.workspace?.state === "starting"
+					? "☁ Cloud is starting…"
+					: "☁ Start cloud workspace",
+				() =>
+					void startCloud().catch((error) =>
+						toast(`Couldn't start your workspace: ${error.message}`),
+					),
+			);
+			go.title =
+				"Chats in your cloud workspace keep running with this computer off.";
+			parts.push(go);
+		}
+		return parts;
+	}
 	if (!info.remote || !web) return [];
 	const which = button(`💻 ${web.computer.name}`, () => web.switchComputer());
 	which.title = "Your chats run on this computer. Choose another computer.";
 	which.classList.add("hq-footer-computer");
 	return [which];
 }
+
+on("hosts", () => footer());
+onPeers(() => footer());
 
 function footer() {
 	const home = info.folders.find((folder) => folder.home);

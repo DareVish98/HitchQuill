@@ -45,6 +45,34 @@ describe("durable session store", () => {
 		const fork = await store.fork("parent", { id: "child" });
 		expect(fork.workLocation).toBeUndefined();
 	});
+	it("imports an exported chat as a new chat with nothing of where it ran", async () => {
+		const from = await temporaryStore("hitchquill-import-from-");
+		await from.store.beginRun("moving", "run-1", "Fix the tests");
+		await from.store.updateRun("moving", "run-1", "completed");
+		await from.store.setWorkLocation("moving", {
+			mode: "new" as const,
+			path: "/tmp/worktree-b",
+			branch: "hitchquill/worktree-b",
+			baseRef: "HEAD",
+			baseCommit: "abcdef",
+			nameSource: "auto" as const,
+		});
+		const exported = JSON.parse(await from.store.export("moving", "json"));
+		const to = await temporaryStore("hitchquill-import-to-");
+		const imported = await to.store.importSession(exported);
+		expect(imported.id).not.toBe("moving");
+		expect(imported.workLocation).toBeUndefined();
+		expect(imported.runs).toEqual([]);
+		expect(imported.steeringQueue).toEqual([]);
+		expect(imported.rootSessionId).toBe(imported.id);
+		expect(imported.messages.map((message) => message.content)).toContain(
+			"Fix the tests",
+		);
+		expect((await to.store.get(imported.id))?.title).toBe(imported.title);
+		await expect(to.store.importSession({ title: "x" })).rejects.toThrow(
+			"not an exported chat",
+		);
+	});
 	it("lists encrypted session summaries without loading transcripts", async () => {
 		const { root, path } = await temporaryStore(
 			"hitchquill-session-summaries-",

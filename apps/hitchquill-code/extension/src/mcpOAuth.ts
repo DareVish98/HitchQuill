@@ -234,6 +234,17 @@ async function json(
 	return body as Record<string, unknown>;
 }
 
+/** What a sign-in waits on for its redirect: a loopback server here
+ * (callbackServer), or one relayed through a team server. */
+export type OAuthCallback = {
+	state: string;
+	redirectUri: string;
+	code: Promise<string>;
+	setIssuer(issuer: string): void;
+	startUrl(target: string): string;
+	close(): void;
+};
+
 export async function callbackServer(
 	options: { service?: string; redirectUri?: URL } = {},
 ) {
@@ -375,7 +386,7 @@ export function adminSignInIsTrusted(
 type SignInInput = {
 	id: string;
 	resource: URL;
-	callback: Awaited<ReturnType<typeof callbackServer>>;
+	callback: OAuthCallback;
 	cancel?: AbortSignal;
 	clientId: string;
 	clientSecret?: string;
@@ -548,14 +559,20 @@ export async function signInMcpOAuth(
 	client?: McpOAuthClient,
 	/** Opens the sign-in page; the editor's when not given. */
 	open?: OpenBrowser,
+	/** Where the redirect comes back to, instead of a loopback server here:
+	 * a host with no browser of its own (a cloud workspace) has the
+	 * provider redirect to its team server, which hands the code back. */
+	relayed?: () => Promise<OAuthCallback>,
 ): Promise<string> {
 	const resource = httpsUrl(serverUrl);
-	const callback = await callbackServer({
-		service: serviceLabel(id),
-		redirectUri: client?.redirectUri
-			? loopbackRedirect(client.redirectUri)
-			: undefined,
-	});
+	const callback = relayed
+		? await relayed()
+		: await callbackServer({
+				service: serviceLabel(id),
+				redirectUri: client?.redirectUri
+					? loopbackRedirect(client.redirectUri)
+					: undefined,
+			});
 	try {
 		if (client) {
 			const authorization = httpsUrl(client.authorizationEndpoint);

@@ -17,6 +17,8 @@ import {
 	phaseLabel,
 } from "@media/multi-chat-ui.mjs";
 import { element } from "../../../dom.js";
+import { pageHosts } from "../../../host.js";
+import { moveChat } from "../../../hosts.js";
 import {
 	countInFolder,
 	exportName,
@@ -134,6 +136,9 @@ export class ChatList {
 		if (lastList) this.data = lastList;
 		else this.tree.append(element("p", "list-loading", "Loading chats…"));
 
+		// A place joined or left (the cloud workspace, a computer): its chats
+		// come or go.
+		this.offHosts = context.on("hosts", () => this.reloadSoon());
 		this.offRun = context.on("run", (message) => {
 			if (message.end || message.event?.type === "approval_request")
 				this.reloadSoon();
@@ -156,6 +161,7 @@ export class ChatList {
 
 	dispose() {
 		this.offRun?.();
+		this.offHosts?.();
 		clearInterval(this.timer);
 		clearInterval(this.tick);
 		clearTimeout(this.soon);
@@ -401,7 +407,7 @@ export class ChatList {
 				label: "New folder",
 				run: () => this.createFolder(this.folderCity(), undefined),
 			},
-			{ label: "Add a project folder…", run: () => void this.addFolder() },
+			...this.addItems(),
 			{ separator: true },
 			{ label: "Refresh", run: () => void this.load(true) },
 			{
@@ -422,6 +428,166 @@ export class ChatList {
 		return (
 			this.data?.cities.find((city) => city.key === key) ?? this.defaultCity()
 		);
+	}
+
+	/** The cloud workspace's host id, when this page reaches it. */
+	cloudHost() {
+		return pageHosts()
+			?.list()
+			.find((host) => host.environment === "cloud");
+	}
+
+	/** "Add a project folder" for this computer; "Add a repository" for the
+	 * cloud workspace, which has no folders of its own to pick from.
+	 * @returns {PopoverItem[]} */
+	addItems() {
+		const cloud = this.cloudHost();
+		if (cloud?.primary)
+			return [
+				{ label: "Add a repository…", run: () => void this.addRepository() },
+			];
+		return [
+			{ label: "Add a project folder…", run: () => void this.addFolder() },
+			...(cloud
+				? [
+						{
+							label: "Add a repository to Cloud…",
+							run: () => void this.addRepository(),
+						},
+					]
+				: []),
+		];
+	}
+
+	/** Clones a repository into the cloud workspace: a pasted address, or one
+	 * found among the person's projects. */
+	async addRepository() {
+		const cloud = this.cloudHost();
+		if (!cloud) return;
+		const answer = await this.context.prompt({
+			kind: "input",
+			title: "Add a repository",
+			prompt:
+				"Paste its address, or type part of its name to find it among your projects.",
+			placeholder: "https://… or a project name",
+			accept: "Add",
+		});
+		const typed = answer && "value" in answer ? answer.value.trim() : "";
+		if (!typed) return;
+		if (/^(https:\/\/|git@)/.test(typed)) {
+			await this.cloneRepository(cloud.id, typed);
+			return;
+		}
+		let found;
+		try {
+			found = await this.context.request("workspace.repositories", {
+				host: cloud.id,
+				query: typed,
+			});
+		} catch (error) {
+			this.context.toast(`Could not look for it: ${error.message}`);
+			return;
+		}
+		if (found?.signInNeeded) {
+			const link =
+				found.signInUrl ?? "/api/v1/web/oauth/gitlab/start?returnTo=/app/";
+			const go = await this.context.prompt({
+				kind: "choice",
+				title: "Connect GitLab first",
+				prompt:
+					"Your cloud workspace clones and pushes as you. Connect GitLab once and it keeps the sign-in fresh.",
+				buttons: ["Connect GitLab"],
+			});
+			if (go && "index" in go && go.index === 0)
+				await this.context.request("app.openLink", { url: link });
+			return;
+		}
+		const repositories = found?.repositories ?? [];
+		if (!repositories.length) {
+			this.context.toast(`No project matches “${typed}”.`);
+			return;
+		}
+		const anchor = /** @type {HTMLElement} */ (
+			this.root.querySelector(".chats-head") ?? this.root
+		);
+		showPopover(
+			this.root,
+			below(anchor),
+			repositories.slice(0, 20).map((repository) => ({
+				label: repository.path ?? repository.name,
+				run: () => void this.cloneRepository(cloud.id, repository.url),
+			})),
+			{ label: "Repositories", returnFocus: anchor },
+		);
+	}
+
+	/** @param {string} host @param {string} url */
+	async cloneRepository(host, url) {
+		this.context.toast("Cloning it into your cloud workspace…");
+		try {
+			const result = await this.context.request("workspace.addRepository", {
+				host,
+				url,
+			});
+			this.context.toast(`${result?.name ?? "The repository"} is ready.`);
+			await this.load(true);
+		} catch (error) {
+			this.context.toast(`Could not add it: ${error.message}`);
+		}
+	}
+
+	/** Moves a chat to another place: it carries on there, and the old copy
+	 * stops taking messages. @param {Chat} chat @param {string} hostId */
+	async continueIn(chat, hostId) {
+		const hosts = pageHosts();
+		const to = hosts?.host(hostId);
+		if (!hosts || !to) return;
+		if (isRunning(chat)) {
+			this.context.toast("Stop the chat first, then move it.");
+			return;
+		}
+		this.context.toast(`Moving the chat to ${to.name}…`);
+		try {
+			const moved = await moveChat(
+				hosts,
+				{ folder: chat.folder, sessionId: chat.id },
+				hostId,
+			);
+			await this.load(true);
+			const made = this.chatById(moved.sessionId);
+			this.hooks.open(
+				made ?? {
+					...chat,
+					id: moved.sessionId,
+					sessionId: moved.sessionId,
+					folder: moved.folder,
+				},
+			);
+			this.render(true);
+		} catch (error) {
+			this.context.toast(`Could not move it: ${error.message}`);
+		}
+	}
+
+	/** "Continue in Cloud", "Continue on MacBook": one for each other place.
+	 * @param {Chat} chat @returns {PopoverItem[]} */
+	continueItems(chat) {
+		const hosts = pageHosts();
+		if (!hosts || hosts.hosts.length < 2 || /** @type {any} */ (chat).movedTo)
+			return [];
+		const home = /** @type {any} */ (chat).host ?? hosts.primary?.id;
+		return hosts
+			.list()
+			.filter((host) => host.id !== home)
+			.map((host) => ({
+				label:
+					host.environment === "cloud"
+						? "Continue in Cloud"
+						: host.id === "here"
+							? "Continue on This Computer"
+							: `Continue on ${host.name}`,
+				run: () => void this.continueIn(chat, host.id),
+			}));
 	}
 
 	async addFolder() {
@@ -538,6 +704,7 @@ export class ChatList {
 					}),
 			},
 			{ label: "Fork", run: () => void this.fork(chat) },
+			...this.continueItems(chat),
 			{ label: "Show Summary", run: () => void this.showSummary(chat) },
 			{ label: "Export as Markdown", run: () => void this.exportChat(chat) },
 			{
@@ -1655,9 +1822,16 @@ export class ChatList {
 		const start = element("button", "t-btn t-primary", "New chat");
 		start.type = "button";
 		start.addEventListener("click", () => this.newChat());
-		const add = element("button", "t-btn", "Add a project folder");
+		const inCloud = this.cloudHost()?.primary === true;
+		const add = element(
+			"button",
+			"t-btn",
+			inCloud ? "Add a repository" : "Add a project folder",
+		);
 		add.type = "button";
-		add.addEventListener("click", () => void this.addFolder());
+		add.addEventListener("click", () =>
+			inCloud ? void this.addRepository() : void this.addFolder(),
+		);
 		actions.append(start, add);
 		empty.append(actions);
 		this.tree.append(empty);
@@ -1802,6 +1976,21 @@ export class ChatList {
 			const badge = element("span", "ws-city-attention", String(attention));
 			badge.title = `${attention} waiting for you`;
 			trail.append(badge);
+		}
+		// With several places (the cloud workspace, computers), each city says
+		// where its chats run.
+		const place = /** @type {any} */ (city).environmentName;
+		if (place && (pageHosts()?.hosts.length ?? 0) > 1) {
+			const where = element(
+				"span",
+				"city-tag city-place",
+				/** @type {any} */ (city).environment === "cloud" ? "Cloud" : place,
+			);
+			where.title =
+				/** @type {any} */ (city).environment === "cloud"
+					? "Runs on the team server, with your computer off too"
+					: `Runs on ${place}`;
+			trail.append(where);
 		}
 		if (city.personal) trail.append(element("span", "city-tag", "No project"));
 		else if (city.locked) trail.append(element("span", "city-tag", "Locked"));
@@ -2297,7 +2486,10 @@ export class ChatList {
 			copy.firstElementChild?.firstElementChild?.classList.add("pin-mark");
 		}
 		const phase = chatPhase(item);
-		let sub = chatSubline(item).replace(/^Approve: /, "Approve ");
+		const moved = /** @type {any} */ (item).movedTo;
+		let sub = moved
+			? `Continued in ${moved.name}`
+			: chatSubline(item).replace(/^Approve: /, "Approve ");
 		if (!sub && phase === "draft") sub = "Not started yet";
 		let previewLine = false;
 		if (!sub && item.preview) {

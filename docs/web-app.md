@@ -1,8 +1,10 @@
 # HitchQuill in the browser
 
-Status: remote control (A) and the headless host are built; the cloud
-workspace (B) is not, and needs a capacity and cost decision. See
-"What is built" and "How to use it" at the end; the design below is what it
+Status: remote control (A) and the headless host are built. The cloud
+workspace (B) is being built behind `HITCHQUILL_WORKSPACES_ENABLED`; its
+design and decisions are in [design/cloud-workspace.md](design/cloud-workspace.md)
+and its server settings in [Kubernetes](kubernetes.md#cloud-workspaces). See
+"What is built" and "How to use it" at the end; the design below is what A
 was built from.
 
 The goal: the HitchQuill app (Headquarters, Workspace chats, Orchestrations,
@@ -290,9 +292,12 @@ Each is one PR, tests passing and the full lint clean.
 
 ## Not built yet
 
-- The cloud workspace (B): a per-person pod running the headless host. It
-  would show as one more computer in the picker with no change to the relay,
-  but it needs the capacity and cost decision in the open questions.
+- The cloud workspace (B), behind `HITCHQUILL_WORKSPACES_ENABLED`: the server
+  side (start, stop, idle and hour limits, the per-person volume, the
+  workspace token, GitLab sign-in, the model proxy for workspaces, the
+  workspace listed as the "Cloud" computer in `GET /v1/web/computers`) is in
+  `apps/control-plane/src/workspaces.ts`; the host and page sides follow
+  ([design](design/cloud-workspace.md)).
 - Attachments and file pickers from the browser, viewing a file the chat
   changed in the browser instead of opening it on the computer, replaying
   events missed while a tab was reconnecting (the page reloads instead), and

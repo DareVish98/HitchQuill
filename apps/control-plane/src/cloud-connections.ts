@@ -16,7 +16,7 @@ const AAD_ACCESS = "connection-access" as const;
  * break each other).
  */
 
-export type ConnectionKind = "databricks" | "slack";
+export type ConnectionKind = "databricks" | "slack" | "gitlab";
 export type ConnectionStatus = "active" | "needs_sign_in";
 
 export type ConnectionRow = {
@@ -332,6 +332,135 @@ export function slackRefresher(
 					typeof json.expires_in === "number" && json.expires_in > 0
 						? json.expires_in
 						: 43_200,
+				...(typeof json.refresh_token === "string" && json.refresh_token
+					? { refreshToken: json.refresh_token }
+					: {}),
+			},
+		};
+	};
+}
+
+// -------------------------------------------------------------------- GitLab
+
+/** The client id a pasted personal access token is stored under. */
+export const GITLAB_PAT_CLIENT = "pat";
+
+/** Where a GitLab sign-in may point: one of the Git hosts the server lets
+ * tasks and workspaces use (HITCHQUILL_REMOTE_TASKS_GIT_HOSTS), over https. */
+export function checkGitlabHost(
+	value: string,
+	gitHosts: string[],
+): { ok: true; host: string } | { ok: false; error: string } {
+	let url: URL;
+	try {
+		url = new URL(value.trim());
+	} catch {
+		return { ok: false, error: "that is not a web address" };
+	}
+	const hostname = url.hostname.toLowerCase();
+	if (
+		url.protocol !== "https:" ||
+		url.username ||
+		url.password ||
+		(url.pathname !== "/" && url.pathname !== "") ||
+		url.search ||
+		url.hash ||
+		!gitHosts.includes(hostname)
+	)
+		return {
+			ok: false,
+			error: "that is not a Git host this server may sign in to",
+		};
+	return {
+		ok: true,
+		host: `https://${hostname}${url.port ? `:${url.port}` : ""}`,
+	};
+}
+
+/**
+ * Renews a GitLab sign-in. An OAuth one is renewed with the server's own
+ * OAuth application (GitLab replaces the refresh token on every use); a
+ * pasted personal access token is checked and handed out as it is.
+ */
+export function gitlabRefresher(
+	options: {
+		clientSecret?: string;
+		redirectUri?: string;
+		fetch?: typeof globalThis.fetch;
+	} = {},
+): Refresher {
+	const fetchImpl = options.fetch ?? globalThis.fetch;
+	return async (host, clientId, refreshToken) => {
+		let response: Response;
+		try {
+			response =
+				clientId === GITLAB_PAT_CLIENT
+					? await fetchImpl(`${host}/api/v4/user`, {
+							headers: { "private-token": refreshToken },
+							signal: AbortSignal.timeout(30_000),
+						})
+					: await fetchImpl(`${host}/oauth/token`, {
+							method: "POST",
+							headers: {
+								"content-type": "application/x-www-form-urlencoded",
+							},
+							body: new URLSearchParams({
+								grant_type: "refresh_token",
+								client_id: clientId,
+								refresh_token: refreshToken,
+								...(options.clientSecret
+									? { client_secret: options.clientSecret }
+									: {}),
+								...(options.redirectUri
+									? { redirect_uri: options.redirectUri }
+									: {}),
+							}),
+							signal: AbortSignal.timeout(30_000),
+						});
+		} catch (error) {
+			return {
+				ok: false,
+				permanent: false,
+				reason: `could not reach GitLab (${error instanceof Error ? error.name : "error"})`,
+			};
+		}
+		if (response.status === 400 || response.status === 401)
+			return {
+				ok: false,
+				permanent: true,
+				reason:
+					"GitLab no longer accepts this sign-in (it expired or was revoked). Sign in again.",
+			};
+		if (!response.ok)
+			return {
+				ok: false,
+				permanent: false,
+				reason: `GitLab could not check the sign-in (HTTP ${response.status})`,
+			};
+		if (clientId === GITLAB_PAT_CLIENT)
+			return {
+				ok: true,
+				grant: { accessToken: refreshToken, expiresIn: 3600 },
+			};
+		const json = (await response.json().catch(() => ({}))) as {
+			access_token?: unknown;
+			expires_in?: unknown;
+			refresh_token?: unknown;
+		};
+		if (typeof json.access_token !== "string" || !json.access_token)
+			return {
+				ok: false,
+				permanent: false,
+				reason: "GitLab answered without a token",
+			};
+		return {
+			ok: true,
+			grant: {
+				accessToken: json.access_token,
+				expiresIn:
+					typeof json.expires_in === "number" && json.expires_in > 0
+						? json.expires_in
+						: 7200,
 				...(typeof json.refresh_token === "string" && json.refresh_token
 					? { refreshToken: json.refresh_token }
 					: {}),
@@ -894,6 +1023,7 @@ export class ConnectionService {
 	private readonly now: () => Date;
 	private readonly refresher: Refresher;
 	private readonly slack: Refresher;
+	private readonly gitlab: Refresher;
 	private readonly fetchImpl: typeof globalThis.fetch;
 
 	constructor(
@@ -902,6 +1032,9 @@ export class ConnectionService {
 			box: SecretBox;
 			refresher?: Refresher;
 			slackRefresher?: Refresher;
+			gitlabRefresher?: Refresher;
+			/** Git hosts a GitLab sign-in may point at. */
+			gitHosts?: string[];
 			fetch?: typeof globalThis.fetch;
 			now?: () => Date;
 			audit?: AuditFn;
@@ -912,11 +1045,21 @@ export class ConnectionService {
 		this.fetchImpl = deps.fetch ?? globalThis.fetch;
 		this.refresher = deps.refresher ?? databricksRefresher(this.fetchImpl);
 		this.slack = deps.slackRefresher ?? slackRefresher(this.fetchImpl);
+		this.gitlab =
+			deps.gitlabRefresher ??
+			gitlabRefresher({
+				fetch: this.fetchImpl,
+				clientSecret: deps.env?.HITCHQUILL_GITLAB_OAUTH_CLIENT_SECRET,
+			});
 	}
 
 	/** Each kind renews against its own provider. */
 	private refresherFor(kind: ConnectionKind): Refresher {
-		return kind === "slack" ? this.slack : this.refresher;
+		return kind === "slack"
+			? this.slack
+			: kind === "gitlab"
+				? this.gitlab
+				: this.refresher;
 	}
 
 	private audit(
@@ -964,19 +1107,22 @@ export class ConnectionService {
 		},
 	): Promise<ConnectionView> {
 		const kind = input.kind ?? "databricks";
-		const provider = kind === "slack" ? "Slack" : "Databricks";
+		const provider =
+			kind === "slack" ? "Slack" : kind === "gitlab" ? "GitLab" : "Databricks";
 		const nameProblem = checkConnectionName(input.name);
 		if (nameProblem) throw new ConnectionError(nameProblem);
 		// Slack signs in at one fixed address; only Databricks has a host to check.
 		const host =
-			kind === "slack"
-				? input.host === SLACK_HOST
-					? { ok: true as const, host: SLACK_HOST }
-					: {
-							ok: false as const,
-							error: `a Slack sign-in is always at ${SLACK_HOST}`,
-						}
-				: checkConnectionHost(input.host, this.deps.env);
+			kind === "gitlab"
+				? checkGitlabHost(input.host, this.deps.gitHosts ?? [])
+				: kind === "slack"
+					? input.host === SLACK_HOST
+						? { ok: true as const, host: SLACK_HOST }
+						: {
+								ok: false as const,
+								error: `a Slack sign-in is always at ${SLACK_HOST}`,
+							}
+					: checkConnectionHost(input.host, this.deps.env);
 		if (!host.ok) throw new ConnectionError(host.error);
 		if (!/^[A-Za-z0-9._-]{1,128}$/.test(input.clientId))
 			throw new ConnectionError("the client id is not valid");
@@ -1062,13 +1208,45 @@ export class ConnectionService {
 		if (!first.ok)
 			throw new ConnectionError(
 				first.needsSignIn
-					? `${existing.kind === "slack" ? "Slack" : "Databricks"} did not accept this sign-in. Try signing in again.`
+					? `${existing.kind === "slack" ? "Slack" : existing.kind === "gitlab" ? "GitLab" : "Databricks"} did not accept this sign-in. Try signing in again.`
 					: `The sign-in could not be checked: ${first.reason}`,
 				first.needsSignIn ? 400 : 502,
 			);
 		await this.audit(tenantId, owner, id, "sign-in-again", "success");
 		const row = await this.deps.rows.get(tenantId, id);
 		return row ? connectionView(row) : undefined;
+	}
+
+	/** A GitLab sign-in (OAuth, or a pasted token under GITLAB_PAT_CLIENT)
+	 * that replaces any the person had for the same host, once it works. */
+	async replaceGitlab(
+		tenantId: string,
+		owner: string,
+		input: { host: string; clientId: string; refreshToken: string },
+	): Promise<ConnectionView> {
+		const before = (await this.deps.rows.list(tenantId, owner)).filter(
+			(row) => row.kind === "gitlab",
+		);
+		const host = checkGitlabHost(input.host, this.deps.gitHosts ?? []);
+		if (!host.ok) throw new ConnectionError(host.error);
+		const replaced = before.filter((row) => row.host === host.host);
+		// Make room first: the old one goes either way once the new one works.
+		if (
+			replaced.length > 0 &&
+			(await this.deps.rows.count(tenantId, owner)) >= MAX_CONNECTIONS_PER_USER
+		)
+			await this.remove(tenantId, owner, replaced[0]?.id as string);
+		const created = await this.create(tenantId, owner, {
+			kind: "gitlab",
+			name: "gitlab",
+			host: host.host,
+			clientId: input.clientId,
+			refreshToken: input.refreshToken,
+		});
+		for (const row of replaced)
+			if (row.id !== created.id)
+				await this.remove(tenantId, owner, row.id).catch(() => false);
+		return created;
 	}
 
 	async list(tenantId: string, owner: string): Promise<ConnectionView[]> {
@@ -1128,7 +1306,12 @@ export class ConnectionService {
 		options: {
 			minValidMs?: number;
 			actor: string;
-			purpose: "run-start" | "run-refresh" | "keepalive" | "take-over";
+			purpose:
+				| "run-start"
+				| "run-refresh"
+				| "keepalive"
+				| "take-over"
+				| "workspace";
 			runId?: string;
 		},
 	): Promise<AccessToken> {

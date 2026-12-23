@@ -38,6 +38,45 @@ RUN corepack pnpm --filter @hitchquill/protocol --filter @hitchquill/core \
     && echo '{"type":"module"}' > /out/package.json \
     && cd /out && npm install --omit=dev --no-audit --no-fund node-pty@1.1.0
 
+# The cloud workspace's host (docs/design/cloud-workspace.md, "Host"): the
+# app's headless host and its daemon, run as `node /app/hitchquill/headless.mjs
+# --workspace`. Built with the same esbuild options as the app's own
+# scripts/build.mjs, without the page, the admin page or Electron.
+FROM node:22-alpine AS headless-build
+ENV CI=true \
+    ELECTRON_SKIP_BINARY_DOWNLOAD=1
+WORKDIR /workspace
+RUN apk add --no-cache g++ make python3 linux-headers
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY apps/agent-daemon/package.json apps/agent-daemon/package.json
+COPY packages packages
+RUN corepack pnpm install --frozen-lockfile \
+    --filter @hitchquill/daemon... --filter @hitchquill/client... \
+    --filter @hitchquill/sdk...
+COPY apps/agent-daemon apps/agent-daemon
+COPY apps/hitchquill-app/package.json apps/hitchquill-app/tsconfig.json apps/hitchquill-app/
+COPY apps/hitchquill-app/src apps/hitchquill-app/src
+COPY apps/hitchquill-app/scripts/electron-stub.mjs apps/hitchquill-app/scripts/electron-stub.mjs
+COPY apps/hitchquill-code/extension/src apps/hitchquill-code/extension/src
+ARG BANNER="import { createRequire as __r } from 'node:module'; const require = __r(import.meta.url);"
+RUN corepack pnpm --filter @hitchquill/protocol --filter @hitchquill/core \
+        --filter @hitchquill/harness-sdk --filter @hitchquill/harness-opencode \
+        --filter @hitchquill/client --filter @hitchquill/sdk build \
+    && version="$(node -p "require('./apps/hitchquill-app/package.json').version")" \
+    && cd apps/hitchquill-app \
+    && corepack pnpm exec esbuild src/headless.ts \
+        --bundle --platform=node --format=esm \
+        --external:node-pty --external:vscode \
+        --alias:electron=./scripts/electron-stub.mjs \
+        --define:HITCHQUILL_VERSION="\"${version}\"" \
+        --banner:js="$BANNER" --outfile=/out/headless.mjs \
+    && cd /workspace \
+    && corepack pnpm exec esbuild apps/agent-daemon/src/index.ts \
+        --bundle --platform=node --format=esm --external:node-pty \
+        --banner:js="$BANNER" --outfile=/out/hitchquill-agent.js \
+    && echo '{"type":"module"}' > /out/package.json \
+    && cd /out && npm install --omit=dev --no-audit --no-fund node-pty@1.1.0
+
 FROM node:22-alpine AS node
 
 FROM ${DOTNET_SDK_IMAGE}
@@ -72,7 +111,22 @@ RUN set -eu; \
     chmod 0755 /usr/local/bin/databricks; \
     rm -f "/tmp/${zip}" /tmp/sums; \
     databricks --version
+# The Azure CLI, for a cloud workspace's chats (`az` against the person's own
+# subscriptions, signed in on the workspace). Off with
+# --build-arg INSTALL_AZURE_CLI=false; pinned with AZURE_CLI_VERSION.
+ARG INSTALL_AZURE_CLI=true
+ARG AZURE_CLI_VERSION=2.81.0
+RUN set -eu; \
+    if [ "${INSTALL_AZURE_CLI}" = "true" ]; then \
+      apk add --no-cache --virtual .az-build libffi-dev openssl-dev python3-dev; \
+      python3 -m venv /opt/azure-cli; \
+      /opt/azure-cli/bin/pip install --no-cache-dir "azure-cli==${AZURE_CLI_VERSION}"; \
+      ln -s /opt/azure-cli/bin/az /usr/local/bin/az; \
+      apk del .az-build; \
+      az version >/dev/null; \
+    fi
 COPY --from=worker-build /out /app/worker
+COPY --from=headless-build /out /app/hitchquill
 # Extra CA certificates for a private network (see control-plane.Dockerfile).
 COPY infra/certs/ /usr/local/share/hitchquill/
 WORKDIR /workspace

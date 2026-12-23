@@ -1351,6 +1351,62 @@ export class SessionStore {
 		});
 	}
 
+	/** A chat exported from another HitchQuill (`export(id, "json")`), as a new
+	 * chat here: a new id, its messages and compactions, and nothing tied to
+	 * where it ran (its worktree, workspace root, runs and queued messages). */
+	async importSession(
+		exported: unknown,
+		input: { title?: string } = {},
+	): Promise<SessionRecord> {
+		await this.ensureMigrated();
+		const source =
+			exported && typeof exported === "object" && !Array.isArray(exported)
+				? (exported as Record<string, unknown>)
+				: undefined;
+		if (!source || !Array.isArray(source.messages))
+			throw new Error("That is not an exported chat");
+		const id = randomUUID();
+		const now = new Date().toISOString();
+		const metadata =
+			source.contextMetadata && typeof source.contextMetadata === "object"
+				? (source.contextMetadata as Record<string, unknown>)
+				: {};
+		const candidate = {
+			...structuredClone(source),
+			workLocation: undefined,
+			contextMetadata: Object.fromEntries(
+				Object.entries(metadata).filter(
+					([key]) => key !== "workspaceRoot" && key !== "worktreeBaseCommit",
+				),
+			),
+			id,
+			title:
+				input.title?.trim() ||
+				(typeof source.title === "string" && source.title.trim()) ||
+				"Imported chat",
+			createdAt: typeof source.createdAt === "string" ? source.createdAt : now,
+			updatedAt: now,
+			parentSessionId: undefined,
+			rootSessionId: id,
+			sideChat: false,
+			historySegments: [],
+			compactionSegments: [],
+			runs: [],
+			steeringQueue: [],
+		};
+		const parsed = SessionSchema.safeParse(candidate);
+		if (!parsed.success)
+			throw new Error("That exported chat could not be read here");
+		const session = parsed.data as Session;
+		return this.track(
+			this.withFileLock(this.sessionFilePath(id), async () => {
+				await this.saveSessionFileUnsafe(session);
+				await this.updateManifestEntry(session);
+				return structuredClone(session);
+			}),
+		);
+	}
+
 	/** A child of `parentId` of this kind that was never run, edited or queued. */
 	private async findUntouchedFork(
 		parentId: string,

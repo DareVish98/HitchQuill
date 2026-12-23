@@ -311,3 +311,9 @@
 	color: var(--vscode-descriptionForeground);
 	font-size: var(--t-text-xs);
 }
+
+/* Where a city's chats run, when the page has several places. */
+.city-tag.city-place {
+	border-color: color-mix(in srgb, var(--t-accent) 45%, transparent);
+	color: var(--vscode-foreground);
+}

@@ -229,6 +229,10 @@ export type ModelProxyDeps = {
 	/** Which models the admin switched off. Unlike the desktop app, a pod has no
 	 * way round this proxy, so it is enforced here, and fails closed. */
 	modelControls?(tenantId: string): Promise<ModelControls | undefined>;
+	/** Whether a cloud workspace's token belongs to a workspace that is
+	 * running now (docs/design/cloud-workspace.md). Without it, workspace
+	 * tokens are refused. */
+	workspaceRunning?(context: AuthContext): Promise<boolean>;
 	now?: () => Date;
 };
 
@@ -254,7 +258,8 @@ export function registerModelProxy(
 		bodyLimit: 64 * 1024 * 1024,
 		handler: async (request, reply) => {
 			const context = deps.context(request);
-			if (context.runId === undefined)
+			const workspace = context.workspace !== undefined;
+			if (context.runId === undefined && !workspace)
 				return reply
 					.code(403)
 					.send({ error: "the model proxy is for remote task pods" });
@@ -268,12 +273,21 @@ export function registerModelProxy(
 				return reply
 					.code(403)
 					.send({ error: "this endpoint is not available to remote tasks" });
-			const runId = context.runId;
-			const run = await deps
-				.getRun(context.tenantId, runId)
-				.catch(() => undefined);
-			if (!run || !["running", "waiting-approval"].includes(run.status))
-				return reply.code(409).send({ error: "the task is not running" });
+			// A workspace's calls are the person's own, like the app's: no run, no
+			// run budget; the person's usage limits apply through the usage store.
+			const runId = context.runId ?? `workspace-${context.workspace?.id}`;
+			if (workspace) {
+				if (!(await deps.workspaceRunning?.(context).catch(() => false)))
+					return reply
+						.code(409)
+						.send({ error: "the workspace is not running" });
+			} else {
+				const run = await deps
+					.getRun(context.tenantId, runId)
+					.catch(() => undefined);
+				if (!run || !["running", "waiting-approval"].includes(run.status))
+					return reply.code(409).send({ error: "the task is not running" });
+			}
 			if (deps.modelControls && target.kind !== "list") {
 				const model =
 					target.kind === "describe"
@@ -367,14 +381,15 @@ export function registerModelProxy(
 					};
 					// The caller already has its answer; metering must never fail it.
 					void (async () => {
-						await deps
-							.addTokens(who, tokens)
-							.catch((error: unknown) =>
-								request.log.error(
-									{ err: error, runId },
-									"token metering failed",
-								),
-							);
+						if (!workspace)
+							await deps
+								.addTokens(who, tokens)
+								.catch((error: unknown) =>
+									request.log.error(
+										{ err: error, runId },
+										"token metering failed",
+									),
+								);
 						await deps
 							.recordUsage?.(context.tenantId, {
 								idempotencyKey: newUsageKey(runId),

@@ -53,6 +53,11 @@ const USER_MUTATION_ROUTES = new Set([
 	"/v1/relay/device-ticket",
 	"/v1/web/ticket",
 	"/v1/web/computers/:id",
+	// The person's own cloud workspace, and its pod's heartbeat
+	// (docs/design/cloud-workspace.md).
+	"/v1/web/workspace",
+	"/v1/web/workspace/start",
+	"/v1/workspace/heartbeat",
 	"/v1/usage/preflight",
 	"/v1/usage/reservations/settle",
 	"/v1/usage/events",

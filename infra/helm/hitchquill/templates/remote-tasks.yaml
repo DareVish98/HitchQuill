@@ -1,5 +1,7 @@
 {{- if .Values.remoteTasks.enabled }}
-# Remote tasks run as Jobs in this namespace (docs/remote-tasks.md). The pod
+# Remote tasks run as Jobs in this namespace (docs/remote-tasks.md), and so
+# do cloud workspaces (labelled like task pods, so the NetworkPolicy below
+# covers them too). The pod
 # runs code from users' repositories, so it gets an identity with no
 # permissions and a network policy of its own.
 apiVersion: v1
@@ -25,7 +27,12 @@ rules:
     verbs: ["create", "patch", "delete"]
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["get", "list"]
+    verbs: ["get", "list", "delete"]
+  # Cloud workspaces keep each person's files on a volume of their own
+  # (docs/design/cloud-workspace.md).
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["create", "get", "delete"]
   - apiGroups: [""]
     resources: ["pods/exec"]
     verbs: ["create", "get"]

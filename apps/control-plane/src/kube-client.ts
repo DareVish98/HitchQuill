@@ -31,6 +31,17 @@ export interface KubeApi {
 		namespace: string,
 		jobName: string,
 	): Promise<PodFailure | undefined>;
+	/** A cloud workspace's volume (docs/design/cloud-workspace.md). Creating
+	 * one that exists is not an error. */
+	createPersistentVolumeClaim?(
+		namespace: string,
+		body: Record<string, unknown>,
+	): Promise<void>;
+	getPersistentVolumeClaim?(
+		namespace: string,
+		name: string,
+	): Promise<{ phase?: string } | undefined>;
+	deletePersistentVolumeClaim?(namespace: string, name: string): Promise<void>;
 }
 
 export type PodFailure = {
@@ -213,7 +224,29 @@ export function createKubeApi(request: KubeRequest): KubeApi {
 			failed: job.status?.failed ?? 0,
 		};
 	};
+	const pvcPath = (namespace: string, name?: string) =>
+		`/api/v1/namespaces/${encodeURIComponent(namespace)}/persistentvolumeclaims${name ? `/${encodeURIComponent(name)}` : ""}`;
 	return {
+		async createPersistentVolumeClaim(namespace, body) {
+			const response = await request("POST", pvcPath(namespace), body);
+			if (response.status === 409) return;
+			if (response.status >= 300)
+				fail("create PersistentVolumeClaim", response);
+		},
+		async getPersistentVolumeClaim(namespace, name) {
+			const response = await request("GET", pvcPath(namespace, name));
+			if (response.status === 404) return undefined;
+			if (response.status >= 300) fail("read PersistentVolumeClaim", response);
+			const claim = JSON.parse(response.body) as {
+				status?: { phase?: string };
+			};
+			return claim.status?.phase ? { phase: claim.status.phase } : {};
+		},
+		async deletePersistentVolumeClaim(namespace, name) {
+			const response = await request("DELETE", pvcPath(namespace, name));
+			if (response.status !== 404 && response.status >= 300)
+				fail("delete PersistentVolumeClaim", response);
+		},
 		async createSecret(namespace, body) {
 			const response = await request("POST", secretPath(namespace), body);
 			// A relaunch finds the Secret from the first attempt; reuse it.

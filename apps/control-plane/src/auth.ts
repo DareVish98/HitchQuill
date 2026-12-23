@@ -36,6 +36,12 @@ export type AuthContext = {
 	 * the token may act on. See {@link workerScopeAllows}.
 	 */
 	runId?: string;
+	/**
+	 * Present only for a cloud workspace's token (`hitchquill-ws.`): the
+	 * workspace and the start it was issued for. The app's hook refuses it once
+	 * that start is over (see workspaces.ts).
+	 */
+	workspace?: { id: string; generation: number };
 };
 
 /**
@@ -83,6 +89,18 @@ export function clientScopeAllows(
 		scopes.includes("tasks") &&
 		method === "POST" &&
 		path === "/v1/relay/device-ticket"
+	)
+		return true;
+	// The app opens the person's cloud workspace (and their other computers)
+	// as a tab does (docs/design/cloud-workspace.md): its computers, a ticket
+	// for one, and starting or stopping the workspace. All the person's own.
+	if (
+		scopes.includes("tasks") &&
+		((method === "GET" &&
+			(path === "/v1/web/computers" || path === "/v1/web/workspace")) ||
+			(method === "POST" &&
+				(path === "/v1/web/ticket" || path === "/v1/web/workspace/start")) ||
+			(method === "DELETE" && path === "/v1/web/workspace"))
 	)
 		return true;
 	// The files a task brings: upload, and delete one (the user's own).
@@ -214,12 +232,36 @@ export function workerScopeAllows(
 	);
 }
 
+/** Where a cloud workspace's token may go beyond what a client token may: its
+ * own heartbeat, its own Git token, and the model proxy. Everything else it
+ * reaches as the person's client token would (CLIENT_TOKEN_SCOPES, no admin). */
+export function workspaceScopeAllows(method: string, url: string): boolean {
+	const path = (url.split("?")[0] ?? url).replace(/\/+$/, "");
+	if (method === "POST" && path === "/v1/workspace/heartbeat") return true;
+	if (method === "GET" && path === "/v1/workspace/git-token") return true;
+	return (
+		(method === "GET" || method === "POST") &&
+		path.startsWith("/v1/model-proxy/")
+	);
+}
+
 export const WORKER_TOKEN_SCOPES = ["worker"] as const;
 const WORKER_TOKEN_PREFIX = "hitchquill-job.";
 type WorkerToken = {
 	tenantId: string;
 	userId: string;
 	runId: string;
+	issuedAt: number;
+	expiresAt: number;
+};
+const WORKSPACE_TOKEN_PREFIX = "hitchquill-ws.";
+type WorkspaceToken = {
+	tenantId: string;
+	userId: string;
+	workspaceId: string;
+	generation: number;
+	edition: HitchQuillEdition;
+	name?: string;
 	issuedAt: number;
 	expiresAt: number;
 };
@@ -419,6 +461,43 @@ export class OidcAuth {
 			expiresAt: issuedAt + input.ttlSeconds * 1000,
 		};
 		return `${WORKER_TOKEN_PREFIX}${this.seal(token, "worker-token")}`;
+	}
+
+	/** Mints a cloud workspace's token for one start of it: it acts as the
+	 * person, with a client token's scopes and no admin, until the workspace
+	 * stops (the generation no longer matches) or it expires. */
+	issueWorkspaceToken(input: {
+		tenantId: string;
+		userId: string;
+		workspaceId: string;
+		generation: number;
+		edition: HitchQuillEdition;
+		name?: string;
+		ttlSeconds: number;
+	}): string {
+		const issuedAt = this.now();
+		const token: WorkspaceToken = {
+			tenantId: input.tenantId,
+			userId: input.userId,
+			workspaceId: input.workspaceId,
+			generation: input.generation,
+			edition: input.edition,
+			...(input.name ? { name: input.name } : {}),
+			issuedAt,
+			expiresAt: issuedAt + input.ttlSeconds * 1000,
+		};
+		return `${WORKSPACE_TOKEN_PREFIX}${this.seal(token, "workspace-token")}`;
+	}
+
+	/** A stable secret value derived from the server's key, for `purpose` and
+	 * `value` (hex). Never sent anywhere; used for ids nobody can guess. */
+	deriveValue(purpose: string, value: string): string {
+		return createHmac(
+			"sha256",
+			cookieKey(this.options.cookieKey ?? this.ephemeralKey),
+		)
+			.update(`hitchquill:${purpose}:${value}`)
+			.digest("hex");
 	}
 
 	configured(): boolean {
@@ -795,6 +874,29 @@ export class OidcAuth {
 				};
 			} catch {
 				reply.code(401).send({ error: "invalid or expired worker token" });
+				return;
+			}
+		}
+		if (bearer?.startsWith(WORKSPACE_TOKEN_PREFIX)) {
+			try {
+				const token = this.open<WorkspaceToken>(
+					bearer.slice(WORKSPACE_TOKEN_PREFIX.length),
+					"workspace-token",
+				);
+				if (token.expiresAt <= this.now()) throw new Error("token expired");
+				return {
+					edition: token.edition,
+					tenantId: token.tenantId,
+					userId: token.userId,
+					roles: ["user"],
+					teams: [],
+					via: "bearer",
+					...(token.name ? { name: token.name } : {}),
+					scopes: [...CLIENT_TOKEN_SCOPES],
+					workspace: { id: token.workspaceId, generation: token.generation },
+				};
+			} catch {
+				reply.code(401).send({ error: "invalid or expired workspace token" });
 				return;
 			}
 		}

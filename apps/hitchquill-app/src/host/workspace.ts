@@ -23,6 +23,7 @@ import {
 import { cityLook, PERSONAL_CITY } from "@shell/cityIdentity";
 import { listCities, type RepoCity } from "@shell/repoCities";
 import { flag, id, list, optionalId, RequestError, text } from "./check.js";
+import { movedChats } from "./moved-chats.js";
 import { refuseOnComputer } from "./remote.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
@@ -73,6 +74,8 @@ export type WorkspaceChat = {
 	folderId?: string;
 	preview?: string;
 	pendingApprovals?: number;
+	/** Carried on in another place (handoff.ts): read-only here. */
+	movedTo?: { name: string; sessionId: string };
 };
 
 export type WorkspaceFolder = {
@@ -128,11 +131,16 @@ export type ApprovalLike = {
 	args?: string[];
 };
 
-let cachedCities: { at: number; list: CityPlace[] } | undefined;
+/** Each host's cities, kept apart so two hosts in one process (the tests'
+ * cloud and computer) never see each other's folders. */
+let cachedCities = new WeakMap<
+	HostContext,
+	{ at: number; list: CityPlace[] }
+>();
 
 /** Forgets the cities, so the next list reads the folders again. */
 export function forgetCities(): void {
-	cachedCities = undefined;
+	cachedCities = new WeakMap();
 }
 
 /**
@@ -202,14 +210,15 @@ async function cities(
 	context: HostContext,
 	fresh = false,
 ): Promise<CityPlace[]> {
-	if (!fresh && cachedCities && Date.now() - cachedCities.at < CITIES_TTL)
-		return cachedCities.list;
+	const cached = cachedCities.get(context);
+	if (!fresh && cached && Date.now() - cached.at < CITIES_TTL)
+		return cached.list;
 	const folders = await context.folders();
 	const repo = await listCities({
 		roots: folders.map((folder) => folder.path),
 	}).catch(() => [] as RepoCity[]);
 	const list = placeCities(folders, repo);
-	cachedCities = { at: Date.now(), list };
+	cachedCities.set(context, { at: Date.now(), list });
 	return list;
 }
 
@@ -476,6 +485,7 @@ async function listWorkspace(
 	const dismissed =
 		context.settings.get<Record<string, string>>(DISMISSED) ?? {};
 	const added = new Set(context.settings.get<string[]>(ADDED) ?? []);
+	const moved = movedChats(context);
 	const out: WorkspaceList = {
 		cities: [],
 		chats: [],
@@ -546,6 +556,14 @@ async function listWorkspace(
 					...(folderId ? { folderId } : {}),
 					...(preview ? { preview } : {}),
 					...(waiting ? { pendingApprovals: waiting } : {}),
+					...(Object.hasOwn(moved, summary.id)
+						? {
+								movedTo: {
+									name: moved[summary.id]?.name ?? "",
+									sessionId: moved[summary.id]?.sessionId ?? "",
+								},
+							}
+						: {}),
 				});
 			}
 		}

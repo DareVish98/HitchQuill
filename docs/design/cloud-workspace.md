@@ -1,6 +1,6 @@
 # HitchQuill on the web: chats that run on the server
 
-Status: design. Decisions 1–4 approved; 5 and 6 waiting for sign-off. Nothing here is built yet.
+Status: all six decisions approved. PR 1 (server workspaces, the multi-host page, moving chats) is built behind `HITCHQUILL_WORKSPACES_ENABLED`; PR 2 (the server copy of a computer's chats, Library sync) is next.
 
 Today `/app/` is a relay to the person's own computer ([web-app.md](../web-app.md)):
 with the computer off or the app closed, the browser can only say "Use

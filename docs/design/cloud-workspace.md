@@ -1,6 +1,6 @@
 # HitchQuill on the web: chats that run on the server
 
-Status: design, waiting for sign-off. Nothing here is built yet.
+Status: design. Decisions 1–4 approved; 5 and 6 waiting for sign-off. Nothing here is built yet.
 
 Today `/app/` is a relay to the person's own computer ([web-app.md](../web-app.md)):
 with the computer off or the app closed, the browser can only say "Use
@@ -224,26 +224,109 @@ lists running workspaces with Stop.
 **Decision 4:** the sizes, idle and hard stops, the 20-at-once cap, 60-day
 volume retention, and the quota increase that goes with them.
 
-## 5. The browser side
+## 5. One HitchQuill in the app and the browser
 
-- `/app/` opens an **environment picker** like Claude Code's: **Cloud** (the
-  default, always present when the flag is on) and each of the person's
-  computers that have the relay on. The footer's computer name becomes the
-  environment name and switches between them. The relay's "Use HitchQuill on
-  your computer from here" screen is shown only when the person picks a
-  computer that is offline.
-- Chats in the workspace and chats on a computer are separate histories, as a
-  cloud environment and a local one are in Claude Code.
-- Screens are unchanged. `app.info` reports `environment: "cloud"`, which hides
-  what needs a desktop (as `remote` does today) and shows "Add repository" in
-  place of "Add folder".
+The app and the browser show the same chats, Headquarters, Library and
+schedules, and a chat started in one can be carried on in the other.
+
+### Every chat has a home; every window shows every home
+
+A chat runs in one place, its **home**: the cloud workspace or one of the
+person's computers. Both the app and the browser show the chats of *all* the
+person's homes in one sidebar, each marked with where it runs ("Cloud",
+"MacBook"), the way the Claude Code app lists local and cloud sessions
+together.
+
+This falls out of one change in the page: it talks to **several hosts at
+once** instead of one. Every request already names a folder; the page keeps a
+map from folder to host and sends each request to that folder's host, and
+merges lists (chats, Headquarters, orchestrations, schedules, activity) across
+hosts.
+
+| Window | Its hosts |
+| --- | --- |
+| The app on a Mac | that Mac's own host (IPC, as today) + the cloud workspace (the app dials the relay as a tab, with its own sign-in) + the person's other computers with the relay on |
+| The browser | the cloud workspace + each of the person's computers with the relay on |
+
+So a chat on the Mac shows in the browser live, and a cloud chat shows in the
+app live, with nothing copied: it is the same chat, driven through the relay,
+as a computer's chats are in the browser today. A cloud chat keeps running
+when the Mac sleeps, and the app picks it up again when it wakes.
+
+The composer's **environment picker** (Claude Code's "local or cloud") decides
+where a *new* chat runs: Cloud, or one of the computers. In the app it
+defaults to this Mac; in the browser, to Cloud.
+
+### When a computer is off
+
+The browser cannot reach a sleeping Mac. To still show its chats, the app
+keeps a **copy of each chat on the server**: at the end of every turn it sends
+the chat's transcript and summary (title, folder, branch, repository remote,
+last commit) to the control plane, which stores it sealed with
+`HITCHQUILL_SECRET_KEYS` in the person's own record. Only that person's
+signed-in session can read it; there is no admin view of it (Admin shows only
+counts and storage). Deleting a chat on the Mac deletes the copy.
+
+With the Mac off, its chats show in the browser read-only, marked "MacBook ·
+offline", with **Continue in cloud**.
+
+### Moving a chat
+
+- **Continue in cloud** (from a computer's chat, in either window): the chat's
+  transcript goes to the workspace, which makes a new chat from it with the
+  same title and a link back.
+  - Computer online: its checkout is snapshotted to
+    `hitchquill/start-<id>` (the cloud tasks' snapshot: unpushed commits and
+    uncommitted changes, secrets and large files left out), and the workspace
+    checks that branch out in its clone of the repository (cloning it first if
+    needed).
+  - Computer offline: the workspace uses what is pushed (the chat's branch, or
+    its last pushed commit), and the chat says what it could not bring.
+  - The original chat is marked "Continued in cloud" and stops taking
+    messages, so one conversation never runs in two places.
+- **Continue on this Mac** (from a cloud chat, in the app): the workspace
+  commits and pushes the chat's work to its branch; the app checks that branch
+  out in the matching local checkout (in a worktree if the checkout is busy,
+  as the app already does for chats), imports the transcript and carries on
+  there. The cloud chat is marked "Continued on MacBook".
+- Moving is explicit, one click, never automatic. Moving a chat that is
+  running asks to stop it first.
+
+### Library, memory and settings
+
+- **Memory, skills, agents and the connector list** (not their sign-ins) are
+  kept the same in the workspace and the person's computers: each change is
+  sent to the server and applied by the others, last change winning per item.
+  On first start the workspace takes the Mac's.
+- **Sign-ins are never copied** between homes: each signs in on its own (the
+  workspace as in section 3).
+- **Scheduled tasks** show from every home; each runs in its home (a Mac's
+  only while it is on, as today; the workspace's as server-side cloud tasks).
+- **Headquarters** merges every home's chats and orchestrations.
+
+### What the browser hides
+
+`app.info` reports each host's `environment` (`"cloud"` or `"computer"`),
+which hides what needs that host's desktop (as `remote` does today) and shows
+"Add repository" instead of "Add folder" for the workspace. The relay's
+"Use HitchQuill on your computer" screen is gone: with the flag on there is
+always the workspace.
 
 ## 6. Build plan
 
-Behind `HITCHQUILL_WORKSPACES_ENABLED`, off by default. One public PR and one
+Behind `HITCHQUILL_WORKSPACES_ENABLED`, off by default. Two public PRs and one
 overlay MR.
 
-**Public repo**
+- **PR 1, the workspace and one sidebar:** everything below, plus the page
+  talking to several hosts at once (folder → host map, merged lists, the
+  composer's environment picker), the app dialling the workspace as a tab,
+  and Continue in cloud / Continue on this Mac for a computer that is online.
+- **PR 2, offline computers and shared Library:** the server copy of chats
+  (`chat_copies` table, sealed; upload at turn end; delete with the chat; the
+  switch), read-only offline chats with Continue in cloud from pushed work,
+  and keeping memory, skills, agents and the connector list in step.
+
+**Public repo (PR 1)**
 
 - `apps/control-plane`:
   - `workspaces.ts`: the workspace record (Postgres table `workspaces`:
@@ -285,6 +368,21 @@ overlay MR.
   application's client id and secret through the secret store.
 
 ## Decisions to sign off
+
+Decisions 1–4 were approved on 2026-12-23. Decisions 5 and 6 came with the
+"same chats in the app and the browser" requirement.
+
+5. **One sidebar, chats moved by hand:** the app and the browser show every
+   home's chats live, and a chat moves between cloud and a computer only when
+   the person clicks Continue in cloud or Continue on this Mac (the old copy
+   stops taking messages). Library, memory, skills, agents and the connector
+   list stay in step everywhere; sign-ins don't.
+6. **A server copy of computer chats:** so a Mac's chats show (read-only) and
+   can be continued while it is off, the app stores each chat's transcript on
+   the server, sealed, readable only by its owner. On by default for people
+   with cloud workspaces, with a "Keep a copy of this computer's chats on the
+   server" switch to turn it off (then a Mac's chats show only while it is
+   on).
 
 1. **Isolation and storage:** one pod + one 10 GiB volume per person; no
    pairing code for one's own workspace; the browser has the `cloud` policy

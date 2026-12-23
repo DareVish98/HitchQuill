@@ -34,6 +34,10 @@ export type McpSyncClient = {
 	listMcp(): Promise<Array<Record<string, unknown>>>;
 	registerMcp(params: Record<string, unknown>): Promise<unknown>;
 	removeMcp(params: { id: string }): Promise<unknown>;
+	setMcpState(params: {
+		id: string;
+		action: "reconnect" | "auth-required";
+	}): Promise<unknown>;
 };
 
 /** The files a folder's servers come from, the user's own first. */
@@ -134,7 +138,12 @@ export async function syncMcpServers(
 	folder: string,
 	home: string,
 	log: (message: string) => void = () => {},
-): Promise<{ registered: string[]; removed: string[]; failed: string[] }> {
+): Promise<{
+	registered: string[];
+	removed: string[];
+	failed: string[];
+	reconnected: string[];
+}> {
 	const files = mcpFiles(folder, home);
 	const desired = new Map<
 		string,
@@ -158,6 +167,8 @@ export async function syncMcpServers(
 	}
 	const listed = (await client.listMcp()) as Array<{
 		id?: string;
+		enabled?: boolean;
+		health?: { state?: string };
 		provenance?: { path?: string; configSignature?: string };
 	}>;
 	const have = new Map(
@@ -168,6 +179,7 @@ export async function syncMcpServers(
 	const registered: string[] = [];
 	const removed: string[] = [];
 	const failed: string[] = [];
+	const reconnected: string[] = [];
 	for (const [id, server] of have) {
 		const from = server.provenance?.path;
 		// Only servers these files gave it: others were added another way.
@@ -185,7 +197,28 @@ export async function syncMcpServers(
 	await Promise.all(
 		[...desired].map(async ([id, { server, path, scope }]) => {
 			const signature = signatureOf(server, path, scope);
-			if (have.get(id)?.provenance?.configSignature === signature) return;
+			const existing = have.get(id);
+			if (existing?.provenance?.configSignature === signature) {
+				// Kept from before, but dropped (the last window closed): the
+				// daemon does not try again on its own, so ask it to.
+				if (
+					existing.enabled !== false &&
+					existing.health?.state === "disconnected"
+				)
+					try {
+						await client.setMcpState({ id, action: "reconnect" });
+						reconnected.push(id);
+					} catch (error) {
+						// Refused for want of a sign-in: say so, so the row offers
+						// one (a reconnect that throws leaves it "disconnected").
+						if (/returned 40[13]\b/.test(String(error)))
+							await client
+								.setMcpState({ id, action: "auth-required" })
+								.catch(() => undefined);
+						else log(`Could not reconnect ${id}: ${String(error)}`);
+					}
+				return;
+			}
 			try {
 				await client.registerMcp(registration(id, server, path, scope));
 				registered.push(id);
@@ -195,5 +228,5 @@ export async function syncMcpServers(
 			}
 		}),
 	);
-	return { registered, removed, failed };
+	return { registered, removed, failed, reconnected };
 }

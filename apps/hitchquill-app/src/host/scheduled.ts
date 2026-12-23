@@ -112,8 +112,13 @@ export type CloudActKind = (typeof CLOUD_ACT_KINDS)[number];
  */
 export interface ScheduledCloud {
 	availability(): Promise<{ ok: boolean; reason?: string }>;
-	list(): Promise<
-		Array<{ task: ScheduledTask; runs: ScheduledRun[]; note?: string }>
+	list(more?: { id: string; limit: number }): Promise<
+		Array<{
+			task: ScheduledTask;
+			runs: ScheduledRun[];
+			runsTotal?: number;
+			note?: string;
+		}>
 	>;
 	find?(id: string): Promise<ScheduledTask | undefined>;
 	answer?(cloudTaskId: string): Promise<string | undefined>;
@@ -627,6 +632,22 @@ export function historyPage(
 			? runs
 			: runs.filter((run) => run.status === query.status);
 	return { runs: matching.slice(0, query.limit), runsTotal: matching.length };
+}
+
+/** A cloud task's costs as the server added them up over every run it
+ * has, rather than over the few runs this computer has loaded. */
+export function serverCosts(
+	task: Pick<ScheduledTask, "costMicros30d" | "costMicros7d" | "costMicrosAll">,
+	local?: { d7: number; d30: number; all: number },
+): { d7: number; d30: number; all: number } | undefined {
+	if (typeof task.costMicros30d !== "number") return undefined;
+	// An older server sends only the 30-day figure: the other two come from
+	// the runs loaded here, never below what the server already counted.
+	return {
+		d7: task.costMicros7d ?? Math.min(local?.d7 ?? 0, task.costMicros30d),
+		d30: task.costMicros30d,
+		all: task.costMicrosAll ?? Math.max(local?.all ?? 0, task.costMicros30d),
+	};
 }
 
 /** What a task's runs cost over the last 7 and 30 days and since it was
@@ -1284,7 +1305,9 @@ export class ScheduledService {
 				canCloud = availability.ok;
 				cloudUnavailable = availability.ok ? undefined : availability.reason;
 				if (availability.ok) {
-					cloudRows = await cloud.list();
+					cloudRows = await cloud.list(
+						history ? { id: history.id, limit: history.limit } : undefined,
+					);
 					signins = await cloud.signIns?.().catch(() => undefined);
 				}
 			} catch (cause) {
@@ -1296,6 +1319,7 @@ export class ScheduledService {
 		const rows: Array<{
 			task: ScheduledTask;
 			runs: ScheduledRun[];
+			runsTotal?: number;
 			note?: string;
 		}> = [
 			...tasks
@@ -1329,7 +1353,7 @@ export class ScheduledService {
 			}),
 		);
 		return {
-			tasks: rows.map(({ task, runs: own, note }) => {
+			tasks: rows.map(({ task, runs: own, runsTotal: known, note }) => {
 				const summary = taskSummary(task, own, now);
 				const page = historyPage(
 					own,
@@ -1337,7 +1361,8 @@ export class ScheduledService {
 						? history
 						: { limit: HISTORY_RUNS, status: "all" },
 				);
-				const costs = costTotals(own, now);
+				const local = costTotals(own, now);
+				const costs = serverCosts(task, local) ?? local;
 				const problem = this.notRunning(task, projects, now);
 				return {
 					id: task.id,
@@ -1381,7 +1406,13 @@ export class ScheduledService {
 							}
 						: {}),
 					runs: page.runs,
-					runsTotal: page.runsTotal,
+					// A cloud task's runs come a page at a time; the server says
+					// how many it has had in all.
+					runsTotal:
+						typeof known === "number" &&
+						(history?.id !== task.id || history.status === "all")
+							? Math.max(known, page.runsTotal)
+							: page.runsTotal,
 					...(history?.id === task.id && history.status !== "all"
 						? { runsFilter: history.status }
 						: {}),

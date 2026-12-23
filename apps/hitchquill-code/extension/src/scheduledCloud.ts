@@ -298,6 +298,12 @@ export class CloudScheduleClient implements CloudSchedules {
 			...(typeof task.costMicros30d === "number"
 				? { costMicros30d: task.costMicros30d }
 				: {}),
+			...(typeof task.costMicros7d === "number"
+				? { costMicros7d: task.costMicros7d }
+				: {}),
+			...(typeof task.costMicrosAll === "number"
+				? { costMicrosAll: task.costMicrosAll }
+				: {}),
 			enabled: task.enabled,
 			createdAt: task.createdAt,
 			updatedAt: task.updatedAt,
@@ -306,18 +312,40 @@ export class CloudScheduleClient implements CloudSchedules {
 		};
 	}
 
-	async list(): Promise<
-		Array<{ task: ScheduledTask; runs: ScheduledRun[]; note?: string }>
+	/** Every cloud task with its latest runs; `more` asks for up to that
+	 * many runs of one task (a task page reading its older runs). */
+	async list(more?: { id: string; limit: number }): Promise<
+		Array<{
+			task: ScheduledTask;
+			runs: ScheduledRun[];
+			runsTotal?: number;
+			note?: string;
+		}>
 	> {
 		const agent = await this.require();
 		const tasks = await agent.listScheduledTasks();
 		return Promise.all(
-			tasks.map(async (task) => ({
-				task: await this.toTask(task, agent),
-				runs: (await agent.listScheduledRuns(task.id, 10)).map((run) =>
-					toRun(task.id, run),
-				),
-			})),
+			tasks.map(async (task) => {
+				const wanted = more?.id === task.id ? more.limit : 10;
+				const runs: ScheduledRun[] = [];
+				let total: number | undefined;
+				while (runs.length < wanted) {
+					const size = Math.min(100, wanted - runs.length);
+					const page = await agent.scheduledRunsPage(
+						task.id,
+						size,
+						runs.length,
+					);
+					if (typeof page.total === "number") total = page.total;
+					runs.push(...page.runs.map((run) => toRun(task.id, run)));
+					if (page.runs.length < size) break;
+				}
+				return {
+					task: await this.toTask(task, agent),
+					runs,
+					...(typeof total === "number" ? { runsTotal: total } : {}),
+				};
+			}),
 		);
 	}
 

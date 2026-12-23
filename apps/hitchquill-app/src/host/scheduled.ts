@@ -2135,8 +2135,12 @@ export const scheduledHandlers: Handlers = {
 					? undefined
 					: text(input.text, "text", { max: 200_000, empty: true }),
 		}),
-		({ text: source }, context) =>
-			scheduledService(context).pasteTemplate(source),
+		({ text: source }, context) => {
+			// A browser tab sends its own clipboard's text; the computer's
+			// clipboard is read only for the app's own window.
+			if (source === undefined) refuseOnComputer("Reading the clipboard");
+			return scheduledService(context).pasteTemplate(source);
+		},
 	),
 	"scheduled.newWebhook": handler(taskId, ({ id: task }, context) =>
 		scheduledService(context).newWebhook(task),

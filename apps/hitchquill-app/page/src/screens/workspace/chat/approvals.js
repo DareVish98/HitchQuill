@@ -2,6 +2,7 @@
 // with a scoped pattern, in the sandbox, deny with a note; a message to post
 // they can rewrite; how long an app stays allowed), questions (one or
 // several, picked or typed) and proposed edits with their diff.
+
 import {
 	approvalChoiceLabels,
 	clarificationChoiceLabel,
@@ -13,6 +14,7 @@ import {
 	summarizeClarificationAnswers,
 } from "@media/chat-ui.mjs";
 import { icon } from "@media/icons.mjs";
+import { policyFor } from "../../../here.js";
 import { btn, el } from "./transcript.js";
 
 /** @typedef {import("./view.js").ChatView} ChatView */
@@ -213,7 +215,18 @@ export class Approvals {
 		block.append(diffSlot);
 		/** @type {HTMLSelectElement | undefined} */
 		let grantSelect;
-		if (["app-control", "app-view", "browser-tabs"].includes(event.subject)) {
+		// A chat on a computer reached from a browser tab: standing approvals
+		// (a time to keep allowing, "always") are given at the computer, so
+		// only "this time" is offered here (remote.ts).
+		const atComputer =
+			policyFor({
+				...(this.view.folder ? { folder: this.view.folder } : {}),
+				...(this.view.sessionId ? { sessionId: this.view.sessionId } : {}),
+			}) === "computer";
+		if (
+			!atComputer &&
+			["app-control", "app-view", "browser-tabs"].includes(event.subject)
+		) {
 			const row = el("div", "approval-grant-time");
 			const label = /** @type {HTMLLabelElement} */ (
 				el("label", undefined, "Keep allowed for")
@@ -297,7 +310,16 @@ export class Approvals {
 				true,
 			);
 			const grants = grantChoices(event.grantOptions);
-			if (grants.length && event.choices?.includes("always")) {
+			if (atComputer) {
+				if (event.choices?.includes("always"))
+					actions.append(
+						el(
+							"span",
+							"approval-note",
+							"Always allowing is set in HitchQuill on the computer",
+						),
+					);
+			} else if (grants.length && event.choices?.includes("always")) {
 				const wrap = el("span", "approval-grant");
 				const trigger = el("button", "t-btn");
 				trigger.setAttribute("type", "button");

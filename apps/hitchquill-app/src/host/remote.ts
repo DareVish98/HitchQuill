@@ -49,10 +49,12 @@ const calls = new AsyncLocalStorage<RemoteCall>();
  * changes how the app is protected, or needs someone at the computer. */
 export const ALLOWED_REMOTELY: ReadonlySet<string> = new Set([
 	"account.connection",
+	"account.copySupportDetails",
 	"account.feedback.mine",
 	"account.feedback.reply",
 	"account.feedback.send",
 	"account.notify",
+	"account.openDashboard",
 	"account.provider.test",
 	"account.reconcileUsage",
 	"account.remote.state",
@@ -132,6 +134,7 @@ export const ALLOWED_REMOTELY: ReadonlySet<string> = new Set([
 	"headquarters.swap",
 	"headquarters.world",
 	"library.artifactVersions",
+	"library.attachProcess",
 	"library.budgetCancel",
 	"library.budgetDismiss",
 	"library.budgetRefresh",
@@ -154,6 +157,7 @@ export const ALLOWED_REMOTELY: ReadonlySet<string> = new Set([
 	"library.moveConversation",
 	"library.moveConversationToRoot",
 	"library.newFolder",
+	"library.open",
 	"library.openWebsite",
 	"library.publishCanvas",
 	"library.publishMade",
@@ -213,6 +217,7 @@ export const ALLOWED_REMOTELY: ReadonlySet<string> = new Set([
 	"scheduled.copyTemplate",
 	"scheduled.createFolder",
 	"scheduled.openLink",
+	"scheduled.pasteTemplate",
 	"scheduled.remove",
 	"scheduled.runNow",
 	"scheduled.save",
@@ -241,7 +246,6 @@ export const ALLOWED_REMOTELY: ReadonlySet<string> = new Set([
  * app itself, or drive a window on the computer. */
 export const REFUSED_REMOTELY: ReadonlySet<string> = new Set([
 	"account.cancelSignIn",
-	"account.copySupportDetails",
 	"account.databricksSignIn",
 	"account.provider.done",
 	"account.provider.save",
@@ -268,7 +272,6 @@ export const REFUSED_REMOTELY: ReadonlySet<string> = new Set([
 	"browser.state",
 	"browser.stop",
 	"library.addMcp",
-	"library.attachProcess",
 	"library.manageCustomAgents",
 	"library.manageMcp",
 	"library.setConnector",
@@ -283,7 +286,6 @@ export const REFUSED_REMOTELY: ReadonlySet<string> = new Set([
 	"library.trustSkill",
 	"scheduled.chooseFiles",
 	"scheduled.newWebhook",
-	"scheduled.pasteTemplate",
 	"scheduled.setEnabled",
 	"workspace.addFolder",
 ]);

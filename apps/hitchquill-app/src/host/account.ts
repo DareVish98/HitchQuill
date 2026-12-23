@@ -25,6 +25,7 @@ import {
 	record,
 	text,
 } from "./check.js";
+import { isRemote } from "./remote.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
 let makeDeps: () => Promise<AccountDeps> = async () =>
@@ -223,6 +224,10 @@ export const accountHandlers: Handlers = {
 	"account.copySupportDetails": handler(
 		() => ({}),
 		async (_params, context) => {
+			// From a browser tab the details go back to the tab, which puts
+			// them on its own clipboard; the computer's is not the person's.
+			if (isRemote())
+				return { text: await (await service(context)).supportDetails() };
 			await (await service(context)).copySupportDetails();
 			return done;
 		},

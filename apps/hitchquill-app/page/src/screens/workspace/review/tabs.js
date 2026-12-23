@@ -1,7 +1,9 @@
 // The pane's other tabs: Made for you, Plan, Files, Terminal, Browser and
 // Details, and the identity header and tab strip over them. A port of
 // HitchQuill Code's Review panel (media/review.js).
+
 import { renderMarkdown } from "@media/chat-ui.mjs";
+import { inBrowserTab } from "../../../here.js";
 import { jiraTicketBox } from "./changes.js";
 import {
 	ago,
@@ -19,9 +21,7 @@ import {
 /** The tabs, in the shell's order (Cloud needs a HitchQuill server; the app
  * has none, so it is left out, as the shell does without one). */
 /** Whether this page is HitchQuill in a browser tab (page/src/web/). */
-export function inBrowserTab() {
-	return Boolean(/** @type {any} */ (globalThis).hqWeb);
-}
+export { inBrowserTab };
 
 export function tabsFor(hasPlan) {
 	return [
@@ -695,7 +695,8 @@ export function madePanel(/** @type {Pane} */ pane, snapshot) {
 						pane.act({ type: "copyDeliverableLink", id: item.id }),
 					),
 				);
-			if (item.path && kind !== "canvas")
+			// Finder and the Trash are the computer's: not from a browser tab.
+			if (item.path && kind !== "canvas" && !inBrowserTab())
 				row.append(
 					madeButton(
 						"folder-open",
@@ -709,20 +710,21 @@ export function madePanel(/** @type {Pane} */ pane, snapshot) {
 				: kind === "canvas"
 					? "Remove from list"
 					: "Move to Trash";
-			row.append(
-				madeButton(
-					"trash",
-					trashLabel,
-					`${trashLabel}: ${item.title}`,
-					() => {
-						state.asking = item.id;
-						state.askTakeDown = false;
-						state.askFocus = true;
-						pane.render();
-					},
-					"rv-made-show rv-made-del",
-				),
-			);
+			if (!inBrowserTab())
+				row.append(
+					madeButton(
+						"trash",
+						trashLabel,
+						`${trashLabel}: ${item.title}`,
+						() => {
+							state.asking = item.id;
+							state.askTakeDown = false;
+							state.askFocus = true;
+							pane.render();
+						},
+						"rv-made-show rv-made-del",
+					),
+				);
 			section.append(row);
 		}
 		if (all.length > shownCount) {

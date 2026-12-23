@@ -15,6 +15,7 @@ import {
 	GREYS,
 	themeDifferences,
 } from "@shell/themeColors";
+import { inBrowserTab } from "../here.js";
 import {
 	account,
 	refreshAccount,
@@ -369,9 +370,17 @@ export async function checkProvider(context) {
 				tone: "error",
 				source: "Model provider",
 				popup: true,
+				// The provider is set up at the computer, not from a browser tab.
 				actions: [
 					{ label: "Retry", run: () => checkProvider(context) },
-					{ label: "Open provider setup", run: () => setupProvider(context) },
+					...(inBrowserTab()
+						? []
+						: [
+								{
+									label: "Open provider setup",
+									run: () => setupProvider(context),
+								},
+							]),
 				],
 			},
 		);
@@ -552,7 +561,11 @@ export async function gettingStarted(context) {
 
 export async function copySupportDetails(context) {
 	try {
-		await context.request("account.copySupportDetails");
+		const reply = await context.request("account.copySupportDetails");
+		// From a browser tab the details come back here, for this tab's own
+		// clipboard.
+		if (typeof reply?.text === "string")
+			await navigator.clipboard.writeText(reply.text);
 		tell("Copied. Paste it into a message to the HitchQuill team.");
 	} catch (error) {
 		tell(`Couldn't copy the details. ${error.message}`, { tone: "error" });
@@ -665,9 +678,16 @@ export async function reconcileUsage(context) {
 	try {
 		const result = await context.request("account.reconcileUsage");
 		if (result.signedOut)
-			tell("Sign in to HitchQuill to check your usage against the dashboard.", {
-				actions: [{ label: "Sign in", run: () => signIn() }],
-			});
+			tell(
+				inBrowserTab()
+					? "Sign in to HitchQuill on the computer to check your usage against the dashboard."
+					: "Sign in to HitchQuill to check your usage against the dashboard.",
+				{
+					actions: inBrowserTab()
+						? []
+						: [{ label: "Sign in", run: () => signIn() }],
+				},
+			);
 		else
 			tell(
 				result.differing

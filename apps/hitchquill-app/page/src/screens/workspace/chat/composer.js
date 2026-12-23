@@ -2,6 +2,7 @@
 // slash commands and skills, files and images (pick, drop, paste), model
 // and effort, permission mode, prompt history, the suggested next prompt,
 // and the context ring.
+
 import {
 	detectSlashTrigger,
 	filterSuggestions,
@@ -11,6 +12,7 @@ import {
 	SLASH_COMMANDS,
 } from "@media/chat-ui.mjs";
 import { iconSvg } from "@media/icons.mjs";
+import { inBrowserTab } from "../../../here.js";
 import { el } from "./transcript.js";
 
 /** @typedef {import("./view.js").ChatView} ChatView */
@@ -720,6 +722,24 @@ export class Composer {
 			(Array.isArray(efforts) && !efforts.length && Boolean(item));
 	}
 
+	/** Unrestricted is decided at the computer for a chat on a computer
+	 * reached from a browser tab (remote.ts): it is offered only where it can
+	 * be chosen. @param {boolean} atComputer */
+	limitPermissions(atComputer) {
+		const option = [...this.permission.options].find(
+			(item) => item.value === "unrestricted",
+		);
+		if (!option) return;
+		option.disabled = atComputer;
+		option.title = atComputer
+			? "Set unrestricted in HitchQuill on the computer"
+			: "";
+		if (!option.dataset.label) option.dataset.label = option.textContent ?? "";
+		option.textContent = atComputer
+			? `${option.dataset.label} (on the computer)`
+			: option.dataset.label;
+	}
+
 	/** @param {string} mode */
 	setPermission(mode) {
 		if (![...this.permission.options].some((option) => option.value === mode))
@@ -754,7 +774,9 @@ export class Composer {
 		this.cityChip.hidden = !name;
 		this.cityChip.innerHTML = `${iconSvg("folder", { size: "sm" })}`;
 		this.cityChip.append(name);
-		this.cityChip.title = `Working in ${name}. Click to show it in Finder.`;
+		this.cityChip.title = inBrowserTab()
+			? `Working in ${name}. Click to copy its path.`
+			: `Working in ${name}. Click to show it in Finder.`;
 	}
 
 	// ---------- send / stop state ----------

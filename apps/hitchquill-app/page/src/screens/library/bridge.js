@@ -6,6 +6,9 @@
 // that needs the person first (a question, a name) is asked here, before the
 // request goes out.
 
+import { LIBRARY_REFUSED } from "../../browser-limits.js";
+import { policyFor, reasonFor } from "../../here.js";
+
 /** @typedef {import("../../context.js").ScreenContext} ScreenContext */
 
 /** The Library's sections, as the shell names them (src/library.ts). */
@@ -232,6 +235,11 @@ export class LibraryBridge {
 		const visit = this.visit;
 		const info = await this.request("library.open");
 		if (visit !== this.visit) return;
+		// What the host answering this Library refuses a browser tab
+		// (browser-limits.js): those buttons show disabled, with the reason.
+		const policy = policyFor();
+		this.refused = new Set(policy === "local" ? [] : LIBRARY_REFUSED[policy]);
+		this.refusedReason = reasonFor(policy) ?? "";
 		this.deliver({
 			type: "edition",
 			edition: info.edition,
@@ -239,6 +247,8 @@ export class LibraryBridge {
 			shell: true,
 			// The app has no terminals: no buttons for them.
 			terminals: false,
+			refused: policy === "local" ? [] : LIBRARY_REFUSED[policy],
+			refusedReason: reasonFor(policy) ?? "",
 		});
 		this.deliver({ type: "signedIn", value: info.signedIn === true });
 		this.deliver({ type: "memoryCount", count: info.memoryCount ?? 0 });
@@ -364,6 +374,14 @@ export class LibraryBridge {
 		if (!context) return;
 		const open = (sessionId) =>
 			sessionId && context.navigate("workspace", { sessionId });
+		// The page shows these disabled; should one still be asked for, say
+		// where it is done instead of letting the host refuse it.
+		if (this.refused?.has(action))
+			return this.deliver({
+				type: "notice",
+				text: `${this.refusedReason}.`,
+				tone: "ok",
+			});
 		switch (action) {
 			case "openConversation":
 				return open(fields.id);

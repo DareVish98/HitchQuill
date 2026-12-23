@@ -2,6 +2,7 @@
 // it runs, when, where its results go and more options. HitchQuill Code's
 // own form (media/library.js, renderScheduledEditor), with its logic shared
 // from media/scheduled-ui.mjs and media/cloud-access-ui.mjs.
+
 import { modelDisplayName } from "@media/chat-ui.mjs";
 import {
 	accessFromTask,
@@ -39,6 +40,7 @@ import {
 	WEBHOOK_FILTERS,
 	WEEK_DAYS,
 } from "@media/scheduled-ui.mjs";
+import { DESKTOP_ONLY, inBrowserTab, policyFor } from "../../here.js";
 import { button, h, icon } from "./parts.js";
 
 /**
@@ -79,10 +81,17 @@ export function newEditorState() {
 
 /** What the form needs from the screen's data. @param {any} data */
 export function editorContext(data = {}) {
+	// From a browser tab on a computer, what keeps running with nobody there
+	// (cloud tasks, changes, posting) is set up at the computer (remote.ts).
+	const atComputer = policyFor() === "computer";
 	return {
 		folders: data.folders ?? [],
-		canCloud: data.canCloud !== false,
-		cloudUnavailable: data.cloudUnavailable,
+		atComputer,
+		canCloud: data.canCloud !== false && !atComputer,
+		cloudUnavailable: atComputer
+			? "Set up cloud tasks in HitchQuill on the computer."
+			: data.cloudUnavailable,
+		canChooseFiles: !inBrowserTab(),
 		timezone: data.timezone || "UTC",
 		sandboxAvailable: data.sandboxAvailable !== false,
 		models: data.models ?? [],
@@ -1048,12 +1057,17 @@ function renderEditor(ui) {
 				"trusted",
 				form.permissions === "trusted",
 				"Make changes",
-				PERMISSION_WORDS.trusted.title,
+				context.atComputer
+					? "Set this in HitchQuill on the computer."
+					: PERMISSION_WORDS.trusted.title,
 				(value) => {
 					set("permissions", value);
 					redraw();
 				},
-				{ key: "sched-permissions:trusted" },
+				{
+					key: "sched-permissions:trusted",
+					disabled: context.atComputer && form.permissions !== "trusted",
+				},
 			),
 		),
 		form.permissions === "trusted"
@@ -1140,6 +1154,10 @@ function renderEditor(ui) {
 								key: "sched-files-choose",
 								kind: "t-ghost",
 								iconName: "attach",
+								// The file picker is the computer's own window.
+								...(context.canChooseFiles
+									? {}
+									: { disabled: true, title: DESKTOP_ONLY }),
 							},
 						),
 						chosenFiles || form.files === "keep"
@@ -1385,8 +1403,13 @@ function renderEditor(ui) {
 				id: "sched-effort",
 			})
 		: null;
+	const atComputerOnly =
+		context.atComputer &&
+		(form.place === "cloud" ||
+			form.permissions === "trusted" ||
+			form.postMessages === true);
 	const postingField =
-		form.place !== "cloud"
+		form.place !== "cloud" && !context.atComputer
 			? h(
 					"label",
 					{ class: "lib-choice" },
@@ -1626,6 +1649,15 @@ function renderEditor(ui) {
 			notifyField,
 		),
 		more,
+		// From a browser tab on a computer, a cloud task or one that makes
+		// changes or posts is edited at the computer: say so, rather than
+		// letting Save fail.
+		atComputerOnly
+			? h("p", {
+					class: "lib-note",
+					text: "This task runs with nobody there to approve it, so it is changed in HitchQuill on the computer.",
+				})
+			: null,
 		h(
 			"div",
 			{ class: "lib-sched-actions" },
@@ -1643,13 +1675,17 @@ function renderEditor(ui) {
 					kind: "t-ghost",
 					iconName: "play",
 					key: "sched-save-run",
-					disabled: sched.saving,
+					disabled: sched.saving || atComputerOnly,
 				},
 			),
 			button(
 				sched.saving && !sched.form.runAfterSave ? "Saving…" : "Save",
 				() => void saveEditor(ui),
-				{ kind: "t-primary", key: "sched-save", disabled: sched.saving },
+				{
+					kind: "t-primary",
+					key: "sched-save",
+					disabled: sched.saving || atComputerOnly,
+				},
 			),
 		),
 	);

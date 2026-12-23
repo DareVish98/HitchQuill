@@ -152,7 +152,9 @@ export async function startHeadless(options: HeadlessOptions) {
 		),
 		env,
 		fetch: globalThis.fetch,
-		openBrowser: async () => false,
+		// A tab's https links (the dashboard) go back to the tab.
+		openBrowser: async (url) =>
+			/^https:\/\//.test(url) ? remoteOpen(url) : false,
 		clipboard: () => {
 			throw new Error(`The clipboard${ON_COMPUTER}`);
 		},

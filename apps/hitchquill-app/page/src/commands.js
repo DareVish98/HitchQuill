@@ -20,6 +20,8 @@ import {
 	toggleRemoteControl,
 } from "./account/index.js";
 
+import { inBrowserTab } from "./here.js";
+
 /** @typedef {import("./context.js").ScreenContext} ScreenContext */
 
 /** @type {Record<string, (context: ScreenContext, arg?: string) => void | Promise<void>>} */
@@ -59,9 +61,24 @@ export const COMMANDS = {
 	"hitchquill.chatCopies": () => toggleChatCopies(),
 };
 
+/** What only the person at the computer does: signing it in or out, its
+ * model provider, its updates, and whether browsers may use it. A browser
+ * tab is not offered these (in the profile menu or the search). */
+export const COMPUTER_ONLY = new Set([
+	"hitchquill.signInArtifacts",
+	"hitchquill.signOut",
+	"hitchquill.checkForUpdates",
+	"hitchquill.setupProvider",
+	"hitchquill.remoteControl",
+	"hitchquill.chatCopies",
+]);
+
 /** @param {{ command: string }} item */
 export function runnable(item) {
-	return Object.hasOwn(COMMANDS, item.command);
+	return (
+		Object.hasOwn(COMMANDS, item.command) &&
+		!(inBrowserTab() && COMPUTER_ONLY.has(item.command))
+	);
 }
 
 /** @param {ScreenContext} context @param {{ command: string, arg?: string }} item */

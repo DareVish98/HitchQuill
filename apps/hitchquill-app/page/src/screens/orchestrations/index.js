@@ -11,6 +11,7 @@ import {
 	focusedDraft,
 	restoreFocus,
 } from "@media/orchestration-ui.mjs";
+import { cityReader, groupByCity, plainError } from "./cities.js";
 import { orchestrationGrid } from "./grid.js";
 import { orchestrationDetail } from "./map.js";
 import {
@@ -104,6 +105,8 @@ class OrchestrationsScreen {
 		// (the workspace's grid would squeeze this page into one column).
 		root.className = "screen orch-screen";
 		this.removeStyles = addStyles();
+		/** The chat list's cities, for the list's city groups. */
+		this.cities = cityReader(context);
 		this.head = h("header", { class: "lib-head" });
 		this.panel = h("div", {
 			class: "lib-panel",
@@ -163,13 +166,21 @@ class OrchestrationsScreen {
 	async load(fresh = false) {
 		clearTimeout(this.timer);
 		try {
-			this.data = await this.context.request(
-				"orchestrations.list",
-				fresh ? { fresh: true } : {},
-			);
+			const [data] = await Promise.all([
+				this.context.request(
+					"orchestrations.list",
+					fresh ? { fresh: true } : {},
+				),
+				this.cities.read(),
+			]);
+			this.data = data;
 			this.error = undefined;
 		} catch (error) {
-			this.error = /** @type {Error} */ (error).message;
+			// Never a raw code: a store that cannot be read says nothing, and
+			// anything else is one plain sentence.
+			this.error = plainError(/** @type {Error} */ (error).message);
+			if (!this.error && !this.data)
+				this.data = { business: false, items: [], now: Date.now() };
 		}
 		if (this.disposed) return;
 		for (const id of [...this.stopping]) {
@@ -205,6 +216,7 @@ class OrchestrationsScreen {
 		const item = this.current();
 		this.root.classList.toggle("lib-detail", Boolean(item));
 		this.head.replaceChildren(...(item ? [] : [this.pageHead()]));
+		const listError = plainError(this.data?.error);
 		let content;
 		if (this.error && !this.data)
 			content = [errorBox(this.error, () => void this.load(true))];
@@ -223,7 +235,7 @@ class OrchestrationsScreen {
 			];
 		else content = this.list();
 		this.panel.replaceChildren(
-			...(this.data?.error ? [errorBox(this.data.error)] : []),
+			...(listError && !item ? [errorBox(listError)] : []),
 			...content.filter(Boolean),
 		);
 		restoreFocus(focused);
@@ -341,25 +353,46 @@ class OrchestrationsScreen {
 					),
 				),
 			];
-		return [
+		const groups = groupByCity(items, this.cities.current, {
+			sessions: (item) => [item.parentSessionId],
+			folder: (item) => item.folder,
+			fallback: (item) => item.folderName,
+		});
+		return groups.map((group) =>
 			h(
-				"div",
-				{ class: "lib-list" },
-				items.map((item) => {
-					const [tone, label] = item.stopped
-						? ["", "Stopped"]
-						: (ORCHESTRATION_STATE[listState(item)] ?? ["", "Idle"]);
-					return row({
-						key: `orchestration:${item.id}`,
-						lead: icon("orchestration", { size: "sm" }),
-						title: item.title || "Orchestration",
-						titleAction: () => this.show(item),
-						sub: item.objective || undefined,
-						meta: [chip(label, CHIP_TONE[tone])],
-					});
-				}),
+				"section",
+				{ class: "orch-city", "aria-label": group.name },
+				h(
+					"h2",
+					{ class: "orch-city-title" },
+					icon("folder", { size: "sm" }),
+					h("span", { text: group.name }),
+					h("span", {
+						class: "orch-city-count",
+						text: String(group.items.length),
+					}),
+				),
+				h(
+					"div",
+					{ class: "lib-list" },
+					group.items.map((item) => {
+						const [tone, label] = item.stopped
+							? ["", "Stopped"]
+							: (ORCHESTRATION_STATE[listState(item)] ?? ["", "Idle"]);
+						return row({
+							key: `orchestration:${item.id}`,
+							lead: icon("orchestration", { size: "sm" }),
+							title: item.title || "Orchestration",
+							titleAction: () => this.show(item),
+							sub: item.steps
+								? `${item.done ?? 0} of ${item.steps} ${item.steps === 1 ? "step" : "steps"}`
+								: undefined,
+							meta: [chip(label, CHIP_TONE[tone])],
+						});
+					}),
+				),
 			),
-		];
+		);
 	}
 
 	show(item) {

@@ -603,6 +603,53 @@ function runsOf(runs: ScheduledRun[], taskId: string): ScheduledRun[] {
 		.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
 
+/** The runs a task page lists by default, and the most it may ask for. */
+export const HISTORY_RUNS = 10;
+export const HISTORY_MAX = 2000;
+/** Which runs a task page's history shows. */
+export const HISTORY_FILTERS = [
+	"all",
+	"completed",
+	"failed",
+	"skipped",
+] as const;
+export type HistoryFilter = (typeof HISTORY_FILTERS)[number];
+export type HistoryQuery = { id: string; limit: number; status: HistoryFilter };
+
+/** A task's runs, newest first, filtered and cut to the page's length, with
+ * how many match in all (so the page knows whether older ones are left). */
+export function historyPage(
+	runs: readonly ScheduledRun[],
+	query: { limit: number; status: HistoryFilter },
+): { runs: ScheduledRun[]; runsTotal: number } {
+	const matching =
+		query.status === "all"
+			? runs
+			: runs.filter((run) => run.status === query.status);
+	return { runs: matching.slice(0, query.limit), runsTotal: matching.length };
+}
+
+/** What a task's runs cost over the last 7 and 30 days and since it was
+ * made, in millionths of a dollar; none when no run has a cost. */
+export function costTotals(
+	runs: ReadonlyArray<Pick<ScheduledRun, "startedAt" | "costMicros">>,
+	now: Date,
+): { d7: number; d30: number; all: number } | undefined {
+	const priced = runs.filter(
+		(run) => typeof run.costMicros === "number" && run.costMicros >= 0,
+	);
+	if (!priced.length) return undefined;
+	const since = (days: number) => now.getTime() - days * 86_400_000;
+	const sum = (from: number) =>
+		priced
+			.filter((run) => {
+				const at = Date.parse(run.startedAt);
+				return Number.isFinite(at) ? at >= from : from <= 0;
+			})
+			.reduce((total, run) => total + (run.costMicros ?? 0), 0);
+	return { d7: sum(since(7)), d30: sum(since(30)), all: sum(0) };
+}
+
 function clipText(value: string, max: number): string {
 	return value.length > max ? `${value.slice(0, max).trimEnd()}…` : value;
 }
@@ -1216,8 +1263,9 @@ export class ScheduledService {
 		});
 	}
 
-	/** Everything the Scheduled screen shows. */
-	async snapshot(): Promise<Snapshot> {
+	/** Everything the Scheduled screen shows. `history` asks for more of one
+	 * task's runs (its page's "Show older runs" and filter). */
+	async snapshot(history?: HistoryQuery): Promise<Snapshot> {
 		await this.start();
 		const now = this.now();
 		const store = await this.storeOf();
@@ -1283,6 +1331,13 @@ export class ScheduledService {
 		return {
 			tasks: rows.map(({ task, runs: own, note }) => {
 				const summary = taskSummary(task, own, now);
+				const page = historyPage(
+					own,
+					history?.id === task.id
+						? history
+						: { limit: HISTORY_RUNS, status: "all" },
+				);
+				const costs = costTotals(own, now);
 				const problem = this.notRunning(task, projects, now);
 				return {
 					id: task.id,
@@ -1325,7 +1380,12 @@ export class ScheduledService {
 								},
 							}
 						: {}),
-					runs: own.slice(0, 10),
+					runs: page.runs,
+					runsTotal: page.runsTotal,
+					...(history?.id === task.id && history.status !== "all"
+						? { runsFilter: history.status }
+						: {}),
+					...(costs ? { costs } : {}),
 					...(note ? { cloudNote: note } : {}),
 					...(task.access ? { access: task.access } : {}),
 					...(task.bundleId
@@ -1993,14 +2053,29 @@ export function startScheduled(context: HostContext): Promise<void> {
 	return scheduledService(context).start();
 }
 
+/** A task page's ask for more of its runs: which task, how many, which kind. */
+function historyField(value: unknown): HistoryQuery | undefined {
+	if (value === undefined || value === null) return undefined;
+	const input = record(value, "history");
+	return {
+		id: id(input.id, "history.id"),
+		limit:
+			input.limit === undefined
+				? HISTORY_RUNS
+				: count(input.limit, "history.limit", 1, HISTORY_MAX),
+		status:
+			optionalOneOf(input.status, "history.status", HISTORY_FILTERS) ?? "all",
+	};
+}
+
 const taskId = (input: Record<string, unknown>) => ({
 	id: id(input.id, "id"),
 });
 
 export const scheduledHandlers: Handlers = {
 	"scheduled.snapshot": handler(
-		() => ({}),
-		(_params, context) => scheduledService(context).snapshot(),
+		(input) => ({ history: historyField(input.history) }),
+		({ history }, context) => scheduledService(context).snapshot(history),
 	),
 	"scheduled.chats": handler(
 		(input) => ({ folder: optionalText(input.folder, "folder", 4096) }),

@@ -17,8 +17,19 @@ import {
 	runLine,
 	runStrip,
 } from "@media/scheduled-ui.mjs";
+import { cityReader, groupByCity } from "../orchestrations/cities.js";
 import { mountCloudRun } from "./cloud-run.js";
 import { editorDialog, newEditorState, openEditor } from "./editor.js";
+import {
+	COST_SPANS,
+	costFor,
+	FIRST_RUNS,
+	groupByDay,
+	hasOlder,
+	historyAsk,
+	MORE_RUNS,
+	RUN_FILTERS,
+} from "./history.js";
 import { button, chip, dot, errorBox, h, icon, row } from "./parts.js";
 import { screenSheet } from "./styles.js";
 
@@ -86,6 +97,16 @@ class ScheduledScreen {
 		this.failures = new Map();
 		/** Tasks whose whole answer is shown. */
 		this.expanded = new Set();
+		/** Tasks whose whole prompt (Instructions) is shown. */
+		this.promptOpen = new Set();
+		/** The open task's run history: how many runs, which kind. */
+		this.history = { id: "", limit: FIRST_RUNS, status: "all" };
+		/** The span the cost row totals. */
+		this.costSpan = "d30";
+		/** Older runs being read. */
+		this.loadingOlder = false;
+		/** The chat list's cities, for the list's city groups. */
+		this.cities = cityReader(context);
 		/** Chats of each project, for the form's chat list. */
 		this.projectChats = new Map();
 		this.pageDetail = false;
@@ -152,7 +173,7 @@ class ScheduledScreen {
 			return;
 		}
 		this.closeRun(false);
-		if (typeof arg.taskId === "string") this.detail = arg.taskId;
+		if (typeof arg.taskId === "string") this.openTask(arg.taskId, false);
 		if (arg.newTask) this.wanted = { kind: "new" };
 		else if (typeof arg.edit === "string")
 			this.wanted = { kind: "edit", id: arg.edit, more: arg.more === true };
@@ -185,7 +206,16 @@ class ScheduledScreen {
 		if (this.loading) return this.loading;
 		this.loading = (async () => {
 			try {
-				const data = await this.context.request("scheduled.snapshot");
+				const ask = historyAsk(
+					this.history.id === this.detail ? this.history : undefined,
+				);
+				const [data] = await Promise.all([
+					this.context.request(
+						"scheduled.snapshot",
+						ask ? { history: ask } : {},
+					),
+					this.cities.read(),
+				]);
 				this.data = data;
 				this.error = "";
 				this.projectChats.clear();
@@ -208,7 +238,26 @@ class ScheduledScreen {
 		return this.loading;
 	}
 
+	/** Opens a task's page, its history at the first runs again. */
+	openTask(id, draw = true) {
+		if (this.detail !== id || this.history.id !== id)
+			this.history = { id: id ?? "", limit: FIRST_RUNS, status: "all" };
+		this.detail = id;
+		if (draw) this.render();
+	}
+
+	/** More of the open task's runs, or another filter of them. */
+	async moreHistory(change) {
+		this.history = { ...this.history, id: this.detail ?? "", ...change };
+		this.loadingOlder = true;
+		this.render();
+		await this.load();
+		this.loadingOlder = false;
+		this.render();
+	}
+
 	/** The chats of a project, read once per list. @param {string} folder */
+
 	chatsFor(folder) {
 		const known = this.projectChats.get(folder);
 		if (known) return known;
@@ -548,15 +597,19 @@ class ScheduledScreen {
 		return content;
 	}
 
-	/** Tasks by project, one row each with when it runs and its state. */
+	/** Tasks by city (project), as the world map and the chat list name them,
+	 * Personal first; one row each with when it runs and its state. */
 	groups(tasks, now) {
-		const groups = new Map();
-		for (const task of tasks) {
-			const name = task.folderName || task.folder || "No folder";
-			if (!groups.has(name)) groups.set(name, []);
-			groups.get(name).push(task);
-		}
-		return [...groups].map(([name, list]) =>
+		const groups = groupByCity(tasks, this.cities.current, {
+			sessions: (task) => [
+				task.chatId,
+				task.last?.sessionId,
+				task.runs?.[0]?.sessionId,
+			],
+			folder: (task) => (task.place === "computer" ? task.folder : undefined),
+			fallback: (task) => task.folderName || task.folder || "No project",
+		});
+		return groups.map(({ name, items: list }) =>
 			h(
 				"section",
 				{ class: "lib-sched-group" },
@@ -571,8 +624,7 @@ class ScheduledScreen {
 							lead: icon("clock", { size: "sm" }),
 							title: task.name,
 							titleAction: () => {
-								this.detail = task.id;
-								this.render();
+								this.openTask(task.id);
 								this.shadow.querySelector(".sc-scroll")?.scrollTo(0, 0);
 								this.focusKey("sched-back");
 							},
@@ -604,7 +656,11 @@ class ScheduledScreen {
 			h("dd", {}, value),
 		];
 		const runs = task.runs ?? [];
-		const cost30 = costText(task.costMicros30d);
+		const filter = this.history.id === task.id ? this.history.status : "all";
+		const spanCost = costText(costFor(task, this.costSpan));
+		const anyCost = COST_SPANS.some(
+			(span) => costFor(task, span.id) !== undefined,
+		);
 
 		// Why it is not running, when that needs the person.
 		const notes = [
@@ -646,15 +702,17 @@ class ScheduledScreen {
 					key: "sched-back",
 				},
 			),
+			h("div", {
+				class: "lib-eyebrow sc-detail-eyebrow",
+				text: "SCHEDULED TASK",
+			}),
 			h(
 				"div",
-				{ class: "lib-page-head lib-detail-head" },
+				{ class: "lib-page-head lib-detail-head sc-detail-head" },
 				h(
 					"div",
 					{ class: "lib-page-heading" },
-					h("div", { class: "lib-eyebrow", text: "SCHEDULED TASK" }),
 					h("h1", { class: "lib-page-title" }, task.name),
-					task.prompt ? h("p", { class: "lib-page-about" }, task.prompt) : null,
 				),
 				h(
 					"div",
@@ -734,6 +792,7 @@ class ScheduledScreen {
 			),
 			notes.length ? h("div", { class: "sc-notes" }, notes) : null,
 			this.latest(task, now),
+			this.instructions(task),
 			h(
 				"div",
 				{ class: "lib-panel-box lib-pad" },
@@ -756,7 +815,35 @@ class ScheduledScreen {
 						task.model ? modelDisplayName(task.model) : "HitchQuill's choice",
 					),
 					fact("What it may do", permission.title),
-					cost30 ? fact("Cost", `${cost30} in 30 days`) : null,
+					anyCost
+						? fact(
+								"Cost",
+								h(
+									"span",
+									{ class: "sc-cost" },
+									h("span", { text: spanCost || "Not known" }),
+									h(
+										"select",
+										{
+											class: "lib-input sc-select",
+											"aria-label": "Cost over",
+											"data-key": `sched-cost:${task.id}`,
+											onchange: (event) => {
+												this.costSpan = event.target.value;
+												this.render();
+											},
+										},
+										COST_SPANS.map((span) =>
+											h("option", {
+												value: span.id,
+												text: span.label,
+												selected: span.id === this.costSpan,
+											}),
+										),
+									),
+								),
+							)
+						: null,
 					fact(
 						"Sign-ins",
 						task.place === "cloud"
@@ -769,39 +856,131 @@ class ScheduledScreen {
 					),
 				),
 			),
-			h("h2", { class: "lib-detail-subhead", text: "Run history" }),
+			h(
+				"div",
+				{ class: "sc-history-head" },
+				h("h2", { class: "lib-detail-subhead", text: "Run history" }),
+				h(
+					"select",
+					{
+						class: "lib-input sc-select",
+						"aria-label": "Show runs",
+						"data-key": `sched-filter:${task.id}`,
+						onchange: (event) =>
+							void this.moreHistory({
+								status: event.target.value,
+								limit: FIRST_RUNS,
+							}),
+					},
+					RUN_FILTERS.map((option) =>
+						h("option", {
+							value: option.id,
+							text: option.label,
+							selected: option.id === filter,
+						}),
+					),
+				),
+			),
 			h(
 				"div",
 				{ class: "lib-panel-box" },
 				runs.length
-					? h(
-							"div",
-							{ class: "lib-list" },
-							runs.map((run, i) => {
-								const line = runLine(run, now);
-								const [word, tone] = RUN_CHIP[line.tone] ?? [line.status, ""];
-								const open = line.sessionId
-									? () => this.openChat(line.sessionId, task)
-									: run.cloudTaskId
-										? () => this.openRun(run.cloudTaskId, task.name)
-										: undefined;
-								return row({
-									key: `sched-history:${task.id}:${i}`,
-									lead: icon("clock", { size: "sm" }),
-									title: line.when || "A run",
-									titleAction: open,
-									sub: [line.status, line.kind].filter(Boolean).join(" · "),
-									meta: [chip(word, tone)],
-								});
-							}),
+					? groupByDay(runs, now).map(([day, list]) =>
+							h(
+								"section",
+								{ class: "sc-day" },
+								h("h3", { class: "sc-day-title", text: day }),
+								h(
+									"div",
+									{ class: "lib-list" },
+									list.map((run) => {
+										const line = runLine(run, now);
+										const [word, tone] = RUN_CHIP[line.tone] ?? [
+											line.status,
+											"",
+										];
+										const open = line.sessionId
+											? () => this.openChat(line.sessionId, task)
+											: run.cloudTaskId
+												? () => this.openRun(run.cloudTaskId, task.name)
+												: undefined;
+										return row({
+											key: `sched-history:${task.id}:${run.id ?? run.startedAt}`,
+											lead: icon("clock", { size: "sm" }),
+											title: line.when || "A run",
+											titleAction: open,
+											// Each row keeps its cost (runLine puts it in its kind).
+											sub: [line.status, line.kind].filter(Boolean).join(" · "),
+											meta: [chip(word, tone)],
+										});
+									}),
+								),
+							),
 						)
 					: h(
 							"div",
 							{ class: "lib-empty" },
-							h("p", { text: "No runs yet. Run now starts its first one." }),
+							h("p", {
+								text:
+									filter === "all"
+										? "No runs yet. Run now starts its first one."
+										: "No runs of that kind.",
+							}),
 						),
 			),
+			hasOlder(task)
+				? h(
+						"div",
+						{ class: "sc-older" },
+						button(
+							this.loadingOlder ? "Loading…" : "Show older runs",
+							() =>
+								void this.moreHistory({
+									status: filter,
+									limit: runs.length + MORE_RUNS,
+								}),
+							{
+								kind: "t-ghost",
+								key: `sched-older:${task.id}`,
+								disabled: this.loadingOlder,
+								title: `${task.runsTotal - runs.length} older`,
+							},
+						),
+					)
+				: null,
 		];
+	}
+
+	/** What the task asks, in a card of its own: its paragraphs and line
+	 * breaks kept, about six lines until it is opened. */
+	instructions(task) {
+		if (!task.prompt) return null;
+		const open = this.promptOpen.has(task.id);
+		const long = task.prompt.split("\n").length > 6 || task.prompt.length > 480;
+		return h(
+			"section",
+			{ class: "lib-panel-box sc-instructions" },
+			h("h2", { class: "sc-card-title", text: "Instructions" }),
+			h("div", {
+				class: `sc-prompt${long && !open ? " is-cut" : ""}`,
+				text: task.prompt,
+			}),
+			long
+				? button(
+						open ? "Show less" : "Show all",
+						() => {
+							if (open) this.promptOpen.delete(task.id);
+							else this.promptOpen.add(task.id);
+							this.render();
+						},
+						{
+							kind: "t-ghost",
+							key: `sched-prompt-more:${task.id}`,
+							attrs: { "aria-expanded": open ? "true" : "false" },
+						},
+					)
+				: null,
+		);
 	}
 
 	/** The latest run: its answer and what it left (a chat, a log, a merge

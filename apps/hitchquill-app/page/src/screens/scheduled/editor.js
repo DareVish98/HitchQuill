@@ -1530,7 +1530,7 @@ function renderEditor(ui) {
 				h("textarea", {
 					id: "sched-prompt",
 					class: "lib-input lib-sched-prompt",
-					rows: "4",
+					rows: "14",
 					"data-key": "sched-prompt",
 					"aria-label": "What should it do?",
 					placeholder:

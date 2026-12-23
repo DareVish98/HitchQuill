@@ -25,8 +25,10 @@ function daemon(initial: Array<Record<string, unknown>> = []) {
 		initial.map((server) => [server.id as string, server]),
 	);
 	const calls: string[] = [];
+	const refuse = new Set<string>();
 	return {
 		calls,
+		refuse,
 		servers,
 		async listMcp() {
 			return [...servers.values()];
@@ -41,6 +43,20 @@ function daemon(initial: Array<Record<string, unknown>> = []) {
 				},
 			});
 			return { registered: true };
+		},
+		async setMcpState({
+			id,
+			action,
+		}: {
+			id: string;
+			action: "reconnect" | "auth-required";
+		}) {
+			calls.push(`${action} ${id}`);
+			if (action === "reconnect" && refuse.has(id))
+				throw new Error("MCP HTTP returned 401 [sent: no credential]");
+			const server = servers.get(id);
+			if (server) server.health = { state: "auth-required" };
+			return {};
 		},
 		async removeMcp({ id }: { id: string }) {
 			calls.push(`remove ${id}`);
@@ -92,8 +108,49 @@ describe("syncMcpServers", () => {
 			}),
 		);
 		const result = await syncMcpServers(client, home, home);
-		expect(result).toEqual({ registered: ["a"], removed: ["b"], failed: [] });
+		expect(result).toEqual({
+			registered: ["a"],
+			removed: ["b"],
+			failed: [],
+			reconnected: [],
+		});
 		expect(client.servers.has("other")).toBe(true);
+	});
+
+	it("reconnects a kept server that dropped when the last window closed", async () => {
+		await writeFile(
+			userFile(),
+			JSON.stringify({ mcpServers: { a: { url: "https://a.example/mcp" } } }),
+		);
+		const client = daemon();
+		await syncMcpServers(client, home, home);
+		(client.servers.get("a") as Record<string, unknown>).health = {
+			state: "disconnected",
+		};
+		const result = await syncMcpServers(client, home, home);
+		expect(result.reconnected).toEqual(["a"]);
+		expect(client.calls).toEqual(["register a", "reconnect a"]);
+		const again = await syncMcpServers(client, home, home);
+		expect(again.reconnected).toEqual([]);
+	});
+
+	it("marks a dropped server that wants a sign-in as needing one", async () => {
+		await writeFile(
+			userFile(),
+			JSON.stringify({ mcpServers: { a: { url: "https://a.example/mcp" } } }),
+		);
+		const client = daemon();
+		await syncMcpServers(client, home, home);
+		(client.servers.get("a") as Record<string, unknown>).health = {
+			state: "disconnected",
+		};
+		client.refuse.add("a");
+		await syncMcpServers(client, home, home);
+		expect(client.calls).toEqual([
+			"register a",
+			"reconnect a",
+			"auth-required a",
+		]);
 	});
 
 	it("leaves the servers alone while their file is broken", async () => {

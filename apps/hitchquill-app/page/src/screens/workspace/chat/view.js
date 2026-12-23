@@ -12,6 +12,8 @@ import {
 	transcriptMatches,
 } from "@media/chat-ui.mjs";
 import { icon } from "@media/icons.mjs";
+import { pageHosts } from "../../../host.js";
+import { moveChat } from "../../../hosts.js";
 import { Approvals } from "./approvals.js";
 import { Composer } from "./composer.js";
 import { FollowUps } from "./followups.js";
@@ -103,6 +105,8 @@ export class ChatView {
 		this.tasks = new Tasks(this);
 		this.mockups = new Mockups(this);
 		this.followUps = new FollowUps(this);
+		/** A copy from a computer that is off: read, not written. */
+		this.readOnly = false;
 		this.composer = new Composer(this);
 		this.defaultPermission = this.business ? "acceptEdits" : "review";
 		this.composer.setPermission(this.defaultPermission);
@@ -287,6 +291,7 @@ export class ChatView {
 		this.folder = folder;
 		this.sessionId = undefined;
 		this.reset();
+		this.setReadOnly(undefined);
 		this.title.textContent = "New chat";
 		this.$("thread-meta").textContent = "";
 		this.setFolder(folder);
@@ -306,6 +311,7 @@ export class ChatView {
 		this.folder = folder;
 		this.sessionId = sessionId;
 		this.reset();
+		this.setReadOnly(undefined);
 		this.setFolder(folder);
 		this.setStatus("Loading…");
 		/** @type {any} */
@@ -322,6 +328,7 @@ export class ChatView {
 			this.setBanner("This chat no longer exists.", "warning");
 			return;
 		}
+		this.setReadOnly(chat);
 		this.title.textContent = chat.title || "New chat";
 		this.$("thread-meta").textContent = chat.updatedAt
 			? formatRelativeTime(Date.parse(chat.updatedAt))
@@ -1249,6 +1256,68 @@ export class ChatView {
 		banner.append(
 			btn("Dismiss", () => this.setBanner(""), "t-btn banner-dismiss"),
 		);
+	}
+
+	/**
+	 * A chat copied from a computer that is off (hosts.js) reads but takes no
+	 * message: no composer, and a bar that says so with Continue in Cloud.
+	 * @param {any} chat the open payload, or undefined for a chat here
+	 */
+	setReadOnly(chat) {
+		const offline = chat?.readOnly ? chat.offline : undefined;
+		const was = this.readOnly;
+		this.readOnly = Boolean(chat?.readOnly);
+		this.$("composer").hidden = this.readOnly;
+		if (!this.readOnly) {
+			if (was) this.hideActionBanner();
+			return;
+		}
+		const name = offline?.name || "That computer";
+		const when = chat.updatedAt
+			? ` saved ${formatRelativeTime(Date.parse(chat.updatedAt))}`
+			: "";
+		const moved = chat.movedTo;
+		const cloud = pageHosts()
+			?.list()
+			.find((host) => host.environment === "cloud");
+		this.showActionBanner(
+			moved
+				? `${name} is off. This chat continues in ${moved.name}.`
+				: `${name} is off. This is the copy${when}.`,
+			cloud && !moved
+				? [
+						{
+							label: "Continue in Cloud",
+							primary: true,
+							run: () => void this.continueCopyIn(cloud.id),
+						},
+					]
+				: [],
+		);
+	}
+
+	/** Carries this copied chat on in the cloud and opens it there.
+	 * @param {string} hostId */
+	async continueCopyIn(hostId) {
+		const hosts = pageHosts();
+		const sessionId = this.sessionId;
+		if (!hosts || !sessionId) return;
+		this.context.toast("Moving the chat to the cloud…");
+		try {
+			const moved = await moveChat(
+				hosts,
+				{ folder: this.folder ?? "", sessionId },
+				hostId,
+			);
+			for (const note of /** @type {any} */ (moved).notes ?? [])
+				this.context.toast(String(note));
+			this.context.navigate("workspace", {
+				sessionId: moved.sessionId,
+				folder: moved.folder,
+			});
+		} catch (error) {
+			this.context.toast(`Could not move it: ${messageOf(error)}`);
+		}
 	}
 
 	/** @param {string} text @param {{ label: string, run: () => void, primary?: boolean }[]} buttons */

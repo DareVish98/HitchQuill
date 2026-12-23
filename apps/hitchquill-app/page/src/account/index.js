@@ -146,6 +146,7 @@ export async function startAccount(screenContext) {
 		else void signInGate();
 	}
 	void watchRemoteControl(ctx);
+	void refreshChatCopies(ctx);
 }
 
 /** "Use this computer from the browser" (docs/web-app.md): its state, kept
@@ -271,6 +272,53 @@ export async function toggleRemoteControl() {
 		);
 	} catch (error) {
 		tell(`Couldn't turn it on. ${error.message}`, { tone: "error" });
+	}
+}
+
+/** "Keep a copy of this computer's chats on the server": so its chats show,
+ * read-only, in the browser and the cloud while it is off. Only at the
+ * computer, and only with a server that has cloud workspaces. */
+let copies =
+	/** @type {{ available: boolean, enabled: boolean } | undefined} */ (
+		undefined
+	);
+
+/** @param {ScreenContext} screenContext */
+async function refreshChatCopies(screenContext) {
+	if (screenContext.info.remote) return;
+	copies = await screenContext
+		.request("chatCopies.status")
+		.catch(() => undefined);
+	changed();
+}
+
+/** Turns the server's copy of this computer's chats on or off. */
+export async function toggleChatCopies() {
+	const ctxNow = context();
+	if (!copies?.available) return;
+	if (copies.enabled) {
+		const choice = await ctxNow.prompt({
+			kind: "choice",
+			title: "Stop keeping a copy of this computer's chats on the server?",
+			prompt:
+				"The copies already on the server are deleted. While this computer is off, its chats no longer show in the browser or the cloud, and can't be continued there.",
+			buttons: ["Turn off"],
+			tone: "warning",
+		});
+		if (!choice || !("index" in choice)) return;
+	}
+	try {
+		copies = await ctxNow.request("chatCopies.set", {
+			enabled: !copies.enabled,
+		});
+		changed();
+		tell(
+			copies?.enabled
+				? "This computer's chats are copied to the server, readable only by you."
+				: "This computer's chats are no longer copied, and its copies are deleted.",
+		);
+	} catch (error) {
+		tell(`Couldn't change it. ${error.message}`, { tone: "error" });
 	}
 }
 
@@ -506,6 +554,20 @@ export function profileItems(runnable) {
 			section: "settings",
 		});
 	}
+	if (!inBrowser && copies?.available) {
+		const at = items.findIndex((item) => item.section !== "settings");
+		items.splice(at < 0 ? items.length : at, 0, {
+			id: "chatCopies",
+			label: copies.enabled
+				? "Stop copying this computer's chats to the server"
+				: "Keep a copy of this computer's chats on the server",
+			description: copies.enabled
+				? "On · its chats show in the browser while it is off"
+				: "Off · its chats show elsewhere only while it is on",
+			command: "hitchquill.chatCopies",
+			section: "settings",
+		});
+	}
 	return items;
 }
 
@@ -528,6 +590,7 @@ export function toggleProfile(anchor, options) {
 		return;
 	}
 	void refreshAccount(true).catch(() => undefined);
+	void refreshChatCopies(context());
 	const items = profileItems(options.runnable);
 	anchor.classList.add("open");
 	closeProfile = openHitchQuillProfile(

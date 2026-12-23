@@ -18,6 +18,7 @@
 
 import type { HitchQuillClient, RunHandle } from "@hitchquill/client";
 import { PromptParams, type Session } from "@hitchquill/protocol";
+import { copyDeleted, turnEnded } from "./chat-copies.js";
 import {
 	count,
 	flag,
@@ -413,6 +414,8 @@ async function stream(
 		});
 	} finally {
 		runs.delete(runId);
+		// The server's copy of the chat follows the turn (chat-copies.ts).
+		turnEnded(context, folder, sessionId);
 	}
 }
 
@@ -695,12 +698,14 @@ export const chatHandlers: Handlers = {
 			return { id: session.id, title: session.title, sideChat };
 		},
 	),
-	"chat.delete": handler(where, async ({ folder, sessionId }, context) =>
-		(await clientFor(context, folder)).deleteSession({
+	"chat.delete": handler(where, async ({ folder, sessionId }, context) => {
+		const result = await (await clientFor(context, folder)).deleteSession({
 			sessionId,
 			includeChildren: false,
-		}),
-	),
+		});
+		void copyDeleted(context, sessionId);
+		return result;
+	}),
 	"chat.compact": handler(where, async ({ folder, sessionId }, context) =>
 		(await clientFor(context, folder)).compactSession(sessionId),
 	),

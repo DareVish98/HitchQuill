@@ -154,7 +154,7 @@ export function mcpConfigPath(): string {
 
 /** Writes the switched-on catalog servers into the MCP config, leaving the
  * person's own servers alone. */
-async function syncConnectors(context: HostContext): Promise<void> {
+export async function syncConnectors(context: HostContext): Promise<void> {
 	const enabled = new Set(context.settings.get<string[]>(ENABLED) ?? []);
 	const path = mcpConfigPath();
 	let existing: { mcpServers?: Record<string, Record<string, unknown>> } = {};

@@ -113,6 +113,36 @@ const own = (record: object, key: string) => Object.hasOwn(record, key);
 const sameCode = (a: string, b: string) =>
 	a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
+/** This computer's id for the server, and the secret that proves it is
+ * this computer (the server keeps only a hash): kept in the host's settings,
+ * made on first use. The relay's line and the server's chat copies
+ * (chat-copies.ts) use the same one. `fixed` is a workspace's server-chosen id. */
+export async function ownComputerIdentity(
+	context: HostContext,
+	fresh = false,
+	fixed?: string,
+): Promise<{ computerId: string; secret: string }> {
+	let id = fixed ?? context.settings.get<string>("computerId");
+	let secret = context.settings.get<string>("computerSecret");
+	if (fixed && !fresh) {
+		if (!secret || !/^[A-Za-z0-9_-]{43}$/.test(secret)) {
+			secret = randomBytes(32).toString("base64url");
+			await context.settings.set("computerSecret", secret);
+		}
+		return { computerId: fixed, secret };
+	}
+	if (fresh || !id || !/^[0-9a-f-]{36}$/.test(id)) {
+		id = randomUUID();
+		secret = undefined;
+		await context.settings.set("computerId", id);
+	}
+	if (!secret || !/^[A-Za-z0-9_-]{43}$/.test(secret)) {
+		secret = randomBytes(32).toString("base64url");
+		await context.settings.set("computerSecret", secret);
+	}
+	return { computerId: id, secret };
+}
+
 export function remoteControlService(options: {
 	context: HostContext;
 	handlers: Handlers;
@@ -191,25 +221,7 @@ export function remoteControlService(options: {
 	async function computerIdentity(
 		fresh = false,
 	): Promise<{ computerId: string; secret: string }> {
-		let id = options.computerId ?? context.settings.get<string>("computerId");
-		let secret = context.settings.get<string>("computerSecret");
-		if (options.computerId && !fresh) {
-			if (!secret || !/^[A-Za-z0-9_-]{43}$/.test(secret)) {
-				secret = randomBytes(32).toString("base64url");
-				await context.settings.set("computerSecret", secret);
-			}
-			return { computerId: options.computerId, secret };
-		}
-		if (fresh || !id || !/^[0-9a-f-]{36}$/.test(id)) {
-			id = randomUUID();
-			secret = undefined;
-			await context.settings.set("computerId", id);
-		}
-		if (!secret || !/^[A-Za-z0-9_-]{43}$/.test(secret)) {
-			secret = randomBytes(32).toString("base64url");
-			await context.settings.set("computerSecret", secret);
-		}
-		return { computerId: id, secret };
+		return ownComputerIdentity(context, fresh, options.computerId);
 	}
 
 	async function read(): Promise<RemoteControlState> {

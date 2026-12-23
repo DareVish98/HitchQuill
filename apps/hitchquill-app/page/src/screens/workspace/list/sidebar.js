@@ -573,8 +573,17 @@ export class ChatList {
 	 * @param {Chat} chat @returns {PopoverItem[]} */
 	continueItems(chat) {
 		const hosts = pageHosts();
-		if (!hosts || hosts.hosts.length < 2 || /** @type {any} */ (chat).movedTo)
-			return [];
+		if (!hosts || /** @type {any} */ (chat).movedTo) return [];
+		// A computer that is off: its chat can only go to the cloud.
+		if (/** @type {any} */ (chat).offline)
+			return hosts
+				.list()
+				.filter((host) => host.environment === "cloud")
+				.map((host) => ({
+					label: "Continue in Cloud",
+					run: () => void this.continueIn(chat, host.id),
+				}));
+		if (hosts.hosts.length < 2) return [];
 		const home = /** @type {any} */ (chat).host ?? hosts.primary?.id;
 		return hosts
 			.list()
@@ -664,6 +673,12 @@ export class ChatList {
 
 	/** A chat's menu, as HitchQuill Code's right-click menu on a chat. @param {Chat} chat @returns {PopoverItem[]} */
 	chatMenu(chat) {
+		// A copy from a computer that is off: nothing here changes it.
+		if (/** @type {any} */ (chat).offline)
+			return [
+				{ label: "Open", run: () => this.open(chat) },
+				...this.continueItems(chat),
+			];
 		const pinned = this.data?.pinned.includes(chat.id);
 		const folders = (this.data?.folders ?? []).filter(
 			(folder) => folder.city === chat.city,
@@ -1980,14 +1995,16 @@ export class ChatList {
 		// With several places (the cloud workspace, computers), each city says
 		// where its chats run.
 		const place = /** @type {any} */ (city).environmentName;
-		if (place && (pageHosts()?.hosts.length ?? 0) > 1) {
+		const offline = Boolean(/** @type {any} */ (city).offline);
+		if (place && (offline || (pageHosts()?.hosts.length ?? 0) > 1)) {
 			const where = element(
 				"span",
-				"city-tag city-place",
+				offline ? "city-tag city-place city-offline" : "city-tag city-place",
 				/** @type {any} */ (city).environment === "cloud" ? "Cloud" : place,
 			);
-			where.title =
-				/** @type {any} */ (city).environment === "cloud"
+			where.title = offline
+				? "This computer is off. Its chats show from the copy on the server, read-only."
+				: /** @type {any} */ (city).environment === "cloud"
 					? "Runs on the team server, with your computer off too"
 					: `Runs on ${place}`;
 			trail.append(where);

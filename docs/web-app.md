@@ -272,6 +272,30 @@ Each is one PR, tests passing and the full lint clean.
   page's own transport and the headless host end to end (an unpaired tab
   hears nothing and cannot pair without the code).
 
+- **Server copy of computer chats and the synced Library**
+  (`chat-copies.ts`, `chat-copy-routes.ts`, migration `0044_chat_copies.sql`;
+  docs/design/cloud-workspace.md section 5). Everything a person wrote is
+  sealed with `HITCHQUILL_SECRET_KEYS`, bound to the person and the row; only
+  their own app token, browser session or cloud workspace reads it, never a
+  task's token or an admin route. Without a key the routes answer 503.
+  - `PUT /v1/chat-copies/:computerId/:sessionId` `{summary, bundle}`: the
+    chat's export at the end of a turn, from one of the person's own
+    computers (not the cloud, not a workspace token). 12 MiB per chat, 2000
+    per person (the least recently updated go).
+  - `GET /v1/chat-copies` (summaries, with each computer's name and whether
+    it is online), `GET /v1/chat-copies/:computerId/:sessionId` (with the
+    export), `DELETE` of one copy or of `/v1/chat-copies/:computerId` (the
+    switch turned off). Forgetting a computer deletes its copies.
+  - `POST /v1/chat-copies/:computerId/:sessionId/moved` `{to}` when a chat of
+    a computer that is off continues in the cloud, and
+    `GET /v1/chat-copies/:computerId/moved`, which that computer reads when it
+    is back so the old chat takes no more messages.
+  - `GET /v1/library-items?since=` and `PUT /v1/library-items`
+    `{from, items}`: memory, skills, agents and the connector list (never
+    sign-ins), the last change winning per item; an older change comes back
+    as `stale` with what the server has. `since` compares when the server
+    took an item, so a place with a slow clock is still seen.
+
 ## How to use it
 
 - **From the desktop app**: profile menu → "Use this computer from the

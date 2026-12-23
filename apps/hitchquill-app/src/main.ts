@@ -11,10 +11,12 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { registerAdminScheme, serveAdmin } from "./admin-protocol.js";
 import { accountService } from "./host/account.js";
 import { browserRequest, isBrowserRequest } from "./host/browser.js";
+import { startChatCopies } from "./host/chat-copies.js";
 import { watchMcpTokens } from "./host/connector-auth.js";
 import { dispatch } from "./host/dispatch.js";
 import { Folders } from "./host/folders.js";
 import { allHandlers } from "./host/index.js";
+import { startLibrarySync } from "./host/library-sync.js";
 import { syncMcpServers } from "./host/mcp-sync.js";
 import { PeersBridge, peersBrowserId } from "./host/peers.js";
 import { isRemote, remoteOpen } from "./host/remote.js";
@@ -309,6 +311,10 @@ app.whenReady().then(async () => {
 	setInterval(() => void peers.list().catch(() => undefined), 60_000).unref();
 	// Cloud tasks a team server holds show in Scheduled, as in HitchQuill Code.
 	useScheduledCloud(appScheduledCloud(context));
+	// The server's copy of this computer's chats, and the Library kept the
+	// same in every place (docs/design/cloud-workspace.md).
+	startChatCopies(context, { log: (message) => console.log(message) });
+	startLibrarySync(context, { log: (message) => console.log(message) });
 	// Scheduled tasks run from launch, not from when the screen first opens.
 	void startScheduled(context).catch((error) =>
 		console.log(`[scheduled] not started: ${String(error)}`),

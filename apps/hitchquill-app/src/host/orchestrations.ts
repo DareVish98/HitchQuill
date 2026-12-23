@@ -835,6 +835,23 @@ const onChat = (input: Record<string, unknown>) => ({
 	sessionId: id(input.sessionId, "sessionId"),
 });
 
+/** History encrypted with a key this computer no longer has. */
+export function lockedHistory(error: unknown): boolean {
+	const code = (error as { code?: unknown } | undefined)?.code;
+	const text = `${typeof code === "string" ? code : ""} ${(error as Error | undefined)?.message ?? ""}`;
+	return /SESSION_STORE_KEY_(MISSING|MISMATCH|INVALID)|RUN_STORE_KEY_(MISSING|MISMATCH)/.test(
+		text,
+	);
+}
+
+/** An error as a sentence, without a leading error code. */
+function plainError(error: unknown): string {
+	return String((error as Error | undefined)?.message ?? error).replace(
+		/^[A-Z][A-Z0-9_]{3,}:\s*/,
+		"",
+	);
+}
+
 // ---------------------------------------------------------------- handlers
 
 export const orchestrationHandlers: Handlers = {
@@ -856,7 +873,11 @@ export const orchestrationHandlers: Handlers = {
 					))
 						items.push(listItem(entry, summary));
 				} catch (error) {
-					failures.push(`${entry.name}: ${(error as Error).message}`);
+					// A folder whose old history is locked with a key this computer
+					// no longer has: nothing in it can be read, and a banner of
+					// error codes helps nobody. The rest of the list still shows.
+					if (lockedHistory(error)) continue;
+					failures.push(`${entry.name}: ${plainError(error)}`);
 				}
 			}
 			items.sort((a, b) =>

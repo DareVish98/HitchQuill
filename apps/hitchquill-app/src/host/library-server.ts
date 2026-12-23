@@ -129,6 +129,23 @@ export async function catalog(context: HostContext): Promise<{
 	};
 }
 
+/** How often the team's connector list is fetched again in the background. */
+export const CATALOG_REFRESH_MS = 5 * 60_000;
+let catalogRefreshedAt = 0;
+
+/** Keeps the team's switched-on connectors in the MCP config without the
+ * Connectors page being open: another program (an older HitchQuill window,
+ * an editor) can rewrite that file without them, and the agents then drop
+ * those servers. At most every few minutes; a failure waits for the next. */
+export async function keepConnectors(
+	context: HostContext,
+	now = Date.now(),
+): Promise<void> {
+	if (now - catalogRefreshedAt < CATALOG_REFRESH_MS) return;
+	catalogRefreshedAt = now;
+	await catalog(context).catch(() => undefined);
+}
+
 export async function setConnector(
 	context: HostContext,
 	id: string,

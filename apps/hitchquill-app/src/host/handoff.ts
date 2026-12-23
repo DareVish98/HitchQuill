@@ -16,6 +16,7 @@
  */
 import { mkdir } from "node:fs/promises";
 import { basename, resolve } from "node:path";
+import type { Session } from "@hitchquill/protocol";
 import {
 	defaultRun,
 	httpsRepositoryUrl,
@@ -126,6 +127,96 @@ async function repoOf(
 		...(snapshot.branch ? { branch: snapshot.branch } : {}),
 		commit: snapshot.commit,
 		snapshot: Boolean(snapshot.branch),
+	};
+}
+
+/** Where the chat's work is as far as it is pushed, never pushing anything:
+ * for the server's copy of a chat (chat-copies.ts), made after every turn
+ * while the person works. Another host picks up the upstream branch (or the
+ * last pushed commit); what is only on this computer stays here. */
+async function pushedRepoOf(path: string): Promise<HandoffRepo | undefined> {
+	const git = async (args: string[]) =>
+		(await deps.run("git", args, { cwd: path }).catch(() => "")).trim();
+	const origin = await git(["remote", "get-url", "origin"]);
+	if (!origin) return undefined;
+	let remote: string;
+	try {
+		remote = httpsRepositoryUrl(origin);
+	} catch {
+		return undefined;
+	}
+	const upstream = await git([
+		"rev-parse",
+		"--abbrev-ref",
+		"--symbolic-full-name",
+		"@{u}",
+	]);
+	const branch = upstream.startsWith("origin/")
+		? upstream.slice("origin/".length)
+		: undefined;
+	const commit =
+		(upstream ? await git(["merge-base", "HEAD", "@{u}"]) : "") ||
+		(await git(["merge-base", "HEAD", "origin/HEAD"]));
+	if (!COMMIT.test(commit)) return undefined;
+	return {
+		remote,
+		...(branch && BRANCH.test(branch) ? { branch } : {}),
+		commit,
+		snapshot: false,
+	};
+}
+
+/**
+ * The chat as a bundle another host can import. `move` (Continue in…)
+ * pushes a snapshot of unpushed work; `copy` (the server's copy) only says
+ * what is already pushed. Undefined when the chat is too long to carry.
+ */
+export async function bundleFor(
+	context: HostContext,
+	folder: string | undefined,
+	sessionId: string,
+	mode: "move" | "copy",
+): Promise<
+	| {
+			bundle: HandoffBundle;
+			session: Session;
+	  }
+	| undefined
+> {
+	const client = await context.client(folder);
+	const session = await client.getSession(sessionId);
+	if (!session) throw new RequestError("That chat is gone");
+	if (mode === "move" && session.runs.some((run) => LIVE.has(run.status)))
+		throw new RequestError("Stop this chat before moving it");
+	const exported = await client.exportSession({
+		sessionId,
+		format: "json",
+		shareSafe: true,
+	});
+	if (exported.content.length > MAX_EXPORT_CHARS) return undefined;
+	const home = await homeOf(context);
+	const where = session.workLocation?.path ?? folder;
+	const repo =
+		where && where !== home
+			? mode === "move"
+				? await repoOf(where, sessionId)
+				: await pushedRepoOf(where)
+			: undefined;
+	const environment = environmentOf(context);
+	return {
+		session,
+		bundle: {
+			version: 1,
+			title: session.title || "Chat",
+			session: exported.content,
+			...(repo ? { repo } : {}),
+			from: {
+				environment: environment.kind,
+				name: environment.name,
+				folder: folder ?? home ?? "",
+				sessionId,
+			},
+		},
 	};
 }
 
@@ -241,38 +332,12 @@ export const handoffHandlers: Handlers = {
 		}),
 		async ({ folder, sessionId }, context) => {
 			refuseIfMoved(context, sessionId);
-			const client = await context.client(folder);
-			const session = await client.getSession(sessionId);
-			if (!session) throw new RequestError("That chat is gone");
-			if (session.runs.some((run) => LIVE.has(run.status)))
-				throw new RequestError("Stop this chat before moving it");
-			const exported = await client.exportSession({
-				sessionId,
-				format: "json",
-				shareSafe: true,
-			});
-			if (exported.content.length > MAX_EXPORT_CHARS)
+			const made = await bundleFor(context, folder, sessionId, "move");
+			if (!made)
 				throw new RequestError(
 					"This chat is too long to move. Compact it first, or fork the part you need.",
 				);
-			const home = await homeOf(context);
-			const where = session.workLocation?.path ?? folder;
-			const repo =
-				where && where !== home ? await repoOf(where, sessionId) : undefined;
-			const environment = environmentOf(context);
-			const bundle: HandoffBundle = {
-				version: 1,
-				title: session.title || "Chat",
-				session: exported.content,
-				...(repo ? { repo } : {}),
-				from: {
-					environment: environment.kind,
-					name: environment.name,
-					folder: folder ?? home ?? "",
-					sessionId,
-				},
-			};
-			return { bundle };
+			return { bundle: made.bundle };
 		},
 	),
 	"chat.handoff.import": handler(

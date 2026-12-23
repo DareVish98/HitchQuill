@@ -15,6 +15,18 @@ export const CITY_SEPARATOR = "~";
 /** Requests every host answers, merged into one answer. */
 const MERGED = new Set(["workspace.list"]);
 
+/** The host id of a chat kept on the server for a computer that is off
+ * (docs/design/cloud-workspace.md, "When a computer is off"). */
+export const COPY_PREFIX = "copy:";
+
+/** What a chat copied from a computer that is off still answers. Anything
+ * else would change the chat, and it lives on that computer. */
+const COPY_READS = {
+	"chat.older": () => ({ messages: [] }),
+	"chat.usage": () => null,
+	"chat.follow": () => null,
+};
+
 /**
  * @typedef {{ request(message: Record<string, unknown>): Promise<any>, onEvent(listener: (message: any) => void): () => void }} Bridge
  * @typedef {{ id: string, name: string, environment: "cloud" | "computer", bridge: Bridge }} Host
@@ -32,6 +44,9 @@ export class Hosts {
 		this.listeners = new Set();
 		/** host id -> its event subscription */
 		this.unsubscribe = new Map();
+		/** session id -> the server's copy of that chat, for a computer that
+		 * is off. @type {Map<string, { computerId: string, computerName: string, sessionId: string }>} */
+		this.copies = new Map();
 	}
 
 	get primary() {
@@ -154,12 +169,137 @@ export class Hosts {
 	/** @param {Record<string, unknown>} message */
 	async request(message) {
 		const kind = String(message?.kind ?? "");
-		if (MERGED.has(kind) && this.hosts.length > 1 && message.host === undefined)
+		const copy = this.copyFor(message);
+		if (copy) return this.fromCopy(copy, kind);
+		if (MERGED.has(kind) && this.hosts.length > 0 && message.host === undefined)
 			return this.merged(message);
 		const { host, message: forHost } = this.route(message);
 		const answer = await host.bridge.request(forHost);
 		this.learn(host, kind, forHost, answer);
 		return this.prefixed(host, kind, answer);
+	}
+
+	/** The server's copy a request is about, if its chat is one.
+	 * @param {Record<string, unknown>} message */
+	copyFor(message) {
+		const named = message?.host;
+		if (typeof named === "string" && named.startsWith(COPY_PREFIX)) {
+			const copy =
+				typeof message.sessionId === "string"
+					? this.copies.get(message.sessionId)
+					: undefined;
+			if (copy) return copy;
+			throw new Error("That computer is off");
+		}
+		if (typeof named === "string") return undefined;
+		const sessionId = message?.sessionId;
+		if (typeof sessionId !== "string") return undefined;
+		const copy = this.copies.get(sessionId);
+		// A chat whose computer is back is that computer's again.
+		if (!copy || this.host(copy.computerId)) return undefined;
+		return copy;
+	}
+
+	/** A request about a copied chat: the primary host reads it from the
+	 * server; nothing changes it.
+	 * @param {{ computerId: string, computerName: string, sessionId: string }} copy @param {string} kind */
+	async fromCopy(copy, kind) {
+		const primary = this.primary;
+		if (!primary) throw new Error("Not connected yet");
+		if (kind === "chat.open") {
+			const view = await primary.bridge.request({
+				kind: "chatCopies.view",
+				computerId: copy.computerId,
+				sessionId: copy.sessionId,
+			});
+			return view
+				? {
+						...view,
+						readOnly: true,
+						offline: view.offline ?? {
+							computerId: copy.computerId,
+							name: copy.computerName,
+						},
+					}
+				: view;
+		}
+		const read = /** @type {Record<string, () => unknown>} */ (COPY_READS)[
+			kind
+		];
+		if (read) return read();
+		throw new Error(
+			`${copy.computerName} is off. Continue in Cloud to carry on.`,
+		);
+	}
+
+	/** The chats of computers that are off, from the server's copies, as the
+	 * sidebar lists chats: one city per computer and folder, marked offline.
+	 * A computer that is connected lists its own chats instead.
+	 * @param {any[]} copies */
+	copyList(copies) {
+		this.copies.clear();
+		/** @type {Map<string, any>} */
+		const cities = new Map();
+		const chats = [];
+		for (const copy of copies) {
+			if (
+				typeof copy?.computerId !== "string" ||
+				typeof copy?.sessionId !== "string" ||
+				this.host(copy.computerId)
+			)
+				continue;
+			const summary = copy.summary ?? {};
+			const name = String(copy.computerName || "Computer");
+			const folder = String(summary.folder ?? "");
+			const key = `${COPY_PREFIX}${copy.computerId}${CITY_SEPARATOR}${folder}`;
+			const host = `${COPY_PREFIX}${copy.computerId}`;
+			if (!cities.has(key))
+				cities.set(key, {
+					key,
+					name: String(summary.folderName || folder.split("/").pop() || name),
+					accent: "",
+					personal: false,
+					folder,
+					live: false,
+					more: 0,
+					host,
+					environment: "computer",
+					environmentName: `${name} · offline`,
+					offline: true,
+				});
+			this.copies.set(copy.sessionId, {
+				computerId: copy.computerId,
+				computerName: name,
+				sessionId: copy.sessionId,
+			});
+			const at = String(copy.updatedAt ?? summary.updatedAt ?? "");
+			chats.push({
+				id: copy.sessionId,
+				sessionId: copy.sessionId,
+				title: String(summary.title || "Chat"),
+				city: key,
+				folder,
+				status: "idle",
+				activityAt: at,
+				updatedAt: at,
+				createdAt: at,
+				host,
+				offline: true,
+				environment: "computer",
+				environmentName: name,
+				computerId: copy.computerId,
+				...(summary.lastText ? { preview: String(summary.lastText) } : {}),
+				...(copy.movedTo
+					? {
+							movedTo: {
+								name: String(copy.movedTo.name ?? ""),
+								sessionId: String(copy.movedTo.sessionId ?? ""),
+							},
+						}
+					: {}),
+			});
+		}
+		return { cities: [...cities.values()], chats };
 	}
 
 	/** Remembers which host has a folder or chat, from what it answered.
@@ -235,6 +375,15 @@ export class Hosts {
 	 * @param {Record<string, unknown>} message */
 	async merged(message) {
 		const kind = String(message.kind);
+		const primary = this.primary;
+		const copies = primary
+			? primary.bridge
+					.request({ kind: "chatCopies.list" })
+					.then((answer) =>
+						Array.isArray(answer?.copies) ? answer.copies : [],
+					)
+					.catch(() => [])
+			: Promise.resolve([]);
 		const answers = await Promise.all(
 			this.hosts.map(async (host) => {
 				try {
@@ -247,7 +396,9 @@ export class Hosts {
 				}
 			}),
 		);
+		const first = answers.find((entry) => entry.host === primary)?.answer;
 		const out = {
+			...(first && typeof first === "object" ? first : {}),
 			cities: /** @type {any[]} */ ([]),
 			chats: /** @type {any[]} */ ([]),
 			folders: /** @type {any[]} */ ([]),
@@ -271,6 +422,9 @@ export class Hosts {
 				if (answer.detail) /** @type {any} */ (out).detail = answer.detail;
 			}
 		}
+		const offline = this.copyList(await copies);
+		out.cities.push(...offline.cities);
+		out.chats.push(...offline.chats);
 		return out;
 	}
 
@@ -296,6 +450,8 @@ export class Hosts {
 export async function moveChat(hosts, chat, toHostId) {
 	const to = hosts.host(toHostId);
 	if (!to) throw new Error("That computer is not connected");
+	const copy = hosts.copyFor({ ...chat });
+	if (copy) return moveCopy(hosts, copy, to);
 	const { host: from } = hosts.route({ kind: "chat.handoff.export", ...chat });
 	if (from.id === to.id) throw new Error("The chat is already there");
 	const { bundle } = await hosts.request({
@@ -319,4 +475,43 @@ export async function moveChat(hosts, chat, toHostId) {
 		},
 	});
 	return { host: to.id, folder: made.folder, sessionId: made.sessionId };
+}
+
+/**
+ * Moves a chat whose computer is off: the server's copy goes to the other
+ * host, from what that computer last pushed, and the server notes where it
+ * went, so the computer marks its own copy when it is back.
+ * @param {Hosts} hosts
+ * @param {{ computerId: string, computerName: string, sessionId: string }} copy
+ * @param {Host} to
+ */
+async function moveCopy(hosts, copy, to) {
+	const primary = hosts.primary;
+	if (!primary) throw new Error("Not connected yet");
+	const { bundle } = await primary.bridge.request({
+		kind: "chatCopies.get",
+		computerId: copy.computerId,
+		sessionId: copy.sessionId,
+	});
+	const made = await hosts.request({
+		kind: "chat.handoff.import",
+		host: to.id,
+		bundle,
+	});
+	await primary.bridge.request({
+		kind: "chatCopies.moved",
+		computerId: copy.computerId,
+		sessionId: copy.sessionId,
+		to: {
+			environment: to.environment,
+			name: to.name,
+			sessionId: made.sessionId,
+		},
+	});
+	return {
+		host: to.id,
+		folder: made.folder,
+		sessionId: made.sessionId,
+		...(made.notes ? { notes: made.notes } : {}),
+	};
 }

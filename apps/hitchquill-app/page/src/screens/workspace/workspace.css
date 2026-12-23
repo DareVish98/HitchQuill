@@ -317,3 +317,9 @@
 	border-color: color-mix(in srgb, var(--t-accent) 45%, transparent);
 	color: var(--vscode-foreground);
 }
+/* A computer that is off: its chats are the server's read-only copy. */
+.city-tag.city-place.city-offline {
+	border-style: dashed;
+	border-color: var(--vscode-descriptionForeground);
+	color: var(--vscode-descriptionForeground);
+}

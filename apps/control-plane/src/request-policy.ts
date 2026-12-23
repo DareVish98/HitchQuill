@@ -58,6 +58,12 @@ const USER_MUTATION_ROUTES = new Set([
 	"/v1/web/workspace",
 	"/v1/web/workspace/start",
 	"/v1/workspace/heartbeat",
+	// The server copy of a person's computer chats, and the Library items
+	// their places keep in step (the handlers answer "mine" only).
+	"/v1/chat-copies/:computerId",
+	"/v1/chat-copies/:computerId/:sessionId",
+	"/v1/chat-copies/:computerId/:sessionId/moved",
+	"/v1/library-items",
 	"/v1/usage/preflight",
 	"/v1/usage/reservations/settle",
 	"/v1/usage/events",

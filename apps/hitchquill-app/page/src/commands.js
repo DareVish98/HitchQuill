@@ -16,6 +16,7 @@ import {
 	restartDaemons,
 	signIn,
 	signOut,
+	toggleChatCopies,
 	toggleRemoteControl,
 } from "./account/index.js";
 
@@ -54,6 +55,8 @@ export const COMMANDS = {
 	"hitchquill.restartDaemon": () => restartDaemons(),
 	// This app only: using this computer from a browser (docs/web-app.md).
 	"hitchquill.remoteControl": () => toggleRemoteControl(),
+	// The server's copy of this computer's chats (docs/design/cloud-workspace.md).
+	"hitchquill.chatCopies": () => toggleChatCopies(),
 };
 
 /** @param {{ command: string }} item */

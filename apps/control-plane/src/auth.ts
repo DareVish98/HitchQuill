@@ -103,6 +103,21 @@ export function clientScopeAllows(
 			(method === "DELETE" && path === "/v1/web/workspace"))
 	)
 		return true;
+	// The server copy of the person's computer chats (docs/design/
+	// cloud-workspace.md, "When a computer is off"), and the Library items
+	// their places keep in step. The handlers answer "mine" only.
+	if (
+		scopes.includes("tasks") &&
+		((/^\/v1\/chat-copies(?:\/[A-Za-z0-9-]{1,64}(?:\/[A-Za-z0-9-]{1,64}(?:\/moved)?)?)?$/.test(
+			path,
+		) &&
+			(method === "GET" ||
+				method === "PUT" ||
+				method === "POST" ||
+				method === "DELETE")) ||
+			(path === "/v1/library-items" && (method === "GET" || method === "PUT")))
+	)
+		return true;
 	// The files a task brings: upload, and delete one (the user's own).
 	if (
 		scopes.includes("tasks") &&

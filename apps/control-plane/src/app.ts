@@ -58,6 +58,16 @@ import {
 	workspaceScopeAllows,
 } from "./auth.js";
 import {
+	ChatCopyService,
+	type ChatCopyStore,
+	InMemoryChatCopyStore,
+	InMemoryLibraryItemStore,
+	type LibraryItemStore,
+	PostgresChatCopyStore,
+	PostgresLibraryItemStore,
+} from "./chat-copies.js";
+import { registerChatCopyRoutes } from "./chat-copy-routes.js";
+import {
 	ClientEventInput,
 	type ClientEvents,
 	PostgresClientEvents,
@@ -1022,6 +1032,12 @@ export function createApp(
 			kube?: KubeApi;
 			store?: WorkspaceStore;
 		};
+		/** The server copy of computer chats and the synced Library items
+		 * (chat-copies.ts). Default: Postgres with a database, else memory. */
+		chatCopies?: {
+			copies?: ChatCopyStore;
+			items?: LibraryItemStore;
+		};
 		/** Test seam: how the server talks to GitLab for its sign-in. */
 		gitlabFetch?: typeof fetch;
 		/** Test seam: where log lines go (defaults to stdout). */
@@ -1374,8 +1390,22 @@ export function createApp(
 			try {
 				const connections = (await cloudConnections?.rewrapAll()) ?? 0;
 				const secrets = (await taskSecrets?.rewrapAll()) ?? 0;
+				// Chat copies and Library items (set up further down; the hook
+				// runs once the app is ready).
+				const copied = (await chatCopies?.rewrapAll()) ?? {
+					copies: 0,
+					items: 0,
+					failed: 0,
+				};
 				app.log.info(
-					{ connections, secrets, activeKey: secretBox.activeKeyId },
+					{
+						connections,
+						secrets,
+						chatCopies: copied.copies,
+						libraryItems: copied.items,
+						notOpened: copied.failed,
+						activeKey: secretBox.activeKeyId,
+					},
 					"re-wrapped stored sign-ins and secrets under the active key",
 				);
 			} catch (error) {
@@ -3434,6 +3464,34 @@ export function createApp(
 			...(context.name ? { name: context.name } : {}),
 		};
 	});
+	// The server copy of computer chats and the synced Library
+	// (docs/design/cloud-workspace.md, section 5).
+	const chatCopies = secretBox
+		? new ChatCopyService({
+				copies:
+					options.chatCopies?.copies ??
+					(usageStore
+						? new PostgresChatCopyStore(usageStore.pool)
+						: new InMemoryChatCopyStore()),
+				items:
+					options.chatCopies?.items ??
+					(usageStore
+						? new PostgresLibraryItemStore(usageStore.pool)
+						: new InMemoryLibraryItemStore()),
+				box: secretBox,
+				now,
+			})
+		: undefined;
+	registerChatCopyRoutes({
+		app,
+		auth: (request) => requiredAuth(requestAuth, request),
+		...(chatCopies ? { copies: chatCopies } : {}),
+		...(computerRegistry ? { registry: computerRegistry } : {}),
+		cloudId: cloudComputerId,
+		now,
+		allow: (key, max, windowMs) =>
+			limiter.take(key, max, windowMs, now().getTime()).allowed,
+	});
 	app.delete("/v1/web/computers/:id", async (request, reply) => {
 		const context = requiredAuth(requestAuth, request);
 		if (notPod(context, reply)) return reply;
@@ -3452,6 +3510,11 @@ export function createApp(
 					"that computer is connected; turn it off in the app on the computer first",
 			});
 		await computerRegistry.forget(key);
+		// A computer that is forgotten leaves no copies of its chats behind.
+		await chatCopies?.deleteComputer(
+			{ tenantId: context.tenantId, userId: context.userId },
+			id,
+		);
 		return { ok: true };
 	});
 	// A browser tab, before it opens its socket: a ticket for one computer

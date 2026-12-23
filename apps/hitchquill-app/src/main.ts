@@ -16,6 +16,7 @@ import { watchMcpTokens } from "./host/connector-auth.js";
 import { dispatch } from "./host/dispatch.js";
 import { Folders } from "./host/folders.js";
 import { allHandlers } from "./host/index.js";
+import { keepConnectors } from "./host/library-server.js";
 import { startLibrarySync } from "./host/library-sync.js";
 import { syncMcpServers } from "./host/mcp-sync.js";
 import { PeersBridge, peersBrowserId } from "./host/peers.js";
@@ -85,9 +86,10 @@ const context: HostContext = {
 		}
 		// Its MCP servers get the sign-ins kept here, now and as they renew.
 		const log = (message: string) => console.log(`[connectors] ${message}`);
-		watchMcpTokens(context, client, log, () =>
-			syncMcpServers(client, folder ?? folders.home, folders.home, log),
-		);
+		watchMcpTokens(context, client, log, async () => {
+			await keepConnectors(context);
+			return syncMcpServers(client, folder ?? folders.home, folders.home, log);
+		});
 		return client;
 	},
 	folders: () => folders.list(),

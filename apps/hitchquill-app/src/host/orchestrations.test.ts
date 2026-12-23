@@ -9,6 +9,7 @@ import { dispatch } from "./dispatch.js";
 import {
 	followUpPrompt,
 	forgetCache,
+	lockedHistory,
 	orchestrationHandlers,
 	STEP_STALL_MS,
 	stallOf,
@@ -578,5 +579,23 @@ describe("orchestration requests", () => {
 			prompt: draft.prompt,
 		})) as { sessionId: string };
 		expect(started.sessionId).toBe("new-parent");
+	});
+});
+
+describe("lockedHistory", () => {
+	it("knows history locked with a key this computer no longer has", () => {
+		expect(
+			lockedHistory(
+				new Error(
+					"SESSION_STORE_KEY_MISSING: The encrypted history key is unavailable.",
+				),
+			),
+		).toBe(true);
+		expect(
+			lockedHistory(
+				Object.assign(new Error("no key"), { code: "RUN_STORE_KEY_MISMATCH" }),
+			),
+		).toBe(true);
+		expect(lockedHistory(new Error("daemon not reachable"))).toBe(false);
 	});
 });

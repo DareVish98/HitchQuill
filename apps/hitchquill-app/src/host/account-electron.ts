@@ -1,5 +1,5 @@
 /**
- * The account service's ties to Electron: safeStorage for secrets, the system
+ * The account service's ties to Electron: a private file for secrets, the system
  * browser, the clipboard, desktop notifications and the window. Loaded only in
  * the app (account.ts imports it on first use), so the host's tests never
  * need Electron.
@@ -17,7 +17,7 @@ import {
 } from "electron";
 import { signInToDatabricks } from "../../../../packages/sdk-typescript/src/local.js";
 import { loadBuildConfig } from "./account-config.js";
-import { EncryptedFileStore } from "./account-secrets.js";
+import { electronLegacyCipher, PrivateFileStore } from "./account-secrets.js";
 import type { AccountDeps } from "./account-service.js";
 import { isRemote, refuseOnComputer, remoteOpen } from "./remote.js";
 
@@ -36,14 +36,7 @@ function readJsonList(path: string): unknown[] {
 export function electronAccountDeps(): AccountDeps {
 	const env = process.env;
 	return {
-		store: new EncryptedFileStore(
-			resolve(app.getPath("userData"), "secrets.json"),
-			{
-				available: () => safeStorage.isEncryptionAvailable(),
-				encrypt: (plain) => safeStorage.encryptString(plain),
-				decrypt: (data) => safeStorage.decryptString(data),
-			},
-		),
+		store: privateStore(resolve(app.getPath("userData"), "secrets.json")),
 		build: loadBuildConfig(
 			env.HITCHQUILL_APP_CONFIG ?? resolve(here, "config.json"),
 			env,
@@ -101,4 +94,12 @@ export function electronAccountDeps(): AccountDeps {
 		platform: process.platform,
 		arch: process.arch,
 	};
+}
+
+/** A private file, carrying over (in the background, once) what an earlier
+ * build kept encrypted with the keychain. */
+function privateStore(path: string): PrivateFileStore {
+	const store = new PrivateFileStore(path, electronLegacyCipher(safeStorage));
+	void store.start();
+	return store;
 }

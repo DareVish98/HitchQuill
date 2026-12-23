@@ -51,6 +51,55 @@ const summary = (title: string) => ({
 const alice = { tenantId: "tenant-1", userId: "alice" };
 
 describe("chat copies (service)", () => {
+	it("re-wraps copies and Library items under a new key, so the old one can go", async () => {
+		const oldKey = { id: "old", key: randomBytes(32) };
+		const newKey = { id: "new", key: randomBytes(32) };
+		const copies = new InMemoryChatCopyStore();
+		const items = new InMemoryLibraryItemStore();
+		const using = (keys: Array<{ id: string; key: Buffer }>) =>
+			new ChatCopyService({ copies, items, box: new SecretBox(keys), now });
+		const key = { ...alice, computerId: MAC, sessionId: SESSION };
+		const before = using([oldKey]);
+		await before.put(key, summary("Plan"), JSON.stringify({ secret: "hi" }));
+		await before.setMoved(key, {
+			environment: "cloud",
+			name: "Cloud",
+			sessionId: "new-1",
+		});
+		await before.applyItems(alice, MAC, [
+			{
+				kind: "memory",
+				name: "MEMORY.md",
+				content: "- keep notes",
+				updatedAt: new Date("2026-12-23T08:00:00Z"),
+			},
+		]);
+
+		// The new key first, the old still listed: start with REWRAP once.
+		const rotating = using([newKey, oldKey]);
+		expect(await rotating.rewrapAll()).toEqual({
+			copies: 1,
+			items: 1,
+			failed: 0,
+		});
+		expect(await rotating.rewrapAll()).toEqual({
+			copies: 0,
+			items: 0,
+			failed: 0,
+		});
+
+		// Then the old key is dropped, and everything still opens.
+		const after = using([newKey]);
+		expect(await after.get(key)).toMatchObject({
+			summary: { title: "Plan" },
+			bundle: { secret: "hi" },
+			movedTo: { sessionId: "new-1" },
+		});
+		expect((await after.items(alice)).items).toMatchObject([
+			{ name: "MEMORY.md", content: "- keep notes" },
+		]);
+	});
+
 	it("seals what the person wrote and opens it only for them", async () => {
 		const store = new InMemoryChatCopyStore();
 		const copies = service({}, store);

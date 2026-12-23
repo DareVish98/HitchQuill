@@ -1390,8 +1390,22 @@ export function createApp(
 			try {
 				const connections = (await cloudConnections?.rewrapAll()) ?? 0;
 				const secrets = (await taskSecrets?.rewrapAll()) ?? 0;
+				// Chat copies and Library items (set up further down; the hook
+				// runs once the app is ready).
+				const copied = (await chatCopies?.rewrapAll()) ?? {
+					copies: 0,
+					items: 0,
+					failed: 0,
+				};
 				app.log.info(
-					{ connections, secrets, activeKey: secretBox.activeKeyId },
+					{
+						connections,
+						secrets,
+						chatCopies: copied.copies,
+						libraryItems: copied.items,
+						notOpened: copied.failed,
+						activeKey: secretBox.activeKeyId,
+					},
 					"re-wrapped stored sign-ins and secrets under the active key",
 				);
 			} catch (error) {

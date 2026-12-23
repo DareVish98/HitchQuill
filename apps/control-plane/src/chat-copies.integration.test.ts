@@ -1,11 +1,13 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+	ChatCopyService,
 	type CopyRow,
 	type ItemRow,
 	PostgresChatCopyStore,
 	PostgresLibraryItemStore,
 } from "./chat-copies.js";
+import { SecretBox } from "./secret-box.js";
 import { UsageStore } from "./usage-store.js";
 
 const databaseUrl = process.env.HITCHQUILL_TEST_DATABASE_URL;
@@ -82,5 +84,58 @@ suite("PostgreSQL chat copies and Library items", () => {
 			await items.apply(person, [row("a", 1, 3), row("b", 1, 3)], 2),
 		).toEqual({ full: true });
 		expect(await items.list(person)).toHaveLength(1);
+	});
+
+	it("re-wraps every copy and item under the new key, leaving rows written meanwhile", async () => {
+		const owner = { tenantId, userId: `rotate-${randomUUID()}` };
+		const oldKey = { id: "old", key: randomBytes(32) };
+		const newKey = { id: "new", key: randomBytes(32) };
+		const using = (keys: Array<{ id: string; key: Buffer }>) =>
+			new ChatCopyService({
+				copies,
+				items,
+				box: new SecretBox(keys),
+				now: () => new Date(),
+			});
+		const key = { ...owner, computerId, sessionId: "rotate" };
+		const before = using([oldKey]);
+		await before.put(
+			key,
+			{
+				title: "Plan",
+				folder: "/repo",
+				folderName: "repo",
+				updatedAt: "2026-12-23T09:00:00Z",
+				messages: 1,
+			},
+			JSON.stringify({ secret: "hi" }),
+		);
+		await before.applyItems(owner, computerId, [
+			{
+				kind: "memory",
+				name: "MEMORY.md",
+				content: "- keep notes",
+				updatedAt: new Date("2026-12-23T08:00:00Z"),
+			},
+		]);
+		const stale = await copies.get(key);
+		// A row whose sealed text changed since it was read is not overwritten.
+		expect(
+			await copies.reseal(
+				key,
+				{ summarySealed: "x", bundleSealed: "y" },
+				{ summarySealed: "a", bundleSealed: "b" },
+			),
+		).toBe(false);
+		const rotating = using([newKey, oldKey]);
+		const done = await rotating.rewrapAll();
+		expect(done.copies).toBeGreaterThanOrEqual(1);
+		expect(done.items).toBeGreaterThanOrEqual(1);
+		expect((await copies.get(key))?.bundleSealed).not.toBe(stale?.bundleSealed);
+		const after = using([newKey]);
+		expect(await after.get(key)).toMatchObject({ bundle: { secret: "hi" } });
+		expect((await after.items(owner)).items).toMatchObject([
+			{ name: "MEMORY.md", content: "- keep notes" },
+		]);
 	});
 });

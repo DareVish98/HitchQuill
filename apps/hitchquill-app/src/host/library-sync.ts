@@ -589,16 +589,27 @@ export function nudgingLibraryWrites(handlers: Handlers): Handlers {
 	return out;
 }
 
+function statusOf(context: HostContext) {
+	const syncer = syncers.get(context);
+	return {
+		on: syncer?.on ?? false,
+		...(syncer?.lastSync ? { lastSync: syncer.lastSync } : {}),
+		...(syncer?.error ? { error: syncer.error } : {}),
+	};
+}
+
 export const librarySyncHandlers: Handlers = {
 	"library.syncStatus": handler(
 		() => ({}),
+		async (_params, context) => statusOf(context),
+	),
+	/** Syncs now (a "Sync now" control), and says how it went. */
+	"library.syncNow": handler(
+		() => ({}),
 		async (_params, context) => {
 			const syncer = syncers.get(context);
-			return {
-				on: syncer?.on ?? false,
-				...(syncer?.lastSync ? { lastSync: syncer.lastSync } : {}),
-				...(syncer?.error ? { error: syncer.error } : {}),
-			};
+			if (syncer) await runSync(context, syncer);
+			return statusOf(context);
 		},
 	),
 };

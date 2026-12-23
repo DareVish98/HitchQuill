@@ -86,7 +86,26 @@ export interface ChatCopyStore {
 	delete(key: CopyKey): Promise<boolean>;
 	deleteComputer(person: Person, computerId: string): Promise<number>;
 	setMoved(key: CopyKey, movedSealed: string): Promise<boolean>;
+	/** Every stored copy's key, for key rotation. */
+	keys(): Promise<CopyKey[]>;
+	/** Puts new sealed text in place of `before`, only if the row still holds
+	 * exactly `before` (a copy written meanwhile is left as it is). */
+	reseal(key: CopyKey, before: Sealed, after: Sealed): Promise<boolean>;
 }
+
+/** A copy's sealed fields. */
+export type Sealed = {
+	summarySealed: string;
+	bundleSealed: string;
+	movedSealed?: string;
+};
+
+/** A stored item's sealed text, for key rotation. */
+export type SealedItem = Person & {
+	kind: LibraryKind;
+	name: string;
+	contentSealed: string;
+};
 
 export type ApplyResult = {
 	applied: Array<{ kind: LibraryKind; name: string }>;
@@ -104,6 +123,10 @@ export interface LibraryItemStore {
 		items: ItemRow[],
 		max: number,
 	): Promise<ApplyResult | { full: true }>;
+	/** Every item that has content, for key rotation. */
+	sealedItems(): Promise<SealedItem[]>;
+	/** Swaps the sealed content only if it is still `before`. */
+	resealItem(item: SealedItem, after: string): Promise<boolean>;
 }
 
 const copyKey = (key: CopyKey) =>
@@ -163,6 +186,32 @@ export class InMemoryChatCopyStore implements ChatCopyStore {
 		row.movedSealed = movedSealed;
 		return true;
 	}
+
+	async keys(): Promise<CopyKey[]> {
+		return [...this.rows.values()].map(
+			({ tenantId, userId, computerId, sessionId }) => ({
+				tenantId,
+				userId,
+				computerId,
+				sessionId,
+			}),
+		);
+	}
+
+	async reseal(key: CopyKey, before: Sealed, after: Sealed) {
+		const row = this.rows.get(copyKey(key));
+		if (
+			!row ||
+			row.summarySealed !== before.summarySealed ||
+			row.bundleSealed !== before.bundleSealed ||
+			row.movedSealed !== before.movedSealed
+		)
+			return false;
+		row.summarySealed = after.summarySealed;
+		row.bundleSealed = after.bundleSealed;
+		if (after.movedSealed !== undefined) row.movedSealed = after.movedSealed;
+		return true;
+	}
 }
 
 export class InMemoryLibraryItemStore implements LibraryItemStore {
@@ -199,6 +248,28 @@ export class InMemoryLibraryItemStore implements LibraryItemStore {
 			result.applied.push({ kind: item.kind, name: item.name });
 		}
 		return result;
+	}
+
+	async sealedItems(): Promise<SealedItem[]> {
+		const out: SealedItem[] = [];
+		for (const mine of this.rows.values())
+			for (const row of mine.values())
+				if (row.contentSealed)
+					out.push({
+						tenantId: row.tenantId,
+						userId: row.userId,
+						kind: row.kind,
+						name: row.name,
+						contentSealed: row.contentSealed,
+					});
+		return out;
+	}
+
+	async resealItem(item: SealedItem, after: string) {
+		const row = this.rows.get(personOf(item))?.get(itemKey(item));
+		if (!row || row.contentSealed !== item.contentSealed) return false;
+		row.contentSealed = after;
+		return true;
 	}
 }
 
@@ -327,6 +398,41 @@ export class PostgresChatCopyStore implements ChatCopyStore {
 		);
 		return (result.rowCount ?? 0) > 0;
 	}
+
+	async keys(): Promise<CopyKey[]> {
+		const result = await this.pool.query(
+			"SELECT tenant_id,user_id,computer_id,session_id FROM chat_copies",
+		);
+		return result.rows.map((row: Db) => ({
+			tenantId: row.tenant_id as string,
+			userId: row.user_id as string,
+			computerId: row.computer_id as string,
+			sessionId: row.session_id as string,
+		}));
+	}
+
+	async reseal(key: CopyKey, before: Sealed, after: Sealed) {
+		const result = await this.pool.query(
+			`UPDATE chat_copies SET summary_sealed=$5, bundle_sealed=$6,
+			   moved_sealed=COALESCE($7, moved_sealed)
+			 WHERE tenant_id=$1 AND user_id=$2 AND computer_id=$3 AND session_id=$4
+			   AND summary_sealed=$8 AND bundle_sealed=$9
+			   AND moved_sealed IS NOT DISTINCT FROM $10`,
+			[
+				key.tenantId,
+				key.userId,
+				key.computerId,
+				key.sessionId,
+				after.summarySealed,
+				after.bundleSealed,
+				after.movedSealed ?? null,
+				before.summarySealed,
+				before.bundleSealed,
+				before.movedSealed ?? null,
+			],
+		);
+		return (result.rowCount ?? 0) > 0;
+	}
 }
 
 export class PostgresLibraryItemStore implements LibraryItemStore {
@@ -410,6 +516,36 @@ export class PostgresLibraryItemStore implements LibraryItemStore {
 			client.release();
 		}
 	}
+
+	async sealedItems(): Promise<SealedItem[]> {
+		const result = await this.pool.query(
+			`SELECT tenant_id,user_id,kind,name,content_sealed FROM library_items
+			 WHERE content_sealed IS NOT NULL`,
+		);
+		return result.rows.map((row: Db) => ({
+			tenantId: row.tenant_id as string,
+			userId: row.user_id as string,
+			kind: row.kind as LibraryKind,
+			name: row.name as string,
+			contentSealed: row.content_sealed as string,
+		}));
+	}
+
+	async resealItem(item: SealedItem, after: string) {
+		const result = await this.pool.query(
+			`UPDATE library_items SET content_sealed=$5
+			 WHERE tenant_id=$1 AND user_id=$2 AND kind=$3 AND name=$4 AND content_sealed=$6`,
+			[
+				item.tenantId,
+				item.userId,
+				item.kind,
+				item.name,
+				after,
+				item.contentSealed,
+			],
+		);
+		return (result.rowCount ?? 0) > 0;
+	}
 }
 
 /** What the sealing is bound to: whose, which row, which field. */
@@ -457,6 +593,71 @@ export class ChatCopyService {
 			maxItems?: number;
 		},
 	) {}
+
+	/**
+	 * Key rotation (HITCHQUILL_SECRET_REWRAP): every copy and Library item
+	 * sealed under an older key is re-wrapped under the active one, without
+	 * being opened. Returns how many rows changed.
+	 */
+	async rewrapAll(): Promise<{
+		copies: number;
+		items: number;
+		failed: number;
+	}> {
+		const box = this.deps.box;
+		let copies = 0;
+		let items = 0;
+		// A row that does not open under any listed key (sealed with a key
+		// already dropped, or damaged) is counted and left; one bad row never
+		// stops the rest.
+		let failed = 0;
+		for (const key of await this.deps.copies.keys()) {
+			const row = await this.deps.copies.get(key);
+			if (!row) continue;
+			const before: Sealed = {
+				summarySealed: row.summarySealed,
+				bundleSealed: row.bundleSealed,
+				...(row.movedSealed ? { movedSealed: row.movedSealed } : {}),
+			};
+			let after: Sealed;
+			try {
+				after = {
+					summarySealed: box.rewrap(row.summarySealed, copyAad(key, "summary")),
+					bundleSealed: box.rewrap(row.bundleSealed, copyAad(key, "bundle")),
+					...(row.movedSealed
+						? {
+								movedSealed: box.rewrap(row.movedSealed, copyAad(key, "moved")),
+							}
+						: {}),
+				};
+			} catch {
+				failed += 1;
+				continue;
+			}
+			if (
+				after.summarySealed === before.summarySealed &&
+				after.bundleSealed === before.bundleSealed &&
+				after.movedSealed === before.movedSealed
+			)
+				continue;
+			if (await this.deps.copies.reseal(key, before, after)) copies += 1;
+		}
+		for (const item of await this.deps.items.sealedItems()) {
+			let next: string;
+			try {
+				next = box.rewrap(
+					item.contentSealed,
+					itemAad(item, item.kind, item.name),
+				);
+			} catch {
+				failed += 1;
+				continue;
+			}
+			if (next === item.contentSealed) continue;
+			if (await this.deps.items.resealItem(item, next)) items += 1;
+		}
+		return { copies, items, failed };
+	}
 
 	async put(key: CopyKey, summary: CopySummary, bundle: string): Promise<void> {
 		await this.deps.copies.put(

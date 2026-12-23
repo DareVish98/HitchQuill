@@ -1,6 +1,6 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
@@ -417,6 +417,23 @@ describe("cloud workspaces, end to end", () => {
 						String(item.content).includes("CHANGELOG"),
 				),
 			);
+
+			// The workspace takes the Mac's memory from the server...
+			const cloudMemory = resolve(disk, "home", ".hitchquill", "MEMORY.md");
+			expect(
+				await cloudLine.request({ kind: "library.syncNow" }),
+			).toMatchObject({ on: true });
+			expect(await readFile(cloudMemory, "utf8")).toContain("CHANGELOG");
+			// ...and a change made in the workspace reaches the Mac the same way.
+			await writeFile(
+				cloudMemory,
+				"- Release notes go in CHANGELOG.md\n- Tag releases vX.Y.Z\n",
+			);
+			await cloudLine.request({ kind: "library.syncNow" });
+			await macLine.request({ kind: "library.syncNow" });
+			expect(
+				await readFile(resolve(mac, ".hitchquill", "MEMORY.md"), "utf8"),
+			).toContain("Tag releases");
 
 			// The Mac goes to sleep: its chats stay, read-only, from the copy.
 			macLine.stop();

@@ -42,8 +42,12 @@ export type LegacyCipher = {
 
 /** Starts that may try the old keychain values before they are dropped. */
 export const LEGACY_TRIES = 3;
-/** How long a read waits for the carry-over before going on without it. */
-export const LEGACY_WAIT_MS = 120_000;
+/** How long a read waits for the carry-over before going on without it.
+ * Under the credential broker's own 20 s limit: a read that outlasts that is
+ * remembered as failed for the rest of the run (no sign-in, no agents). A read
+ * that gives up here gets "not stored" for now, and the carried-over value
+ * still reaches everyone through onDidChange when the prompt is answered. */
+export const LEGACY_WAIT_MS = 10_000;
 
 type FileShape = {
 	version: 2;

@@ -167,7 +167,13 @@ beforeAll(async () => {
 				},
 				async getJob(_namespace: string, name: string) {
 					return jobs.has(name)
-						? { uid: `uid-${name}`, labels: {}, active: 1, succeeded: 0, failed: 0 }
+						? {
+								uid: `uid-${name}`,
+								labels: {},
+								active: 1,
+								succeeded: 0,
+								failed: 0,
+							}
 						: undefined;
 				},
 				async patchSecret() {},
@@ -205,7 +211,12 @@ async function tab(sub = "alice") {
 }
 
 /** A Line as a router host. */
-const lineHost = (id: string, name: string, environment: string, line: any) => ({
+const lineHost = (
+	id: string,
+	name: string,
+	environment: string,
+	line: any,
+) => ({
 	id,
 	name,
 	environment,
@@ -335,15 +346,15 @@ describe("cloud workspaces, end to end", () => {
 				title: "Cloud notes",
 			});
 			const sidebar = await hosts.request({ kind: "workspace.list" });
-			const titles = sidebar.chats.map((chat: any) => [
-				chat.title,
-				chat.host,
-			]);
+			const titles = sidebar.chats.map((chat: any) => [chat.title, chat.host]);
 			expect(titles).toContainEqual(["Plan the release", macRow.computerId]);
 			expect(titles).toContainEqual(["Cloud notes", "cloud"]);
 			expect(
 				sidebar.cities.find((city: any) => city.host === macRow.computerId),
-			).toMatchObject({ environment: "computer", environmentName: "Studio Mac" });
+			).toMatchObject({
+				environment: "computer",
+				environmentName: "Studio Mac",
+			});
 			expect(inCloud.id ?? inCloud.sessionId).toBeTruthy();
 
 			// Continue in Cloud: the chat moves, and the Mac's copy stops.
@@ -359,7 +370,9 @@ describe("cloud workspaces, end to end", () => {
 			).toMatchObject({ title: "Plan the release", host: "cloud" });
 			expect(
 				after.chats.find((chat: any) => chat.sessionId === made.id),
-			).toMatchObject({ movedTo: { name: "Cloud", sessionId: moved.sessionId } });
+			).toMatchObject({
+				movedTo: { name: "Cloud", sessionId: moved.sessionId },
+			});
 			await expect(
 				hosts.request({
 					kind: "chat.send",
@@ -371,14 +384,17 @@ describe("cloud workspaces, end to end", () => {
 
 			// Stopping the workspace ends its token: the pod can do nothing more.
 			await api("/v1/web/workspace", { method: "DELETE" });
-			const heartbeat = await realFetch(`http://${base}/v1/workspace/heartbeat`, {
-				method: "POST",
-				headers: {
-					authorization: `Bearer ${token}`,
-					"content-type": "application/json",
+			const heartbeat = await realFetch(
+				`http://${base}/v1/workspace/heartbeat`,
+				{
+					method: "POST",
+					headers: {
+						authorization: `Bearer ${token}`,
+						"content-type": "application/json",
+					},
+					body: JSON.stringify({ busy: false, tabs: 0 }),
 				},
-				body: JSON.stringify({ busy: false, tabs: 0 }),
-			});
+			);
 			expect([401, 409]).toContain(heartbeat.status);
 		} finally {
 			for (const stop of stops.reverse()) await stop();

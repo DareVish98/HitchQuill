@@ -331,14 +331,21 @@ export class CloudScheduleClient implements CloudSchedules {
 				let total: number | undefined;
 				while (runs.length < wanted) {
 					const size = Math.min(100, wanted - runs.length);
-					const page = await agent.scheduledRunsPage(
-						task.id,
-						size,
-						runs.length,
-					);
+					const page =
+						typeof agent.scheduledRunsPage === "function"
+							? await agent.scheduledRunsPage(task.id, size, runs.length)
+							: {
+									runs: await agent.listScheduledRuns(task.id, size),
+									total: undefined,
+								};
 					if (typeof page.total === "number") total = page.total;
 					runs.push(...page.runs.map((run) => toRun(task.id, run)));
-					if (page.runs.length < size) break;
+					// An older client reads one page only: it has no offset.
+					if (
+						page.runs.length < size ||
+						typeof agent.scheduledRunsPage !== "function"
+					)
+						break;
 				}
 				return {
 					task: await this.toTask(task, agent),

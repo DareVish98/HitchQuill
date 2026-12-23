@@ -29,6 +29,22 @@ import { el } from "./ui.js";
 
 /** @typedef {import("../../../context.js").ScreenContext} ScreenContext */
 
+/** Whether `url` names this machine (only the computer can reach it). */
+function isLocalAddress(/** @type {string} */ url) {
+	try {
+		const host = new URL(url).hostname;
+		return (
+			host === "localhost" ||
+			host.endsWith(".localhost") ||
+			host === "127.0.0.1" ||
+			host === "[::1]" ||
+			host === "0.0.0.0"
+		);
+	} catch {
+		return true;
+	}
+}
+
 const SAVED = "hq.review";
 /** Side by side needs room: below this width the diff stays one column. */
 const SPLIT_MIN_WIDTH = 560;
@@ -494,6 +510,13 @@ export class ReviewPane {
 					return;
 				case "openFile":
 				case "revealFile":
+					// From a browser tab nothing opens on the computer: the file's
+					// changes open here, and Reveal copies where it is.
+					if (inBrowserTab()) {
+						if (action.type === "openFile") this.open("changes", action.path);
+						else this.copy(action.path);
+						return;
+					}
 					await this.request("review.openFile", {
 						path: action.path,
 						reveal: action.type === "revealFile",
@@ -611,9 +634,15 @@ export class ReviewPane {
 					// or this chat's newest running server. Not from a browser tab:
 					// it is a window on the computer.
 					if (inBrowserTab()) {
-						this.context.toast(
-							"The app's browser opens on the computer; use HitchQuill there",
-						);
+						// A public https page opens in a new tab here; a server on
+						// the computer (localhost) is reachable only from there.
+						const url = action.url ?? defaultBrowserUrl(snapshot);
+						if (url && /^https:\/\//.test(url) && !isLocalAddress(url))
+							window.open(url, "_blank", "noopener");
+						else
+							this.context.toast(
+								"That server runs on the computer; open it in HitchQuill there",
+							);
 						return;
 					}
 					await openInBrowser(this, action.url ?? defaultBrowserUrl(snapshot));
@@ -625,6 +654,31 @@ export class ReviewPane {
 				case "openDeliverable":
 				case "revealDeliverable":
 				case "openDeliverableLink":
+					{
+						// From a browser tab a published page opens here; a file
+						// that is only on the computer cannot, so say where it is.
+						const item = snapshot?.deliverables?.find(
+							(entry) => entry.id === action.id,
+						);
+						const link = [item?.shared, item?.url].find(
+							(value) => typeof value === "string" && /^https:\/\//.test(value),
+						);
+						if (
+							inBrowserTab() &&
+							(action.type === "revealDeliverable" ||
+								(action.type === "openDeliverable" &&
+									(!link || (item?.path && item?.changed))))
+						) {
+							if (item?.path)
+								void navigator.clipboard
+									?.writeText(item.path)
+									.catch(() => undefined);
+							this.context.toast(
+								"That file is on the computer. Its path is copied; publish it to open it here.",
+							);
+							return;
+						}
+					}
 					await this.request("review.deliverable", {
 						id: action.id,
 						op:

@@ -2,6 +2,7 @@
 // account button's initials), the sign-in gate and sign-in flow, sign out,
 // the footer's connection line, and what the bell shows. Everything secret
 // stays in the app (src/host/account.ts); the page sees names and yes/no.
+import { inBrowserTab } from "../here.js";
 import "./account.css";
 import { accountItems, footerConnection, initials } from "@shell/shellLogic";
 import { openHitchQuillProfile } from "../context.js";
@@ -342,15 +343,19 @@ function databricksNeeded(reason) {
 			: reason === "cli"
 				? "The Databricks command-line profile did not work. Sign in with Databricks instead."
 				: "Sign in to Databricks to use your models.";
-	addNotice(text, {
+	// A browser tab cannot sign the computer in: say where it happens.
+	const tab = inBrowserTab();
+	addNotice(tab ? `${text} Sign in in HitchQuill on the computer.` : text, {
 		tone: "warning",
 		source: "Databricks",
 		popup: true,
 		sticky: true,
-		actions: [
-			{ label: "Sign in with Databricks", run: () => signInToDatabricks() },
-			{ label: "Model provider", run: () => runAccountCommand("provider") },
-		],
+		actions: tab
+			? []
+			: [
+					{ label: "Sign in with Databricks", run: () => signInToDatabricks() },
+					{ label: "Model provider", run: () => runAccountCommand("provider") },
+				],
 	});
 }
 
@@ -528,11 +533,10 @@ export function profileItems(runnable) {
 		signedIn: Boolean(status?.signedIn),
 		...(status?.name ? { name: status.name } : {}),
 	}).filter(
+		// From a browser what only works at the computer is not offered:
+		// `runnable` (commands.js) leaves it out.
 		(item) =>
-			runnable(item) &&
-			(item.id !== "dashboard" || Boolean(status?.server)) &&
-			// From a browser: what only works at the computer is not offered.
-			!(inBrowser && COMPUTER_ONLY.has(item.command)),
+			runnable(item) && (item.id !== "dashboard" || Boolean(status?.server)),
 	);
 	if (!inBrowser && remote?.available) {
 		const at = items.findIndex((item) => item.section !== "settings");
@@ -573,13 +577,6 @@ export function profileItems(runnable) {
 
 /** Profile rows a browser tab does not get (src/host/remote.ts refuses
  * their requests). */
-const COMPUTER_ONLY = new Set([
-	"hitchquill.signInArtifacts",
-	"hitchquill.signOut",
-	"hitchquill.checkForUpdates",
-	"hitchquill.copySupportDetails",
-	"hitchquill.setupProvider",
-]);
 
 let closeProfile;
 /** The dropdown under the account button.

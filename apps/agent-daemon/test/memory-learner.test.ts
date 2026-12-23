@@ -3,12 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	acceptEntry,
+	CONDENSE_INSTRUCTION,
 	readLearnedMemory,
 	renderActiveLearned,
 	updateLearnedMemory,
 } from "@hitchquill/core/learned-memory";
 import { describe, expect, it } from "vitest";
 import {
+	condenseCandidates,
 	learnFromIdleSessions,
 	type MemoryLearnerDeps,
 } from "../src/memory-learner.js";
@@ -28,9 +30,14 @@ async function setup(enabled: boolean) {
 
 function deps(
 	paths: { learnedPath: string; handwrittenPath: string },
-	overrides: Partial<MemoryLearnerDeps> & { replies?: string[] } = {},
-): MemoryLearnerDeps & { calls: string[] } {
+	overrides: Partial<MemoryLearnerDeps> & {
+		replies?: string[];
+		/** The condensing call's answer; none keeps today's text. */
+		condensed?: string;
+	} = {},
+): MemoryLearnerDeps & { calls: string[]; condenseCalls: string[] } {
 	const calls: string[] = [];
+	const condenseCalls: string[] = [];
 	const replies = overrides.replies ?? [
 		'{"rules":[{"text":"Keep merge request descriptions short","scope":"personal"}]}',
 	];
@@ -48,7 +55,13 @@ function deps(
 				{ role: "user", content: "and no progress updates on Jira" },
 			],
 		}),
-		generate: async (_instruction, prompt) => {
+		generate: async (instruction, prompt) => {
+			if (instruction === CONDENSE_INSTRUCTION) {
+				condenseCalls.push(prompt);
+				return overrides.condensed === undefined
+					? undefined
+					: { text: overrides.condensed };
+			}
 			calls.push(prompt);
 			return {
 				text: replies[Math.min(calls.length - 1, replies.length - 1)] ?? "",
@@ -56,6 +69,7 @@ function deps(
 		},
 		...overrides,
 		calls,
+		condenseCalls,
 	};
 }
 
@@ -161,5 +175,115 @@ describe("memory learner", () => {
 		});
 		expect(await learnFromIdleSessions(d)).toBe(0);
 		expect((await readLearnedMemory(paths.learnedPath)).entries).toEqual([]);
+	});
+
+	it("shows each suggestion as the model's short line, before anyone sees it", async () => {
+		const paths = await setup(true);
+		const d = deps(paths, {
+			replies: [
+				'{"rules":[{"text":"When you write a merge request description for me, please keep it brief and to the point, without long summaries","scope":"personal"}]}',
+			],
+			condensed:
+				'{"rules":[{"i":0,"text":"Keep merge request descriptions short"}]}',
+		});
+		expect(await learnFromIdleSessions(d)).toBe(1);
+		// The condensing call saw only the candidate, already filtered.
+		expect(d.condenseCalls[0]).toContain("merge request description");
+		const file = await readLearnedMemory(paths.learnedPath);
+		expect(file.entries[0]).toMatchObject({
+			text: "Keep merge request descriptions short",
+			status: "pending",
+		});
+		// Still nothing used until it is accepted.
+		expect(renderActiveLearned(file, "/repo")).toBeUndefined();
+	});
+
+	it("drops a candidate the model says repeats a rule already kept", async () => {
+		const paths = await setup(true);
+		await updateLearnedMemory((file) => {
+			file.entries.push({
+				id: "known1",
+				text: "Write commit messages in the imperative",
+				scope: "personal",
+				status: "active",
+				sources: [],
+				observations: 1,
+				createdAt: OLD,
+				updatedAt: OLD,
+			});
+		}, paths.learnedPath);
+		const d = deps(paths, {
+			replies: [
+				'{"rules":[{"text":"Use imperative mood for every commit message","scope":"personal"}]}',
+			],
+			condensed: '{"rules":[{"i":0,"same":true}]}',
+		});
+		expect(await learnFromIdleSessions(d)).toBe(0);
+		expect(d.condenseCalls[0]).toContain(
+			"Write commit messages in the imperative",
+		);
+	});
+});
+
+describe("condensing candidates", () => {
+	const long = {
+		text: "Please always keep merge request descriptions short and to the point",
+		scope: "personal" as const,
+	};
+
+	it("keeps today's text with no model, a failed call, a slow one or nonsense", async () => {
+		expect(
+			(await condenseCandidates([long], [], async () => undefined)).candidates,
+		).toEqual([long]);
+		expect(
+			(
+				await condenseCandidates([long], [], async () => {
+					throw new Error("down");
+				})
+			).candidates,
+		).toEqual([long]);
+		expect(
+			(
+				await condenseCandidates(
+					[long],
+					[],
+					() => new Promise(() => undefined),
+					20,
+				)
+			).candidates,
+		).toEqual([long]);
+		expect(
+			(await condenseCandidates([long], [], async () => ({ text: "nope" })))
+				.candidates,
+		).toEqual([long]);
+	});
+
+	it("runs the model's answer through the privacy filter again", async () => {
+		const answer = {
+			text: '{"rules":[{"i":0,"text":"Email reviews to alice@example.com"}]}',
+		};
+		expect(
+			(await condenseCandidates([long], [], async () => answer)).candidates,
+		).toEqual([long]);
+		const secret = {
+			text: '{"rules":[{"i":0,"text":"Use token: ghp_abcdefghijklmnopqrstuvwxyz123456"}]}',
+		};
+		expect(
+			(await condenseCandidates([long], [], async () => secret)).candidates,
+		).toEqual([long]);
+	});
+
+	it("keeps one of two candidates that end up saying the same", async () => {
+		const other = {
+			text: "Keep the descriptions of merge requests short please",
+			scope: "personal" as const,
+		};
+		const answer = {
+			text: '{"rules":[{"i":0,"text":"Keep merge request descriptions short"},{"i":1,"text":"Keep merge request descriptions short"}]}',
+		};
+		expect(
+			(await condenseCandidates([long, other], [], async () => answer))
+				.candidates,
+		).toEqual([{ ...long, text: "Keep merge request descriptions short" }]);
 	});
 });

@@ -2907,47 +2907,58 @@ body.vscode-light .library {
 	text-align: center;
 }
 
-.mem-hero {
-	display: grid;
-	gap: var(--t-space-3);
-	padding: var(--t-space-4);
-	border: 1px solid var(--t-border);
-	border-radius: var(--t-radius-lg);
-	background: var(--t-surface-1);
-}
-
-.mem-hero-row {
+.mem-intro {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: var(--t-space-4);
-}
-
-.mem-hero-title {
-	margin: 0;
-	font-size: var(--t-text-md);
-	font-weight: var(--t-weight-strong);
-}
-
-.mem-points {
-	margin: 0;
-	padding-left: var(--t-space-5);
-	color: var(--t-muted);
-}
-
-.mem-note {
-	display: flex;
 	gap: var(--t-space-3);
-	padding: var(--t-space-4);
+	padding: var(--t-space-2) var(--t-space-3);
 	border: 1px solid var(--t-border);
 	border-radius: var(--t-radius-lg);
 	background: var(--t-surface-1);
 	color: var(--t-muted);
 }
 
-.mem-note-title {
+.mem-intro > span {
+	flex: 1;
+	min-width: 0;
+}
+
+/* A rule is one line; a click shows all of it. */
+.mem-rule-main {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2);
+	min-width: 0;
+}
+
+.mem-rule-text {
+	flex: 1;
+	min-width: 0;
+	padding: 0;
+	border: 0;
+	background: none;
 	color: var(--t-fg);
-	font-weight: var(--t-weight-strong);
+	font: inherit;
+	text-align: left;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	cursor: pointer;
+}
+
+.mem-rule-text.open {
+	white-space: normal;
+}
+
+.mem-rule-where {
+	flex: none;
+	color: var(--t-muted);
+	font-size: var(--t-text-xs);
+}
+
+.mem-rule-where:empty {
+	display: none;
 }
 
 .mem-empty {

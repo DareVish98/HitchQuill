@@ -3,6 +3,7 @@
 // run), the form that makes and changes them, and the page of a cloud run.
 // HitchQuill Code's Scheduled page (media/library.js in the shell's look),
 // drawn with the same classes and stylesheets inside a shadow root.
+
 import { modelDisplayName } from "@media/chat-ui.mjs";
 import {
 	CUT_NOTE,
@@ -17,6 +18,7 @@ import {
 	runLine,
 	runStrip,
 } from "@media/scheduled-ui.mjs";
+import { DESKTOP_ONLY, inBrowserTab, policyFor } from "../../here.js";
 import { cityReader, groupByCity } from "../orchestrations/cities.js";
 import { mountCloudRun } from "./cloud-run.js";
 import { editorDialog, newEditorState, openEditor } from "./editor.js";
@@ -38,6 +40,9 @@ import { screenSheet } from "./styles.js";
 /** How often the list is read again while the screen is open (the next-run
  * times move; a run on another computer may have ended). */
 const REFRESH_MS = 30_000;
+
+/** Why a control is off in a browser tab on a computer. */
+const AT_COMPUTER = "Do this in HitchQuill on the computer";
 
 /** What a pending action's button says, and what failed when it does. */
 const ACTION_WORDS = {
@@ -358,7 +363,21 @@ class ScheduledScreen {
 		try {
 			// The host reads the clipboard; the form for it, or the reason,
 			// comes with the list.
-			const answer = await this.context.request("scheduled.pasteTemplate");
+			// A browser tab reads its own clipboard and sends the text.
+			const text = inBrowserTab()
+				? await navigator.clipboard.readText().catch(() => undefined)
+				: undefined;
+			if (inBrowserTab() && text === undefined) {
+				this.notice(
+					"This browser did not let HitchQuill read the clipboard. Allow it, then try again.",
+					"error",
+				);
+				return;
+			}
+			const answer = await this.context.request(
+				"scheduled.pasteTemplate",
+				text === undefined ? {} : { text },
+			);
 			if (!answer?.ok)
 				this.sched.saveError =
 					"The clipboard has no scheduled task template. Copy one from a task first.";
@@ -647,6 +666,7 @@ class ScheduledScreen {
 		const busy = (word) =>
 			pending?.word === word ? ACTION_WORDS[word]?.busy : undefined;
 		const toggleWord = task.enabled ? "pause" : "resume";
+		const atComputer = policyFor() === "computer";
 		const permission =
 			PERMISSION_WORDS[task.permissions] ?? PERMISSION_WORDS["read-only"];
 		const where = chatLine(task);
@@ -754,10 +774,14 @@ class ScheduledScreen {
 							}),
 						{
 							key: `sched-toggle:${task.id}`,
-							disabled: Boolean(pending),
-							title: task.enabled
-								? "Stop running it on its schedule until you resume it"
-								: "Run it on its schedule again, from now",
+							// Pausing or resuming outlives this tab: on a computer
+							// it is set there (remote.ts).
+							disabled: Boolean(pending) || atComputer,
+							title: atComputer
+								? AT_COMPUTER
+								: task.enabled
+									? "Stop running it on its schedule until you resume it"
+									: "Run it on its schedule again, from now",
 						},
 					),
 					button("Edit", () => openEditor(this.ui, task), {
@@ -779,8 +803,10 @@ class ScheduledScreen {
 								() => void this.act(task, "newWebhook", "newWebhook"),
 								{
 									key: `sched-link:${task.id}`,
-									disabled: Boolean(pending),
-									title: "New link (the old one stops working)",
+									disabled: Boolean(pending) || atComputer,
+									title: atComputer
+										? AT_COMPUTER
+										: "New link (the old one stops working)",
 								},
 							)
 						: null,
@@ -1032,7 +1058,10 @@ class ScheduledScreen {
 							kind: "t-ghost",
 							iconName: "export",
 							key: `sched-files:${task.id}`,
-							title: "Download them to this computer and open them",
+							// They are downloaded to the computer and opened there.
+							...(inBrowserTab()
+								? { disabled: true, title: DESKTOP_ONLY }
+								: { title: "Download them to this computer and open them" }),
 						},
 					)
 				: null,

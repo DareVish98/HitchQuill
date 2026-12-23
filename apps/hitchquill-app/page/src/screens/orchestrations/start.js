@@ -2,6 +2,7 @@
 // (multiChat.ts `startOrchestration`) and "New orchestration from template"
 // (its saved plans), drawn with the shell's own form and menu.
 import { renderMarkdown } from "@media/chat-ui.mjs";
+import { policyFor } from "../../here.js";
 
 /** @typedef {import("../../context.js").ScreenContext} ScreenContext */
 
@@ -28,7 +29,14 @@ export function spendLimitProblem(value) {
 }
 
 /** The form's fields, as HitchQuill Code asks them. */
-export function startFields({ business, models, folders, prefill, values }) {
+export function startFields({
+	business,
+	models,
+	folders,
+	prefill,
+	values,
+	atComputer = false,
+}) {
 	const parentDefault = models[0]?.id ?? "";
 	const modelOptions = models.map((model) => ({
 		value: model.id,
@@ -69,10 +77,15 @@ export function startFields({ business, models, folders, prefill, values }) {
 		{
 			id: "permissionMode",
 			label: "Permissions",
-			hint: "Applies to the parent and every child. Unrestricted never asks before running commands or editing files.",
+			hint: atComputer
+				? "Applies to the parent and every child. Unrestricted is set in HitchQuill on the computer."
+				: "Applies to the parent and every child. Unrestricted never asks before running commands or editing files.",
 			type: "select",
 			value: given("permissionMode", business ? "acceptEdits" : "review"),
-			options: PERMISSIONS,
+			// From a browser tab on a computer, unrestricted is decided there.
+			options: atComputer
+				? PERMISSIONS.filter((item) => item.value !== "unrestricted")
+				: PERMISSIONS,
 		},
 		{
 			id: "attachments",
@@ -285,7 +298,14 @@ export async function startOrchestration(context, { business, prefill }) {
 					? "HitchQuill will split the work into steps and keep track of them."
 					: "The parent splits this into child chats, watches them, and steers when they drift.",
 				accept: "Start",
-				fields: startFields({ business, models, folders, prefill, values }),
+				fields: startFields({
+					business,
+					models,
+					folders,
+					prefill,
+					values,
+					atComputer: policyFor() === "computer",
+				}),
 				...(errors ? { errors } : {}),
 				attached: attachments.chips(),
 			},

@@ -4,6 +4,7 @@
 // in every city, then each city (a repository; Personal for no project) with
 // its folders and chats. Grouping by status instead is one click away.
 // Everything a row can do is in its right-click menu (or Shift+F10).
+
 import { modelDisplayName } from "@media/chat-ui.mjs";
 import { iconSvg } from "@media/icons.mjs";
 import {
@@ -17,6 +18,7 @@ import {
 	phaseLabel,
 } from "@media/multi-chat-ui.mjs";
 import { element } from "../../../dom.js";
+import { DESKTOP_ONLY, inBrowserTab } from "../../../here.js";
 import { pageHosts } from "../../../host.js";
 import { moveChat } from "../../../hosts.js";
 import {
@@ -447,7 +449,14 @@ export class ChatList {
 				{ label: "Add a repository…", run: () => void this.addRepository() },
 			];
 		return [
-			{ label: "Add a project folder…", run: () => void this.addFolder() },
+			inBrowserTab()
+				? {
+						label: "Add a project folder…",
+						description: DESKTOP_ONLY,
+						disabled: true,
+						run: () => undefined,
+					}
+				: { label: "Add a project folder…", run: () => void this.addFolder() },
 			...(cloud
 				? [
 						{
@@ -597,6 +606,17 @@ export class ChatList {
 							: `Continue on ${host.name}`,
 				run: () => void this.continueIn(chat, host.id),
 			}));
+	}
+
+	/** A folder's path on this tab's clipboard. @param {string | undefined} path */
+	async copyPath(path) {
+		if (!path) return;
+		try {
+			await navigator.clipboard.writeText(path);
+			this.context.toast("Copied the folder's path");
+		} catch {
+			this.context.toast(path);
+		}
 	}
 
 	async addFolder() {
@@ -788,13 +808,19 @@ export class ChatList {
 			},
 			{ label: "New Folder", run: () => this.createFolder(city, undefined) },
 			{ separator: true },
-			{
-				label: MAC ? "Reveal in Finder" : "Show Folder",
-				run: () =>
-					void this.context
-						.request("workspace.reveal", { city: city.key })
-						.catch((error) => this.context.toast(String(error.message))),
-			},
+			inBrowserTab()
+				? {
+						// Nothing opens on the computer from a tab: say where it is.
+						label: "Copy Folder Path",
+						run: () => void this.copyPath(city.folder),
+					}
+				: {
+						label: MAC ? "Reveal in Finder" : "Show Folder",
+						run: () =>
+							void this.context
+								.request("workspace.reveal", { city: city.key })
+								.catch((error) => this.context.toast(String(error.message))),
+					},
 		];
 		if (city.added)
 			items.push({
@@ -1844,6 +1870,11 @@ export class ChatList {
 			inCloud ? "Add a repository" : "Add a project folder",
 		);
 		add.type = "button";
+		// A folder is added with the computer's own folder picker.
+		if (!inCloud && inBrowserTab()) {
+			add.disabled = true;
+			add.title = DESKTOP_ONLY;
+		}
 		add.addEventListener("click", () =>
 			inCloud ? void this.addRepository() : void this.addFolder(),
 		);

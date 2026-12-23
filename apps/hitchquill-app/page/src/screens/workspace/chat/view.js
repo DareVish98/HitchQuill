@@ -3,6 +3,7 @@
 // mockups, the composer and the thread bar with its ⋯ menu. HitchQuill
 // Code's chat, rebuilt for the app on its markup and stylesheet. Workspace
 // mounts it beside the chat list; `onChange` tells the list to refresh.
+
 import {
 	formatDuration,
 	formatRelativeTime,
@@ -12,6 +13,7 @@ import {
 	transcriptMatches,
 } from "@media/chat-ui.mjs";
 import { icon } from "@media/icons.mjs";
+import { inBrowserTab, policyFor } from "../../../here.js";
 import { pageHosts } from "../../../host.js";
 import { moveChat } from "../../../hosts.js";
 import { Approvals } from "./approvals.js";
@@ -488,6 +490,12 @@ export class ChatView {
 			? folder.split(/[\\/]/).filter(Boolean).pop() || folder
 			: "Workspace";
 		this.composer.setFolderName(name);
+		this.composer.limitPermissions(
+			policyFor({
+				...(folder ? { folder } : {}),
+				...(this.sessionId ? { sessionId: this.sessionId } : {}),
+			}) === "computer",
+		);
 		const crumb = this.$("thread-folder");
 		crumb.textContent = folder ? name : "";
 		crumb.hidden = !folder;
@@ -827,6 +835,16 @@ export class ChatView {
 	}
 
 	async revealFolder() {
+		// From a browser tab nothing opens on the computer: the folder's path
+		// goes on this tab's clipboard instead.
+		if (inBrowserTab()) {
+			if (!this.folder) return;
+			await navigator.clipboard.writeText(this.folder).then(
+				() => this.context.toast("Copied the folder's path"),
+				() => this.context.toast(this.folder),
+			);
+			return;
+		}
 		await this.context
 			.request("chat.revealFolder", { folder: this.folder })
 			.catch((error) => this.setBanner(messageOf(error), "error"));
@@ -1356,7 +1374,7 @@ export class ChatView {
 				always: true,
 			},
 			{
-				label: "Open folder…",
+				label: inBrowserTab() ? "Copy folder path" : "Open folder…",
 				icon: "folder-opened",
 				run: () => this.revealFolder(),
 				always: true,

@@ -1,8 +1,12 @@
 import { readFile } from "node:fs/promises";
 import {
 	addSuggestions,
+	applyCondensed,
+	CONDENSE_INSTRUCTION,
 	claimSession,
+	condensePrompt,
 	LEARNER_INSTRUCTION,
+	type LearnedCandidate,
 	learnedMemoryPath,
 	learnerPrompt,
 	learningActive,
@@ -49,6 +53,43 @@ export interface MemoryLearnerDeps {
 		prompt: string,
 	): Promise<{ text: string; usage?: unknown } | undefined>;
 	recordUsage?(sessionId: string, runId: string, usage: unknown): Promise<void>;
+	/** How long the condensing call may take before today's text is kept;
+	 * defaults to 8 seconds. */
+	condenseMs?: number;
+}
+
+/**
+ * Shortens and de-duplicates the candidates with the same model, before the
+ * person sees them. The candidates went through the privacy filter already;
+ * the answer goes through it again (applyCondensed). With no model, a failed
+ * call, or one that takes too long, today's text is kept. Never changes
+ * whether anything is accepted: it only shapes `pending` suggestions.
+ */
+export async function condenseCandidates(
+	candidates: LearnedCandidate[],
+	known: ReadonlyArray<string>,
+	generate: MemoryLearnerDeps["generate"],
+	timeoutMs = 8_000,
+): Promise<{ candidates: LearnedCandidate[]; usage?: unknown }> {
+	if (candidates.length === 0) return { candidates };
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		const answer = await Promise.race([
+			generate(CONDENSE_INSTRUCTION, condensePrompt(candidates, known)),
+			new Promise<undefined>((done) => {
+				timer = setTimeout(() => done(undefined), timeoutMs);
+			}),
+		]);
+		if (!answer) return { candidates };
+		return {
+			candidates: applyCondensed(candidates, answer.text),
+			...(answer.usage ? { usage: answer.usage } : {}),
+		};
+	} catch {
+		return { candidates };
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 /**
@@ -104,6 +145,19 @@ export async function learnFromIdleSessions(
 				if (generated.usage && session?.lastRunId && deps.recordUsage)
 					await deps
 						.recordUsage(entry.id, session.lastRunId, generated.usage)
+						.catch(() => undefined);
+				const condensed = await condenseCandidates(
+					candidates,
+					current.entries
+						.filter((item) => item.status !== "dismissed")
+						.map((item) => item.text),
+					deps.generate,
+					deps.condenseMs,
+				);
+				candidates = condensed.candidates;
+				if (condensed.usage && session?.lastRunId && deps.recordUsage)
+					await deps
+						.recordUsage(entry.id, session.lastRunId, condensed.usage)
 						.catch(() => undefined);
 			}
 			created += await updateLearnedMemory((file) => {

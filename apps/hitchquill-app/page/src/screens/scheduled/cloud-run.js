@@ -7,6 +7,7 @@
 // one exception is the agent's own words, drawn as Markdown by
 // renderMarkdown, which escapes every character of markup first; its links
 // and copy buttons are made inert.
+
 import { formatDuration, renderMarkdown } from "@media/chat-ui.mjs";
 import {
 	quietExplanation,
@@ -25,6 +26,7 @@ import {
 	statusPill,
 	summarizeSteps,
 } from "@media/cloud-task-parse.mjs";
+import { policyFor } from "../../here.js";
 import { icon } from "./parts.js";
 
 /** How far from the bottom still counts as "at the bottom". */
@@ -459,7 +461,9 @@ export function mountCloudRun(root, options) {
 		const row = el("div", "ct-actions");
 		row.append(
 			button("Approve", () => act("approve"), "ct-btn ct-primary"),
-			...(approval.always
+			// "Always" leaves a standing rule: from a browser tab on a computer it
+			// is given at the computer (remote.ts).
+			...(approval.always && policyFor() !== "computer"
 				? [button(`Always: ${approval.always}`, () => act("always"))]
 				: []),
 			button("Deny", () => act("deny")),

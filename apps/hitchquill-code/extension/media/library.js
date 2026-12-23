@@ -228,6 +228,8 @@ let SERVER = true;
 // Whether this window has terminals (HitchQuill Code does; the app does not).
 let TERMINALS = true;
 const SERVER_ONLY_TABS = new Set(["signins", "feedback"]);
+// Sections the app's top bar has as tabs of their own.
+const SHELL_SCREENS = new Set(["scheduled", "orchestrations"]);
 const DEVELOPER_TABS = TABS.filter((tab) => tab.id !== "connectors");
 const ALL_TABS = [...TABS];
 function applyEdition(edition) {
@@ -242,8 +244,9 @@ function applyEdition(edition) {
 		...wanted
 			.filter(Boolean)
 			.filter((tab) => SERVER || !SERVER_ONLY_TABS.has(tab.id))
-			// With the top bar, Scheduled is a screen of its own: not listed twice.
-			.filter((tab) => !SHELL || tab.id !== "scheduled")
+			// With the top bar, Scheduled and Orchestrations are tabs of their
+			// own there: not listed twice.
+			.filter((tab) => !SHELL || !SHELL_SCREENS.has(tab.id))
 			.map((tab) =>
 				business && tab.id === "history" ? { ...tab, label: "Chats" } : tab,
 			),
@@ -290,7 +293,21 @@ function post(message) {
 	vscode.postMessage(message);
 }
 
+// Actions the host answering this Library refuses from here (a browser tab
+// of the app), with why: their buttons show disabled with the reason.
+let REFUSED = new Set();
+let REFUSED_REASON = "";
+
+/** A refused action's button options: disabled, with the reason. */
+function allowedHere(action) {
+	return REFUSED.has(action) ? { disabled: true, title: REFUSED_REASON } : {};
+}
+
 function act(action, fields = {}) {
+	if (REFUSED.has(action)) {
+		notice(`${REFUSED_REASON}.`);
+		return;
+	}
 	post({ type: "action", action, ...fields });
 }
 
@@ -441,7 +458,7 @@ function iconButton(iconName, label, onClick, { key, kind = "" } = {}) {
 	);
 }
 
-function toggle(checked, label, onChange, key) {
+function toggle(checked, label, onChange, key, { disabled, title } = {}) {
 	return h(
 		"button",
 		{
@@ -450,8 +467,9 @@ function toggle(checked, label, onChange, key) {
 			class: "lib-switch",
 			"aria-checked": checked ? "true" : "false",
 			"aria-label": label,
-			title: label,
+			title: title ?? label,
 			"data-key": key,
+			disabled: disabled ? "" : undefined,
 			onclick: () => onChange(!checked),
 		},
 		h("span", { class: "lib-switch-thumb", "aria-hidden": "true" }),
@@ -615,6 +633,9 @@ function menuButton(label, items, key) {
 						type: "button",
 						role: "menuitem",
 						class: `lib-menu-item${item.danger ? " is-danger" : ""}`,
+						// Left out here (allowedHere): shown, off, with why.
+						disabled: item.disabled || undefined,
+						title: item.title || undefined,
 						onclick: () => {
 							closeMenu(true);
 							item.run();
@@ -634,7 +655,7 @@ function menuButton(label, items, key) {
 		menu.style.left = `${Math.max(8, Math.min(box.right - width, window.innerWidth - width - 8))}px`;
 		trigger.setAttribute("aria-expanded", "true");
 		openMenu = { menu, trigger };
-		menu.querySelector("button")?.focus();
+		menu.querySelector("button:not([disabled])")?.focus();
 	});
 	return trigger;
 }
@@ -754,6 +775,7 @@ function tabActions() {
 				kind: "t-primary",
 				iconName: "plus",
 				key: "create",
+				...allowedHere("createSkill"),
 			}),
 		],
 		// Business users only switch connectors on and off; adding servers is for developers.
@@ -765,6 +787,7 @@ function tabActions() {
 							kind: "t-primary",
 							iconName: "plus",
 							key: "add",
+							...allowedHere("addMcp"),
 						}),
 					],
 		feedback: signedIn
@@ -1829,6 +1852,7 @@ function renderAgents(data) {
 					kind: "t-ghost",
 					iconName: "plus",
 					key: "new-custom",
+					...allowedHere("manageCustomAgents"),
 				}),
 			],
 			data.diagnostics?.length
@@ -1872,7 +1896,11 @@ function renderAgents(data) {
 									button(
 										"Edit…",
 										() => act("manageCustomAgents", { id: agent.id }),
-										{ kind: "t-ghost", key: `edit:${agent.id}` },
+										{
+											kind: "t-ghost",
+											key: `edit:${agent.id}`,
+											...allowedHere("manageCustomAgents"),
+										},
 									),
 								],
 							}),
@@ -1915,6 +1943,7 @@ function renderSkills(data) {
 				button("Create skill", () => act("createSkill"), {
 					kind: "t-primary",
 					iconName: "plus",
+					...allowedHere("createSkill"),
 				}),
 			),
 		];
@@ -2009,7 +2038,11 @@ function skillList(skills, reviewing) {
 						? button(
 								"Review trust",
 								() => act("trustSkill", { id: skill.id }),
-								{ kind: "t-chip t-attn", key: `trust:${skill.id}` },
+								{
+									kind: "t-chip t-attn",
+									key: `trust:${skill.id}`,
+									...allowedHere("trustSkill"),
+								},
 							)
 						: null,
 					toggle(
@@ -2024,16 +2057,19 @@ function skillList(skills, reviewing) {
 							{
 								label: "Open SKILL.md",
 								icon: "file",
+								...allowedHere("openSkill"),
 								run: () => act("openSkill", { id: skill.id }),
 							},
 							{
 								label: "Reveal in Finder",
 								icon: "folder-open",
+								...allowedHere("revealSkill"),
 								run: () => act("revealSkill", { id: skill.id }),
 							},
 							{
 								label: skill.trusted ? "Review trust…" : "Trust or block…",
 								icon: "shield",
+								...allowedHere("trustSkill"),
 								run: () => act("trustSkill", { id: skill.id }),
 							},
 						],
@@ -2219,6 +2255,10 @@ let connectingTimer;
 let nextOpId = 1;
 
 function startConnecting(server, kind, mcpAction) {
+	if (REFUSED.has("manageMcp")) {
+		notice(`${REFUSED_REASON}.`);
+		return;
+	}
 	const opId = `mcp-op-${nextOpId++}`;
 	connecting.set(server.id, {
 		kind,
@@ -2753,6 +2793,7 @@ function orgRow(item, data) {
 							})
 						: act("setConnector", { id: entry.id, enabled: next }),
 				`connector:${entry.id}`,
+				allowedHere(duplicate ? "manageMcp" : "setConnector"),
 			),
 		].filter(Boolean),
 	});
@@ -2869,7 +2910,10 @@ function renderConnectors(data) {
 	else if (!data.signedIn)
 		orgBody = empty(
 			"Sign in to see the connectors your team has set up.",
-			button("Sign in", () => act("signIn"), { kind: "t-primary" }),
+			button("Sign in", () => act("signIn"), {
+				kind: "t-primary",
+				...allowedHere("signIn"),
+			}),
 		);
 	else if (!data.entries.length)
 		orgBody = empty("Your team hasn't added any connectors yet.");
@@ -2898,6 +2942,7 @@ function renderConnectors(data) {
 							button("Add server", () => act("addMcp"), {
 								kind: "t-primary",
 								iconName: "plus",
+								...allowedHere("addMcp"),
 							}),
 						)
 					: !shownPersonal.length
@@ -3001,7 +3046,11 @@ function canvasRow(repo, canvas) {
 						path: canvas.path,
 						repoRoot: canvas.repoRoot,
 					}),
-				{ kind: "t-ghost", key: `openc:${canvas.path}` },
+				{
+					kind: "t-ghost",
+					key: `openc:${canvas.path}`,
+					...allowedHere("openCanvas"),
+				},
 			),
 			menuButton(
 				`More actions for ${canvas.label}`,
@@ -3009,6 +3058,7 @@ function canvasRow(repo, canvas) {
 					{
 						label: "Open source file",
 						icon: "file",
+						...allowedHere("openCanvasSource"),
 						run: () =>
 							act("openCanvasSource", {
 								path: canvas.path,
@@ -3037,6 +3087,7 @@ function canvasRow(repo, canvas) {
 						label: "Move to Trash…",
 						icon: "trash",
 						danger: true,
+						...allowedHere("trashCanvas"),
 						run: () =>
 							act("trashCanvas", {
 								path: canvas.path,
@@ -3077,6 +3128,7 @@ function madeRow(item, publishSupported) {
 			button("Open", () => act("openMade", { path: item.path }), {
 				kind: "t-ghost",
 				key: `openm:${item.path}`,
+				...allowedHere("openMade"),
 			}),
 			item.shared
 				? button("Copy link", () => act("copyMade", { path: item.path }), {
@@ -3095,12 +3147,14 @@ function madeRow(item, publishSupported) {
 					{
 						label: "Show in folder",
 						icon: "folder",
+						...allowedHere("revealMade"),
 						run: () => act("revealMade", { path: item.path }),
 					},
 					{
 						label: "Move to Trash…",
 						icon: "trash",
 						danger: true,
+						...allowedHere("trashMade"),
 						run: () => act("trashMade", { path: item.path }),
 					},
 				],
@@ -3152,6 +3206,7 @@ function renderCanvases(data) {
 				button("Sign in", () => act("signInArtifacts"), {
 					kind: "t-primary",
 					key: "artifacts-signin",
+					...allowedHere("signInArtifacts"),
 				}),
 			),
 		);
@@ -3275,6 +3330,7 @@ function renderCanvases(data) {
 									? {
 											label: "Show in folder",
 											icon: "folder",
+											...allowedHere("revealArtifact"),
 											run: () => act("revealArtifact", { id: artifact.id }),
 										}
 									: null,
@@ -3308,6 +3364,7 @@ function renderCanvases(data) {
 											label: "Move file to Trash…",
 											icon: "trash",
 											danger: true,
+											...allowedHere("trashArtifactFile"),
 											run: () => act("trashArtifactFile", { id: artifact.id }),
 										}
 									: null,
@@ -4513,6 +4570,7 @@ function databricksSignInNotice(summary, data) {
 			{
 				kind: "t-primary",
 				key: "databricks-sign-in",
+				...allowedHere("signInDatabricks"),
 			},
 		),
 	);
@@ -6251,6 +6309,7 @@ function historyNodes(nodes, depth, inFolder, foldersAvailable) {
 						{
 							label: "Export as Markdown",
 							icon: "export",
+							...allowedHere("exportConversation"),
 							run: () => act("exportConversation", { id: node.id }),
 						},
 						inFolder && foldersAvailable
@@ -6383,17 +6442,35 @@ async function addFeedbackFiles(list, limits) {
 
 /* ---------- Memory ---------- */
 
+// Rules whose full text is open (a click on a clipped line).
+const openRules = new Set();
+
 function memoryRow(entry, buttons) {
 	const where = entry.scope === "project" ? "This project" : "Everywhere";
 	const seen = entry.seen > 1 ? ` · noticed ${entry.seen}×` : "";
+	const open = openRules.has(entry.id);
 	return h(
 		"div",
-		{ class: "lib-row" },
+		{ class: "lib-row mem-rule" },
 		h(
 			"div",
-			{ class: "lib-row-main" },
-			h("div", { class: "lib-row-title", text: entry.text }),
-			h("div", { class: "lib-row-sub", text: `${where}${seen}` }),
+			{ class: "lib-row-main mem-rule-main" },
+			h("button", {
+				type: "button",
+				class: `mem-rule-text${open ? " open" : ""}`,
+				text: entry.text,
+				title: open ? `${where}${seen}` : `${entry.text}\n${where}${seen}`,
+				"aria-expanded": String(open),
+				onclick: () => {
+					if (open) openRules.delete(entry.id);
+					else openRules.add(entry.id);
+					renderPanel();
+				},
+			}),
+			h("span", {
+				class: "mem-rule-where",
+				text: entry.scope === "project" ? "Project" : "",
+			}),
 		),
 		h("div", { class: "lib-row-actions" }, buttons),
 	);
@@ -6410,19 +6487,15 @@ function renderMemory(data) {
 				undefined,
 				h(
 					"div",
-					{ class: "mem-note" },
+					{
+						class: "mem-intro",
+						title:
+							"Your administrator decides whether HitchQuill may suggest what to remember.",
+					},
 					icon("shield"),
-					h(
-						"div",
-						{},
-						h("div", {
-							class: "mem-note-title",
-							text: "Suggested memory is not turned on for your organisation.",
-						}),
-						h("div", {
-							text: "Your administrator decides whether HitchQuill may suggest what to remember. Rules you write yourself still work.",
-						}),
-					),
+					h("span", {
+						text: "Turned off by your organisation. Rules you write still work.",
+					}),
 				),
 			),
 		);
@@ -6434,43 +6507,21 @@ function renderMemory(data) {
 				undefined,
 				h(
 					"div",
-					{ class: "mem-hero" },
-					h(
-						"div",
-						{ class: "mem-hero-row" },
-						h(
-							"div",
-							{},
-							h("h3", {
-								class: "mem-hero-title",
-								text: "Let HitchQuill suggest what to remember",
-							}),
-							h("div", {
-								class: "lib-row-sub",
-								text: data.enabled
-									? "On. HitchQuill looks at chats you have left idle."
-									: "Off. HitchQuill reads none of your chats.",
-							}),
-						),
-						toggle(
-							data.enabled,
-							"Let HitchQuill suggest what to remember",
-							(next) => act("memorySetLearning", { value: next }),
-							"memory-learning",
-						),
-					),
-					h(
-						"ul",
-						{ class: "mem-points" },
-						h("li", {
-							text: "Reads only your own messages, from chats left idle for a while.",
-						}),
-						h("li", {
-							text: "Nothing is used in a chat until you accept it here.",
-						}),
-						h("li", {
-							text: "Passwords, keys and personal details are filtered out. You can turn this off or forget everything at any time.",
-						}),
+					{
+						class: "mem-intro",
+						title:
+							"Reads only your own messages, from chats left idle. Passwords, keys and personal details are filtered out.",
+					},
+					h("span", {
+						text: data.enabled
+							? "Suggests rules from your idle chats. Nothing is used until you accept it."
+							: "Off. Turn on to get rules suggested from your idle chats.",
+					}),
+					toggle(
+						data.enabled,
+						"Let HitchQuill suggest what to remember",
+						(next) => act("memorySetLearning", { value: next }),
+						"memory-learning",
 					),
 				),
 			),
@@ -6505,7 +6556,7 @@ function renderMemory(data) {
 							)
 						: h("p", {
 								class: "mem-empty",
-								text: "Nothing waiting. Suggestions appear here after a chat has been idle for a while.",
+								text: "Nothing waiting.",
 							}),
 				),
 			);
@@ -6540,7 +6591,7 @@ function renderMemory(data) {
 							)
 						: h("p", {
 								class: "mem-empty",
-								text: "Rules you accept appear here.",
+								text: "None yet.",
 							}),
 				),
 			);
@@ -9388,6 +9439,7 @@ function renderSignins(data) {
 					{
 						kind: item.status === "needs_sign_in" ? "t-primary" : "t-ghost",
 						key: `signin-again:${item.id}`,
+						...allowedHere("signinAgain"),
 						disabled: signinsUi.busy,
 					},
 				),
@@ -9395,6 +9447,7 @@ function renderSignins(data) {
 					kind: "t-ghost",
 					key: `signin-remove:${item.id}`,
 					disabled: signinsUi.busy,
+					...allowedHere("signinRemove"),
 				}),
 			),
 		);
@@ -9408,6 +9461,7 @@ function renderSignins(data) {
 					kind: "t-primary",
 					iconName: "plus",
 					key: "signin-new",
+					...allowedHere("signinAdd"),
 				}),
 				data.slackAvailable &&
 				!data.connections.some((item) => item.kind === "slack")
@@ -9424,6 +9478,7 @@ function renderSignins(data) {
 								iconName: "plus",
 								key: "signin-new-slack",
 								disabled: signinsUi.busy,
+								...allowedHere("signinAddSlack"),
 							},
 						)
 					: null,
@@ -9818,10 +9873,18 @@ window.addEventListener("message", (event) => {
 		const server = message.server !== false;
 		const shell = message.shell === true;
 		TERMINALS = message.terminals !== false;
+		const refused = Array.isArray(message.refused) ? message.refused : [];
+		if (refused.join() !== [...REFUSED].join()) {
+			REFUSED = new Set(refused);
+			REFUSED_REASON =
+				typeof message.refusedReason === "string" ? message.refusedReason : "";
+			renderPanel();
+		}
 		document.body.dataset.shell = shell ? "on" : "off";
 		const page = typeof message.page === "string" ? message.page : undefined;
 		if (page !== PAGE) {
 			PAGE = page;
+			SHELL = shell;
 			document.body.dataset.page = page ? "on" : "off";
 			applyEdition(next);
 			if (page) state.tab = page;

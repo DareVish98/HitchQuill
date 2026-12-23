@@ -15,6 +15,7 @@ import { watchMcpTokens } from "./host/connector-auth.js";
 import { dispatch } from "./host/dispatch.js";
 import { Folders } from "./host/folders.js";
 import { allHandlers } from "./host/index.js";
+import { syncMcpServers } from "./host/mcp-sync.js";
 import { isRemote, remoteOpen } from "./host/remote.js";
 import { remoteControlService } from "./host/remote-service.js";
 import {
@@ -80,8 +81,9 @@ const context: HostContext = {
 				.catch(() => attaching.delete(key));
 		}
 		// Its MCP servers get the sign-ins kept here, now and as they renew.
-		watchMcpTokens(context, client, (message) =>
-			console.log(`[connectors] ${message}`),
+		const log = (message: string) => console.log(`[connectors] ${message}`);
+		watchMcpTokens(context, client, log, () =>
+			syncMcpServers(client, folder ?? folders.home, folders.home, log),
 		);
 		return client;
 	},

@@ -994,9 +994,12 @@ export class SessionStore {
 			// One legacy monolith above the safe migration ceiling must not make
 			// every other chat disappear from a list or search. Opening that chat
 			// directly still reports its actionable oversized-history error.
+			// So must one encrypted with a history key this computer no longer
+			// has: the rest of the folder's chats are still readable.
 			if (
 				error instanceof OversizedSessionHistoryError ||
-				error instanceof UnreadableSessionError
+				error instanceof UnreadableSessionError ||
+				error instanceof SessionStoreRecoveryError
 			)
 				return undefined;
 			throw error;

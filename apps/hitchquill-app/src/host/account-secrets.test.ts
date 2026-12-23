@@ -98,3 +98,10 @@ describe("PrivateFileStore", () => {
 		expect(await new PrivateFileStore(path).get("azure")).toBe("new");
 	});
 });
+
+describe("carry-over wait", () => {
+	it("gives up before the credential broker's 20 s limit", async () => {
+		const { LEGACY_WAIT_MS } = await import("./account-secrets.js");
+		expect(LEGACY_WAIT_MS).toBeLessThan(20_000);
+	});
+});

@@ -36,7 +36,9 @@ import {
 	catchUpPrompt,
 	checkAccess,
 	checkForm,
+	costTotals,
 	deliveryPrompt,
+	historyPage,
 	NO_CLOUD,
 	parseTemplate,
 	permissionFor,
@@ -720,5 +722,110 @@ describe("cloud tasks, with a server", () => {
 			permissionMode: "review",
 		});
 		expect(String(delivered[0]?.prompt)).toContain("It is all fine.");
+	});
+});
+
+describe("a task page's run history", () => {
+	const NOW = new Date("2026-06-30T12:00:00Z");
+	const runs = Array.from({ length: 45 }, (_, i) => ({
+		id: `r-${i}`,
+		taskId: "cloud-1",
+		slot: "",
+		// Newest first, one a day.
+		startedAt: new Date(NOW.getTime() - i * 86_400_000).toISOString(),
+		kind: "scheduled" as const,
+		status: (i % 5 === 4 ? "failed" : i % 9 === 8 ? "skipped" : "completed") as
+			| "failed"
+			| "skipped"
+			| "completed",
+		costMicros: 1_000_000,
+	}));
+
+	function cloudWith(): ScheduledCloud {
+		return {
+			availability: async () => ({ ok: true }),
+			list: async () => [
+				{
+					task: {
+						id: "cloud-1",
+						name: "Nightly review",
+						prompt: "Review",
+						folder: "",
+						place: "cloud",
+						schedule: SCHEDULE as never,
+						permissions: "read-only",
+						chatMode: "none",
+						enabled: true,
+						createdAt: "",
+						updatedAt: "",
+						handledThrough: "",
+					},
+					runs,
+				},
+			],
+			save: async (base) => base,
+			setEnabled: async () => {},
+			remove: async () => {},
+			runNow: async () => {},
+		} as ScheduledCloud;
+	}
+
+	it("pages older runs in by limit, with how many there are", () => {
+		const first = historyPage(runs, { limit: 10, status: "all" });
+		expect(first.runs.map((run) => run.id)).toEqual(
+			runs.slice(0, 10).map((run) => run.id),
+		);
+		expect(first.runsTotal).toBe(45);
+		const next = historyPage(runs, { limit: 30, status: "all" });
+		expect(next.runs).toHaveLength(30);
+		expect(next.runs[29]?.id).toBe("r-29");
+		const last = historyPage(runs, { limit: 50, status: "all" });
+		expect(last.runs).toHaveLength(45);
+	});
+
+	it("filters by what happened", () => {
+		const failed = historyPage(runs, { limit: 100, status: "failed" });
+		expect(failed.runs.every((run) => run.status === "failed")).toBe(true);
+		expect(failed.runsTotal).toBe(9);
+	});
+
+	it("totals the cost over 7 days, 30 days and since it was made", () => {
+		expect(costTotals(runs, NOW)).toEqual({
+			d7: 8_000_000,
+			d30: 31_000_000,
+			all: 45_000_000,
+		});
+		expect(costTotals([{ startedAt: "" }], NOW)).toBeUndefined();
+	});
+
+	it("sends the asked-for page in the snapshot, ten runs otherwise", async () => {
+		const tasks = new ScheduledService(context, {
+			storePath: join(dir, "state", "scheduled-tasks.json"),
+			everyMs: 0,
+			cloud: () => cloudWith(),
+			now: () => NOW,
+		});
+		const plain = (await tasks.snapshot()).tasks[0] as {
+			runs: unknown[];
+			runsTotal: number;
+			costs: unknown;
+		};
+		expect(plain.runs).toHaveLength(10);
+		expect(plain.runsTotal).toBe(45);
+		expect(plain.costs).toMatchObject({ d30: 31_000_000 });
+		const more = (
+			await tasks.snapshot({ id: "cloud-1", limit: 30, status: "all" })
+		).tasks[0] as { runs: unknown[] };
+		expect(more.runs).toHaveLength(30);
+	});
+
+	it("checks the history ask", async () => {
+		await expect(
+			dispatch(
+				scheduledHandlers,
+				{ kind: "scheduled.snapshot", history: { id: "x", limit: 0 } },
+				context,
+			),
+		).rejects.toThrow("history.limit");
 	});
 });

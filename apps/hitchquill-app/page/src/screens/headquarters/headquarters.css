@@ -36,3 +36,87 @@ section.hq-mini-float {
 body.vscode-light .hq-mini-float main header strong {
 	color: #f5f3f0;
 }
+
+/* Hover cards stay small: a one-line title, the state, and at most two
+   lines under it. Nothing long (an orchestration's prompt) ever shows. */
+div.hq-screen #tip {
+	max-width: 280px;
+	max-height: 120px;
+	overflow: hidden;
+}
+
+div.hq-screen #tip .tip-title {
+	display: block;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+div.hq-screen #tip .tip-state {
+	display: block;
+	color: #c9d0d5;
+	font-size: 12px;
+}
+
+div.hq-screen #tip .tip-line,
+div.hq-screen aside p.clamp {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
+	overflow: hidden;
+}
+
+div.hq-screen #tip .tip-line {
+	font-size: 12px;
+	color: #adb1bb;
+}
+
+/* The cutaway under the orchestration floors loses its roof. */
+div.hq-screen #cut svg.hq-lower {
+	overflow: hidden;
+}
+
+/* The world map: no floating group label (membership is in the side panel's
+   Connections list), and the group's sea routes faint, with no text. */
+div.hq-screen #world .group .tag {
+	display: none;
+}
+
+div.hq-screen #world .group .shoal {
+	stroke-opacity: 0.05;
+}
+
+div.hq-screen #world .group .lane {
+	stroke-opacity: 0.28;
+	stroke-width: 2;
+}
+
+/* City names are sized on screen by world-labels.js; light weight here. */
+div.hq-screen #world .name text {
+	font-weight: 650;
+	letter-spacing: 0;
+}
+
+div.hq-screen #world .island:not(.on) .name text {
+	fill: #eef2f5;
+}
+
+/* The world's hint, in the controls bar, fading once it has been read. */
+div.hq-screen #controls .world-hint {
+	align-self: center;
+	padding: 0 8px;
+	font-size: 12px;
+	color: #adb1bb;
+	white-space: nowrap;
+	transition: opacity 0.4s ease;
+}
+
+div.hq-screen #controls .world-hint.gone {
+	opacity: 0;
+}
+
+div.hq-screen.still #controls .world-hint,
+div.hq-screen .still #controls .world-hint {
+	transition: none;
+}

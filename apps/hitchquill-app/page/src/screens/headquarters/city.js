@@ -13,6 +13,16 @@ import {
 	project,
 	unproject,
 } from "@media/headquarters/world.js";
+import {
+	crewFloors,
+	crewSteps,
+	hoverCard,
+	isOrchestration,
+	siteLine,
+	stackFloors,
+	withoutOrchestrations,
+} from "./floors.js";
+import { tidyWorldLabels } from "./world-labels.js";
 
 /**
  * Draws Headquarters into `app` and answers `bridge.post(message)` with the
@@ -164,6 +174,8 @@ export function createCity(app, bridge) {
 	};
 	const objects = new Map();
 	let sites = [];
+	/** Orchestrations: floors of headquarters, not buildings of their own. */
+	let crews = [];
 	let campusSites = [];
 	let campusRoot;
 	/** Successful runs last seen per site: a rise is a completion to celebrate. */
@@ -178,7 +190,7 @@ export function createCity(app, bridge) {
 				? "Waiting"
 				: "Idle";
 		const now = Date.now();
-		sites = model.sites.map((site) => {
+		const place = (site) => {
 			const known = objects.get(site.id) ?? { id: site.id };
 			const before = lastSuccesses.get(site.id);
 			if (before !== undefined && site.successes > before)
@@ -188,8 +200,14 @@ export function createCity(app, bridge) {
 			Object.assign(known, site, { type: TYPE[site.kind] ?? TYPE.agent });
 			objects.set(site.id, known);
 			return known;
-		});
-		campusRoot = sites.find((site) => `site:${site.id}` === ui.campus);
+		};
+		sites = withoutOrchestrations(model.sites).map(place);
+		// Every orchestration stays findable (the directory, its details); the
+		// running and recent ones get a floor.
+		crews = crewFloors(model.sites.filter(isOrchestration).map(place));
+		campusRoot = model.sites
+			.map((site) => objects.get(site.id))
+			.find((site) => site && `site:${site.id}` === ui.campus);
 		if (ui.mode === "Campus" && !campusRoot) {
 			ui.mode = "Outside";
 			ui.campus = "";
@@ -451,7 +469,9 @@ export function createCity(app, bridge) {
 			showWorld();
 		});
 		svg.addEventListener("pointerdown", (event) => {
+			endHint();
 			pressed = event.target;
+
 			const island = event.target.closest("[data-city]");
 			const start = worldPoint(svg, event);
 			drag =
@@ -507,6 +527,7 @@ export function createCity(app, bridge) {
 		svg.addEventListener(
 			"wheel",
 			(event) => {
+				endHint();
 				event.preventDefault();
 				const island = event.target.closest("[data-city]");
 				// Scrolling in over an island, past the map's closest view, enters it.
@@ -565,6 +586,20 @@ export function createCity(app, bridge) {
 			activeOnly: ui.activeOnly,
 			reduce: still(),
 		});
+		tidyWorldLabels(svg);
+	}
+
+	/** The world map's hint: shown in the controls bar for a few seconds, or
+	 * until the person first touches the map, then faded out. */
+	const hint = { shownAt: 0, done: false, timer: 0 };
+	function endHint() {
+		if (hint.done) return;
+		hint.done = true;
+		clearTimeout(hint.timer);
+		const el = app.querySelector("#controls .world-hint");
+		if (!el) return;
+		el.classList.add("gone");
+		setTimeout(() => el.remove(), still() ? 0 : 450);
 	}
 
 	const PURPOSES = [
@@ -845,11 +880,24 @@ export function createCity(app, bridge) {
 					: "";
 			app.querySelector("#tabs").innerHTML =
 				B("mode:World", "World", "globe", "on") + switcher;
-			app.querySelector("#controls").innerHTML = document.fullscreenEnabled
-				? B("full", "", "maximize", "", "Fullscreen")
-				: "";
+			if (!hint.shownAt && !ui.arrange) {
+				hint.shownAt = Date.now();
+				hint.timer = window.setTimeout(endHint, 5000);
+			}
+			// The hint sits in the controls bar, never over a city's label; how
+			// to arrange stays while arranging.
+			const words = ui.arrange
+				? "Drag an island to a new spot · drop it on another to swap them"
+				: hint.done
+					? ""
+					: "Select an island to open it · Scroll in over one to enter it";
+			app.querySelector("#controls").innerHTML =
+				(words ? `<span class="world-hint">${esc(words)}</span>` : "") +
+				(document.fullscreenEnabled
+					? B("full", "", "maximize", "", "Fullscreen")
+					: "");
 			app.querySelector("#camera").hidden = false;
-			app.querySelector("#legend").hidden = false;
+			app.querySelector("#legend").hidden = true;
 			app.querySelector("#timeline").hidden = true;
 			app.querySelector("#camera").innerHTML =
 				B("minus", "−", "", "", "Zoom out") +
@@ -861,9 +909,7 @@ export function createCity(app, bridge) {
 					"Reset the map",
 				) +
 				B("plus", "+", "", "", "Zoom in");
-			app.querySelector("#legend").textContent = ui.arrange
-				? "Drag an island to a new spot · drop it on another to swap them"
-				: "Select an island to open it · Scroll in over one to enter it";
+			app.querySelector("#legend").textContent = "";
 			return;
 		}
 		const tabs = [
@@ -916,7 +962,9 @@ export function createCity(app, bridge) {
 				: ui.mode === "Inside"
 					? state.model.floors > 6
 						? `${plural(state.model.floors, "floor")} · the busiest offices are shown · select one to see its chats`
-						: "Select an office to see its chats · the top floors open the command centre and archive"
+						: crews.length
+							? "Select an office to see its chats · an orchestration's floor opens it"
+							: "Select an office to see its chats · the top floors open the command centre and archive"
 					: "Drag to pan · Scroll to zoom · Right-click for actions";
 	}
 
@@ -1013,7 +1061,7 @@ export function createCity(app, bridge) {
 			),
 		].join("");
 		const look = persona(site);
-		return `${B("back", "Back", "undo")}<div class="row wrap"><small>${esc(site.label.toUpperCase())}</small>${chip(site.state)}</div><h2>${esc(look.name)}</h2>${look.name !== site.name ? `<p class="sub">${esc(site.name)}</p>` : ""}<p>${esc(site.job)}</p><div class="row wrap">${replay ? "" : actions}${replay ? "" : B(`lens:persona:${site.id}`, "Personalise", "edit")}${!replay && site.sessionId && ["Working", "Waiting"].includes(site.state) ? B(`follow:${site.sessionId}`, "Follow", "pulse") : ""}</div>
+		return `${B("back", "Back", "undo")}<div class="row wrap"><small>${esc(site.label.toUpperCase())}</small>${chip(site.state)}</div><h2>${esc(look.name)}</h2>${look.name !== site.name ? `<p class="sub">${esc(site.name)}</p>` : ""}<p class="clamp">${esc(siteLine(site))}</p><div class="row wrap">${replay ? "" : actions}${replay ? "" : B(`lens:persona:${site.id}`, "Personalise", "edit")}${!replay && site.sessionId && ["Working", "Waiting"].includes(site.state) ? B(`follow:${site.sessionId}`, "Follow", "pulse") : ""}</div>
 		${section("Live activity", `<p>${esc(liveLine(site))}</p>`)}
 		${section("History", `<p>${esc(site.successes ? plural(site.successes, "successful run") : "No finished runs yet")}</p>`)}
 		${
@@ -1038,7 +1086,7 @@ export function createCity(app, bridge) {
 
 	function campusPanel(crew) {
 		const order = (crew.children ?? []).map((child) => child.title).join(" → ");
-		return `${B("back", "Back", "undo")}<small>ORCHESTRATION</small><h2>${esc(crew.name)}</h2><p>${esc(crew.job)}</p>${order ? `<p class="sub">${esc(order)}</p>` : ""}
+		return `${B("back", "Back", "undo")}<small>ORCHESTRATION</small><h2>${esc(crew.name)}</h2><p>${esc(crewSteps(crew))}</p>${order ? `<p class="sub">${esc(order)}</p>` : ""}
 		${section(
 			`Child chats · ${crew.children?.length ?? 0}`,
 			(crew.children ?? [])
@@ -1099,13 +1147,13 @@ export function createCity(app, bridge) {
 					.includes(query),
 			);
 		const buildings = model.sites
-			.filter((site) => match(site.name, site.label, site.job))
+			.filter((site) => match(site.name, site.label, siteLine(site)))
 			.map((site) =>
 				item(
 					`site:${site.id}`,
 					KIND_ICON[site.kind] ?? "cloud",
 					site.name,
-					`${site.label} · ${site.job}`,
+					`${site.label} · ${siteLine(site)}`,
 					chip(site.state),
 				),
 			)
@@ -1221,7 +1269,7 @@ export function createCity(app, bridge) {
 		].join("");
 	}
 
-	function siteRow(site, sub = site.job) {
+	function siteRow(site, sub = siteLine(site)) {
 		return item(
 			`site:${site.id}`,
 			KIND_ICON[site.kind] ?? "cloud",
@@ -1400,7 +1448,10 @@ export function createCity(app, bridge) {
 					schedules
 						.map((site) => {
 							const next = model.upNext.find((up) => up.id === site.id);
-							return siteRow(site, next ? `Next run ${next.next}` : site.job);
+							return siteRow(
+								site,
+								next ? `Next run ${next.next}` : siteLine(site),
+							);
 						})
 						.join(""),
 					"No scheduled tasks yet.",
@@ -1666,25 +1717,37 @@ export function createCity(app, bridge) {
 		const chosen = ui.chosen.startsWith("room:")
 			? Number(ui.chosen.slice(5))
 			: -1;
-		const key = `${model.inside}|${names.join("|")}|${assignments.join()}|${chosen}|${ui.prefs.reduce}|${artTint()}`;
+		const picked = ui.chosen.startsWith("site:") ? ui.chosen.slice(5) : "";
+		const floors = crews
+			.map(
+				(crew) =>
+					`${crew.id}:${crew.name}:${crew.state}:${crew.status}:${crewSteps(crew)}:${(crew.children ?? []).map((step) => step.state).join()}`,
+			)
+			.join("|");
+		const key = `${model.inside}|${names.join("|")}|${assignments.join()}|${chosen}|${picked}|${floors}|${ui.prefs.reduce}|${artTint()}`;
 		const cut = app.querySelector("#cut");
 		if (key !== cutKey) {
 			cutKey = key;
 			setArt(
 				cut,
 				cityArt(
-					interior(
-						chosen,
-						[],
-						[],
+					stackFloors(
+						interior(
+							chosen,
+							[],
+							[],
+							model.inside,
+							false,
+							[],
+							ui.prefs.reduce ? "" : "day",
+							true,
+							assignments,
+							names,
+							UPPER,
+						),
 						model.inside,
-						false,
-						[],
-						ui.prefs.reduce ? "" : "day",
-						true,
-						assignments,
-						names,
-						UPPER,
+						crews,
+						picked,
 					),
 				),
 			);
@@ -2231,7 +2294,8 @@ export function createCity(app, bridge) {
 			if (!s) return;
 			const box = tip();
 			box.hidden = false;
-			box.innerHTML = `<strong>${esc(s.name)}</strong><br>${esc(`${s.state}${s.job ? ` · ${s.job}` : ""}`)}`;
+			box.innerHTML = hoverCard(s);
+
 			const [W] = map.size();
 			box.style.left = `${Math.max(0, Math.min(W - box.offsetWidth, event.offsetX + 14))}px`;
 			box.style.top = `${Math.max(0, event.offsetY - box.offsetHeight - 12)}px`;
@@ -2360,7 +2424,14 @@ export function createCity(app, bridge) {
 			act("lens:memories");
 			return;
 		}
+		const crewFloor = event.target.closest("#cut .crew");
+		if (crewFloor) {
+			app.querySelector("#tip")?.setAttribute("hidden", "");
+			act(`building:${crewFloor.dataset.crew}`);
+			return;
+		}
 		const upper = event.target.closest("#cut .upper");
+
 		if (upper) {
 			const floor = Number(upper.dataset.upper);
 			if (floor === 2) act("lens:command");
@@ -2378,6 +2449,33 @@ export function createCity(app, bridge) {
 		if (!target) return;
 		const box = target.getBoundingClientRect();
 		act(target.dataset.a, box.left, box.bottom + 6);
+	});
+	// An orchestration's floor in the cutaway gets the same short hover card
+	// as a building: its title, state and step progress.
+	app.addEventListener("pointermove", (event) => {
+		const tip = app.querySelector("#tip");
+		const mapEl = app.querySelector("#map");
+		if (!tip || !mapEl || !event.target.closest?.("#cut")) return;
+		const floor = event.target.closest(".crew");
+		const crew = floor && crews.find((site) => site.id === floor.dataset.crew);
+		if (!crew) {
+			tip.hidden = true;
+			return;
+		}
+		tip.innerHTML = hoverCard(crew);
+		tip.hidden = false;
+		const area = mapEl.getBoundingClientRect();
+		const x = event.clientX - area.left;
+		const y = event.clientY - area.top;
+		tip.style.left = `${Math.max(0, Math.min(area.width - tip.offsetWidth, x + 14))}px`;
+		tip.style.top = `${Math.max(0, y - tip.offsetHeight - 12)}px`;
+	});
+	app.addEventListener("pointerout", (event) => {
+		if (
+			event.target.closest?.("#cut .crew") &&
+			!event.relatedTarget?.closest?.("#cut .crew")
+		)
+			app.querySelector("#tip")?.setAttribute("hidden", "");
 	});
 	app.addEventListener("keydown", (event) => {
 		if (event.key === "Escape") {

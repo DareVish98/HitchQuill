@@ -345,6 +345,8 @@ export function watchMcpTokens(
 	context: HostContext,
 	client: HitchQuillClient,
 	log: (message: string) => void = () => undefined,
+	/** Runs first each time: gives the daemon its configured servers. */
+	servers?: () => Promise<unknown>,
 ): void {
 	if (watched.has(client)) return;
 	watched.add(client);
@@ -352,7 +354,16 @@ export function watchMcpTokens(
 	const run = () => {
 		if (running) return;
 		running = true;
-		void syncMcpTokens(context, client)
+		void (
+			servers
+				? servers().catch((error) =>
+						log(
+							`MCP servers: ${error instanceof Error ? error.message : String(error)}`,
+						),
+					)
+				: Promise.resolve()
+		)
+			.then(() => syncMcpTokens(context, client))
 			.catch((error) =>
 				log(
 					`MCP sign-ins: ${error instanceof Error ? error.message : String(error)}`,

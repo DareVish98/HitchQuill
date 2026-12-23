@@ -1,6 +1,6 @@
 {
 	"name": "@hitchquill/app",
-	"version": "2.0.8",
+	"version": "2.0.9",
 	"private": true,
 	"type": "module",
 	"description": "The HitchQuill app: chats, cities and runs without an editor.",

@@ -553,6 +553,32 @@ describe("durable session store", () => {
 		}
 	});
 
+	it("lists the readable chats when one needs a history key that is gone", async () => {
+		// An older chat encrypted with a key this computer no longer has,
+		// beside chats saved in plain form: the store HitchQuill moved to.
+		const locked = await temporaryStore("hitchquill-key-gone-source-");
+		await new SessionStore(locked.path, {
+			encryptionKey: Buffer.alloc(32, 6).toString("base64"),
+		}).addMessage("locked", { role: "user", content: "secret" });
+		const { root, path } = await temporaryStore("hitchquill-key-gone-list-");
+		const store = new SessionStore(path);
+		await store.addMessage("plain", { role: "user", content: "readable" });
+		await store.addMessage("locked", { role: "user", content: "placeholder" });
+		await writeFile(
+			join(root, "sessions", "locked.json"),
+			await readFile(join(locked.root, "sessions", "locked.json"), "utf8"),
+		);
+		const reader = new SessionStore(path);
+		const listed = (await reader.list({ limit: 10 })).map(
+			(session) => session.id,
+		);
+		expect(listed).toContain("plain");
+		expect(listed).not.toContain("locked");
+		await expect(reader.get("locked")).rejects.toMatchObject({
+			code: "SESSION_STORE_KEY_MISSING",
+		});
+	});
+
 	it("associates encrypted history with safe stable metadata", async () => {
 		const { root, path } = await temporaryStore("hitchquill-store-metadata-");
 		const store = new SessionStore(path, {

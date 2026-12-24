@@ -115,6 +115,7 @@ function toRun(taskId: string, run: CloudScheduledRun): ScheduledRun {
 			run.trigger === "catch-up" ||
 			run.trigger === "manual" ||
 			run.trigger === "webhook" ||
+			run.trigger === "slack" ||
 			run.trigger === "retry"
 				? run.trigger
 				: "scheduled",
@@ -294,6 +295,8 @@ export class CloudScheduleClient implements CloudSchedules {
 			...(task.webhook
 				? { webhook: true, webhookFilter: task.webhookFilter ?? "any" }
 				: {}),
+			...(task.onDemand ? { onDemand: true } : {}),
+			...(task.slackAsk?.enabled ? { slackAsk: task.slackAsk } : {}),
 			...(task.pausedReason ? { pausedReason: task.pausedReason } : {}),
 			...(typeof task.costMicros30d === "number"
 				? { costMicros30d: task.costMicros30d }
@@ -402,6 +405,9 @@ export class CloudScheduleClient implements CloudSchedules {
 			...(input.effort
 				? { effort: input.effort as CloudScheduledTaskInput["effort"] }
 				: {}),
+			// Sent every time: an update replaces the whole task.
+			onDemand: input.onDemand === true,
+			slackAsk: input.slackAsk?.enabled ? input.slackAsk : null,
 			permissions: input.permissions ?? "read-only",
 			schedule: input.schedule as Record<string, unknown>,
 		};

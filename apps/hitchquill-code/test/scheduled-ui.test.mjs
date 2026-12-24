@@ -1019,3 +1019,43 @@ test("one chat the task starts can be filed too, and a worktree's project is fou
 		undefined,
 	);
 });
+
+test("a task that runs when asked skips the timetable and sends its Slack settings", () => {
+	const form = {
+		...emptyForm({ timezone: "UTC" }),
+		name: "Review again",
+		prompt: "Review {mr}",
+		place: "cloud",
+		repeat: "daily",
+		time: "",
+		onDemand: true,
+		slackEnabled: true,
+		slackDescription: "",
+		slackChannels: "C0123ABCD, C0456EFGH",
+	};
+	const errors = validateForm(form);
+	assert.equal(errors.time, undefined);
+	assert.match(errors.slackDescription, /what it does/);
+	const payload = formToPayload(
+		{ ...form, time: "09:00", slackDescription: "Reviews an MR" },
+		NOW,
+	);
+	assert.equal(payload.onDemand, true);
+	assert.deepEqual(payload.slackAsk, {
+		enabled: true,
+		description: "Reviews an MR",
+		mayComment: false,
+		channels: ["C0123ABCD", "C0456EFGH"],
+	});
+	const back = formFromTask({
+		...payload,
+		id: "t1",
+		slackAsk: payload.slackAsk,
+	});
+	assert.equal(back.onDemand, true);
+	assert.equal(back.slackChannels, "C0123ABCD, C0456EFGH");
+	// Not on demand: nothing about Slack is sent.
+	const plain = formToPayload({ ...form, time: "09:00", onDemand: false }, NOW);
+	assert.equal(plain.onDemand, undefined);
+	assert.equal(plain.slackAsk, undefined);
+});

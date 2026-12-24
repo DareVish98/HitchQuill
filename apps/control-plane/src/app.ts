@@ -181,6 +181,7 @@ import {
 } from "./scheduled-task-runner.js";
 import {
 	InMemoryScheduledTasks,
+	ON_DEMAND_PLACEHOLDER_SCHEDULE,
 	PostgresScheduledTasks,
 	REASON_NEEDS_COMPUTER,
 	REASON_OWNER_AWAY,
@@ -192,10 +193,20 @@ import {
 	type ScheduledTask,
 	type ScheduledTaskFields,
 	type ScheduledTaskStore,
+	SLACK_ASK_DESCRIPTION_MAX,
 	WEBHOOK_FILTERS,
 } from "./scheduled-task-store.js";
 import { registerScimRoutes, ScimError, sendScimError } from "./scim.js";
 import { SecretBox } from "./secret-box.js";
+import {
+	closingTextFromLog,
+	registerSlackRoutes,
+	type SlackConfig,
+	type SlackStartOutcome,
+	slackConfigFromEnvironment,
+	slackResultText,
+} from "./slack-app.js";
+import { completionText } from "./slack-intent.js";
 import {
 	BUNDLE_DEFAULT_RETENTION_DAYS,
 	BUNDLE_OWNER_DEFAULT_MAX_BYTES,
@@ -255,6 +266,8 @@ declare module "fastify" {
 		dispatchScheduledTasks(
 			at?: Date,
 		): Promise<Awaited<ReturnType<typeof dispatchScheduledTasks>> | undefined>;
+		/** Resolves when the Slack requests being worked on are done (tests). */
+		slackIdle(): Promise<void>;
 	}
 }
 
@@ -723,7 +736,8 @@ const ScheduledTaskBody = z.object({
 		.regex(/^[a-z][a-z0-9-]{0,30}$/)
 		.default("default"),
 	permissions: z.enum(["read-only", "trusted"]).default("read-only"),
-	schedule: z.unknown(),
+	/** Required unless the task is on demand (checked in scheduledFields). */
+	schedule: z.unknown().optional(),
 	/** Create paused. */
 	enabled: z.boolean().optional(),
 	/** Each run's spending budget in USD (more than 0, at most 1000). On an
@@ -734,6 +748,26 @@ const ScheduledTaskBody = z.object({
 	webhook: z.boolean().optional(),
 	/** Which webhook deliveries start a run. Absent keeps the task's own. */
 	webhookFilter: z.enum(WEBHOOK_FILTERS).optional(),
+	/** Started only when asked (Run now, the webhook, Slack), never on the
+	 * schedule, which may then be left out. Absent means false. */
+	onDemand: z.boolean().optional(),
+	/** Lets people ask for the task in Slack. Absent or null turns it off. */
+	slackAsk: z
+		.object({
+			enabled: z.boolean(),
+			description: z.string().trim().max(SLACK_ASK_DESCRIPTION_MAX),
+			mayComment: z.boolean().default(false),
+			channels: z
+				.array(
+					z
+						.string()
+						.trim()
+						.regex(/^[A-Za-z0-9]{1,30}$/, "not a Slack channel id"),
+				)
+				.max(100)
+				.default([]),
+		})
+		.nullish(),
 });
 const ScheduledTaskUpdate = ScheduledTaskBody.extend({
 	/** The version the person was looking at; a newer one means it changed. */
@@ -749,6 +783,9 @@ const WEBHOOK_MIN_GAP_MS = 60_000;
  * a trusted proxy setting the address is the ingress's, so this is in effect
  * a cap on all webhook traffic to one instance. */
 const WEBHOOK_PER_ADDRESS_PER_MINUTE = 300;
+/** Slack requests from one address a minute, before the signature is
+ * checked. */
+const SLACK_PER_ADDRESS_PER_MINUTE = 600;
 
 /** A GitLab merge request event for a merge request just opened. */
 function isGitLabMergeRequestOpened(body: unknown): boolean {
@@ -777,7 +814,9 @@ const scheduledTaskView = (task: ScheduledTask) => ({
 	profile: task.profile,
 	permissions: task.permissions,
 	schedule: task.schedule,
-	scheduleText: describeSchedule(task.schedule),
+	scheduleText: task.onDemand ? "On demand" : describeSchedule(task.schedule),
+	onDemand: task.onDemand,
+	slackAsk: task.slackAsk,
 	enabled: task.enabled,
 	nextRunAt: task.nextRunAt,
 	createdAt: task.createdAt,
@@ -813,6 +852,9 @@ const scheduledRunView = (run: ScheduledRun) => ({
 	/** What its cloud task's model calls cost so far; null when unknown. */
 	costMicros: run.costMicros,
 	...(run.retryAt ? { retryAt: run.retryAt } : {}),
+	/** The merge request it was asked about, and who asked in Slack. */
+	mergeRequest: run.mergeRequest,
+	askedBy: run.slack?.askedBy.name || null,
 });
 
 /** What a worker pod may put in a run event. Everything else in the run's
@@ -1053,6 +1095,10 @@ export function createApp(
 		/** Also write a durable audit row for successful reads (default: only
 		 * changes and refusals; HITCHQUILL_AUDIT_READS=true turns reads on). */
 		auditReads?: boolean;
+		/** Asking for tasks in Slack. Defaults to the environment
+		 * (SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET, SLACK_INTENT_MODEL); null
+		 * turns it off. `fetch` is how Slack is called (a test seam). */
+		slack?: { config?: SlackConfig | null; fetch?: typeof fetch };
 	} = {},
 ): FastifyInstance {
 	const app = Fastify({
@@ -1565,6 +1611,26 @@ export function createApp(
 			const decision = limiter.take(
 				`hook:${request.ip}`,
 				WEBHOOK_PER_ADDRESS_PER_MINUTE,
+				60_000,
+				now().getTime(),
+			);
+			if (!decision.allowed)
+				return reply
+					.code(429)
+					.header("retry-after", String(decision.retryAfterSeconds))
+					.send({ error: "too many requests; slow down" });
+			return;
+		}
+		// Slack's requests: no sign-in (Slack signs them, and the route checks
+		// the signature), but a per-address limit first.
+		if (
+			request.method === "POST" &&
+			(request.routeOptions.url === "/v1/slack/events" ||
+				request.routeOptions.url === "/v1/slack/actions")
+		) {
+			const decision = limiter.take(
+				`slack:${request.ip}`,
+				SLACK_PER_ADDRESS_PER_MINUTE,
 				60_000,
 				now().getTime(),
 			);
@@ -4015,7 +4081,23 @@ export function createApp(
 						"the files for this task are gone (they are kept for a limited time); choose them again",
 				};
 		}
-		const raw = body.schedule;
+		const onDemand = body.onDemand === true;
+		// An on-demand task's schedule is never used: one given is kept if it
+		// is a schedule, and a placeholder stands in otherwise.
+		const raw =
+			onDemand && !parseSchedule(body.schedule).ok
+				? ON_DEMAND_PLACEHOLDER_SCHEDULE
+				: body.schedule;
+		if (body.slackAsk?.enabled && !onDemand)
+			return {
+				ok: false,
+				error: "only an on-demand task can be asked for in Slack",
+			};
+		if (body.slackAsk?.enabled && !body.slackAsk.description)
+			return {
+				ok: false,
+				error: "say what the task does, for people asking for it in Slack",
+			};
 		// A repeating schedule counts from when it was made unless told otherwise.
 		const input =
 			typeof raw === "object" &&
@@ -4055,6 +4137,21 @@ export function createApp(
 				schedule: schedule.schedule,
 				spendCapUsd: body.spendCapUsd ?? null,
 				webhookFilter: body.webhookFilter ?? current?.webhookFilter ?? "any",
+				onDemand,
+				slackAsk: body.slackAsk
+					? {
+							enabled: body.slackAsk.enabled,
+							description: body.slackAsk.description,
+							mayComment: body.slackAsk.mayComment,
+							channels: [
+								...new Set(
+									body.slackAsk.channels.map((channel) =>
+										channel.toUpperCase(),
+									),
+								),
+							],
+						}
+					: null,
 			},
 		};
 	};
@@ -4107,7 +4204,20 @@ export function createApp(
 		...(task.bundleId ? { bundleId: task.bundleId } : {}),
 		...(task.emptyWorkspace ? { workspace: "empty" as const } : {}),
 		baseRef: task.baseRef,
-		objective: scheduledObjective(task, run.triggerContext),
+		objective: scheduledObjective(task, run.triggerContext, {
+			mergeRequest: run.mergeRequest,
+			...(run.slack
+				? {
+						slack: {
+							askedBy: run.slack.askedBy.name,
+							focus: run.slack.focus,
+						},
+					}
+				: {}),
+			...(run.trigger === "slack"
+				? { mayComment: task.slackAsk?.mayComment ?? false }
+				: {}),
+		}),
 		...(task.modelId ? { modelId: task.modelId } : {}),
 		...(task.effort ? { effort: task.effort } : {}),
 		...(task.spendCapUsd !== null ? { spendBudgetUsd: task.spendCapUsd } : {}),
@@ -4192,7 +4302,9 @@ export function createApp(
 						? task.ownerUserId
 						: run.trigger === "webhook"
 							? "service:webhook"
-							: "service:scheduler",
+							: run.trigger === "slack"
+								? "service:slack"
+								: "service:scheduler",
 					"scheduled-task.launch",
 					task.id,
 					{
@@ -4200,6 +4312,12 @@ export function createApp(
 						scheduledRunId: run.id,
 						runId: String(launched.run.id),
 						trigger: run.trigger,
+						...(run.slack
+							? {
+									askedBy: run.slack.askedBy.id,
+									askedByName: run.slack.askedBy.name,
+								}
+							: {}),
 					},
 				);
 			return { status: "started", runId: String(launched.run.id) };
@@ -4249,6 +4367,14 @@ export function createApp(
 		remote && typeof remote.modelCostMicros === "number"
 			? remote.modelCostMicros
 			: null;
+	/** Posts a Slack-asked run's result in its thread (set where Slack is). */
+	let answerInSlack: (
+		tenantId: string,
+		ownerUserId: string,
+		run: ScheduledRun,
+		outcome: RunOutcome,
+		remote: Record<string, unknown>,
+	) => Promise<void> = async () => undefined;
 	/** Records how each started run's cloud task ended: the one retry for a
 	 * run that never reached its agent, and the pause after failures in a row. */
 	const settleScheduled = async (): Promise<number> => {
@@ -4298,6 +4424,14 @@ export function createApp(
 			);
 			if (!result.settled) continue;
 			settled += 1;
+			if (item.run.trigger === "slack" && item.run.slack)
+				await answerInSlack(
+					item.tenantId,
+					item.ownerUserId,
+					item.run,
+					outcome,
+					remote,
+				);
 			if (result.paused)
 				await auditScheduled(
 					item.tenantId,
@@ -4911,6 +5045,202 @@ export function createApp(
 				.send({ runId: claim.run.id, status: outcome.status });
 		},
 	);
+
+	// ---- asking for a task in Slack ----------------------------------------
+	// slack-app.ts has the Slack side; here a request becomes a run of the
+	// task as its owner, through the same launch path as the scheduler.
+	const slackConfig =
+		options.slack?.config === null
+			? undefined
+			: (options.slack?.config ?? slackConfigFromEnvironment());
+	const slackOn = Boolean(slackConfig && scheduledTasks && remoteLauncher);
+	/** One answer from the intent model, through the model proxy's upstream. */
+	const completeForSlack = async (
+		model: string,
+		messages: Array<{ role: string; content: string }>,
+	): Promise<string> => {
+		if (!modelUpstream) throw new Error("no model upstream is configured");
+		const response = await (modelUpstream.fetch ?? fetch)(
+			`${modelUpstream.baseUrl}/serving-endpoints/${encodeURIComponent(model)}/invocations`,
+			{
+				method: "POST",
+				headers: {
+					authorization: await modelUpstream.authorization(),
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({ messages, max_tokens: 400, temperature: 0 }),
+				signal: AbortSignal.timeout(20_000),
+			},
+		);
+		if (!response.ok)
+			throw new Error(`the intent model returned ${response.status}`);
+		return completionText(await response.json());
+	};
+	/** Starts the task's run for one Slack request, or says why not. */
+	const startForSlack = async (input: {
+		tenantId: string;
+		taskId: string;
+		mergeRequest: string;
+		requestKey: string;
+		slack: NonNullable<ScheduledRun["slack"]>;
+	}): Promise<SlackStartOutcome> => {
+		if (!scheduledTasks || !remoteLauncher)
+			return { status: "refused", reason: "cloud tasks are not enabled" };
+		const task = (await scheduledTasks.listSlackAsk(input.tenantId)).find(
+			(candidate) => candidate.id === input.taskId,
+		);
+		if (!task)
+			return {
+				status: "refused",
+				reason: "that task can no longer be asked for",
+			};
+		if (now().getTime() - Date.parse(task.ownerSeenAt) > OWNER_SEEN_WITHIN_MS)
+			return {
+				status: "refused",
+				reason: "its owner has not opened HitchQuill for 30 days",
+			};
+		const context = ownerContext(
+			task.tenantId,
+			task.ownerUserId,
+			task.ownerTeams,
+		);
+		const request = {
+			mergeRequest: input.mergeRequest,
+			requestKey: input.requestKey,
+			slack: input.slack,
+		};
+		let result = await scheduledTasks.slackRun(
+			input.tenantId,
+			input.taskId,
+			request,
+			now(),
+		);
+		// A started run whose cloud task has ended but is not settled yet no
+		// longer counts as going.
+		const over: string[] = [];
+		while (result.kind === "going" && over.length < 5) {
+			const run = result.run;
+			if (run.status !== "started" || !run.runId) break;
+			const remote = await ownRun(context, run.runId);
+			if (remote && isLiveRemoteTask(remote)) break;
+			over.push(run.id);
+			result = await scheduledTasks.slackRun(
+				input.tenantId,
+				input.taskId,
+				request,
+				now(),
+				over,
+			);
+		}
+		if (result.kind === "gone")
+			return {
+				status: "refused",
+				reason: "that task can no longer be asked for",
+			};
+		if (result.kind === "going") return { status: "going" };
+		if (result.kind === "duplicate") return { status: "duplicate" };
+		const { claim } = result;
+		await auditScheduled(
+			task.tenantId,
+			"service:slack",
+			"scheduled-task.slack-run",
+			task.id,
+			{
+				owner: task.ownerUserId,
+				scheduledRunId: claim.run.id,
+				askedBy: input.slack.askedBy.id,
+				askedByName: input.slack.askedBy.name,
+				channel: input.slack.channel,
+			},
+		);
+		let outcome: ScheduledOutcome;
+		try {
+			outcome = await launchScheduled(claim, true);
+		} catch (error) {
+			app.log.error(
+				{ error: error instanceof Error ? error.message : String(error) },
+				"scheduled task launch failed",
+			);
+			outcome = { status: "failed", reason: "the task could not be started" };
+		}
+		await scheduledTasks.finishRun(task.tenantId, claim.run.id, outcome, now());
+		if (outcome.status === "started")
+			return { status: "started", runId: outcome.runId };
+		if (outcome.status === "waiting")
+			return { status: "waiting", reason: outcome.reason };
+		return { status: "refused", reason: outcome.reason };
+	};
+	const slack = registerSlackRoutes(
+		app,
+		slackOn && slackConfig
+			? {
+					config: slackConfig,
+					...(options.slack?.fetch ? { fetch: options.slack.fetch } : {}),
+					now,
+					log: app.log,
+					tasks: async () =>
+						(await scheduledTasks?.listSlackAsk(slackConfig.tenantId))?.map(
+							(task) => ({
+								id: task.id,
+								tenantId: task.tenantId,
+								name: task.name,
+								description: task.slackAsk?.description ?? "",
+								channels: task.slackAsk?.channels ?? [],
+							}),
+						) ?? [],
+					start: startForSlack,
+					complete: completeForSlack,
+					allow: (key, max, windowMs) =>
+						limiter.take(key, max, windowMs, now().getTime()).allowed,
+				}
+			: undefined,
+	);
+	app.decorate("slackIdle", () => slack.idle());
+	/** Posts how a Slack-asked run ended into its thread, once. Never throws. */
+	answerInSlack = async (tenantId, ownerUserId, run, outcome, remote) => {
+		try {
+			if (!slack.client || !scheduledTasks || !run.slack) return;
+			if (!(await scheduledTasks.markSlackReplied(tenantId, run.id, now())))
+				return;
+			const task = await scheduledTasks.get(tenantId, ownerUserId, run.taskId);
+			let summary = "";
+			if (run.runId && outcome === "completed") {
+				const page = await runLogs
+					.read(tenantId, run.runId, ownerUserId, { tail: true, limit: 40 })
+					.catch(() => undefined);
+				if (page)
+					summary = closingTextFromLog(
+						page.chunks.map((chunk) => chunk.text).join(""),
+					);
+			}
+			if (!summary && typeof remote.error === "string") summary = remote.error;
+			await slack.client.postMessage({
+				channel: run.slack.channel,
+				threadTs: run.slack.threadTs,
+				text: slackResultText({
+					taskName: task?.name ?? "The task",
+					mergeRequest: run.mergeRequest,
+					outcome,
+					summary,
+					...(typeof remote.mergeRequestUrl === "string"
+						? { mergeRequestUrl: remote.mergeRequestUrl }
+						: {}),
+					...(Array.isArray(remote.artifactUrls)
+						? {
+								artifactUrls: remote.artifactUrls.filter(
+									(url: unknown): url is string => typeof url === "string",
+								),
+							}
+						: {}),
+				}),
+			});
+		} catch (error) {
+			app.log.error(
+				{ error: error instanceof Error ? error.message : String(error) },
+				"slack result post failed",
+			);
+		}
+	};
 
 	registerModelProxy(app, {
 		upstream: modelUpstream,

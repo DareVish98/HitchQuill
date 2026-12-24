@@ -1365,6 +1365,94 @@ function renderEditor(ui) {
 		),
 		{ id: "sched-trigger", hint: triggerHint },
 	);
+	// ---- When asked: no timetable; Slack may ask for it ----------------------
+	const asked = form.place === "cloud" && form.onDemand === true;
+	const checkRow = (key, checked, title, detail, onChange) =>
+		h(
+			"label",
+			{ class: "lib-choice" },
+			h("input", {
+				type: "checkbox",
+				id: `sched-${key}`,
+				"data-key": `sched-${key}`,
+				checked,
+				onchange: (event) => onChange(event.target.checked === true),
+			}),
+			h(
+				"span",
+				{ class: "lib-choice-text" },
+				h("span", { class: "lib-choice-title", text: title }),
+				h("span", { class: "lib-choice-detail", text: detail }),
+			),
+		);
+	const onDemandField = checkRow(
+		"onDemand",
+		asked,
+		"Only when asked",
+		"No timetable. It runs when you press Run now, or when someone asks for it in Slack.",
+		(on) => {
+			set("onDemand", on, ["interval", "window", "time", "days", "dayOfMonth"]);
+			redraw();
+		},
+	);
+	const slackFields = !asked
+		? []
+		: [
+				checkRow(
+					"slackEnabled",
+					form.slackEnabled === true,
+					"Anyone in Slack can ask for this",
+					"People tag the HitchQuill app in a thread and say what they want in their own words, like “review this MR again”. A model works out it means this task, and which merge request.",
+					(on) => {
+						set("slackEnabled", on, ["slackDescription"]);
+						redraw();
+					},
+				),
+				...(form.slackEnabled
+					? [
+							field(
+								"What it does, for people asking",
+								h("textarea", {
+									id: "sched-slackDescription",
+									class: "lib-input",
+									"data-key": "sched-slackDescription",
+									rows: 3,
+									maxlength: 500,
+									value: form.slackDescription ?? "",
+									placeholder:
+										"Reviews a merge request for bugs and security problems, and lists what to fix.",
+									"aria-invalid": err.slackDescription ? "true" : undefined,
+									oninput: (event) =>
+										set("slackDescription", event.target.value),
+								}),
+								{
+									id: "sched-slackDescription",
+									error: err.slackDescription,
+									hint: "The model picks a task by this. Write {mr} in the instructions where the merge request goes; without it, the link is added at the end.",
+								},
+							),
+							checkRow(
+								"slackMayComment",
+								form.slackMayComment === true,
+								"It may comment on the merge request",
+								"Off: it only answers in the Slack thread. Its comments are posted with this task's sign-ins, so as you.",
+								(on) => set("slackMayComment", on),
+							),
+							field(
+								"Only in these channels (optional)",
+								input("slackChannels", "sched-slackChannels", {
+									placeholder: "C0123ABCD, C0456EFGH",
+									spellcheck: "false",
+								}),
+								{
+									id: "sched-slackChannels",
+									hint: "Channel IDs, from the channel's details in Slack. Empty: any channel, and direct messages.",
+								},
+							),
+						]
+					: []),
+			];
+
 	const capField =
 		form.place === "cloud"
 			? field(
@@ -1652,11 +1740,16 @@ function renderEditor(ui) {
 		step(
 			3,
 			"When?",
-			repeatChips,
-			...repeatControls,
-			whenNote,
-			zoneField,
-			cloud ? webhookField : null,
+			cloud ? onDemandField : null,
+			...(asked
+				? slackFields
+				: [
+						repeatChips,
+						...repeatControls,
+						whenNote,
+						zoneField,
+						cloud ? webhookField : null,
+					]),
 		),
 		step(
 			4,

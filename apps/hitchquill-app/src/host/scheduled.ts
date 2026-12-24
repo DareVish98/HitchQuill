@@ -34,6 +34,7 @@ import {
 import {
 	type AccessChange,
 	type CloudChatChoice,
+	checkSlackAsk,
 	EFFORTS,
 	FAILURES_BEFORE_PAUSE,
 	keepRunsPerTask,
@@ -44,6 +45,7 @@ import {
 	ScheduledTaskError,
 	ScheduledTaskStore,
 	Scheduler,
+	type SlackAsk,
 	type TaskInput,
 	taskSummary,
 	validateTaskInput,
@@ -229,6 +231,8 @@ export type ScheduledForm = {
 	spendCapUsd?: number;
 	webhook: boolean;
 	webhookFilter?: "any" | "gitlab-merge-request-opened";
+	onDemand?: boolean;
+	slackAsk?: SlackAsk;
 };
 
 const SECRET_NAME = /^[A-Z_][A-Z0-9_]{0,99}$/;
@@ -351,6 +355,12 @@ export function checkForm(value: unknown): ScheduledForm {
 		...(typeof form.enabled === "boolean" ? { enabled: form.enabled } : {}),
 		...(spendCapUsd !== undefined ? { spendCapUsd } : {}),
 		webhook: flag(form.webhook, "webhook"),
+		...(form.onDemand !== undefined
+			? { onDemand: flag(form.onDemand, "onDemand") }
+			: {}),
+		...(form.slackAsk !== undefined && form.slackAsk !== null
+			? { slackAsk: slackAskOf(form.slackAsk) }
+			: {}),
 		...(form.webhookFilter !== undefined
 			? {
 					webhookFilter: oneOf(form.webhookFilter, "webhookFilter", [
@@ -395,7 +405,27 @@ export function inputOf(form: ScheduledForm): TaskInput {
 		...(cloud && form.webhook
 			? { webhook: true, webhookFilter: form.webhookFilter ?? "any" }
 			: {}),
+		...(cloud && form.onDemand ? { onDemand: true } : {}),
+		...(cloud && form.onDemand && form.slackAsk?.enabled
+			? { slackAsk: form.slackAsk }
+			: {}),
 	};
+}
+
+/** A form's Slack settings, as sent by the page. */
+function slackAskOf(value: unknown): SlackAsk {
+	const raw = record(value, "slackAsk");
+	const channels = Array.isArray(raw.channels)
+		? raw.channels.map((id) => String(id))
+		: typeof raw.channels === "string"
+			? raw.channels.split(/[\s,]+/)
+			: [];
+	return checkSlackAsk({
+		enabled: raw.enabled === true,
+		description: typeof raw.description === "string" ? raw.description : "",
+		mayComment: raw.mayComment === true,
+		channels,
+	});
 }
 
 // ------------------------------------------------------------- templates
@@ -1478,6 +1508,8 @@ export class ScheduledService {
 					...(task.webhook
 						? { webhook: true, webhookFilter: task.webhookFilter ?? "any" }
 						: {}),
+					...(task.onDemand ? { onDemand: true } : {}),
+					...(task.slackAsk?.enabled ? { slackAsk: task.slackAsk } : {}),
 					...(typeof task.costMicros30d === "number"
 						? { costMicros30d: task.costMicros30d }
 						: {}),

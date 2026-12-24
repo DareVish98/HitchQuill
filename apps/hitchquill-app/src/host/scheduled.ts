@@ -36,6 +36,7 @@ import {
 	type CloudChatChoice,
 	EFFORTS,
 	FAILURES_BEFORE_PAUSE,
+	keepRunsPerTask,
 	NOTIFY_CHOICES,
 	type NotifyWhen,
 	type ScheduledRun,
@@ -47,6 +48,11 @@ import {
 	taskSummary,
 	validateTaskInput,
 } from "@shell/scheduledTasks";
+import {
+	type AutomationSettings,
+	automationSettings,
+} from "./automation-settings.js";
+import { providerModels } from "./chat.js";
 import {
 	count,
 	flag,
@@ -193,6 +199,8 @@ export type Snapshot = {
 	}>;
 	models: string[];
 	modelEfforts: Record<string, string[]>;
+	/** Library → Scheduled & Orchestrations: what new tasks start with. */
+	defaults?: AutomationSettings["scheduled"];
 	error?: string;
 };
 
@@ -826,6 +834,7 @@ export class ScheduledService {
 	/** Starts the scheduler (once). */
 	start(): Promise<void> {
 		this.starting ??= (async () => {
+			keepRunsPerTask(automationSettings(this.context).scheduled.keepRuns);
 			const store = await this.storeOf();
 			this.scheduler = new Scheduler({
 				store,
@@ -834,6 +843,16 @@ export class ScheduledService {
 				// folder is one of them, or it has none (launch says otherwise).
 				handles: () => true,
 				launch: (task, run) => this.launch(task, run),
+				missed: () => automationSettings(this.context).scheduled.missed,
+				onMissed: (task, ask) => {
+					if (ask)
+						this.context.send("scheduled.note", {
+							message: `"${task.name}" was missed while this computer was off. Run it now from its page if you still want it.`,
+							warn: false,
+							taskId: task.id,
+						});
+					this.changed();
+				},
 				active: async (sessionId) => {
 					const { tasks, runs } = await store.list();
 					const run = runs.find((entry) => entry.sessionId === sessionId);
@@ -1086,7 +1105,9 @@ export class ScheduledService {
 		then?: "paused" | "retry",
 		previous?: ScheduledRun,
 	): Promise<void> {
-		const when = task.notify ?? "failures";
+		await this.guardCost(task);
+		const when =
+			task.notify ?? automationSettings(this.context).scheduled.notify;
 		const failed = run.status === "failed";
 		if (run.status !== "completed" && !failed) return;
 		if (when === "never" && then !== "paused") return;
@@ -1113,6 +1134,33 @@ export class ScheduledService {
 			...(run.sessionId && folder ? { folder } : {}),
 			...(run.cloudTaskId ? { cloudTaskId: run.cloudTaskId } : {}),
 		});
+	}
+
+	/** Library → Scheduled & Orchestrations: a task whose cost over the chosen
+	 * days passes the person's limit is paused, and they are told why. */
+	private async guardCost(task: ScheduledTask): Promise<void> {
+		const { costLimitUsd, costWindow } = automationSettings(
+			this.context,
+		).scheduled;
+		if (!costLimitUsd || !task.enabled) return;
+		try {
+			const now = this.now();
+			const { runs } = await (await this.storeOf()).list();
+			const local = costTotals(runsOf(runs, task.id), now);
+			const costs = serverCosts(task, local) ?? local;
+			const spent = costWindow === "7d" ? costs?.d7 : costs?.d30;
+			if (spent === undefined || spent < costLimitUsd * 1_000_000) return;
+			await this.setEnabled(task.id, false);
+			const days = costWindow === "7d" ? 7 : 30;
+			const dollars = (spent / 1_000_000).toFixed(2);
+			this.context.send("scheduled.note", {
+				message: `Paused "${task.name}": it cost ${"$"}${dollars} in the last ${days} days, over your limit of ${"$"}${costLimitUsd}. Resume it on its page, or change the limit in Library, Scheduled & Orchestrations.`,
+				warn: true,
+				taskId: task.id,
+			});
+		} catch (error) {
+			console.log(`[scheduled] cost check: ${message(error)}`);
+		}
 	}
 
 	private async previousFinished(
@@ -1467,9 +1515,23 @@ export class ScheduledService {
 					folders: filingChoices(layout),
 				};
 			}),
-			models: [],
-			modelEfforts: {},
+			...(await this.modelChoices()),
+			defaults: automationSettings(this.context).scheduled,
 			...(error ? { error } : {}),
+		};
+	}
+
+	/** The models a task may run on (the provider's), and each one's efforts. */
+	private async modelChoices(): Promise<{
+		models: string[];
+		modelEfforts: Record<string, string[]>;
+	}> {
+		const models = await providerModels(this.context).catch(() => []);
+		return {
+			models: models.map((model) => model.id),
+			modelEfforts: Object.fromEntries(
+				models.map((model) => [model.id, [...model.efforts]]),
+			),
 		};
 	}
 

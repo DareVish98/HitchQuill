@@ -6,6 +6,11 @@
  * section, and keeps the usage-limit card (budget) and sign-out.
  */
 import { parseBudgetStatus } from "@shell/budget";
+import {
+	automationHandlers,
+	automationModels,
+	automationSettings,
+} from "./automation-settings.js";
 import { count, flag, id, oneOf, RequestError, text } from "./check.js";
 import { activityData, activityHandlers } from "./library-activity.js";
 import { adminHandlers } from "./library-admin.js";
@@ -83,6 +88,12 @@ export async function sectionData(
 			return memoryData(context);
 		case "notifications":
 			return notificationSettings(context);
+		case "automation":
+			return {
+				...automationSettings(context),
+				models: await automationModels(context),
+				cloud: Boolean(await serverUrl(context)),
+			};
 		case "feedback":
 			return feedbackData(context);
 		case "agents":
@@ -244,6 +255,7 @@ export const libraryHandlers: Handlers = {
 	...activityHandlers,
 	...memoryHandlers,
 	...notificationHandlers,
+	...automationHandlers,
 	...feedbackHandlers,
 	...agentHandlers,
 	// The Admin screen's requests (admin.*), kept with the Library's.

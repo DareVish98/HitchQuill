@@ -18,6 +18,7 @@
 
 import type { HitchQuillClient, RunHandle } from "@hitchquill/client";
 import { PromptParams, type Session } from "@hitchquill/protocol";
+import { accountService } from "./account.js";
 import { copyDeleted, turnEnded } from "./chat-copies.js";
 import {
 	count,
@@ -732,7 +733,10 @@ export const chatHandlers: Handlers = {
 	 * provider's model, or none. */
 	"chat.models": handler(
 		(input) => ({ folder: folderOf(input) }),
-		() => modelList(process.env.HITCHQUILL_PROVIDER),
+		async (_params, context) => [
+			...modelList(process.env.HITCHQUILL_PROVIDER),
+			...(await providerModels(context)),
+		],
 	),
 	"chat.skills": handler(
 		(input) => ({ folder: folderOf(input) }),
@@ -924,6 +928,23 @@ export const chatHandlers: Handlers = {
 };
 
 /** The composer's model list for a provider kind. */
+/** The provider's own models, as the composer lists them. */
+export async function providerModels(context: HostContext) {
+	const models = await (await accountService(context)).models().catch(() => []);
+	return models.map((model) => ({
+		id: model.id,
+		label: model.displayName || model.id,
+		description: model.ownedBy ?? "",
+		efforts: model.supportsReasoningEffort
+			? (model.reasoningEffortLevels ?? [...EFFORTS])
+			: [],
+		images: model.supportsImageInput === true,
+		...(model.pricePerMillion
+			? { pricePerMillion: model.pricePerMillion }
+			: {}),
+	}));
+}
+
 export function modelList(provider: string | undefined) {
 	return [
 		{

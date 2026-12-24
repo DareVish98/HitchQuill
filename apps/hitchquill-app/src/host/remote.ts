@@ -173,6 +173,8 @@ export const ALLOWED_REMOTELY: ReadonlySet<string> = new Set([
 	"library.sendFeedback",
 	"library.setArtifactVisibility",
 	"library.setNotification",
+	"library.setAutomation",
+	"automation.defaults",
 	"library.startAgent",
 	"library.syncNow",
 	"library.syncStatus",

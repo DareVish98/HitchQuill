@@ -20,6 +20,7 @@ import {
 	type UpdateArtifact,
 	verifyUpdateManifest,
 } from "@hitchquill/core/update";
+import type { ProviderModel } from "@hitchquill/protocol";
 import { supportDetails, tailLogFile } from "@shell/crashRecovery";
 import {
 	ArtifactCredentialHub,
@@ -514,6 +515,32 @@ export class AccountService {
 			].slice(0, 8),
 		};
 	}
+
+	/** The provider's chat models, as its daemon lists them (kept ten
+	 * minutes); none before the provider is set up or when it can't answer. */
+	async models(): Promise<ProviderModel[]> {
+		const config = this.config();
+		if (config.fakeProvider) return [];
+		if (this.modelsCache && Date.now() - this.modelsCache.at < 10 * 60_000)
+			return this.modelsCache.models;
+		try {
+			const client = await this.attach();
+			const profile = providerProfile(config, {
+				apiKey:
+					(await this.broker.text(CredentialKey.providerApiKey)) ?? undefined,
+				databricksRefreshToken:
+					(await this.broker.text(CredentialKey.databricksOAuthRefreshToken)) ??
+					undefined,
+			});
+			const { models } = await client.listProviderModels({ profile });
+			const chat = models.filter((model) => model.supportsChat !== false);
+			this.modelsCache = { at: Date.now(), models: chat };
+			return chat;
+		} catch {
+			return this.modelsCache?.models ?? [];
+		}
+	}
+	private modelsCache: { at: number; models: ProviderModel[] } | undefined;
 
 	async markProviderDone(): Promise<void> {
 		const saved = this.context.settings.get<ProviderSettings>("provider") ?? {};

@@ -9130,6 +9130,14 @@ export class AgentServer {
 					params.workspaceRootOverride,
 				);
 			if (!this.shuttingDown) {
+				// A failed step stops everything when the person chose that (before
+				// anything waiting on it is held and the orchestrator told).
+				await this.stopOrchestrationOnFailedStep(params.sessionId).catch(
+					(error) =>
+						process.stderr.write(
+							`[hitchquill-daemon] stopping an orchestration on a failed step failed: ${String(error)}\n`,
+						),
+				);
 				await this.releaseHeldChildrenFor(params.sessionId).catch((error) =>
 					process.stderr.write(
 						`[hitchquill-daemon] releasing waiting steps failed: ${String(error)}\n`,
@@ -12092,6 +12100,8 @@ export class AgentServer {
 				await this.wakeOrchestrationParent(waiting.id).catch(() => undefined);
 				return JSON.stringify({ chatId: waiting.id, status: "cancelled" });
 			}
+			const tooMany = this.orchestrationParallelRefusal(parent, children);
+			if (tooMany) throw new Error(tooMany);
 			const worktreePath = await this.startHeldChild(parent, waiting, children);
 			return JSON.stringify({
 				chatId: waiting.id,
@@ -12133,6 +12143,12 @@ export class AgentServer {
 				throw new Error(
 					`The orchestration's spend limit of $${budget.limit} has been reached ($${budget.spent.toFixed(2)} spent), so no new child can start. Wrap up: report what is done and what is not.`,
 				);
+			// A step that would start now counts against the person's limit on
+			// steps running at once; one created to wait for others does not yet.
+			if (!request.after?.length) {
+				const tooMany = this.orchestrationParallelRefusal(parent, children);
+				if (tooMany) throw new Error(tooMany);
+			}
 			const selectedHarness = await this.harnesses.resolve({
 				workspace: this.workspaceRoot,
 				chat: parent.id,
@@ -12300,6 +12316,16 @@ export class AgentServer {
 		const messageModel = request.model
 			? this.orchestrationChildModel(parent, request.model, params.model)
 			: undefined;
+		// A message to a step that has ended runs it again, so it counts
+		// against the person's limit on steps running at once.
+		if (!this.stepIsLive(child)) {
+			const tooMany = this.orchestrationParallelRefusal(
+				parent,
+				children,
+				"message this step",
+			);
+			if (tooMany) throw new Error(tooMany);
+		}
 		await this.recordOrchestrationSteer(
 			child.id,
 			"parent",
@@ -12836,6 +12862,10 @@ export class AgentServer {
 		});
 		const byId = new Map(children.map((item) => [item.id, item]));
 		const held: string[] = [];
+		// The person's limit on steps running at once: a step that may start
+		// but would go past it keeps waiting, and starts when one ends.
+		const limit = this.orchestrationMaxParallel(parent);
+		let live = children.filter((item) => this.stepIsLive(item)).length;
 		for (const child of children) {
 			if (this.heldState(child) !== "waiting") continue;
 			const waited = this.childAfter(child).map((id) => byId.get(id));
@@ -12854,8 +12884,10 @@ export class AgentServer {
 			});
 			if (outcomes.includes("pending")) continue;
 			if (outcomes.every((outcome) => outcome === "completed")) {
+				if (limit && live >= limit) continue;
 				try {
 					await this.startHeldChild(parent, child, children);
+					live += 1;
 				} catch (error) {
 					held.push(
 						`${child.title}: could not start (${error instanceof Error ? error.message : String(error)})`,
@@ -13047,6 +13079,67 @@ export class AgentServer {
 		return parsed.success && parsed.data ? parsed.data : "review";
 	}
 
+	/** How many steps the person allows to run at once (1 to 16), or
+	 * undefined for no limit (nothing set, or a value that makes no sense). */
+	private orchestrationMaxParallel(parent: Session): number | undefined {
+		const value = parent.contextMetadata?.orchestrationMaxParallel;
+		return typeof value === "number" &&
+			Number.isInteger(value) &&
+			value >= 1 &&
+			value <= 16
+			? value
+			: undefined;
+	}
+
+	/** What the person chose for a step that fails: carry on (the default),
+	 * stop the whole orchestration, or ask them first. */
+	private orchestrationOnFailure(parent: Session): "continue" | "stop" | "ask" {
+		const value = parent.contextMetadata?.orchestrationOnFailure;
+		return value === "stop" || value === "ask" ? value : "continue";
+	}
+
+	/** A step that is working now: its run is queued, running or waiting for
+	 * the person. A step held for earlier steps is not. */
+	private stepIsLive(item: Session): boolean {
+		return (
+			this.hasActiveSession(item.id) ||
+			["queued", "running", "waiting_approval", "waiting_input"].includes(
+				item.runs.at(-1)?.status ?? "",
+			)
+		);
+	}
+
+	/** Why one more step may not start now, when the person's limit on steps
+	 * running at once is already reached; undefined when it may. */
+	private orchestrationParallelRefusal(
+		parent: Session,
+		children: Session[],
+		what = "start this step",
+	): string | undefined {
+		const limit = this.orchestrationMaxParallel(parent);
+		if (!limit) return undefined;
+		const live = children.filter((item) => this.stepIsLive(item)).length;
+		if (live < limit) return undefined;
+		return `${live} steps are already running (the person's limit is ${limit}). Wait for one to finish, then ${what}.`;
+	}
+
+	/**
+	 * A step's run just failed and the person chose to stop on failure: the
+	 * orchestration is stopped as the Stop button would, so the other steps
+	 * end and nothing more starts.
+	 */
+	private async stopOrchestrationOnFailedStep(childId: string): Promise<void> {
+		const child = await this.sessions.get(childId);
+		if (child?.contextMetadata?.orchestrationChild !== true) return;
+		if (!child.parentSessionId) return;
+		if (child.runs.at(-1)?.status !== "failed") return;
+		const parent = await this.sessions.get(child.parentSessionId);
+		if (parent?.contextMetadata?.orchestrationParent !== true) return;
+		if (this.orchestrationIsStopped(parent)) return;
+		if (this.orchestrationOnFailure(parent) !== "stop") return;
+		await this.stopOrchestration(parent.id, "failed-step", child.title);
+	}
+
 	private sessionCostOf(session: Session) {
 		const live = [...this.liveRunUsage.entries()].find(
 			([runId, item]) =>
@@ -13156,6 +13249,24 @@ export class AgentServer {
 		await this.checkOrchestration(child.parentSessionId);
 	}
 
+	/**
+	 * When the person chose to be asked about a failed step and one of these
+	 * failed: the orchestrator's instruction to ask them before doing anything
+	 * else about it. Undefined otherwise, so the usual wording applies.
+	 */
+	private askOnFailedStepNote(
+		parent: Session,
+		steps: Session[],
+	): string | undefined {
+		if (this.orchestrationOnFailure(parent) !== "ask") return undefined;
+		const failed = steps.filter(
+			(item) => item.runs.at(-1)?.status === "failed",
+		);
+		if (!failed.length) return undefined;
+		const names = failed.map((item) => `"${item.title}"`).join(", ");
+		return `${names} failed. The person chose to be asked when a step fails: before doing anything else about ${failed.length === 1 ? "it" : "them"} (no retry, no new step, no message to ${failed.length === 1 ? "it" : "them"}, no carrying on without ${failed.length === 1 ? "it" : "them"}), ask the person what to do, say briefly what failed and the choices (retry it, carry on without it, or stop), and wait for their answer. Steps that are still running may go on.`;
+	}
+
 	/** True once an orchestration was stopped (by the person or at its limit). */
 	private orchestrationIsStopped(parent: Session | undefined): boolean {
 		return Boolean(parent?.contextMetadata?.orchestrationStopped);
@@ -13235,10 +13346,13 @@ export class AgentServer {
 	 * marked with how it ended. `user`: the person stopped it ("cancelled"). `budget`:
 	 * it reached its spend limit; it ends "completed" when every step had
 	 * finished, "incomplete" when some had, and "failed" when none had.
+	 * `failed-step`: a step failed and the person chose to stop on failure;
+	 * it ends as for the spend limit. `failedStep` is that step's title.
 	 */
 	private async stopOrchestration(
 		parentId: string,
-		reason: "user" | "budget",
+		reason: "user" | "budget" | "failed-step",
+		failedStep?: string,
 	): Promise<OrchestrationStopResult> {
 		const first = await this.sessions.get(parentId);
 		if (first?.contextMetadata?.orchestrationParent !== true)
@@ -13318,7 +13432,9 @@ export class AgentServer {
 					run,
 					reason === "budget"
 						? "Stopped: the orchestration reached its spend limit."
-						: "Stopped with the orchestration.",
+						: reason === "failed-step"
+							? `Stopped: ${failedStep ?? "a step"} failed and the person chose to stop the orchestration when a step fails.`
+							: "Stopped with the orchestration.",
 				);
 			// A run that ended just now may have queued something: drop it too.
 			for (const id of sessionIds)
@@ -13336,7 +13452,7 @@ export class AgentServer {
 				try {
 					const saved = await this.worktrees.commitAll(
 						path,
-						`${fresh.title}: work saved when the orchestration stopped${reason === "budget" ? " (spend limit reached)" : ""}`,
+						`${fresh.title}: work saved when the orchestration stopped${reason === "budget" ? " (spend limit reached)" : reason === "failed-step" ? " (a step failed)" : ""}`,
 					);
 					committed.push({
 						chatId: fresh.id,
@@ -13365,7 +13481,9 @@ export class AgentServer {
 			const why =
 				reason === "budget"
 					? "The orchestration reached its spend limit and was stopped"
-					: "The orchestration was stopped";
+					: reason === "failed-step"
+						? `The orchestration was stopped because ${failedStep ? `"${failedStep}"` : "a step"} failed and the person chose to stop when a step fails`
+						: "The orchestration was stopped";
 			const saves = committed
 				.map((item) =>
 					item.error
@@ -13392,7 +13510,8 @@ export class AgentServer {
 			return {
 				stopped: true,
 				outcome,
-				reason,
+				// The person's choice made in advance: theirs, not the limit's.
+				reason: reason === "budget" ? "budget" : "user",
 				runsStopped: runs.length,
 				committed,
 			};
@@ -13422,6 +13541,15 @@ export class AgentServer {
 			await this.enforceOrchestrationBudget(parent, children).catch(
 				() => undefined,
 			);
+			// A failed step the run's end did not stop on (a restart came between)
+			// stops it here, when the person chose to stop on failure.
+			const failedStep = children.find(
+				(item) => item.runs.at(-1)?.status === "failed",
+			);
+			if (failedStep && this.orchestrationOnFailure(parent) === "stop")
+				await this.stopOrchestrationOnFailedStep(failedStep.id).catch(
+					() => undefined,
+				);
 			if (this.orchestrationIsStopped(await this.sessions.get(parentId)))
 				return;
 			const running = children.filter((item) => !this.childIsFinished(item));
@@ -13504,11 +13632,12 @@ export class AgentServer {
 			// Earlier check-ins that came to "No change" are noise the orchestrator
 			// would re-read on every later turn: drop them before adding this one.
 			await this.sessions.pruneQuietCheckIns(parentId).catch(() => undefined);
+			const ask = this.askOnFailedStepNote(parent, needsDecision);
 			const queued = await this.sessions.enqueueSteering({
 				id: `orchestration-check-${digest}`,
 				sessionId: parentId,
 				runId: randomUUID(),
-				prompt: `Automatic check-in on your child chats. Review them. Send a correction with ChatTask message only if a child is off-track, stuck, or missing a constraint; otherwise reply "No change" in one line and call no tools. Do not repeat this summary.\n\n${summary}`,
+				prompt: `Automatic check-in on your child chats. Review them. ${ask ?? `Send a correction with ChatTask message only if a child is off-track, stuck, or missing a constraint; otherwise reply "No change" in one line and call no tools.`} Do not repeat this summary.\n\n${summary}`,
 				context: [],
 				images: [],
 				model: parent.activeModel,
@@ -13635,7 +13764,10 @@ export class AgentServer {
 			id: messageId,
 			sessionId: parent.id,
 			runId: randomUUID(),
-			prompt: `All current orchestration child chats have reached a terminal state. Review their results and worktrees, resolve any failures, integrate the needed changes, run final verification, and report the outcome. Create or message child chats only if more work is needed.\n\n${summary}`,
+			prompt: `All current orchestration child chats have reached a terminal state. ${
+				this.askOnFailedStepNote(parent, children) ??
+				"Review their results and worktrees, resolve any failures, integrate the needed changes, run final verification, and report the outcome. Create or message child chats only if more work is needed."
+			}\n\n${summary}`,
 			context: [],
 			images: [],
 			model: parent.activeModel,

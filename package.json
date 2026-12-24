@@ -27,14 +27,14 @@
 		"test:deployment": "node --test test/admin-server.test.mjs"
 	},
 	"devDependencies": {
-		"@babel/standalone": "^8.1.7",
+		"@babel/standalone": "^8.1.9",
 		"@biomejs/biome": "^2.6.11",
 		"@types/node": "^26.6.12",
 		"esbuild": "^0.28.2",
 		"react": "^19.3.1",
 		"react-dom": "^19.3.1",
 		"tsx": "^4.23.16",
-		"typescript": "^7.0.2",
+		"typescript": "^7.1.2",
 		"vitest": "^5.1.2"
 	},
 	"dependencies": {

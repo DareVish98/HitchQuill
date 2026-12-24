@@ -23,7 +23,8 @@ export const SECTIONS = [
 	"signins",
 	"history",
 	"notifications",
-	"automation",
+	"scheduledSettings",
+	"orchestrationSettings",
 	"feedback",
 	"settings",
 ] as const;

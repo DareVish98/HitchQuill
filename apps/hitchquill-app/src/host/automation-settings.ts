@@ -1,5 +1,5 @@
 /**
- * Library → Scheduled & Orchestrations: the person's defaults for scheduled
+ * Library → Scheduled settings and Orchestration settings: the person's defaults for scheduled
  * tasks and orchestrations, kept in the app's settings ("automation"). New
  * task and orchestration forms start from them; the scheduler reads the
  * missed-run, cost, notification and history choices; an orchestration's
@@ -203,7 +203,7 @@ export const automationHandlers: Handlers = {
 		},
 		async ({ field, value }, context): Promise<Reply> => {
 			await setAutomationSetting(context, field, value);
-			return { refresh: ["automation"] };
+			return { refresh: ["scheduledSettings", "orchestrationSettings"] };
 		},
 	),
 	/** What new task and orchestration forms start from. */

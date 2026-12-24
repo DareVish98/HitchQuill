@@ -88,7 +88,8 @@ export async function sectionData(
 			return memoryData(context);
 		case "notifications":
 			return notificationSettings(context);
-		case "automation":
+		case "scheduledSettings":
+		case "orchestrationSettings":
 			return {
 				...automationSettings(context),
 				models: await automationModels(context),

@@ -371,7 +371,7 @@ export function summarize(input: {
 export type Summary = ReturnType<typeof summarize>;
 
 /** Whether a finished orchestration ended more than `days` ago, so the
- * list leaves it out (Library → Scheduled & Orchestrations). One that failed
+ * list leaves it out (Library → Orchestration settings). One that failed
  * and still needs the person stays. */
 export function archivedSince(
 	summary: Pick<Summary, "parentStatus" | "parent" | "startedAt">,
@@ -978,7 +978,7 @@ export const orchestrationHandlers: Handlers = {
 					? { orchestrationStageModels: stageModels }
 					: {}),
 				orchestrationPermissionMode: params.permissionMode,
-				// Library → Scheduled & Orchestrations: the daemon holds a step
+				// Library → Orchestration settings: the daemon holds a step
 				// past the limit and does what the person chose when one fails.
 				...(preferred.maxParallel
 					? { orchestrationMaxParallel: preferred.maxParallel }

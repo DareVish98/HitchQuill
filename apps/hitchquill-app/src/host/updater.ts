@@ -111,6 +111,9 @@ if mv "$CURRENT" "$BACKUP"; then
   fi
 fi
 xattr -dr com.apple.quarantine "$CURRENT" 2>/dev/null || true
+# As the installer does: the copy starts only if its programs can run.
+chmod -R u+rw,go+r "$CURRENT" 2>/dev/null || true
+find "$CURRENT" -path "*/Contents/MacOS/*" -type f -exec chmod 755 {} + 2>/dev/null || true
 open "$CURRENT"
 `;
 }

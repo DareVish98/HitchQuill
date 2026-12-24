@@ -9,6 +9,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { registerAdminScheme, serveAdmin } from "./admin-protocol.js";
+import { repairBundle } from "./bundle-repair.js";
 import { accountService } from "./host/account.js";
 import { browserRequest, isBrowserRequest } from "./host/browser.js";
 import { startChatCopies } from "./host/chat-copies.js";
@@ -33,6 +34,16 @@ import { bundleOf, UpdateInstaller } from "./host/updater.js";
 import { Settings } from "./settings.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
+// Before Electron starts its helpers: a copy whose helper lost its run
+// permission quits at once, so put the modes back first.
+if (app.isPackaged && process.platform === "darwin") {
+	const bundle = bundleOf(process.execPath);
+	const mended = bundle ? repairBundle(bundle) : [];
+	if (mended.length)
+		console.warn(
+			`[startup] gave back file modes to ${mended.length} app files`,
+		);
+}
 registerAdminScheme();
 const handlers = allHandlers();
 const settings = new Settings(

@@ -33,7 +33,9 @@ export type RunKind =
 	/** Started again once, five minutes after its run could not start. */
 	| "retry"
 	/** A cloud task started by a call to its link. */
-	| "webhook";
+	| "webhook"
+	/** A cloud task someone asked for in Slack. */
+	| "slack";
 /** When this computer says a run finished: `failures` (the default) only for
  * a failed run, `changes` when its answer differs from the run before. */
 export type NotifyWhen = "failures" | "always" | "changes" | "never";
@@ -92,6 +94,10 @@ export type ScheduledTask = {
 	/** Cloud only: a link can start it too, and which calls count. */
 	webhook?: boolean;
 	webhookFilter?: "any" | "gitlab-merge-request-opened";
+	/** Cloud only: never on a timetable; runs only when someone asks. */
+	onDemand?: boolean;
+	/** Cloud only: people in Slack may ask the HitchQuill app for a run. */
+	slackAsk?: SlackAsk;
 	/** Cloud only: what its runs cost in the last 30 days. */
 	costMicros30d?: number;
 	/** The same over 7 days and over every run (cloud tasks, from the server). */
@@ -218,6 +224,8 @@ export type TaskInput = {
 	spendCapUsd?: number | null;
 	webhook?: boolean;
 	webhookFilter?: "any" | "gitlab-merge-request-opened";
+	onDemand?: boolean;
+	slackAsk?: SlackAsk | null;
 	/** For a cloud task: the files it brings. Absent: none. `keep`: the files
 	 * it already has. Paths: chosen in the form, shown as a list and sent when
 	 * it is saved. */
@@ -289,6 +297,13 @@ export function validateTaskInput(
 	)
 		throw new ScheduledTaskError("Pick which calls start it.");
 	const webhook = place === "cloud" && input.webhook === true;
+	const onDemand = place === "cloud" && input.onDemand === true;
+	const slackAsk =
+		place === "cloud" && input.slackAsk ? checkSlackAsk(input.slackAsk) : null;
+	if (slackAsk?.enabled && !onDemand)
+		throw new ScheduledTaskError(
+			"Only a task that runs when asked can be asked for in Slack.",
+		);
 	return {
 		name,
 		prompt,
@@ -308,7 +323,51 @@ export function validateTaskInput(
 		...(notify !== "failures" ? { notify } : {}),
 		...(cap !== undefined ? { spendCapUsd: Math.round(cap * 100) / 100 } : {}),
 		...(webhook ? { webhook: true, webhookFilter } : {}),
+		...(onDemand ? { onDemand: true } : {}),
+		...(slackAsk?.enabled ? { slackAsk } : {}),
 		enabled: input.enabled ?? true,
+	};
+}
+
+/** Who may ask for a task from Slack, and what they are told it does. */
+export type SlackAsk = {
+	enabled: boolean;
+	/** What the task does, in plain words: the model that reads requests
+	 * picks a task by this. */
+	description: string;
+	/** Whether a run may comment on the merge request itself. Off: it only
+	 * answers in the Slack thread. */
+	mayComment: boolean;
+	/** Slack channel IDs it may be asked in. Empty: anywhere. */
+	channels: string[];
+};
+
+const SLACK_CHANNEL = /^[CGD][A-Z0-9]{6,20}$/;
+
+/** A form's Slack settings, checked. */
+export function checkSlackAsk(value: SlackAsk): SlackAsk {
+	const description = String(value.description ?? "").trim();
+	if (value.enabled && !description)
+		throw new ScheduledTaskError(
+			"Say what the task does, so HitchQuill knows when someone is asking for it.",
+		);
+	if (description.length > 500)
+		throw new ScheduledTaskError("Keep what it does under 500 characters.");
+	const channels = (Array.isArray(value.channels) ? value.channels : [])
+		.map((id) => String(id).trim().toUpperCase())
+		.filter(Boolean);
+	if (channels.length > 50)
+		throw new ScheduledTaskError("Pick at most 50 channels.");
+	for (const id of channels)
+		if (!SLACK_CHANNEL.test(id))
+			throw new ScheduledTaskError(
+				`${id} is not a Slack channel ID. In Slack, open the channel's details: the ID starts with C.`,
+			);
+	return {
+		enabled: value.enabled === true,
+		description,
+		mayComment: value.mayComment === true,
+		channels: [...new Set(channels)],
 	};
 }
 
@@ -971,8 +1030,12 @@ export function taskSummary(
 		.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 	return {
 		id: task.id,
-		when: describeSchedule(task.schedule),
-		...(task.enabled
+		when: task.onDemand
+			? task.slackAsk?.enabled
+				? "When asked in Slack"
+				: "When asked"
+			: describeSchedule(task.schedule),
+		...(task.enabled && !task.onDemand
 			? { next: nextRun(task.schedule, now).toISOString() }
 			: {}),
 		...(own[0] ? { last: own[0] } : {}),

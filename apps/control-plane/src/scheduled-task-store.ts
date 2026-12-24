@@ -51,6 +51,7 @@ export const SCHEDULED_TRIGGERS = [
 	"manual",
 	"webhook",
 	"retry",
+	"slack",
 ] as const;
 export type ScheduledTrigger = (typeof SCHEDULED_TRIGGERS)[number];
 
@@ -72,7 +73,80 @@ export type RunOutcome = (typeof RUN_OUTCOMES)[number];
 /** Triggers whose failed-to-start runs are tried again: a retry is not
  * retried, and a person who pressed "Run now" is there to press it again. */
 const retries = (trigger: ScheduledTrigger) =>
-	trigger !== "retry" && trigger !== "manual";
+	trigger !== "retry" && trigger !== "manual" && trigger !== "slack";
+/** The same, as SQL: triggers whose failed starts are not tried again. A
+ * Slack run is answered in its thread at once; the person can ask again. */
+const NO_RETRY_SQL = "('retry','manual','slack')";
+
+/** Asking for an on-demand task by tagging the Slack app. */
+export type SlackAsk = {
+	enabled: boolean;
+	/** What the task does, for the model that reads the request. */
+	description: string;
+	/** False: the run may not comment on the merge request itself. */
+	mayComment: boolean;
+	/** Slack channel ids it may be asked for in; empty means any. */
+	channels: string[];
+};
+export const SLACK_ASK_DESCRIPTION_MAX = 500;
+
+/** Where a Slack-asked run answers, and who asked. */
+export type SlackRunContext = {
+	channel: string;
+	threadTs: string;
+	askedBy: { id: string; name: string; email?: string };
+	/** What the person wanted looked at in particular (outside data). */
+	focus: string | null;
+};
+
+/** A schedule kept for an on-demand task that was given none: it is never
+ * used, only stored because the column needs one. */
+export const ON_DEMAND_PLACEHOLDER_SCHEDULE = {
+	kind: "daily",
+	time: "09:00",
+	timezone: "UTC",
+} as unknown as Schedule;
+
+/** When a task is next looked at by the scheduler: never for an on-demand
+ * one. */
+const nextFor = (
+	fields: Pick<ScheduledTaskFields, "onDemand" | "schedule">,
+	now: Date,
+): Date | null => (fields.onDemand ? null : nextRun(fields.schedule, now));
+
+export function slackAskOf(value: unknown): SlackAsk | null {
+	if (typeof value !== "object" || value === null) return null;
+	const raw = value as Record<string, unknown>;
+	return {
+		enabled: raw.enabled === true,
+		description:
+			typeof raw.description === "string"
+				? raw.description.slice(0, SLACK_ASK_DESCRIPTION_MAX)
+				: "",
+		mayComment: raw.mayComment === true,
+		channels: Array.isArray(raw.channels)
+			? raw.channels.filter((item): item is string => typeof item === "string")
+			: [],
+	};
+}
+
+function slackContextOf(value: unknown): SlackRunContext | null {
+	if (typeof value !== "object" || value === null) return null;
+	const raw = value as Record<string, unknown>;
+	const asked = (raw.askedBy ?? {}) as Record<string, unknown>;
+	if (typeof raw.channel !== "string" || typeof raw.threadTs !== "string")
+		return null;
+	return {
+		channel: raw.channel,
+		threadTs: raw.threadTs,
+		askedBy: {
+			id: typeof asked.id === "string" ? asked.id : "",
+			name: typeof asked.name === "string" ? asked.name : "",
+			...(typeof asked.email === "string" ? { email: asked.email } : {}),
+		},
+		focus: typeof raw.focus === "string" ? raw.focus : null,
+	};
+}
 
 export type ScheduledPermissions = "read-only" | "trusted";
 
@@ -108,6 +182,10 @@ export type ScheduledTaskFields = {
 	spendCapUsd: number | null;
 	/** Which webhook deliveries start a run (when the webhook is on). */
 	webhookFilter: WebhookFilter;
+	/** Started only when asked, never on the schedule (which is ignored). */
+	onDemand: boolean;
+	/** Whether people may ask for it in Slack; null when they may not. */
+	slackAsk: SlackAsk | null;
 };
 
 export type ScheduledTask = ScheduledTaskFields & {
@@ -154,6 +232,34 @@ export type ScheduledRun = {
 	costMicros: number | null;
 	/** When it is to be tried again (it failed before its agent started). */
 	retryAt: string | null;
+	/** The merge request it was asked about (Slack runs). */
+	mergeRequest: string | null;
+	/** Where a Slack-asked run answers, and who asked. */
+	slack: SlackRunContext | null;
+};
+
+/** What a Slack request starts. */
+export type SlackRunRequest = {
+	mergeRequest: string;
+	/** The Slack event (or button press) and merge request: the same key
+	 * twice is the same request. */
+	requestKey: string;
+	slack: SlackRunContext;
+};
+
+export type SlackRunResult =
+	| { kind: "claimed"; claim: ScheduledClaim }
+	/** A run of this task for this merge request is still going. */
+	| { kind: "going"; run: ScheduledRun }
+	/** This request already started a run. */
+	| { kind: "duplicate"; run: ScheduledRun }
+	/** The task is gone, paused, or not on demand. */
+	| { kind: "gone" };
+
+/** A task people may ask for in Slack, with what an unattended start needs. */
+export type SlackAskTask = ScheduledTask & {
+	ownerTeams: string[];
+	ownerSeenAt: string;
 };
 
 /** A started run whose cloud task has not been seen to end. */
@@ -342,6 +448,26 @@ export interface ScheduledTaskStore {
 	/** Takes the retries that are due; each becomes a new run (trigger
 	 * "retry") of a task that is still enabled. */
 	claimRetries(now: Date, limit?: number): Promise<ScheduledClaim[]>;
+	/** Live, enabled, on-demand tasks people may ask for in Slack (every
+	 * tenant's, or one tenant's). */
+	listSlackAsk(tenantId?: string): Promise<SlackAskTask[]>;
+	/** Starts a run asked for in Slack: one per merge request of a task at a
+	 * time (`over`: run rows the caller saw had ended, which no longer count),
+	 * and one per request key. */
+	slackRun(
+		tenantId: string,
+		taskId: string,
+		request: SlackRunRequest,
+		now: Date,
+		over?: string[],
+	): Promise<SlackRunResult>;
+	/** Marks a Slack run as answered in its thread; false when it already
+	 * was (another instance got there first). */
+	markSlackReplied(
+		tenantId: string,
+		runRowId: string,
+		now: Date,
+	): Promise<boolean>;
 }
 
 // ---- Schedule maths shared by both stores ----------------------------------
@@ -407,9 +533,9 @@ type Queryable = Pick<pg.Pool, "query"> | Pick<pg.PoolClient, "query">;
 const TASK_COLUMNS = `tenant_id,id,owner_user_id,name,prompt,repository,base_ref,model_id,
   profile,permissions,schedule,enabled,next_run_at,handled_through,owner_teams,
   owner_seen_at,created_at,updated_at,version,bundle_id,empty_workspace,effort,
-  spend_cap_usd,webhook_filter,webhook_token_hash,paused_reason`;
+  spend_cap_usd,webhook_filter,webhook_token_hash,paused_reason,on_demand,slack_ask`;
 const RUN_COLUMNS =
-	"id,task_id,slot,status,reason,run_id,created_at,updated_at,trigger,trigger_context,outcome,cost_micros,retry_at";
+	"id,task_id,slot,status,reason,run_id,created_at,updated_at,trigger,trigger_context,outcome,cost_micros,retry_at,merge_request,slack_context";
 /** The task's columns, each prefixed with a table alias. */
 const prefixed = (columns: string, alias: string) =>
 	columns
@@ -462,6 +588,8 @@ function taskOf(row: Record<string, unknown>): ScheduledTask {
 			row.paused_reason === null || row.paused_reason === undefined
 				? null
 				: String(row.paused_reason),
+		onDemand: Boolean(row.on_demand),
+		slackAsk: slackAskOf(row.slack_ask),
 	};
 	if (row.cost_micros_30d !== undefined && row.cost_micros_30d !== null)
 		task.costMicros30d = Number(row.cost_micros_30d);
@@ -497,6 +625,8 @@ function runOf(row: Record<string, unknown>): ScheduledRun {
 				? null
 				: Number(row.cost_micros),
 		retryAt: row.retry_at ? iso(row.retry_at) : null,
+		mergeRequest: nullableString(row.merge_request),
+		slack: slackContextOf(row.slack_context),
 	};
 }
 
@@ -561,9 +691,9 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 					   (tenant_id,id,owner_user_id,name,prompt,repository,base_ref,model_id,
 					    profile,permissions,schedule,enabled,next_run_at,handled_through,
 					    owner_teams,owner_seen_at,created_at,updated_at,bundle_id,empty_workspace,
-					    effort,spend_cap_usd,webhook_filter)
+					    effort,spend_cap_usd,webhook_filter,on_demand,slack_ask)
 					 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,true,$12,$13,$14,$13,$13,$13,$15,$16,
-					        $17,$18,$19)
+					        $17,$18,$19,$20,$21)
 					 RETURNING ${TASK_COLUMNS}`,
 					[
 						tenantId,
@@ -577,7 +707,7 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 						fields.profile,
 						fields.permissions,
 						JSON.stringify(fields.schedule),
-						nextRun(fields.schedule, now),
+						nextFor(fields, now),
 						now,
 						JSON.stringify(owner.teams),
 						fields.bundleId,
@@ -585,6 +715,8 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 						fields.effort,
 						fields.spendCapUsd,
 						fields.webhookFilter,
+						fields.onDemand === true,
+						fields.slackAsk ? JSON.stringify(fields.slackAsk) : null,
 					],
 				)
 			).rows[0];
@@ -666,18 +798,20 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 					409,
 					"this task was changed somewhere else; reload it and try again",
 				);
-			const rescheduled = !sameSchedule(current.schedule, fields.schedule);
+			const rescheduled =
+				!sameSchedule(current.schedule, fields.schedule) ||
+				current.onDemand !== (fields.onDemand === true);
 			const row = (
 				await client.query(
 					`UPDATE scheduled_tasks SET
 					    name=$4,prompt=$5,repository=$6,base_ref=$7,model_id=$8,profile=$9,
 					    permissions=$10,schedule=$11,
 					    handled_through=CASE WHEN $12 THEN $15::timestamptz ELSE handled_through END,
-					    next_run_at=CASE WHEN NOT enabled THEN NULL
+					    next_run_at=CASE WHEN NOT enabled OR $21 THEN NULL
 					                     WHEN $12 THEN $13::timestamptz ELSE next_run_at END,
 					    owner_teams=$14,owner_seen_at=$15,updated_at=$15,version=version+1,
 					    bundle_id=$16,empty_workspace=$17,effort=$18,spend_cap_usd=$19,
-					    webhook_filter=$20
+					    webhook_filter=$20,on_demand=$21,slack_ask=$22
 					  WHERE tenant_id=$1 AND owner_user_id=$2 AND id=$3
 					  RETURNING ${TASK_SELECT}`,
 					[
@@ -693,7 +827,7 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 						fields.permissions,
 						JSON.stringify(fields.schedule),
 						rescheduled,
-						nextRun(fields.schedule, now),
+						nextFor(fields, now),
 						JSON.stringify(owner.teams),
 						now,
 						fields.bundleId,
@@ -701,6 +835,8 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 						fields.effort,
 						fields.spendCapUsd,
 						fields.webhookFilter,
+						fields.onDemand === true,
+						fields.slackAsk ? JSON.stringify(fields.slackAsk) : null,
 					],
 				)
 			).rows[0];
@@ -777,7 +913,7 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 						id,
 						enabled,
 						now,
-						nextRun(current.schedule, now),
+						nextFor(current, now),
 						JSON.stringify(owner.teams),
 					],
 				)
@@ -872,7 +1008,7 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 				await client.query(
 					`SELECT ${TASK_COLUMNS} FROM scheduled_tasks
 					  WHERE deleted_at IS NULL AND enabled AND next_run_at IS NOT NULL
-					    AND next_run_at <= $1
+					    AND NOT on_demand AND next_run_at <= $1
 					  ORDER BY next_run_at
 					  FOR UPDATE SKIP LOCKED LIMIT $2`,
 					[now, limit],
@@ -958,14 +1094,14 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 			const row = (
 				await client.query(
 					`UPDATE scheduled_task_runs SET status=$3,reason=$4,run_id=$5,updated_at=$6,
-					    retry_at=CASE WHEN trigger IN ('retry','manual') THEN NULL ELSE $7::timestamptz END,
+					    retry_at=CASE WHEN trigger IN ${NO_RETRY_SQL} THEN NULL ELSE $7::timestamptz END,
 					    trigger_context=CASE
 					      WHEN $3 IN ('started','waiting') THEN trigger_context
-					      WHEN $7::timestamptz IS NOT NULL AND trigger NOT IN ('retry','manual')
+					      WHEN $7::timestamptz IS NOT NULL AND trigger NOT IN ${NO_RETRY_SQL}
 					        THEN trigger_context
 					      ELSE NULL END
 					  WHERE tenant_id=$1 AND id=$2 AND status='waiting'
-					  RETURNING task_id,slot`,
+					  RETURNING task_id,slot,trigger`,
 					[
 						tenantId,
 						runRowId,
@@ -979,12 +1115,14 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 			).rows[0];
 			// Only the newest run waits for the computer: the older ones are
 			// what it replaces, not a queue to work through.
-			if (row && outcome.status === "waiting")
+			// Slack runs are each about their own merge request: none replaces
+			// another, and none is replaced.
+			if (row && outcome.status === "waiting" && row.trigger !== "slack")
 				await client.query(
 					`UPDATE scheduled_task_runs SET status='skipped',
 					        reason='a newer run took its place',updated_at=$5
 					  WHERE tenant_id=$1 AND task_id=$2 AND status='waiting'
-					    AND slot < $3 AND id <> $4`,
+					    AND slot < $3 AND id <> $4 AND trigger <> 'slack'`,
 					[tenantId, row.task_id, row.slot, runRowId, now],
 				);
 			await client.query("COMMIT");
@@ -1004,6 +1142,7 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 			await this.pool.query(
 				`SELECT run_id FROM scheduled_task_runs
 				  WHERE tenant_id=$1 AND task_id=$2 AND status='started' AND run_id IS NOT NULL
+				    AND trigger <> 'slack'
 				  ORDER BY slot DESC LIMIT 1`,
 				[tenantId, taskId],
 			)
@@ -1296,9 +1435,9 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 			const row = (
 				await client.query(
 					`UPDATE scheduled_task_runs SET outcome=$3,cost_micros=$4,updated_at=$5,
-					    retry_at=CASE WHEN trigger IN ('retry','manual') THEN NULL ELSE $6::timestamptz END,
+					    retry_at=CASE WHEN trigger IN ${NO_RETRY_SQL} THEN NULL ELSE $6::timestamptz END,
 					    trigger_context=CASE
-					      WHEN $6::timestamptz IS NOT NULL AND trigger NOT IN ('retry','manual')
+					      WHEN $6::timestamptz IS NOT NULL AND trigger NOT IN ${NO_RETRY_SQL}
 					        THEN trigger_context ELSE NULL END
 					  WHERE tenant_id=$1 AND id=$2 AND outcome IS NULL
 					  RETURNING task_id,retry_at`,
@@ -1410,6 +1549,134 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 			client.release();
 		}
 	}
+
+	async listSlackAsk(tenantId?: string): Promise<SlackAskTask[]> {
+		const rows = (
+			await this.pool.query(
+				`SELECT ${TASK_COLUMNS} FROM scheduled_tasks
+				  WHERE deleted_at IS NULL AND enabled AND on_demand
+				    AND slack_ask IS NOT NULL AND (slack_ask->>'enabled')::boolean
+				    AND ($1::text IS NULL OR tenant_id=$1)
+				  ORDER BY created_at, id LIMIT 500`,
+				[tenantId ?? null],
+			)
+		).rows;
+		return rows.map((row) => ({
+			...taskOf(row),
+			ownerTeams: arrayOfStrings(row.owner_teams),
+			ownerSeenAt: iso(row.owner_seen_at),
+		}));
+	}
+
+	async slackRun(
+		tenantId: string,
+		taskId: string,
+		request: SlackRunRequest,
+		now: Date,
+		over: string[] = [],
+	): Promise<SlackRunResult> {
+		const client = await this.pool.connect();
+		try {
+			await client.query("BEGIN");
+			// The task's row is the lock: two requests for one task are
+			// decided one after the other.
+			const row = (
+				await client.query(
+					`SELECT ${TASK_COLUMNS} FROM scheduled_tasks
+					  WHERE tenant_id=$1 AND id=$2 AND deleted_at IS NULL AND enabled AND on_demand
+					  FOR UPDATE`,
+					[tenantId, taskId],
+				)
+			).rows[0];
+			if (!row) {
+				await client.query("COMMIT");
+				return { kind: "gone" };
+			}
+			const same = (
+				await client.query(
+					`SELECT ${RUN_COLUMNS} FROM scheduled_task_runs
+					  WHERE tenant_id=$1 AND task_id=$2 AND request_key=$3`,
+					[tenantId, taskId, request.requestKey],
+				)
+			).rows[0];
+			if (same) {
+				await client.query("COMMIT");
+				return { kind: "duplicate", run: runOf(same) };
+			}
+			const going = (
+				await client.query(
+					`SELECT ${RUN_COLUMNS} FROM scheduled_task_runs
+					  WHERE tenant_id=$1 AND task_id=$2 AND merge_request=$3 AND outcome IS NULL
+					    AND (status='waiting' OR (status='started' AND run_id IS NOT NULL))
+					    AND created_at > $4::timestamptz - $5 * interval '1 millisecond'
+					    AND NOT (id::text = ANY($6::text[]))
+					  ORDER BY slot DESC LIMIT 1`,
+					[tenantId, taskId, request.mergeRequest, now, SETTLE_WINDOW_MS, over],
+				)
+			).rows[0];
+			if (going) {
+				await client.query("COMMIT");
+				return { kind: "going", run: runOf(going) };
+			}
+			// The moment is unique per task too: a run of the same task in the
+			// same millisecond moves along by one.
+			let inserted: Record<string, unknown> | undefined;
+			for (let step = 0; step < 20 && !inserted; step++)
+				inserted = (
+					await client.query(
+						`INSERT INTO scheduled_task_runs
+						   (tenant_id,id,task_id,slot,status,reason,created_at,updated_at,trigger,
+						    merge_request,request_key,slack_context)
+						 VALUES($1,$2,$3,$4,'waiting',$5,$6,$6,'slack',$7,$8,$9)
+						 ON CONFLICT DO NOTHING
+						 RETURNING ${RUN_COLUMNS}`,
+						[
+							tenantId,
+							randomUUID(),
+							taskId,
+							new Date(now.getTime() + step),
+							REASON_STARTING,
+							now,
+							request.mergeRequest,
+							request.requestKey,
+							JSON.stringify(request.slack),
+						],
+					)
+				).rows[0];
+			await client.query("COMMIT");
+			if (!inserted)
+				throw new StoreError(409, "the task was only just started");
+			return {
+				kind: "claimed",
+				claim: {
+					task: {
+						...taskOf(row),
+						ownerTeams: arrayOfStrings(row.owner_teams),
+						ownerSeenAt: iso(row.owner_seen_at),
+					},
+					run: runOf(inserted),
+				},
+			};
+		} catch (error) {
+			await client.query("ROLLBACK").catch(() => undefined);
+			throw error;
+		} finally {
+			client.release();
+		}
+	}
+
+	async markSlackReplied(
+		tenantId: string,
+		runRowId: string,
+		now: Date,
+	): Promise<boolean> {
+		const done = await this.pool.query(
+			`UPDATE scheduled_task_runs SET slack_replied_at=$3
+			  WHERE tenant_id=$1 AND id=$2 AND slack_replied_at IS NULL`,
+			[tenantId, runRowId, now],
+		);
+		return Boolean(done.rowCount);
+	}
 }
 
 function arrayOfStrings(value: unknown): string[] {
@@ -1461,7 +1728,11 @@ type MemoryTask = ScheduledTask & {
 	failedStreak: number;
 };
 
-type MemoryRun = ScheduledRun & { tenantId: string };
+type MemoryRun = ScheduledRun & {
+	tenantId: string;
+	requestKey?: string;
+	slackRepliedAt?: string;
+};
 
 export class InMemoryScheduledTasks implements ScheduledTaskStore {
 	private readonly tasks = new Map<string, MemoryTask>();
@@ -1511,8 +1782,18 @@ export class InMemoryScheduledTasks implements ScheduledTaskStore {
 		};
 	}
 
-	private plainRun({ tenantId: _tenant, ...run }: MemoryRun): ScheduledRun {
-		return { ...run };
+	private plainRun({
+		tenantId: _tenant,
+		requestKey: _key,
+		slackRepliedAt: _replied,
+		...run
+	}: MemoryRun): ScheduledRun {
+		return {
+			...run,
+			slack: run.slack
+				? { ...run.slack, askedBy: { ...run.slack.askedBy } }
+				: null,
+		};
 	}
 
 	private claimOf(task: MemoryTask, run: ScheduledRun): ScheduledClaim {
@@ -1568,7 +1849,7 @@ export class InMemoryScheduledTasks implements ScheduledTaskStore {
 			id: randomUUID(),
 			ownerUserId: owner.userId,
 			enabled: true,
-			nextRunAt: nextRun(fields.schedule, now).toISOString(),
+			nextRunAt: nextFor(fields, now)?.toISOString() ?? null,
 			handledThrough: stamp,
 			createdAt: stamp,
 			updatedAt: stamp,
@@ -1617,7 +1898,9 @@ export class InMemoryScheduledTasks implements ScheduledTaskStore {
 				409,
 				"this task was changed somewhere else; reload it and try again",
 			);
-		const rescheduled = !sameSchedule(task.schedule, fields.schedule);
+		const rescheduled =
+			!sameSchedule(task.schedule, fields.schedule) ||
+			task.onDemand !== fields.onDemand;
 		Object.assign(task, fields, {
 			ownerTeams: [...owner.teams],
 			ownerSeenAt: now.toISOString(),
@@ -1627,8 +1910,9 @@ export class InMemoryScheduledTasks implements ScheduledTaskStore {
 		if (rescheduled) {
 			task.handledThrough = now.toISOString();
 			if (task.enabled)
-				task.nextRunAt = nextRun(fields.schedule, now).toISOString();
+				task.nextRunAt = nextFor(fields, now)?.toISOString() ?? null;
 		}
+		if (fields.onDemand) task.nextRunAt = null;
 		return this.view(task);
 	}
 
@@ -1671,7 +1955,7 @@ export class InMemoryScheduledTasks implements ScheduledTaskStore {
 		task.failedStreak = 0;
 		if (enabled) {
 			task.handledThrough = now.toISOString();
-			task.nextRunAt = nextRun(task.schedule, now).toISOString();
+			task.nextRunAt = nextFor(task, now)?.toISOString() ?? null;
 		} else task.nextRunAt = null;
 		return this.view(task);
 	}
@@ -1731,6 +2015,8 @@ export class InMemoryScheduledTasks implements ScheduledTaskStore {
 			outcome: null,
 			costMicros: null,
 			retryAt: null,
+			mergeRequest: null,
+			slack: null,
 		};
 		this.runs.push(run);
 		return this.plainRun(run);
@@ -1774,6 +2060,7 @@ export class InMemoryScheduledTasks implements ScheduledTaskStore {
 				(task) =>
 					!task.deleted &&
 					task.enabled &&
+					!task.onDemand &&
 					task.nextRunAt !== null &&
 					Date.parse(task.nextRunAt) <= now.getTime(),
 			)
@@ -1833,11 +2120,12 @@ export class InMemoryScheduledTasks implements ScheduledTaskStore {
 			!run.retryAt
 		)
 			run.triggerContext = null;
-		if (outcome.status === "waiting")
+		if (outcome.status === "waiting" && run.trigger !== "slack")
 			for (const older of this.runs)
 				if (
 					older.tenantId === tenantId &&
 					older.taskId === run.taskId &&
+					older.trigger !== "slack" &&
 					older.status === "waiting" &&
 					older.id !== run.id &&
 					older.slot < run.slot
@@ -1855,6 +2143,7 @@ export class InMemoryScheduledTasks implements ScheduledTaskStore {
 					(run) =>
 						run.tenantId === tenantId &&
 						run.taskId === taskId &&
+						run.trigger !== "slack" &&
 						run.status === "started" &&
 						run.runId,
 				)
@@ -2126,5 +2415,87 @@ export class InMemoryScheduledTasks implements ScheduledTaskStore {
 			if (run) claims.push(this.claimOf(task, run));
 		}
 		return claims;
+	}
+	async listSlackAsk(tenantId?: string): Promise<SlackAskTask[]> {
+		return [...this.tasks.values()]
+			.filter(
+				(task) =>
+					!task.deleted &&
+					task.enabled &&
+					task.onDemand &&
+					task.slackAsk?.enabled === true &&
+					(tenantId === undefined || task.tenantId === tenantId),
+			)
+			.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+			.map((task) => ({
+				...this.view(task),
+				ownerTeams: [...task.ownerTeams],
+				ownerSeenAt: task.ownerSeenAt,
+			}));
+	}
+
+	async slackRun(
+		tenantId: string,
+		taskId: string,
+		request: SlackRunRequest,
+		now: Date,
+		over: string[] = [],
+	): Promise<SlackRunResult> {
+		const task = this.tasks.get(this.key(tenantId, taskId));
+		if (!task || task.deleted || !task.enabled || !task.onDemand)
+			return { kind: "gone" };
+		const mine = this.runs.filter(
+			(run) => run.tenantId === tenantId && run.taskId === taskId,
+		);
+		const same = mine.find((run) => run.requestKey === request.requestKey);
+		if (same) return { kind: "duplicate", run: this.plainRun(same) };
+		const going = mine
+			.filter(
+				(run) =>
+					run.mergeRequest === request.mergeRequest &&
+					run.outcome === null &&
+					(run.status === "waiting" ||
+						(run.status === "started" && run.runId !== null)) &&
+					Date.parse(run.createdAt) > now.getTime() - SETTLE_WINDOW_MS &&
+					!over.includes(run.id),
+			)
+			.sort((a, b) => b.slot.localeCompare(a.slot))[0];
+		if (going) return { kind: "going", run: this.plainRun(going) };
+		let added: ScheduledRun | undefined;
+		for (let step = 0; step < 20 && !added; step++)
+			added = this.addRun(
+				task,
+				new Date(now.getTime() + step),
+				"waiting",
+				REASON_STARTING,
+				now,
+				"slack",
+			);
+		if (!added) throw new StoreError(409, "the task was only just started");
+		const stored = this.runs.find((run) => run.id === added?.id) as MemoryRun;
+		stored.mergeRequest = request.mergeRequest;
+		stored.requestKey = request.requestKey;
+		stored.slack = {
+			...request.slack,
+			askedBy: { ...request.slack.askedBy },
+		};
+		return {
+			kind: "claimed",
+			claim: this.claimOf(task, this.plainRun(stored)),
+		};
+	}
+
+	async markSlackReplied(
+		tenantId: string,
+		runRowId: string,
+		now: Date,
+	): Promise<boolean> {
+		const run = this.runs.find(
+			(candidate) =>
+				candidate.tenantId === tenantId && candidate.id === runRowId,
+		);
+		if (!run || run.slackRepliedAt) return false;
+		run.slackRepliedAt = now.toISOString();
+		return true;
 	}
 }

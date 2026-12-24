@@ -717,3 +717,64 @@ test("three failed runs in a row pause the task, and resuming clears why", async
 		await f.cleanup();
 	}
 });
+
+test("an on-demand cloud task may be asked for in Slack, with its settings checked", () => {
+	const slackAsk = {
+		enabled: true,
+		description: "  Reviews a merge request  ",
+		mayComment: false,
+		channels: ["c0123abcd", "C0123ABCD"],
+	};
+	const saved = validateTaskInput(
+		input({ place: "cloud", onDemand: true, slackAsk }),
+	);
+	assert.equal(saved.onDemand, true);
+	assert.deepEqual(saved.slackAsk, {
+		enabled: true,
+		description: "Reviews a merge request",
+		mayComment: false,
+		channels: ["C0123ABCD"],
+	});
+	// Slack asks only for a task that runs when asked, and on this computer
+	// neither applies.
+	assert.throws(
+		() => validateTaskInput(input({ place: "cloud", slackAsk })),
+		/runs when asked/,
+	);
+	const local = validateTaskInput(input({ onDemand: true, slackAsk }));
+	assert.equal(local.onDemand, undefined);
+	assert.equal(local.slackAsk, undefined);
+	assert.throws(
+		() =>
+			validateTaskInput(
+				input({
+					place: "cloud",
+					onDemand: true,
+					slackAsk: { ...slackAsk, description: " " },
+				}),
+			),
+		/what the task does/,
+	);
+	assert.throws(
+		() =>
+			validateTaskInput(
+				input({
+					place: "cloud",
+					onDemand: true,
+					slackAsk: { ...slackAsk, channels: ["#general"] },
+				}),
+			),
+		/not a Slack channel ID/,
+	);
+});
+
+test("an on-demand task has no next run", () => {
+	const task = {
+		...validateTaskInput(input({ place: "cloud", onDemand: true })),
+		id: "t1",
+		createdAt: "2026-11-20T10:00:00Z",
+	};
+	const summary = taskSummary(task, [], new Date("2026-11-20T10:00:00Z"));
+	assert.equal(summary.when, "When asked");
+	assert.equal(summary.next, undefined);
+});

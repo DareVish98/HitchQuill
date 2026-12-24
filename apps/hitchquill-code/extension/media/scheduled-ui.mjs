@@ -167,6 +167,12 @@ export function emptyForm({ timezone = "UTC", folders = [] } = {}) {
 		spendCapUsd: "",
 		webhook: false,
 		webhookFilter: "any",
+		// Cloud only: no timetable; runs when someone asks (from Slack, or Run now).
+		onDemand: false,
+		slackEnabled: false,
+		slackDescription: "",
+		slackMayComment: false,
+		slackChannels: "",
 	};
 }
 
@@ -228,6 +234,11 @@ export function formFromTask(task, defaults) {
 		spendCapUsd: task.spendCapUsd ? String(task.spendCapUsd) : "",
 		webhook: task.webhook === true,
 		webhookFilter: task.webhookFilter ?? "any",
+		onDemand: task.onDemand === true,
+		slackEnabled: task.slackAsk?.enabled === true,
+		slackDescription: task.slackAsk?.description ?? "",
+		slackMayComment: task.slackAsk?.mayComment === true,
+		slackChannels: (task.slackAsk?.channels ?? []).join(", "),
 	};
 }
 
@@ -491,6 +502,14 @@ export function validateForm(form, { canCloud = true, cloudUnavailable } = {}) {
 		if (!Number.isInteger(day) || day < 1 || day > 31)
 			errors.dayOfMonth = "Pick a day from 1 to 31.";
 	}
+	// A task that runs when asked has no timetable to check.
+	if (form.place === "cloud" && form.onDemand === true) {
+		for (const key of ["interval", "window", "time", "days", "dayOfMonth"])
+			delete errors[key];
+		if (form.slackEnabled && !String(form.slackDescription ?? "").trim())
+			errors.slackDescription =
+				"Say what it does, so HitchQuill knows when someone is asking for it.";
+	}
 	if (form.place === "cloud" && String(form.spendCapUsd ?? "").trim()) {
 		const cap = Number(form.spendCapUsd);
 		if (!Number.isFinite(cap) || cap < 0.01 || cap > 1000)
@@ -570,6 +589,18 @@ export function formToPayload(form, now = new Date(), previous) {
 		if (form.webhook) {
 			payload.webhook = true;
 			payload.webhookFilter = form.webhookFilter || "any";
+		}
+		if (form.onDemand) {
+			payload.onDemand = true;
+			if (form.slackEnabled)
+				payload.slackAsk = {
+					enabled: true,
+					description: String(form.slackDescription ?? "").trim(),
+					mayComment: form.slackMayComment === true,
+					channels: String(form.slackChannels ?? "")
+						.split(/[\s,]+/)
+						.filter(Boolean),
+				};
 		}
 	}
 	if (form.place === "cloud") payload.files = form.files || "none";
@@ -669,6 +700,7 @@ export function friendlyTime(iso, now = new Date(), { lower = false } = {}) {
 /** The "Next" line of a card. */
 export function nextText(task, now = new Date()) {
 	if (!task.enabled) return "Paused";
+	if (task.onDemand) return "Runs when someone asks";
 	const when = friendlyTime(task.next, now);
 	return when ? `Next: ${when}` : "Next run not scheduled yet";
 }
@@ -718,6 +750,7 @@ export const RUN_KIND_WORDS = {
 	manual: "Started by you",
 	retry: "Tried again after it could not start",
 	webhook: "Started by its link",
+	slack: "Asked for in Slack",
 };
 
 /** A cost in millionths of a dollar, as money; "" when unknown. */

@@ -832,3 +832,86 @@ suite("scheduled tasks end to end on PostgreSQL", () => {
 		expect(jobsA.length + jobsB.length).toBe(1);
 	});
 });
+
+suite("Slack requests in PostgreSQL", () => {
+	const usage = new UsageStore(databaseUrl as string);
+	const store = new PostgresScheduledTasks(usage.pool as pg.Pool);
+	const tenant = `slack-${randomUUID()}`;
+	const owner = { userId: "slack-alice", teams: [] };
+	const MR = "https://gitlab.example/g/p/-/merge_requests/1";
+	const MR2 = "https://gitlab.example/g/p/-/merge_requests/2";
+	const slack = {
+		channel: "C0123ABCD",
+		threadTs: "1700000000.000100",
+		askedBy: { id: "U1", name: "Bob" },
+		focus: null,
+	};
+	const askable = fields(DAILY_UTC, {
+		onDemand: true,
+		slackAsk: {
+			enabled: true,
+			description: "Reviews a merge request",
+			mayComment: false,
+			channels: [],
+		},
+	});
+
+	beforeAll(async () => usage.migrate());
+	afterAll(async () => usage.close());
+
+	it("keeps an on-demand task off the timetable and lists it as askable", async () => {
+		const at = iso("2026-03-07T15:00:00Z");
+		const task = await store.create(tenant, owner, askable, at);
+		expect(task.nextRunAt).toBeNull();
+		expect(task.onDemand).toBe(true);
+		expect(task.slackAsk?.description).toBe("Reviews a merge request");
+		const later = await store.claimDue(iso("2026-04-07T15:00:00Z"), 1_000);
+		expect(later.filter((claim) => claim.task.tenantId === tenant)).toEqual([]);
+		const listed = await store.listSlackAsk(tenant);
+		expect(listed.map((entry) => entry.id)).toEqual([task.id]);
+	});
+
+	it("runs one per merge request at a time, and a request once", async () => {
+		const at = iso("2026-03-07T15:00:00Z");
+		const task = await store.create(tenant, owner, askable, at);
+		const ask = (mergeRequest: string, requestKey: string) =>
+			store.slackRun(tenant, task.id, { mergeRequest, requestKey, slack }, at);
+		const first = await ask(MR, "event:E1:a");
+		expect(first.kind).toBe("claimed");
+		if (first.kind !== "claimed") return;
+		expect(first.claim.run).toMatchObject({
+			trigger: "slack",
+			mergeRequest: MR,
+		});
+		expect((await ask(MR, "event:E1:a")).kind).toBe("duplicate");
+		expect((await ask(MR, "event:E2:a")).kind).toBe("going");
+		const other = await ask(MR2, "event:E3:b");
+		expect(other.kind).toBe("claimed");
+		await store.finishRun(
+			tenant,
+			first.claim.run.id,
+			{ status: "started", runId: "r1" },
+			at,
+		);
+		await store.settleRun(tenant, first.claim.run.id, "completed", 0, at);
+		expect((await ask(MR, "event:E4:a")).kind).toBe("claimed");
+		expect(await store.markSlackReplied(tenant, first.claim.run.id, at)).toBe(
+			true,
+		);
+		expect(await store.markSlackReplied(tenant, first.claim.run.id, at)).toBe(
+			false,
+		);
+	});
+
+	it("refuses a task that is not on demand", async () => {
+		const at = iso("2026-03-07T15:00:00Z");
+		const task = await store.create(tenant, owner, fields(), at);
+		const result = await store.slackRun(
+			tenant,
+			task.id,
+			{ mergeRequest: MR, requestKey: "event:E9:a", slack },
+			at,
+		);
+		expect(result.kind).toBe("gone");
+	});
+});

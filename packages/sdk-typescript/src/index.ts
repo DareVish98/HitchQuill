@@ -267,6 +267,25 @@ export type CloudScheduledTask = {
 	costMicros30d?: number;
 	costMicros7d?: number;
 	costMicrosAll?: number;
+	/** Started only when asked (Run now, the webhook, Slack), never on a
+	 * schedule; its `schedule` is then ignored. False from a server that
+	 * predates it. */
+	onDemand?: boolean;
+	/** Whether people may ask for it in Slack; null when they may not. */
+	slackAsk?: CloudScheduledSlackAsk | null;
+};
+
+/** Asking for an on-demand task by tagging the Slack app in a thread. */
+export type CloudScheduledSlackAsk = {
+	enabled: boolean;
+	/** What the task does, in plain words (at most 500 characters): what the
+	 * model that reads the request goes by. */
+	description: string;
+	/** False: the run must not comment on the merge request itself; its
+	 * findings go only to the Slack thread. */
+	mayComment: boolean;
+	/** Slack channel ids it may be asked for in; empty means any. */
+	channels: string[];
 };
 
 /** "any": every delivery starts a run; "gitlab-merge-request-opened": only a
@@ -275,7 +294,7 @@ export type CloudScheduledWebhookFilter = "any" | "gitlab-merge-request-opened";
 
 /** How a scheduled run came to start. */
 export type CloudScheduledTrigger =
-	"schedule" | "catch-up" | "manual" | "webhook" | "retry";
+	"schedule" | "catch-up" | "manual" | "webhook" | "retry" | "slack";
 
 /** A scheduled task's webhook, shown once when it is made or replaced. */
 export type CloudScheduledWebhook = {
@@ -299,7 +318,15 @@ export type CloudScheduledTaskInput = {
 	effort?: CloudReasoningEffort | null;
 	profile?: string;
 	permissions?: "read-only" | "trusted";
-	schedule: Record<string, unknown>;
+	/** Required unless `onDemand` is true (then it may be left out, and is
+	 * ignored). */
+	schedule?: Record<string, unknown>;
+	/** Started only when asked, never on a schedule. Absent means false (an
+	 * update replaces the whole task). */
+	onDemand?: boolean;
+	/** Lets people ask for it in Slack (only for an on-demand task). Absent or
+	 * null turns it off. */
+	slackAsk?: CloudScheduledSlackAsk | null;
 	enabled?: boolean;
 	/** Each run's spending budget in USD (more than 0, at most 1000). On an
 	 * update, null or absent clears it. */
@@ -327,6 +354,10 @@ export type CloudScheduledRun = {
 	costMicros?: number | null;
 	/** When it will be tried again: it failed before its agent started. */
 	retryAt?: string;
+	/** The merge request the run was asked about (Slack runs). */
+	mergeRequest?: string | null;
+	/** Who asked for it in Slack (their Slack display name). */
+	askedBy?: string | null;
 	/** How the run's cloud task is doing. `branch` is the branch it works on,
 	 * which is on the remote only when `changed` (or while it runs, once it has
 	 * saved something). What the agent said is in the task's activity log. */

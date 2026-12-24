@@ -36,8 +36,11 @@ export function startFields({
 	prefill,
 	values,
 	atComputer = false,
+	defaults,
 }) {
 	const parentDefault = models[0]?.id ?? "";
+	// Library → Scheduled & Orchestrations: what a new orchestration starts with.
+	const preferred = defaults?.orchestrations;
 	const modelOptions = models.map((model) => ({
 		value: model.id,
 		label: model.displayName || model.id,
@@ -81,7 +84,10 @@ export function startFields({
 				? "Applies to the parent and every child. Unrestricted is set in HitchQuill on the computer."
 				: "Applies to the parent and every child. Unrestricted never asks before running commands or editing files.",
 			type: "select",
-			value: given("permissionMode", business ? "acceptEdits" : "review"),
+			value: given(
+				"permissionMode",
+				preferred?.approvals ?? (business ? "acceptEdits" : "review"),
+			),
 			// From a browser tab on a computer, unrestricted is decided there.
 			options: atComputer
 				? PERMISSIONS.filter((item) => item.value !== "unrestricted")
@@ -124,7 +130,7 @@ export function startFields({
 						label: "Child models",
 						hint: "Which model each child chat runs on.",
 						type: "select",
-						value: given("childMode", "parent-picks"),
+						value: given("childMode", preferred?.stepModels ?? "parent-picks"),
 						options: [
 							{
 								value: "parent-picks",
@@ -138,7 +144,12 @@ export function startFields({
 						id: "childModel",
 						label: "Model for every child",
 						type: "select",
-						value: given("childModel", parentDefault),
+						value: given(
+							"childModel",
+							models.some((model) => model.id === preferred?.stepModel)
+								? preferred.stepModel
+								: parentDefault,
+						),
 						options: modelOptions,
 						showWhen: { field: "childMode", equals: "fixed" },
 					},
@@ -283,9 +294,10 @@ function pickFiles() {
  * @param {{ business: boolean, prefill?: { objective?: string, stages?: any[] } }} options
  */
 export async function startOrchestration(context, { business, prefill }) {
-	const [models, folders] = await Promise.all([
+	const [models, folders, defaults] = await Promise.all([
 		context.request("orchestrations.models").catch(() => []),
 		context.request("app.folders").catch(() => context.info.folders),
+		context.request("automation.defaults").catch(() => undefined),
 	]);
 	const attachments = new Attachments();
 	let values;
@@ -305,6 +317,7 @@ export async function startOrchestration(context, { business, prefill }) {
 					prefill,
 					values,
 					atComputer: policyFor() === "computer",
+					defaults,
 				}),
 				...(errors ? { errors } : {}),
 				attached: attachments.chips(),

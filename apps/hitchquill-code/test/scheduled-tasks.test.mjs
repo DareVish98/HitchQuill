@@ -223,6 +223,40 @@ test("after the computer was off, the latest missed run starts once", async () =
 	}
 });
 
+for (const [policy, asked] of [
+	["skip", false],
+	["ask", true],
+]) {
+	test(`missed runs set to "${policy}" are recorded as skipped, not started`, async () => {
+		const f = await fixture();
+		try {
+			await f.store.create(input());
+			const { launched, launch } = f.launcher();
+			const told = [];
+			const scheduler = new Scheduler({
+				store: f.store,
+				launch,
+				handles: () => true,
+				now: f.now,
+				missed: () => policy,
+				onMissed: (_task, ask) => told.push(ask),
+			});
+			f.clock.now = new Date("2026-11-23T20:00:00Z");
+			assert.deepEqual(await scheduler.tick(), []);
+			assert.equal(launched.length, 0);
+			const { runs } = await f.store.list();
+			assert.equal(runs.length, 1);
+			assert.equal(runs[0].status, "skipped");
+			assert.deepEqual(told, [asked]);
+			// A run only a little late (a slow tick) still starts.
+			f.clock.now = new Date("2026-11-24T09:03:00Z");
+			assert.equal((await scheduler.tick()).length, 1);
+		} finally {
+			await f.cleanup();
+		}
+	});
+}
+
 test("a run missed by more than a day is recorded as skipped, not started", async () => {
 	const f = await fixture();
 	try {

@@ -3917,3 +3917,21 @@ body.vscode-light .crew-layout {
 	-webkit-box-orient: vertical;
 	overflow: hidden;
 }
+
+/* Library → Scheduled & Orchestrations (the app's settings). */
+.lib-auto-pair {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+}
+
+.lib-auto-select {
+	min-width: 180px;
+	max-width: 260px;
+}
+
+.lib-auto-amount {
+	width: 110px;
+}

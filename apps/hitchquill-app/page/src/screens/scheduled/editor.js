@@ -111,7 +111,7 @@ export function openEditor(ui, task, template) {
 		? formFromTask(task, context)
 		: template
 			? formFromTemplate(template, defaults)
-			: emptyForm(defaults);
+			: withPreferred(emptyForm(defaults), ui.data().defaults, context);
 	sched.previous = task?.schedule;
 	sched.access = accessFromTask(task);
 	sched.dotenv = null;
@@ -125,6 +125,22 @@ export function openEditor(ui, task, template) {
 	sched.zoneOpen = false;
 	ui.redraw();
 	ui.focusKey(task ? "sched-name" : "sched-prompt");
+}
+
+/** A new task as Library → Scheduled & Orchestrations says new tasks start:
+ * where it runs, its model and when it tells the person. */
+export function withPreferred(form, preferred, context) {
+	if (!preferred) return form;
+	return {
+		...form,
+		...(preferred.place === "cloud" && context.canCloud
+			? { place: "cloud" }
+			: {}),
+		...(preferred.model && context.models.includes(preferred.model)
+			? { model: preferred.model }
+			: {}),
+		...(preferred.notify ? { notify: preferred.notify } : {}),
+	};
 }
 
 /** @param {EditorUi} ui */

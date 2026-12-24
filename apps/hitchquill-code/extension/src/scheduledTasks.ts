@@ -186,6 +186,14 @@ const DELIVERED_KEPT = 500;
 
 /** How many runs of each task are kept. */
 export const RUNS_KEPT_PER_TASK = 30;
+/** How many runs each task keeps; an app may keep more (its settings). */
+let runsKept = RUNS_KEPT_PER_TASK;
+export function keepRunsPerTask(count: number): void {
+	runsKept =
+		Number.isInteger(count) && count >= RUNS_KEPT_PER_TASK
+			? count
+			: RUNS_KEPT_PER_TASK;
+}
 /** Most tasks a person can have. */
 export const MAX_TASKS = 25;
 const LOCK_STALE_MS = 30_000;
@@ -761,7 +769,7 @@ function prune(contents: Contents): Contents {
 		.sort((a, b) => b.startedAt.localeCompare(a.startedAt))) {
 		const count = (seen.get(run.taskId) ?? 0) + 1;
 		seen.set(run.taskId, count);
-		if (count <= RUNS_KEPT_PER_TASK) kept.push(run);
+		if (count <= runsKept) kept.push(run);
 	}
 	return { ...contents, runs: kept.reverse() };
 }
@@ -790,6 +798,11 @@ export type SchedulerOptions = {
 		run: ScheduledRun,
 		then: "paused" | "retry" | undefined,
 	) => void;
+	/** What to do with a run missed while the computer was off: start it
+	 * once (the default), skip it, or skip it and tell the person. */
+	missed?: () => "once" | "skip" | "ask";
+	/** A missed run was skipped as `missed` chose; `ask`: tell the person. */
+	onMissed?: (task: ScheduledTask, ask: boolean) => void;
 	now?: () => Date;
 };
 
@@ -874,6 +887,23 @@ export class Scheduler {
 						"skipped",
 						"Missed: this computer was off for more than a day.",
 					);
+					continue;
+				}
+				// Missed means the computer was off or asleep, not a slow tick.
+				const missed =
+					due.late && now.getTime() - due.slot.getTime() > 10 * 60_000;
+				const policy = missed ? (this.options.missed?.() ?? "once") : "once";
+				if (policy !== "once") {
+					await this.options.store.claim(
+						task.id,
+						due.slot,
+						"catch-up",
+						"skipped",
+						policy === "ask"
+							? "Missed: this computer was off. You are asked before a missed run starts."
+							: "Missed: this computer was off, and missed runs are skipped.",
+					);
+					this.options.onMissed?.(task, policy === "ask");
 					continue;
 				}
 				const run = await this.options.store.claim(

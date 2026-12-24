@@ -189,6 +189,14 @@ const TABS = [
 		noSearch: true,
 	},
 	{
+		id: "automation",
+		label: "Scheduled & Orchestrations",
+		icon: "clock",
+		about: "Defaults for new tasks and orchestrations.",
+		search: "",
+		noSearch: true,
+	},
+	{
 		id: "feedback",
 		label: "My feedback",
 		icon: "chat",
@@ -247,6 +255,9 @@ function applyEdition(edition) {
 			// With the top bar, Scheduled and Orchestrations are tabs of their
 			// own there: not listed twice.
 			.filter((tab) => !SHELL || !SHELL_SCREENS.has(tab.id))
+			// The app's own settings for its Scheduled and Orchestrations tabs:
+			// the app (the top bar, no terminals) has them; HitchQuill Code not.
+			.filter((tab) => (SHELL && !TERMINALS) || tab.id !== "automation")
 			.map((tab) =>
 				business && tab.id === "history" ? { ...tab, label: "Chats" } : tab,
 			),
@@ -801,6 +812,7 @@ function tabActions() {
 			: [],
 		memory: [],
 		notifications: [],
+		automation: [],
 		signins: [],
 		scheduled: [
 			button("New scheduled task", () => openScheduledEditor(), {
@@ -1064,6 +1076,7 @@ function renderPanel() {
 			history: renderHistory,
 			memory: renderMemory,
 			notifications: renderNotifications,
+			automation: renderAutomation,
 			scheduled: renderScheduled,
 			signins: renderSignins,
 			feedback: renderFeedback,
@@ -6748,6 +6761,264 @@ function renderNotifications(data) {
 				"failed",
 				"Something fails",
 				"A chat or cloud task stops with an error.",
+			),
+		),
+	];
+}
+
+/** Library → Scheduled & Orchestrations: the app's defaults for new
+ * scheduled tasks and orchestrations, and how they behave. */
+function renderAutomation(data) {
+	const set = (field, value) => act("setAutomation", { field, value });
+	const scheduled = data.scheduled ?? {};
+	const orchestrations = data.orchestrations ?? {};
+	const models = data.models ?? [];
+	const dropdown = (field, value, options, label) =>
+		h(
+			"select",
+			{
+				class: "lib-input lib-auto-select",
+				"aria-label": label,
+				"data-key": `auto-${field}`,
+				onchange: (event) => set(field, event.target.value),
+			},
+			options.map(([id, text]) =>
+				h("option", {
+					value: String(id),
+					text,
+					selected: String(id) === String(value),
+				}),
+			),
+		);
+	const modelOptions = (none) => [
+		["", none],
+		...models.map((model) => [model.id, model.label || model.id]),
+	];
+	const row = (title, detail, control) =>
+		h(
+			"div",
+			{ class: "lib-row" },
+			h(
+				"div",
+				{ class: "lib-row-main" },
+				h("div", { class: "lib-row-title", text: title }),
+				h("div", { class: "lib-row-sub", text: detail }),
+			),
+			h("div", { class: "lib-row-actions" }, control),
+		);
+	const amountInput = (field, value, label) =>
+		h("input", {
+			class: "lib-input lib-auto-amount",
+			type: "number",
+			min: "0",
+			step: "1",
+			inputmode: "numeric",
+			placeholder: "No limit",
+			"aria-label": label,
+			"data-key": `auto-${field}`,
+			value: value ? String(value) : "",
+			onchange: (event) =>
+				set(field, Math.max(0, Math.round(Number(event.target.value) || 0))),
+		});
+	return [
+		section(
+			"Scheduled tasks",
+			undefined,
+			undefined,
+			row(
+				"Where new tasks run",
+				data.cloud
+					? "A task can still be moved on its own page."
+					: "Cloud tasks need a team server; new tasks run on this computer.",
+				segmented(
+					"Where new tasks run",
+					[
+						["computer", "This computer"],
+						["cloud", "Cloud"],
+					],
+					data.cloud ? scheduled.place : "computer",
+					(value) => set("scheduled.place", value),
+					"auto-place",
+				),
+			),
+			row(
+				"Model for new tasks",
+				"Use a cheaper model for routine overnight work. Each task can change it.",
+				dropdown(
+					"scheduled.model",
+					scheduled.model ?? "",
+					modelOptions("Same as chats"),
+					"Model for new tasks",
+				),
+			),
+			row(
+				"Runs missed while this computer was off",
+				scheduled.missed === "skip"
+					? "Skipped and noted in the task's history."
+					: scheduled.missed === "ask"
+						? "Skipped, and you are told so you can run it yourself."
+						: "The latest missed run starts once when the computer is back.",
+				segmented(
+					"Missed runs",
+					[
+						["once", "Run once"],
+						["skip", "Skip"],
+						["ask", "Ask me"],
+					],
+					scheduled.missed ?? "once",
+					(value) => set("scheduled.missed", value),
+					"auto-missed",
+				),
+			),
+			row(
+				"Pause a task when it costs more than",
+				"In dollars. The task pauses itself and tells you; resume it on its page.",
+				h(
+					"div",
+					{ class: "lib-auto-pair" },
+					amountInput(
+						"scheduled.costLimitUsd",
+						scheduled.costLimitUsd,
+						"Cost limit in dollars",
+					),
+					dropdown(
+						"scheduled.costWindow",
+						scheduled.costWindow ?? "30d",
+						[
+							["7d", "in 7 days"],
+							["30d", "in 30 days"],
+						],
+						"Over how many days",
+					),
+				),
+			),
+			row(
+				"Tell me about runs",
+				"For new tasks and tasks that never chose. Each task can change it.",
+				dropdown(
+					"scheduled.notify",
+					scheduled.notify ?? "failures",
+					[
+						["failures", "When one fails"],
+						["changes", "When the result changes"],
+						["always", "Every run"],
+						["never", "Never"],
+					],
+					"Tell me about runs",
+				),
+			),
+			row(
+				"Run history kept on this computer",
+				"Per task. Cloud runs stay on the server, all of them.",
+				dropdown(
+					"scheduled.keepRuns",
+					scheduled.keepRuns ?? 30,
+					[
+						[30, "30 runs"],
+						[100, "100 runs"],
+						[500, "500 runs"],
+						[2000, "2,000 runs"],
+					],
+					"Run history kept",
+				),
+			),
+		),
+		section(
+			"Orchestrations",
+			undefined,
+			undefined,
+			row(
+				"Step models",
+				"Which model each step runs on, for new orchestrations.",
+				h(
+					"div",
+					{ class: "lib-auto-pair" },
+					dropdown(
+						"orchestrations.stepModels",
+						orchestrations.stepModels ?? "parent-picks",
+						[
+							["parent-picks", "Orchestrator picks per step"],
+							["same", "Same as the orchestrator"],
+							["fixed", "One model for every step"],
+						],
+						"Step models",
+					),
+					orchestrations.stepModels === "fixed"
+						? dropdown(
+								"orchestrations.stepModel",
+								orchestrations.stepModel ?? "",
+								modelOptions("The orchestrator's model"),
+								"Model for every step",
+							)
+						: null,
+				),
+			),
+			row(
+				"Most steps running at once",
+				"More wait their turn, so a big plan doesn't take over this computer or the budget.",
+				dropdown(
+					"orchestrations.maxParallel",
+					orchestrations.maxParallel ?? 0,
+					[
+						[0, "No limit"],
+						[1, "1 at a time"],
+						[2, "2"],
+						[3, "3"],
+						[4, "4"],
+						[6, "6"],
+						[8, "8"],
+					],
+					"Most steps running at once",
+				),
+			),
+			row(
+				"When a step fails",
+				orchestrations.onFailure === "stop"
+					? "The whole orchestration stops; running steps are cancelled."
+					: orchestrations.onFailure === "ask"
+						? "The orchestrator asks you what to do before going on."
+						: "The orchestrator decides: retry, work around it, or carry on.",
+				segmented(
+					"When a step fails",
+					[
+						["continue", "Keep going"],
+						["ask", "Ask me"],
+						["stop", "Stop"],
+					],
+					orchestrations.onFailure ?? "continue",
+					(value) => set("orchestrations.onFailure", value),
+					"auto-failure",
+				),
+			),
+			row(
+				"Approvals inside steps",
+				"What new orchestrations start with. The form can still change it.",
+				dropdown(
+					"orchestrations.approvals",
+					orchestrations.approvals ?? "review",
+					[
+						["review", "Review each action"],
+						["acceptEdits", "Accept edits"],
+						["sandbox", "Auto-review / sandbox"],
+						["allowlist", "Allowlist"],
+					],
+					"Approvals inside steps",
+				),
+			),
+			row(
+				"Leave finished orchestrations off the list after",
+				"One that failed and still needs you stays.",
+				dropdown(
+					"orchestrations.archiveDays",
+					orchestrations.archiveDays ?? 0,
+					[
+						[0, "Never"],
+						[7, "7 days"],
+						[30, "30 days"],
+						[90, "90 days"],
+					],
+					"Leave finished orchestrations off the list after",
+				),
 			),
 		),
 	];

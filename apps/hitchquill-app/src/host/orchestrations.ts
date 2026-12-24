@@ -51,6 +51,8 @@ import {
 	withTemplate,
 } from "@shell/orchestrationTemplates";
 import { lastExchange } from "@shell/tileExchange";
+import { automationSettings } from "./automation-settings.js";
+import { providerModels } from "./chat.js";
 import {
 	id,
 	list,
@@ -367,6 +369,25 @@ export function summarize(input: {
 }
 
 export type Summary = ReturnType<typeof summarize>;
+
+/** Whether a finished orchestration ended more than `days` ago, so the
+ * list leaves it out (Library → Scheduled & Orchestrations). One that failed
+ * and still needs the person stays. */
+export function archivedSince(
+	summary: Pick<Summary, "parentStatus" | "parent" | "startedAt">,
+	days: number,
+	now = Date.now(),
+): boolean {
+	if (
+		!["completed", "cancelled", "failed"].includes(String(summary.parentStatus))
+	)
+		return false;
+	if (summary.parent?.needsAction) return false;
+	const ended = Date.parse(
+		String(summary.parent?.updatedAt ?? summary.startedAt ?? ""),
+	);
+	return Number.isFinite(ended) && now - ended > days * 86_400_000;
+}
 
 /** The list row of an orchestration, with everything the map needs. */
 export function listItem(folder: Folder, summary: Summary) {
@@ -710,9 +731,18 @@ async function drain(
 	changed(context);
 }
 
-/** The models a parent or step may be put on. The app has no provider
- * settings yet, so none are listed and the daemon's default model runs. */
-const MODELS: ListedModel[] = [];
+/** The models a parent or step may be put on: the provider's chat models. */
+export async function listedModels(
+	context: HostContext,
+): Promise<ListedModel[]> {
+	return (await providerModels(context)).map((model) => ({
+		id: model.id,
+		...(model.label !== model.id ? { displayName: model.label } : {}),
+		...(model.pricePerMillion
+			? { pricePerMillion: model.pricePerMillion }
+			: {}),
+	}));
+}
 
 async function refineTitle(
 	context: HostContext,
@@ -864,14 +894,21 @@ export const orchestrationHandlers: Handlers = {
 				: await context.folders();
 			const items: Array<ReturnType<typeof listItem>> = [];
 			const failures: string[] = [];
+			const { archiveDays } = automationSettings(context).orchestrations;
+			let archived = 0;
 			for (const entry of folders) {
 				try {
 					for (const { summary } of await folderSummaries(
 						context,
 						entry,
 						fresh,
-					))
+					)) {
+						if (archiveDays && archivedSince(summary, archiveDays)) {
+							archived += 1;
+							continue;
+						}
 						items.push(listItem(entry, summary));
+					}
 				} catch (error) {
 					// A folder whose old history is locked with a key this computer
 					// no longer has: nothing in it can be read, and a banner of
@@ -886,6 +923,7 @@ export const orchestrationHandlers: Handlers = {
 			return {
 				business: isBusiness(context),
 				items,
+				...(archived ? { archived, archiveDays } : {}),
 				...(failures.length ? { error: failures.join("; ") } : {}),
 				now: Date.now(),
 			};
@@ -895,7 +933,7 @@ export const orchestrationHandlers: Handlers = {
 	/** The models a parent or a step may run on. */
 	"orchestrations.models": handler(
 		() => ({}),
-		() => MODELS,
+		(_params, context) => listedModels(context),
 	),
 
 	/** The shell's "New orchestration" form, submitted. */
@@ -903,6 +941,8 @@ export const orchestrationHandlers: Handlers = {
 		const business = isBusiness(context);
 		const folder = await folderFor(context, params.folder);
 		const client = await context.client(folder.path);
+		const MODELS = await listedModels(context).catch(() => []);
+		const preferred = automationSettings(context).orchestrations;
 		const childMode = business ? "same" : params.childMode;
 		const childModels =
 			childMode === "fixed" && params.childModel
@@ -938,6 +978,12 @@ export const orchestrationHandlers: Handlers = {
 					? { orchestrationStageModels: stageModels }
 					: {}),
 				orchestrationPermissionMode: params.permissionMode,
+				// Library → Scheduled & Orchestrations: the daemon holds a step
+				// past the limit and does what the person chose when one fails.
+				...(preferred.maxParallel
+					? { orchestrationMaxParallel: preferred.maxParallel }
+					: {}),
+				orchestrationOnFailure: preferred.onFailure,
 				// The home folder's orchestrations keep living in the person's own
 				// store, as they always have, whichever view started them.
 				...(folder.home

@@ -25,6 +25,7 @@ export const LIBRARY_TABS = [
 	"signins",
 	"history",
 	"notifications",
+	"automation",
 	"feedback",
 ];
 

@@ -9130,14 +9130,6 @@ export class AgentServer {
 					params.workspaceRootOverride,
 				);
 			if (!this.shuttingDown) {
-				// A failed step stops everything when the person chose that (before
-				// anything waiting on it is held and the orchestrator told).
-				await this.stopOrchestrationOnFailedStep(params.sessionId).catch(
-					(error) =>
-						process.stderr.write(
-							`[hitchquill-daemon] stopping an orchestration on a failed step failed: ${String(error)}\n`,
-						),
-				);
 				await this.releaseHeldChildrenFor(params.sessionId).catch((error) =>
 					process.stderr.write(
 						`[hitchquill-daemon] releasing waiting steps failed: ${String(error)}\n`,
@@ -12842,8 +12834,17 @@ export class AgentServer {
 		if (
 			finished?.contextMetadata?.orchestrationChild === true &&
 			finished.parentSessionId
-		)
+		) {
+			// A failed step stops everything when the person chose that (before
+			// anything waiting on it is held and the orchestrator told). Only a
+			// step pays for the check: other chats end as before.
+			await this.stopOrchestrationOnFailedStep(finishedChildId).catch((error) =>
+				process.stderr.write(
+					`[hitchquill-daemon] stopping an orchestration on a failed step failed: ${String(error)}\n`,
+				),
+			);
 			await this.releaseHeldChildren(finished.parentSessionId);
+		}
 	}
 
 	/**

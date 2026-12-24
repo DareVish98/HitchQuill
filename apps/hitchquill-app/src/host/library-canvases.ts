@@ -8,9 +8,11 @@
  * path; each is looked up in what this host listed itself, so the page can
  * never point it at another file.
  */
+
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { mkdir, readdir, rename, stat } from "node:fs/promises";
+import { type Dirent, existsSync, readFileSync, statSync } from "node:fs";
+import { mkdir, readdir, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, extname, isAbsolute, join, relative, sep } from "node:path";
 import type { ArtifactSummary } from "@hitchquill/protocol";
@@ -61,47 +63,133 @@ type CanvasNode =
 	| { kind: "canvas"; label: string; repoRoot: string; path: string };
 
 const CANVAS = /\.canvas\.(tsx|html?)$/i;
-const SKIP = new Set(["node_modules", ".git", "dist", "out", "build"]);
+const SKIP = new Set([
+	"node_modules",
+	".git",
+	"dist",
+	"out",
+	"build",
+	"coverage",
+	"target",
+	"vendor",
+	"venv",
+	"__pycache__",
+]);
+/** Folders of a home folder that hold no canvases and take minutes to walk
+ * (the system's Library above all). */
+const HOME_SKIP = new Set([
+	"Library",
+	"Applications",
+	"Movies",
+	"Music",
+	"Pictures",
+	"Public",
+	"Downloads",
+]);
+/** Folders searched at once in one walk. */
+const WALKERS = 16;
+
+/** The canvas files git knows in a repository (tracked or new, not ignored),
+ * relative to it; undefined when the folder is not a git checkout. */
+function gitCanvases(root: string): Promise<string[] | undefined> {
+	if (!existsSync(join(root, ".git"))) return Promise.resolve(undefined);
+	return new Promise((resolve) => {
+		execFile(
+			"git",
+			[
+				"-C",
+				root,
+				"ls-files",
+				"-co",
+				"--exclude-standard",
+				"--",
+				"*.canvas.tsx",
+				"*.canvas.html",
+				"*.canvas.htm",
+			],
+			{ timeout: 15_000, maxBuffer: 8 * 1024 * 1024 },
+			(error, stdout) => {
+				if (error) return resolve(undefined);
+				resolve(
+					stdout
+						.split("\n")
+						.filter((line) => line && CANVAS.test(line))
+						.filter((line) => !line.split("/").includes("worktrees"))
+						.map((line) => line.split("/").join(sep)),
+				);
+			},
+		);
+	});
+}
 
 /** Canvas files under a folder, relative to it (bounded, skipping build and
- * tool folders and the agents' own checkouts). */
+ * tool folders and the agents' own checkouts). A git checkout is asked
+ * through git, which is quick in a large repository; its .hitchquill folder
+ * (usually ignored) is walked as well. */
 export async function findCanvases(
 	root: string,
-	options: { maxDepth?: number; limit?: number } = {},
+	options: { maxDepth?: number; limit?: number; skip?: string[] } = {},
+): Promise<string[]> {
+	const limit = options.limit ?? 400;
+	const known = await gitCanvases(root);
+	if (known) {
+		const own = await walkCanvases(root, join(root, ".hitchquill"), 1, {
+			...options,
+			limit,
+		});
+		return [...new Set([...known, ...own])].slice(0, limit).sort();
+	}
+	return (await walkCanvases(root, root, 0, { ...options, limit })).sort();
+}
+
+async function walkCanvases(
+	root: string,
+	start: string,
+	startDepth: number,
+	options: { maxDepth?: number; limit: number; skip?: string[] },
 ): Promise<string[]> {
 	const found: string[] = [];
-	const limit = options.limit ?? 400;
-	const walk = async (directory: string, depth: number) => {
-		if (found.length >= limit) return;
-		let names: string[];
+	const skip = new Set(options.skip ?? []);
+	const maxDepth = options.maxDepth ?? 6;
+	const queue: Array<[string, number]> = [[start, startDepth]];
+	const walkOne = async (directory: string, depth: number) => {
+		let entries: Dirent[];
 		try {
-			names = await readdir(directory);
+			entries = await readdir(directory, { withFileTypes: true });
 		} catch {
 			return;
 		}
-		for (const name of names) {
-			if (found.length >= limit) return;
+		for (const entry of entries) {
+			const name = entry.name;
 			if (SKIP.has(name)) continue;
 			const path = join(directory, name);
 			if (name === ".hitchquill") {
 				// Canvases agents keep here count; their worktrees do not.
-				if (depth === 0) await walk(path, depth + 1);
+				if (depth === 0) queue.push([path, depth + 1]);
 				continue;
 			}
 			if (name.startsWith(".") || name === "worktrees") continue;
-			let info: Awaited<ReturnType<typeof stat>>;
-			try {
-				info = await stat(path);
-			} catch {
-				continue;
-			}
-			if (info.isDirectory()) {
-				if (depth < (options.maxDepth ?? 6)) await walk(path, depth + 1);
-			} else if (CANVAS.test(name)) found.push(relative(root, path));
+			if (skip.has(path) || (depth === 0 && skip.has(name))) continue;
+			if (entry.isDirectory()) {
+				if (depth < maxDepth) queue.push([path, depth + 1]);
+			} else if (entry.isFile() && CANVAS.test(name))
+				found.push(relative(root, path));
 		}
 	};
-	await walk(root, 0);
-	return found.sort();
+	const worker = async () => {
+		for (;;) {
+			if (found.length >= options.limit) return;
+			const next = queue.shift();
+			if (!next) return;
+			await walkOne(next[0], next[1]);
+		}
+	};
+	// Workers stop when the queue is empty; start more while it grows.
+	while (queue.length && found.length < options.limit)
+		await Promise.all(
+			Array.from({ length: Math.min(WALKERS, queue.length) }, worker),
+		);
+	return found.slice(0, options.limit);
 }
 
 /** Canvas paths as the folder tree the page draws. */
@@ -182,7 +270,21 @@ async function canvasRepos(
 			canvasTree(
 				folder.path,
 				folder.home ? "Personal" : folder.name,
-				await findCanvases(folder.path, folder.home ? { maxDepth: 3 } : {}),
+				await findCanvases(
+					folder.path,
+					folder.home
+						? {
+								maxDepth: 3,
+								// The other folders are searched on their own.
+								skip: [
+									...HOME_SKIP,
+									...folders
+										.filter((other) => !other.home)
+										.map((other) => other.path),
+								],
+							}
+						: {},
+				),
 			),
 		),
 	);

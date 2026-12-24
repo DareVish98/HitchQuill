@@ -631,8 +631,17 @@ class ScheduledScreen {
 		return groups.map(({ name, items: list }) =>
 			h(
 				"section",
-				{ class: "lib-sched-group" },
-				h("h2", { class: "lib-sched-group-title" }, icon("folder"), name),
+				{ class: "lib-sched-group", "aria-label": name },
+				h(
+					"h2",
+					{ class: "lib-sched-group-title" },
+					icon("folder", { size: "sm" }),
+					h("span", { text: name }),
+					h("span", {
+						class: "lib-sched-group-count",
+						text: String(list.length),
+					}),
+				),
 				h(
 					"div",
 					{ class: "lib-list" },

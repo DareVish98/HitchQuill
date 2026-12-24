@@ -71,6 +71,37 @@ done
 CURRENT=${quote(current)}
 NEXT=${quote(next)}
 BACKUP=${quote(backup)}
+# The folders' background agents run the old copy too: as the installer does,
+# each folder whose agent is stopped is written to resume-after-update, so the
+# new version picks up the chats the stop cut short.
+# Found by the program each runs (ps comm), as the installer does: a shell
+# whose command line merely names the app is not an agent.
+agent_pids() {
+  ps -xo pid=,comm= | while read -r PID COMM; do
+    case "$COMM" in "$CURRENT/Contents/"*)
+      case "$(ps -o args= -p "$PID" 2>/dev/null)" in *" --registry "*) echo "$PID" ;; esac ;;
+    esac
+  done
+}
+AGENTS="$(agent_pids)"
+if [ -n "$AGENTS" ]; then
+  for PID in $AGENTS; do
+    REGISTRY="$(ps -o args= -p "$PID" 2>/dev/null | sed -n 's/.* --registry \\(.*\\)$/\\1/p')"
+    [ -f "$REGISTRY" ] || continue
+    FOLDER="$(plutil -extract workspace raw -o - "$REGISTRY" 2>/dev/null || true)"
+    [ -n "$FOLDER" ] || continue
+    MARK="$(dirname "$REGISTRY")/resume-after-update"
+    [ -f "$MARK" ] || echo "stopped $(date +%s)" > "$MARK"
+    echo "$FOLDER" >> "$MARK"
+  done
+  kill -TERM $AGENTS 2>/dev/null || true
+  for _ in $(seq 1 60); do
+    [ -n "$(agent_pids)" ] || break
+    sleep 0.5
+  done
+  LEFT="$(agent_pids)"
+  [ -z "$LEFT" ] || kill -KILL $LEFT 2>/dev/null || true
+fi
 rm -rf "$BACKUP"
 if mv "$CURRENT" "$BACKUP"; then
   if mv "$NEXT" "$CURRENT"; then

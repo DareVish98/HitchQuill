@@ -2081,8 +2081,19 @@ export function scheduledService(context: HostContext): ScheduledService {
 /** Starts the scheduler when the app starts, so tasks run without the
  * Scheduled screen ever being opened. */
 export function startScheduled(context: HostContext): Promise<void> {
-	return scheduledService(context).start();
+	const service = scheduledService(context);
+	return service.start().then(() => {
+		// One read in the background, so the server line, the chats' daemons
+		// and the code are ready before the Scheduled screen first asks.
+		setTimeout(
+			() => void service.snapshot().catch(() => undefined),
+			WARM_MS,
+		).unref?.();
+	});
 }
+
+/** How long after start the Scheduled screen's first read is made ahead. */
+const WARM_MS = 8_000;
 
 /** A task page's ask for more of its runs: which task, how many, which kind. */
 function historyField(value: unknown): HistoryQuery | undefined {

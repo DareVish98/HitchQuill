@@ -11,65 +11,9 @@ import { policyFor, reasonFor } from "../../here.js";
 
 /** @typedef {import("../../context.js").ScreenContext} ScreenContext */
 
-/** The Library's sections, as the shell names them (src/library.ts). */
-export const LIBRARY_TABS = [
-	"agents",
-	"skills",
-	"connectors",
-	"canvases",
-	"orchestrations",
-	"memory",
-	"usage",
-	"activity",
-	"scheduled",
-	"signins",
-	"history",
-	"notifications",
-	"scheduledSettings",
-	"orchestrationSettings",
-	"feedback",
-];
+import { LIBRARY_TABS, normalTab } from "./tabs.js";
 
-const ALIASES = {
-	agent: "agents",
-	subagents: "agents",
-	skill: "skills",
-	mcp: "connectors",
-	mcps: "connectors",
-	connector: "connectors",
-	catalog: "connectors",
-	canvas: "canvases",
-	artifacts: "canvases",
-	memories: "memory",
-	learned: "memory",
-	remember: "memory",
-	spend: "usage",
-	tasks: "activity",
-	processes: "activity",
-	terminals: "activity",
-	approvals: "activity",
-	conversations: "history",
-	sessions: "history",
-	chats: "history",
-	notification: "notifications",
-	alerts: "notifications",
-	"my-feedback": "feedback",
-	replies: "feedback",
-	"sign-ins": "signins",
-	signin: "signins",
-	// The shell's Library has no settings page of its own (the editor's
-	// settings hold the rest); its settings section is Notifications.
-	settings: "notifications",
-	preferences: "notifications",
-};
-
-/** A section id from a link or the search, or undefined. @param {unknown} value */
-export function normalTab(value) {
-	if (typeof value !== "string") return undefined;
-	const key = value.trim().toLowerCase();
-	if (LIBRARY_TABS.includes(key)) return key;
-	return Object.hasOwn(ALIASES, key) ? ALIASES[key] : undefined;
-}
+export { LIBRARY_TABS, normalTab };
 
 /** Sections that are screens of their own in the app. */
 const SCREENS = new Set(["orchestrations", "scheduled"]);

@@ -39,7 +39,7 @@ export function startFields({
 	defaults,
 }) {
 	const parentDefault = models[0]?.id ?? "";
-	// Library → Scheduled & Orchestrations: what a new orchestration starts with.
+	// Library → Orchestration settings: what a new orchestration starts with.
 	const preferred = defaults?.orchestrations;
 	const modelOptions = models.map((model) => ({
 		value: model.id,

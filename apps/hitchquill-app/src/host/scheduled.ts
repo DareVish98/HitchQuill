@@ -199,7 +199,7 @@ export type Snapshot = {
 	}>;
 	models: string[];
 	modelEfforts: Record<string, string[]>;
-	/** Library → Scheduled & Orchestrations: what new tasks start with. */
+	/** Library → Scheduled settings: what new tasks start with. */
 	defaults?: AutomationSettings["scheduled"];
 	error?: string;
 };
@@ -1136,7 +1136,7 @@ export class ScheduledService {
 		});
 	}
 
-	/** Library → Scheduled & Orchestrations: a task whose cost over the chosen
+	/** Library → Scheduled settings: a task whose cost over the chosen
 	 * days passes the person's limit is paused, and they are told why. */
 	private async guardCost(task: ScheduledTask): Promise<void> {
 		const { costLimitUsd, costWindow } = automationSettings(
@@ -1154,7 +1154,7 @@ export class ScheduledService {
 			const days = costWindow === "7d" ? 7 : 30;
 			const dollars = (spent / 1_000_000).toFixed(2);
 			this.context.send("scheduled.note", {
-				message: `Paused "${task.name}": it cost ${"$"}${dollars} in the last ${days} days, over your limit of ${"$"}${costLimitUsd}. Resume it on its page, or change the limit in Library, Scheduled & Orchestrations.`,
+				message: `Paused "${task.name}": it cost ${"$"}${dollars} in the last ${days} days, over your limit of ${"$"}${costLimitUsd}. Resume it on its page, or change the limit in Library, Scheduled settings.`,
 				warn: true,
 				taskId: task.id,
 			});

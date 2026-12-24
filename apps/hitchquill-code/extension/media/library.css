@@ -3918,7 +3918,7 @@ body.vscode-light .crew-layout {
 	overflow: hidden;
 }
 
-/* Library → Scheduled & Orchestrations (the app's settings). */
+/* Library → Scheduled settings and Orchestration settings (the app). */
 .lib-auto-pair {
 	display: flex;
 	align-items: center;

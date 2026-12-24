@@ -189,10 +189,18 @@ const TABS = [
 		noSearch: true,
 	},
 	{
-		id: "automation",
-		label: "Scheduled & Orchestrations",
+		id: "scheduledSettings",
+		label: "Scheduled settings",
 		icon: "clock",
-		about: "Defaults for new tasks and orchestrations.",
+		about: "Defaults for new scheduled tasks, and how they run.",
+		search: "",
+		noSearch: true,
+	},
+	{
+		id: "orchestrationSettings",
+		label: "Orchestration settings",
+		icon: "orchestration",
+		about: "Defaults for new orchestrations, and how their steps run.",
 		search: "",
 		noSearch: true,
 	},
@@ -238,6 +246,11 @@ let TERMINALS = true;
 const SERVER_ONLY_TABS = new Set(["signins", "feedback"]);
 // Sections the app's top bar has as tabs of their own.
 const SHELL_SCREENS = new Set(["scheduled", "orchestrations"]);
+// The app's own settings for its Scheduled and Orchestrations tabs.
+const APP_SETTINGS_TABS = new Set([
+	"scheduledSettings",
+	"orchestrationSettings",
+]);
 const DEVELOPER_TABS = TABS.filter((tab) => tab.id !== "connectors");
 const ALL_TABS = [...TABS];
 function applyEdition(edition) {
@@ -257,7 +270,7 @@ function applyEdition(edition) {
 			.filter((tab) => !SHELL || !SHELL_SCREENS.has(tab.id))
 			// The app's own settings for its Scheduled and Orchestrations tabs:
 			// the app (the top bar, no terminals) has them; HitchQuill Code not.
-			.filter((tab) => (SHELL && !TERMINALS) || tab.id !== "automation")
+			.filter((tab) => (SHELL && !TERMINALS) || !APP_SETTINGS_TABS.has(tab.id))
 			.map((tab) =>
 				business && tab.id === "history" ? { ...tab, label: "Chats" } : tab,
 			),
@@ -812,7 +825,8 @@ function tabActions() {
 			: [],
 		memory: [],
 		notifications: [],
-		automation: [],
+		scheduledSettings: [],
+		orchestrationSettings: [],
 		signins: [],
 		scheduled: [
 			button("New scheduled task", () => openScheduledEditor(), {
@@ -1076,7 +1090,8 @@ function renderPanel() {
 			history: renderHistory,
 			memory: renderMemory,
 			notifications: renderNotifications,
-			automation: renderAutomation,
+			scheduledSettings: (data) => renderAutomation(data, "scheduled"),
+			orchestrationSettings: (data) => renderAutomation(data, "orchestrations"),
 			scheduled: renderScheduled,
 			signins: renderSignins,
 			feedback: renderFeedback,
@@ -6766,9 +6781,9 @@ function renderNotifications(data) {
 	];
 }
 
-/** Library → Scheduled & Orchestrations: the app's defaults for new
- * scheduled tasks and orchestrations, and how they behave. */
-function renderAutomation(data) {
+/** Library → Scheduled settings and Orchestration settings: the app's
+ * defaults for new scheduled tasks and orchestrations, and how they behave. */
+function renderAutomation(data, which) {
 	const set = (field, value) => act("setAutomation", { field, value });
 	const scheduled = data.scheduled ?? {};
 	const orchestrations = data.orchestrations ?? {};
@@ -6820,8 +6835,8 @@ function renderAutomation(data) {
 			onchange: (event) =>
 				set(field, Math.max(0, Math.round(Number(event.target.value) || 0))),
 		});
-	return [
-		section(
+	const sections = {
+		scheduled: section(
 			"Scheduled tasks",
 			undefined,
 			undefined,
@@ -6923,7 +6938,7 @@ function renderAutomation(data) {
 				),
 			),
 		),
-		section(
+		orchestrations: section(
 			"Orchestrations",
 			undefined,
 			undefined,
@@ -7021,7 +7036,8 @@ function renderAutomation(data) {
 				),
 			),
 		),
-	];
+	};
+	return [sections[which]];
 }
 
 function feedbackForm(data) {

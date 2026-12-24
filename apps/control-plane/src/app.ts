@@ -7716,6 +7716,10 @@ if ! mv "$WORK/app/$APP_NAME" "$DEST/"; then
   exit 1
 fi
 xattr -dr com.apple.quarantine "$DEST/$APP_NAME" 2>/dev/null || true
+# Whatever else touched the copy, it starts only if its programs can run and
+# its plists can be read (a helper left at 0600 quits the app at once).
+chmod -R u+rw,go+r "$DEST/$APP_NAME" 2>/dev/null || true
+find "$DEST/$APP_NAME" -path "*/Contents/MacOS/*" -type f -exec chmod 755 {} + 2>/dev/null || true
 # An older npm install of the CLI (npm install -g @hitchquill/cli) would come first
 # on the PATH and never follow app updates, so remove it. Only a \`hqai\` that
 # really resolves into the @hitchquill/cli package is touched. npm installs are per
@@ -7944,6 +7948,10 @@ if ! mv "$WORK/app/$APP_NAME" "$DEST/"; then
   exit 1
 fi
 xattr -dr com.apple.quarantine "$DEST/$APP_NAME" 2>/dev/null || true
+# Whatever else touched the copy, it starts only if its programs can run and
+# its plists can be read (a helper left at 0600 quits the app at once).
+chmod -R u+rw,go+r "$DEST/$APP_NAME" 2>/dev/null || true
+find "$DEST/$APP_NAME" -path "*/Contents/MacOS/*" -type f -exec chmod 755 {} + 2>/dev/null || true
 echo "Installed HitchQuill in $DEST. Opening it..."
 open "$DEST/$APP_NAME"
 `;

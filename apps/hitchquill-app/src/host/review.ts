@@ -1376,15 +1376,82 @@ export function madeFilesIn(
 	return [...found.values()];
 }
 
-/** Made for you: what the recent messages and the older history made. */
+/** What a chat's own sub-chats made (its forks and orchestration steps). */
+type ChildFinds = {
+	made: MadeFile[];
+	published: TranscriptReview["published"];
+};
+const NO_CHILDREN: ChildFinds = { made: [], published: [] };
+/** Sub-chats read for Made for you, newest first, and how much of each. */
+const CHILDREN_READ = 20;
+const CHILD_TAIL = 200;
+/** Each chat's sub-chats' finds, read again after a minute. */
+const childFinds = new Map<
+	string,
+	{ at: number; finds: Promise<ChildFinds> }
+>();
+
+/** What the chat's sub-chats made, from the end of each one's transcript and
+ * the history already read for it; none when the daemon cannot list them. */
+function childrenMade(
+	context: HostContext,
+	loaded: Loaded,
+): Promise<ChildFinds> {
+	const id = loaded.session.id;
+	const known = childFinds.get(id);
+	if (known && Date.now() - known.at < 60_000) return known.finds;
+	const finds = Promise.resolve()
+		.then(() =>
+			loaded.client.listSessions({
+				parentSessionId: id,
+				messageTail: CHILD_TAIL,
+				limit: 200,
+			}),
+		)
+		.then((children) => {
+			const made: MadeFile[] = [];
+			const published: TranscriptReview["published"] = [];
+			const newest = [...children]
+				.filter((child) => child.id !== id)
+				.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+				.slice(0, CHILDREN_READ);
+			for (const child of newest) {
+				const transcript = reviewTranscript(child.messages ?? [], new Set());
+				const bases = basesOf(
+					child.workLocation?.path,
+					loaded.root,
+					...loaded.bases,
+				);
+				const history = findsOf(context, child.id);
+				made.push(...history.made, ...madeFilesIn(transcript, bases));
+				published.push(...history.published, ...transcript.published);
+			}
+			return { made, published };
+		})
+		.catch(() => NO_CHILDREN);
+	childFinds.set(id, { at: Date.now(), finds });
+	return finds;
+}
+
+/** Made for you: what the recent messages and the older history made, and
+ * what the chat's sub-chats made. */
 function madeOf(
 	loaded: Loaded,
 	history: HistoryFinds,
 	trashed: Set<string>,
+	children: ChildFinds = NO_CHILDREN,
 ): MadeItem[] {
 	return deliverablesOf(
-		[...history.made, ...madeFilesIn(loaded.transcript, loaded.bases)],
-		[...history.published, ...loaded.transcript.published],
+		[
+			...children.made,
+			...history.made,
+			...madeFilesIn(loaded.transcript, loaded.bases),
+		],
+		[
+			...children.published,
+			...history.published,
+			...loaded.transcript.published,
+		],
 		loaded.bases,
 		trashed,
 	);
@@ -1616,24 +1683,26 @@ async function snapshot(
 			: tree.files.filter((file) => shown.has(file.path)).length
 		: undefined;
 
-	const [unpushed, workers, usage, pending, servers] = await Promise.all([
-		root ? unpushedCount(root) : 0,
-		workersOf(
-			client,
-			chat.sessionId,
-			transcript.processes,
-			new Set(kept.dismissedWorkers ?? []),
-		),
-		client
-			.getContextUsage({ sessionId: chat.sessionId })
-			.catch(() => undefined),
-		client.pendingInputs(chat.sessionId).catch(() => ({ items: [] })),
-		serversWithState(
-			transcript.servers.filter(
-				(server) => !(kept.removedServers ?? []).includes(server.url),
+	const [unpushed, workers, usage, pending, servers, children] =
+		await Promise.all([
+			root ? unpushedCount(root) : 0,
+			workersOf(
+				client,
+				chat.sessionId,
+				transcript.processes,
+				new Set(kept.dismissedWorkers ?? []),
 			),
-		),
-	]);
+			client
+				.getContextUsage({ sessionId: chat.sessionId })
+				.catch(() => undefined),
+			client.pendingInputs(chat.sessionId).catch(() => ({ items: [] })),
+			serversWithState(
+				transcript.servers.filter(
+					(server) => !(kept.removedServers ?? []).includes(server.url),
+				),
+			),
+			childrenMade(context, loaded),
+		]);
 	const plan = pending.items
 		.map((item) => item.event)
 		.filter((event) => event.type === "plan_proposal")
@@ -1713,7 +1782,12 @@ async function snapshot(
 			})
 			.map((file) => ({ ...file, path: displayPath(file.path, root) })),
 		servers,
-		deliverables: madeOf(loaded, history, new Set(kept.trashed ?? [])),
+		deliverables: madeOf(
+			loaded,
+			history,
+			new Set(kept.trashed ?? []),
+			children,
+		),
 		plan: plan ? { text: plan } : undefined,
 	};
 }
@@ -2176,6 +2250,7 @@ export const reviewHandlers: Handlers = {
 				loaded,
 				findsOf(context, chat.sessionId),
 				new Set(kept.trashed ?? []),
+				await childrenMade(context, loaded),
 			).find((entry) => entry.id === itemId);
 			if (!item) throw new RequestError("That is not on this chat's list");
 			const shared = item.shared ?? item.url;

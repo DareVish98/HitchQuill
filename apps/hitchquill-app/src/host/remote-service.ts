@@ -237,7 +237,11 @@ export function remoteControlService(options: {
 			enabled: settingOf(user).enabled,
 			available: Boolean(serverUrl),
 			connected: state?.connected ?? false,
-			browsers: state?.browsers ?? 0,
+			// Only tabs that paired use this computer; a tab still on the code
+			// screen, or one left open signed out, is not counted.
+			browsers: state?.connected
+				? (line?.connected() ?? []).filter((from) => paired(from)).length
+				: 0,
 			...(state?.problem ? { problem: state.problem } : {}),
 			...(serverUrl ? { url: `${serverUrl.replace(/\/+$/, "")}/app/` } : {}),
 			...(waiting.length

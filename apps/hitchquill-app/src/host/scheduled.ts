@@ -1374,13 +1374,23 @@ export class ScheduledService {
 		T extends { task: ScheduledTask; runs: ScheduledRun[]; note?: string },
 	>(rows: T[]): Promise<T[]> {
 		if (!rows.length) return rows;
-		const chosen: Record<string, CloudChatChoice> = await (await this.storeOf())
+		const store = await this.storeOf();
+		const chosen: Record<string, CloudChatChoice> = await store
 			.cloudChats()
+			.catch(() => ({}));
+		const deliveredTo: Record<string, string> = await store
+			.deliveredTo()
 			.catch(() => ({}));
 		return rows.map((row) => {
 			const choice = chosen[row.task.id];
 			return {
 				...row,
+				// A run whose result was brought into a chat opens that chat too.
+				runs: row.runs.map((run) =>
+					!run.sessionId && Object.hasOwn(deliveredTo, run.id)
+						? { ...run, sessionId: deliveredTo[run.id] as string }
+						: run,
+				),
 				task: {
 					...row.task,
 					chatMode: choice?.chatMode ?? "none",
@@ -2066,7 +2076,7 @@ export class ScheduledService {
 					if (await store.claimDelivery(run.id)) due.push(run);
 				if (!due.length) continue;
 				try {
-					await this.deliver(
+					const sessionId = await this.deliver(
 						{
 							...row.task,
 							chatMode: choice.chatMode,
@@ -2077,6 +2087,12 @@ export class ScheduledService {
 						},
 						due,
 					);
+					await store
+						.setDeliveredTo(
+							due.map((run) => run.id),
+							sessionId,
+						)
+						.catch(() => undefined);
 				} catch (error) {
 					await Promise.all(
 						due.map((run) =>

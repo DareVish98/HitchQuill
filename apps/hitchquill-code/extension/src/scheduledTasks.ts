@@ -185,6 +185,9 @@ type Contents = {
 	/** Cloud runs whose result was brought into a chat (newest last), so no
 	 * window brings one twice. */
 	delivered?: string[];
+	/** The chat each delivered cloud run's result went to, by run id (at
+	 * most DELIVERED_KEPT), so its run can open it. */
+	deliveredTo?: Record<string, string>;
 };
 
 /** How many delivered run ids are remembered. */
@@ -391,6 +394,9 @@ export class ScheduledTaskStore {
 					...(Array.isArray(parsed.delivered)
 						? { delivered: parsed.delivered }
 						: {}),
+					...(parsed.deliveredTo && typeof parsed.deliveredTo === "object"
+						? { deliveredTo: parsed.deliveredTo }
+						: {}),
 				};
 		} catch {
 			// No file yet, or one that cannot be read: start with nothing.
@@ -510,6 +516,26 @@ export class ScheduledTaskStore {
 			contents.delivered = [...delivered, runId].slice(-DELIVERED_KEPT);
 			return true;
 		});
+	}
+
+	/** Remembers the chat cloud runs' results were brought into. */
+	async setDeliveredTo(runIds: string[], sessionId: string): Promise<void> {
+		await this.locked((contents) => {
+			const map = { ...(contents.deliveredTo ?? {}) };
+			for (const id of runIds) {
+				delete map[id];
+				map[id] = sessionId;
+			}
+			const keys = Object.keys(map);
+			for (const id of keys.slice(0, Math.max(0, keys.length - DELIVERED_KEPT)))
+				delete map[id];
+			contents.deliveredTo = map;
+		});
+	}
+
+	/** The chat each delivered cloud run went to, by run id. */
+	async deliveredTo(): Promise<Record<string, string>> {
+		return (await this.read()).deliveredTo ?? {};
 	}
 
 	/** Gives a claim back, so a result that could not be delivered is tried again. */

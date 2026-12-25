@@ -429,7 +429,14 @@ async function readFolder(
 		runs: new Map<string, RunLike>(),
 		previews: new Map<string, string>(),
 	});
-	if (city.live.includes(root))
+	// A city's chats come from its daemon when it runs. One that is not
+	// running is read from its session file, unless that file is encrypted:
+	// only the daemon can read it, so it is started (as opening one of its
+	// chats would), and the city is never left "Locked" after a restart.
+	const saved = city.live.includes(root)
+		? undefined
+		: await readSavedChats(root);
+	if (city.live.includes(root) || saved === "encrypted")
 		try {
 			const client = await context.client(root);
 			const [chats, approvals, runs, sessions] = await Promise.all([
@@ -468,7 +475,6 @@ async function readFolder(
 					error: (error as Error).message,
 				};
 		}
-	const saved = await readSavedChats(root);
 	return {
 		root,
 		chats: Array.isArray(saved) ? saved : [],

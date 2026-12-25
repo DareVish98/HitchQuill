@@ -1133,7 +1133,7 @@ button.link {
 
 .grid .group-row th {
 	padding-top: 18px;
-	color: var(--muted, inherit);
+	color: var(--text-3);
 	font-size: 0.8125rem;
 	font-weight: 600;
 	letter-spacing: 0.04em;
@@ -1150,19 +1150,23 @@ button.link {
 	flex-wrap: wrap;
 }
 
-.artifact-versions {
-	flex-basis: 100%;
-	margin: 8px 0 0;
-	padding: 0 0 0 16px;
+/* An artifact's live version: a native dropdown, "of N" when an older one is live. */
+.version-select {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
 	font-size: 0.8125rem;
-	list-style: none;
 }
 
-.artifact-versions li {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	padding: 3px 0;
+.version-select select {
+	width: auto;
+	min-width: 0;
+	padding-block: 2px;
+}
+
+.version-of {
+	color: var(--text-3);
+	white-space: nowrap;
 }
 
 .sr-only {

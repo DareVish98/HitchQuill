@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { EmptyState, SkeletonRows } from "../ui";
+import { VersionSelect } from "../VersionSelect";
 import { Icon } from "./icons";
 import { COLORS, Flat, Panel } from "./parts";
 
@@ -10,6 +11,8 @@ type Item = {
 	description?: string;
 	visibility: "private" | "org";
 	version: number;
+	/** The highest version number; the live one may be older. */
+	latestVersion?: number;
 	owner: string;
 	ownerId?: string;
 	updatedAt: string;
@@ -26,11 +29,6 @@ type Version = {
 /** "mine" is everything of yours, "public" is what anyone published, "none"
  * is yours with no folder; anything else is one of your folders. */
 type Place = "mine" | "public" | "none" | `folder:${string}`;
-
-const sizeLabel = (bytes: number) =>
-	bytes >= 1_048_576
-		? `${(bytes / 1_048_576).toFixed(1)} MB`
-		: `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
 /** A steady number from an id, so an artifact keeps its cover and colour. */
 function hash(id: string) {
@@ -416,8 +414,33 @@ export function ArtifactsGallery({ csrfToken }: { csrfToken?: string }) {
 								<Cover id={item.id} />
 							</a>
 							<p>
-								v{item.version} ·{" "}
-								{item.visibility === "org" ? "Public" : "Private"}
+								{owned ? (
+									<VersionSelect
+										title={item.title}
+										version={item.version}
+										latestVersion={item.latestVersion}
+										versions={versions}
+										onSetLive={(version) =>
+											act(async () => {
+												await send(
+													`/v1/artifacts/${encodeURIComponent(item.id)}/live`,
+													"POST",
+													{ version },
+												);
+												setVersions(
+													(current) =>
+														current?.map((v) => ({
+															...v,
+															live: v.version === version,
+														})) ?? null,
+												);
+											})
+										}
+									/>
+								) : (
+									`v${item.version}`
+								)}{" "}
+								· {item.visibility === "org" ? "Public" : "Private"}
 								{item.description ? ` · ${item.description}` : ""}
 							</p>
 							<div className="wrow wwrap">
@@ -433,51 +456,6 @@ export function ArtifactsGallery({ csrfToken }: { csrfToken?: string }) {
 							</div>
 							{owned ? (
 								<>
-									<details className="wdetails winner">
-										<summary>Versions</summary>
-										{versions === null ? (
-											<SkeletonRows label="Loading versions" rows={2} />
-										) : versions.length === 0 ? (
-											<p>No earlier versions.</p>
-										) : (
-											versions.map((version) => (
-												<div
-													className="wline wrow between"
-													key={version.version}
-												>
-													<span>
-														v{version.version} · {sizeLabel(version.sizeBytes)}{" "}
-														· {new Date(version.createdAt).toLocaleString()}
-													</span>
-													{version.live ? (
-														<b className="wgreen">Live</b>
-													) : (
-														<button
-															type="button"
-															onClick={() =>
-																void act(async () => {
-																	await send(
-																		`/v1/artifacts/${encodeURIComponent(item.id)}/live`,
-																		"POST",
-																		{ version: version.version },
-																	);
-																	setVersions(
-																		(current) =>
-																			current?.map((v) => ({
-																				...v,
-																				live: v.version === version.version,
-																			})) ?? null,
-																	);
-																})
-															}
-														>
-															Make live
-														</button>
-													)}
-												</div>
-											))
-										)}
-									</details>
 									<div className="wrow between wwrap">
 										<label className="wrow">
 											Folder
@@ -571,9 +549,13 @@ export function ArtifactsGallery({ csrfToken }: { csrfToken?: string }) {
 											<div>
 												{entry.title}
 												<small>
-													v{entry.version} ·{" "}
-													{entry.visibility === "org" ? "Public" : "Private"} ·{" "}
-													{new Date(entry.updatedAt).toLocaleDateString()}
+													v{entry.version}
+													{entry.latestVersion &&
+													entry.latestVersion !== entry.version
+														? ` of ${entry.latestVersion}`
+														: ""}{" "}
+													· {entry.visibility === "org" ? "Public" : "Private"}{" "}
+													· {new Date(entry.updatedAt).toLocaleDateString()}
 													{place === "public" && !ownIds.has(entry.id)
 														? ` · ${entry.owner}`
 														: ""}

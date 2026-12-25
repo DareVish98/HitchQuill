@@ -525,13 +525,7 @@ export class AccountService {
 			return this.modelsCache.models;
 		try {
 			const client = await this.attach();
-			const profile = providerProfile(config, {
-				apiKey:
-					(await this.broker.text(CredentialKey.providerApiKey)) ?? undefined,
-				databricksRefreshToken:
-					(await this.broker.text(CredentialKey.databricksOAuthRefreshToken)) ??
-					undefined,
-			});
+			const profile = await this.modelProfile(config);
 			const { models } = await client.listProviderModels({ profile });
 			const chat = models.filter((model) => model.supportsChat !== false);
 			this.modelsCache = { at: Date.now(), models: chat };
@@ -541,6 +535,53 @@ export class AccountService {
 		}
 	}
 	private modelsCache: { at: number; models: ProviderModel[] } | undefined;
+
+	/** The provider profile the model list and effort levels are read with. */
+	private async modelProfile(config: ReturnType<AccountService["config"]>) {
+		const proxy = await this.context.modelProxyProfile?.();
+		return proxy
+			? ({
+					kind: "databricks",
+					id: "databricks",
+					workspaceUrl: proxy.workspaceUrl,
+					apiMode: "serving-endpoints",
+					auth: { type: "databricks-pat", token: proxy.token },
+				} as ReturnType<typeof providerProfile>)
+			: providerProfile(config, {
+					apiKey:
+						(await this.broker.text(CredentialKey.providerApiKey)) ?? undefined,
+					databricksRefreshToken:
+						(await this.broker.text(
+							CredentialKey.databricksOAuthRefreshToken,
+						)) ?? undefined,
+				});
+	}
+
+	/**
+	 * The reasoning effort levels the provider takes for one model: [] when it
+	 * takes none, undefined when the provider can't say.
+	 */
+	async modelEfforts(model: string): Promise<string[] | undefined> {
+		const cached = this.effortsCache.get(model);
+		if (cached && Date.now() - cached.at < 10 * 60_000) return cached.levels;
+		const config = this.config();
+		if (config.fakeProvider) return undefined;
+		try {
+			const client = await this.attach();
+			const profile = await this.modelProfile(config);
+			const result = await client.getProviderCapabilities({ profile, model });
+			const found = result.models.find((item) => item.id === model);
+			if (!found) return undefined;
+			const levels = found.supportsReasoningEffort
+				? found.reasoningEffortLevels
+				: [];
+			if (levels) this.effortsCache.set(model, { at: Date.now(), levels });
+			return levels;
+		} catch {
+			return cached?.levels;
+		}
+	}
+	private effortsCache = new Map<string, { at: number; levels: string[] }>();
 
 	async markProviderDone(): Promise<void> {
 		const saved = this.context.settings.get<ProviderSettings>("provider") ?? {};

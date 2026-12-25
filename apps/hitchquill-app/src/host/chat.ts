@@ -466,6 +466,27 @@ async function savePreferences(
 	await context.settings.set(`chat:${sessionId}`, next);
 }
 
+const DEFAULTS_KEY = "chat.defaults";
+
+/** The model and effort new chats start on ("Make default"). */
+export function chatDefaults(context: Pick<HostContext, "settings">): {
+	model?: string;
+	effort?: string;
+} {
+	const saved = context.settings.get<{ model?: unknown; effort?: unknown }>(
+		DEFAULTS_KEY,
+	);
+	return {
+		...(typeof saved?.model === "string" && saved.model
+			? { model: saved.model }
+			: {}),
+		...(typeof saved?.effort === "string" &&
+		(EFFORTS as readonly string[]).includes(saved.effort)
+			? { effort: saved.effort }
+			: {}),
+	};
+}
+
 // ---------- handlers ----------
 
 const ok = { ok: true };
@@ -738,6 +759,20 @@ export const chatHandlers: Handlers = {
 			...(await providerModels(context)),
 		],
 	),
+	/** The effort levels the provider takes for one model, asked of it. */
+	"chat.modelEfforts": handler(
+		(input) => ({ model: text(input.model, "model", { max: 200 }) }),
+		async ({ model }, context) => {
+			if (model === "auto") return { efforts: [] };
+			const levels = await (await accountService(context))
+				.modelEfforts(model)
+				.catch(() => undefined);
+			const known = levels?.filter((level) =>
+				(EFFORTS as readonly string[]).includes(level),
+			);
+			return { efforts: known ?? null };
+		},
+	),
 	"chat.skills": handler(
 		(input) => ({ folder: folderOf(input) }),
 		async ({ folder }, context) => {
@@ -923,7 +958,20 @@ export const chatHandlers: Handlers = {
 			// every command, the full context breakdown).
 			edition: "developer",
 			grantMinutes: context.settings.get<number>("chat.grantMinutes") ?? 30,
+			defaults: chatDefaults(context),
 		}),
+	),
+	/** "Make default": the model and effort every new chat starts on. */
+	"chat.setDefaults": handler(
+		(input) => ({
+			model: text(input.model, "model", { max: 200 }),
+			effort: optionalOneOf(input.effort, "effort", EFFORTS),
+		}),
+		async ({ model, effort }, context) => {
+			const next = { model, ...(effort ? { effort } : {}) };
+			await context.settings.set(DEFAULTS_KEY, next);
+			return next;
+		},
 	),
 };
 
@@ -935,8 +983,9 @@ export async function providerModels(context: HostContext) {
 		id: model.id,
 		label: model.displayName || model.id,
 		description: model.ownedBy ?? "",
+		// Levels the provider hasn't named yet are asked for when picked.
 		efforts: model.supportsReasoningEffort
-			? (model.reasoningEffortLevels ?? [...EFFORTS])
+			? (model.reasoningEffortLevels ?? [])
 			: [],
 		images: model.supportsImageInput === true,
 		...(model.pricePerMillion

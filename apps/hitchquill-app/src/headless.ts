@@ -211,6 +211,14 @@ export async function startHeadless(options: HeadlessOptions) {
 	const account = () => accountService(context);
 	const attaching = new Set<string>();
 	const context: HostContext = {
+		...(workspace && env.HITCHQUILL_MODEL_PROXY_URL
+			? {
+					modelProxyProfile: async () => ({
+						workspaceUrl: String(env.HITCHQUILL_MODEL_PROXY_URL),
+						token: await currentToken(),
+					}),
+				}
+			: {}),
 		async client(folder) {
 			const client = await folders.client(folder);
 			const key = folder ?? "";

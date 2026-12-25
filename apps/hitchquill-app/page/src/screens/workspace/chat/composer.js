@@ -78,6 +78,10 @@ export class Composer {
 		this.permissionChip = $("permission-chip");
 		this.effort = /** @type {HTMLSelectElement} */ ($("effort"));
 		this.effortRow = $("effort-row");
+		this.effortChoices = $("effort-choices");
+		this.makeDefault = /** @type {HTMLButtonElement} */ (
+			$("model-make-default")
+		);
 		this.modelLabel = $("model-label");
 		this.modelCurrent = $("model-current");
 		this.modelFilter = /** @type {HTMLInputElement} */ ($("model-filter"));
@@ -180,10 +184,11 @@ export class Composer {
 			);
 			void this.view.setPermission(this.permission.value);
 		});
-		this.effort.addEventListener(
-			"change",
-			() => void this.view.savePreferences(),
-		);
+		this.effort.addEventListener("change", () => {
+			this.showModel();
+			void this.view.savePreferences();
+		});
+		this.makeDefault.addEventListener("click", () => void this.saveDefault());
 		this.modelMenu?.addEventListener("toggle", () => {
 			if (!this.modelMenu.open) return;
 			this.modelFilter.value = "";
@@ -204,10 +209,13 @@ export class Composer {
 				this.prompt.focus();
 			}
 		});
-		this.cityChip.addEventListener(
-			"click",
-			() => void this.view.revealFolder(),
-		);
+		// A new chat's chip chooses where it works (Personal or a project);
+		// once the chat exists, it shows the folder.
+		this.cityChip.addEventListener("click", () => {
+			if (!this.view.sessionId && this.view.hooks?.pickProject)
+				this.view.hooks.pickProject(this.cityChip);
+			else void this.view.revealFolder();
+		});
 		this.ring.addEventListener("click", () =>
 			this.setPopover(this.popover.hidden),
 		);
@@ -659,24 +667,25 @@ export class Composer {
 			node.setAttribute("role", "option");
 			node.setAttribute("aria-selected", String(item.id === this.model));
 			const nice = modelDisplayName(item.id);
+			// One line a model: its name. The endpoint's id is on hover.
 			node.append(
 				el(
 					"span",
 					"model-option-name",
 					item.id === "auto"
-						? item.label || "Auto"
+						? "Auto"
 						: nice && nice !== item.id
 							? nice
 							: item.label || item.id,
 				),
 			);
-			const detail = [
-				nice !== item.id && item.id !== "auto" ? item.id : "",
-				item.description,
-			]
-				.filter(Boolean)
-				.join(" · ");
-			if (detail) node.append(el("span", "model-option-detail", detail));
+			if (item.id === "auto")
+				node.append(
+					el("span", "model-option-detail", "Picks a model per request"),
+				);
+			else node.title = item.id;
+			if (item.id === this.view.defaults?.model)
+				node.append(el("span", "model-option-default", "Default"));
 			node.addEventListener("click", () => {
 				this.setModel(item.id);
 				this.modelMenu.open = false;
@@ -714,12 +723,106 @@ export class Composer {
 				: shown && shown !== this.model
 					? shown
 					: item?.label || this.model;
-		this.modelLabel.textContent = label;
+		this.modelName = label;
 		this.modelCurrent.textContent = label;
-		const efforts = item?.efforts ?? [];
-		this.effortRow.hidden =
-			this.model === "auto" ||
-			(Array.isArray(efforts) && !efforts.length && Boolean(item));
+		// The levels the provider lists for this model, then the ones it
+		// reports when asked about this model alone.
+		this.showEfforts(this.model === "auto" ? [] : (item?.efforts ?? []));
+		if (this.model !== "auto") void this.askEfforts(this.model);
+	}
+
+	/** @param {string[]} levels */
+	showEfforts(levels) {
+		this.effortRow.hidden = !levels.length;
+		this.renderEfforts(levels);
+		this.showModel();
+	}
+
+	/** Ask the provider which effort levels a model takes. @param {string} model */
+	async askEfforts(model) {
+		/** @type {{ efforts?: string[] | null } | undefined} */
+		let answer;
+		try {
+			answer = await this.view.context.request("chat.modelEfforts", { model });
+		} catch {
+			return;
+		}
+		if (this.model !== model || !Array.isArray(answer?.efforts)) return;
+		const item = this.models?.find((entry) => entry.id === model);
+		if (item) item.efforts = answer.efforts;
+		this.showEfforts(answer.efforts);
+	}
+
+	/** The effort buttons, for the levels this model has. @param {string[]} levels */
+	renderEfforts(levels) {
+		const names = Object.fromEntries(
+			[...this.effort.options].map((option) => [option.value, option.text]),
+		);
+		if (!levels.includes(this.effort.value) && levels.length)
+			this.effort.value = levels.includes("medium")
+				? "medium"
+				: (levels[levels.length - 1] ?? this.effort.value);
+		this.effortChoices.replaceChildren(
+			...levels
+				.filter((level) => names[level])
+				.map((level) => {
+					const button = /** @type {HTMLButtonElement} */ (
+						el("button", "model-effort-choice", names[level])
+					);
+					button.type = "button";
+					button.setAttribute("role", "radio");
+					button.setAttribute(
+						"aria-checked",
+						String(level === this.effort.value),
+					);
+					button.addEventListener("click", () => {
+						this.effort.value = level;
+						for (const other of this.effortChoices.children)
+							other.setAttribute("aria-checked", String(other === button));
+						this.effort.dispatchEvent(new Event("change"));
+					});
+					return button;
+				}),
+		);
+	}
+
+	/** The chip (model · effort) and the Make default button. */
+	showModel() {
+		const effort = this.effortRow.hidden
+			? ""
+			: (this.effort.selectedOptions[0]?.text ?? "");
+		const name = this.modelName ?? "Auto";
+		this.modelLabel.textContent = effort ? `${name} · ${effort}` : name;
+		const defaults = this.view.defaults ?? {};
+		const same =
+			(defaults.model || "auto") === this.model &&
+			(this.effortRow.hidden || !defaults.effort
+				? true
+				: defaults.effort === this.effort.value);
+		this.makeDefault.disabled = same;
+		this.makeDefault.textContent = same
+			? "Default for new chats"
+			: "Make default";
+	}
+
+	/** This model and effort for every new chat. */
+	async saveDefault() {
+		const values = this.values();
+		try {
+			this.view.defaults = await this.view.context.request("chat.setDefaults", {
+				model: values.model,
+				...(values.effort ? { effort: values.effort } : {}),
+			});
+		} catch (error) {
+			this.view.context.toast?.(
+				`Couldn't make it the default: ${error instanceof Error ? error.message : String(error)}`,
+			);
+			return;
+		}
+		this.showModel();
+		this.view.context.toast?.(
+			`New chats start on ${this.modelLabel.textContent}.`,
+		);
 	}
 
 	/** Unrestricted is decided at the computer for a chat on a computer
@@ -752,8 +855,13 @@ export class Composer {
 
 	/** @param {{ model?: string, effort?: string, permissionMode?: string }} preferences */
 	applyPreferences(preferences = {}) {
-		this.setModel(preferences.model || "auto");
-		if (preferences.effort) this.effort.value = preferences.effort;
+		const defaults = this.view.defaults ?? {};
+		const model = preferences.model || defaults.model || "auto";
+		const effort =
+			preferences.effort ||
+			(model === defaults.model ? defaults.effort : undefined);
+		if (effort) this.effort.value = effort;
+		this.setModel(model);
 		this.setPermission(
 			preferences.permissionMode || this.view.defaultPermission,
 		);
@@ -774,6 +882,16 @@ export class Composer {
 		this.cityChip.hidden = !name;
 		this.cityChip.innerHTML = `${iconSvg("folder", { size: "sm" })}`;
 		this.cityChip.append(name);
+		if (!this.view.sessionId && this.view.hooks?.pickProject) {
+			this.cityChip.insertAdjacentHTML(
+				"beforeend",
+				iconSvg("caret-down", { size: "sm" }),
+			);
+			this.cityChip.title = "Choose where this chat works";
+			this.cityChip.setAttribute("aria-haspopup", "menu");
+			return;
+		}
+		this.cityChip.removeAttribute("aria-haspopup");
 		this.cityChip.title = inBrowserTab()
 			? `Working in ${name}. Click to copy its path.`
 			: `Working in ${name}. Click to show it in Finder.`;

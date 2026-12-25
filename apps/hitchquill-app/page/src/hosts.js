@@ -150,6 +150,19 @@ export class Hosts {
 				if (host) return { host, message: rest };
 			}
 		}
+		// The world map and headquarters are drawn from one place: a computer
+		// when one is connected (that is where the repositories are), so a
+		// browser whose first place is the cloud workspace still shows them.
+		if (
+			typeof rest.kind === "string" &&
+			rest.kind.startsWith("headquarters.") &&
+			primary.environment === "cloud"
+		) {
+			const computer = this.hosts.find(
+				(host) => host.environment === "computer",
+			);
+			if (computer) return { host: computer, message: rest };
+		}
 		return { host: primary, message: rest };
 	}
 

@@ -223,12 +223,23 @@ async function cities(context: HostContext, fresh = false): Promise<City[]> {
 		const folders = await context.folders();
 		const home = folders.find((folder) => folder.home)?.path;
 		const allowed = new Set(folders.map((folder) => folder.path));
-		const list = await sources.listCities({
+		const found = await sources.listCities({
 			roots: folders.map((folder) => folder.path),
 			looks:
 				context.settings.get<Record<string, unknown>>(CITY_LOOKS_KEY) ?? {},
 			clean: cleanCityLook,
 		});
+		// The Personal folder is Personal, not a second city of its own: a
+		// plain folder (no repository) that only holds it is left out.
+		const list = found.filter(
+			(city) =>
+				!(
+					home &&
+					city.key !== PERSONAL_CITY &&
+					!city.key.startsWith("git:") &&
+					city.roots.every((root) => root === home)
+				),
+		);
 		const hereKey =
 			list.find((city) => home && city.roots.includes(home))?.key ??
 			PERSONAL_CITY;

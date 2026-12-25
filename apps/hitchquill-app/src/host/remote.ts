@@ -101,6 +101,8 @@ export const ALLOWED_REMOTELY: ReadonlySet<string> = new Set([
 	"chat.resume",
 	"chat.rewind",
 	"chat.send",
+	"chat.setDefaults",
+	"chat.modelEfforts",
 	"chat.settings",
 	"chat.skills",
 	"chat.stop",

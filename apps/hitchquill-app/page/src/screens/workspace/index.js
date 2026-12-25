@@ -72,6 +72,8 @@ class Workspace {
 		});
 		this.chat = new ChatView(this.chatColumn, context, {
 			onChange: () => void this.chatChanged(),
+			pickProject: (/** @type {HTMLElement} */ anchor) =>
+				this.list.showProjectMenu(anchor, this.chat.folder),
 		});
 		this.review = new ReviewPane(review, context);
 	}

@@ -388,6 +388,28 @@ describe("chat handlers", () => {
 		return { calls, settings, folders, run };
 	}
 
+	it("keeps Make default's model and effort for new chats", async () => {
+		const { run } = setup();
+		expect(await run("chat.settings", {})).toMatchObject({ defaults: {} });
+		expect(
+			await run("chat.setDefaults", { model: "big-model", effort: "high" }),
+		).toEqual({ model: "big-model", effort: "high" });
+		expect(await run("chat.settings", {})).toMatchObject({
+			defaults: { model: "big-model", effort: "high" },
+		});
+		await expect(
+			run("chat.setDefaults", { model: "x", effort: "huge" }),
+		).rejects.toThrow();
+	});
+
+	it("asks no effort levels for Auto", async () => {
+		const { run } = setup();
+		expect(await run("chat.modelEfforts", { model: "auto" })).toEqual({
+			efforts: [],
+		});
+		await expect(run("chat.modelEfforts", {})).rejects.toThrow();
+	});
+
 	it("sends an approval with its grant and keeps the grant time", async () => {
 		const { calls, settings, run } = setup();
 		await run("chat.decide", {

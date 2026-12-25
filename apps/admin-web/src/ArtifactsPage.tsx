@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { SkeletonRows } from "./ui";
+import { VersionSelect } from "./VersionSelect";
 
 type ArtifactItem = {
 	id: string;
@@ -22,11 +23,6 @@ type VersionInfo = {
 	sizeBytes: number;
 	createdAt: string;
 };
-
-const sizeLabel = (bytes: number) =>
-	bytes >= 1_048_576
-		? `${(bytes / 1_048_576).toFixed(1)} MB`
-		: `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
 type Listing = {
 	items: ArtifactItem[];
@@ -99,11 +95,6 @@ function ArtifactRow({
 	showFolder: boolean;
 }) {
 	const isPublic = item.visibility === "org";
-	const [versions, setVersions] = useState<VersionInfo[] | undefined>();
-	const toggleVersions = async () => {
-		if (versions) return setVersions(undefined);
-		setVersions(await onLoadVersions(item.id));
-	};
 	return (
 		// biome-ignore lint/a11y/useSemanticElements: a draggable row; the Move select is the keyboard route
 		<div
@@ -126,11 +117,8 @@ function ArtifactRow({
 					{item.title}
 				</a>
 				<small>
-					{item.visibility === "org" ? "Public" : "Private"} · v{item.version}
-					{item.latestVersion && item.latestVersion !== item.version
-						? ` (latest v${item.latestVersion})`
-						: ""}{" "}
-					· {new Date(item.updatedAt).toLocaleDateString()}
+					{item.visibility === "org" ? "Public" : "Private"} ·{" "}
+					{new Date(item.updatedAt).toLocaleDateString()}
 					{showFolder && item.folder ? ` · in ${item.folder}` : ""}
 				</small>
 			</div>
@@ -147,15 +135,13 @@ function ArtifactRow({
 				>
 					{isPublic ? "Make private" : "Make public"}
 				</button>
-				<button
-					type="button"
-					className="btn"
-					aria-expanded={versions !== undefined}
-					title="Choose which version people see. Going back keeps the newer ones."
-					onClick={() => void toggleVersions()}
-				>
-					Versions
-				</button>
+				<VersionSelect
+					title={item.title}
+					version={item.version}
+					latestVersion={item.latestVersion}
+					onLoad={() => onLoadVersions(item.id)}
+					onSetLive={(version) => onSetLive(item.id, version)}
+				/>
 				<label className="field inline">
 					<span className="sr-only">Move {item.title} to</span>
 					<select
@@ -171,34 +157,6 @@ function ArtifactRow({
 					</select>
 				</label>
 			</div>
-			{versions ? (
-				<ul
-					className="artifact-versions"
-					aria-label={`Versions of ${item.title}`}
-				>
-					{versions.map((entry) => (
-						<li key={entry.version}>
-							v{entry.version} · {sizeLabel(entry.sizeBytes)} ·{" "}
-							{new Date(entry.createdAt).toLocaleString()}{" "}
-							{entry.live ? (
-								<strong>Live</strong>
-							) : (
-								<button
-									type="button"
-									className="btn"
-									onClick={() =>
-										void onSetLive(item.id, entry.version).then(() =>
-											setVersions(undefined),
-										)
-									}
-								>
-									Make live
-								</button>
-							)}
-						</li>
-					))}
-				</ul>
-			) : null}
 		</div>
 	);
 }

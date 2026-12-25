@@ -1,0 +1,502 @@
+/**
+ * This place's side of HitchQuill in Slack (control-plane slack-hub.ts).
+ *
+ * - Chat events (finished, failed, needs approval, a question, a plan) go to
+ *   the team server, which decides from the person's Library → Slack settings
+ *   and their admin's whether to message them, and how.
+ * - While the person has approvals or remote control on, it asks the server
+ *   for Slack's requests (a long poll) and does each with the same handlers a
+ *   browser tab uses (`dispatchRemote`, "computer"), so Slack can never do
+ *   more than a browser may: no standing approvals, no unrestricted chats.
+ *
+ * Off until the person links Slack: one small request every few minutes asks
+ * whether they have.
+ */
+import { randomUUID } from "node:crypto";
+import { serverFetch, signedIn } from "./library-server.js";
+import { dispatchRemote } from "./remote.js";
+import type { Handlers, HostContext } from "./types.js";
+
+type Me = {
+	available?: boolean;
+	linked?: unknown;
+	policy?: Record<string, boolean>;
+	prefs?: {
+		approvals?: boolean;
+		remoteControl?: boolean;
+		notify?: Record<string, boolean>;
+	};
+};
+
+type Running = {
+	folder?: string;
+	runId: string;
+	waiting: boolean;
+	since: number;
+};
+
+export type SlackCommand = {
+	id: string;
+	kind: string;
+	input: Record<string, unknown>;
+};
+
+type Kind = "done" | "error" | "approval" | "input" | "plan";
+
+const PLACE_KEY = "slackPlaceId";
+const CHECK_MS = 3 * 60_000;
+const RETRY_MS = 30_000;
+
+/** What a chat event says in Slack, or nothing for events it doesn't tell. */
+export function slackNotice(event: Record<string, unknown>):
+	| {
+			kind: Kind;
+			text: string;
+			approval?: { requestId: string; summary: string };
+	  }
+	| undefined {
+	switch (event.type) {
+		case "approval_request": {
+			const command = [
+				event.command,
+				...(Array.isArray(event.args) ? event.args : []),
+			]
+				.filter((part) => typeof part === "string" && part)
+				.join(" ");
+			const reason = typeof event.reason === "string" ? event.reason : "";
+			return {
+				kind: "approval",
+				text: "needs your approval.",
+				...(typeof event.requestId === "string"
+					? {
+							approval: {
+								requestId: event.requestId,
+								summary: (command || reason).slice(0, 1200),
+							},
+						}
+					: {}),
+			};
+		}
+		case "clarification_request":
+			return { kind: "input", text: "has a question for you." };
+		case "plan_proposal":
+			return { kind: "plan", text: "proposed a plan." };
+		case "done":
+			return event.cancelled ? undefined : { kind: "done", text: "finished." };
+		case "error":
+			return event.cancelled
+				? undefined
+				: {
+						kind: "error",
+						text: `stopped: ${String(event.message ?? "something went wrong").slice(0, 300)}`,
+					};
+		default:
+			return undefined;
+	}
+}
+
+/** The running chat a few words name: every word in its title, or the
+ * title inside the words. */
+export function matchChat<T extends { title: string }>(
+	chats: T[],
+	words: string,
+): T | undefined {
+	const want = words
+		.toLowerCase()
+		.replace(/[“”"']/g, "")
+		.split(/\s+/)
+		.filter((word) => word && !["the", "a", "chat", "one"].includes(word));
+	if (!want.length) return undefined;
+	const scored = chats
+		.map((chat) => {
+			const title = chat.title.toLowerCase();
+			const hits = want.filter((word) => title.includes(word)).length;
+			return { chat, hits };
+		})
+		.filter((entry) => entry.hits === want.length)
+		.sort((a, b) => a.chat.title.length - b.chat.title.length);
+	return scored[0]?.chat;
+}
+
+export type SlackBridgeOptions = {
+	context: HostContext;
+	handlers: Handlers;
+	/** The app's window is in front (the person is at the computer). */
+	focused: () => boolean;
+	log?: (message: string) => void;
+	/** Tests: the server, and time. */
+	fetch?: <T>(
+		path: string,
+		init?: { method?: string; body?: unknown; timeoutMs?: number },
+	) => Promise<T>;
+	sleep?: (ms: number) => Promise<void>;
+};
+
+export class SlackBridge {
+	private me: Me | undefined;
+	private checkedAt = 0;
+	private stopped = false;
+	private looping = false;
+	private readonly running = new Map<string, Running>();
+	private readonly titles = new Map<
+		string,
+		{ at: number; titles: Map<string, string> }
+	>();
+
+	constructor(private readonly options: SlackBridgeOptions) {}
+
+	private get context() {
+		return this.options.context;
+	}
+
+	private call<T>(
+		path: string,
+		init?: { method?: string; body?: unknown; timeoutMs?: number },
+	) {
+		return this.options.fetch
+			? this.options.fetch<T>(path, init)
+			: serverFetch<T>(this.context, path, init);
+	}
+
+	private sleep(ms: number) {
+		return this.options.sleep
+			? this.options.sleep(ms)
+			: new Promise<void>((resolve) => setTimeout(resolve, ms).unref?.());
+	}
+
+	placeId(): string {
+		const saved = this.context.settings.get<string>(PLACE_KEY);
+		if (typeof saved === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(saved))
+			return saved;
+		const made = randomUUID();
+		void this.context.settings.set(PLACE_KEY, made);
+		return made;
+	}
+
+	private place() {
+		const environment = this.context.environment;
+		return {
+			placeId: this.placeId(),
+			name:
+				(environment?.name ?? "This computer").slice(0, 120) || "This computer",
+			kind:
+				environment?.kind === "cloud"
+					? ("cloud" as const)
+					: ("computer" as const),
+		};
+	}
+
+	/** The person's Slack settings, looked at again every few minutes. */
+	async state(force = false): Promise<Me | undefined> {
+		if (!force && this.me && Date.now() - this.checkedAt < CHECK_MS)
+			return this.me;
+		this.checkedAt = Date.now();
+		try {
+			if (!this.options.fetch && !(await signedIn(this.context))) {
+				this.me = undefined;
+				return undefined;
+			}
+			this.me = await this.call<Me>("/v1/slack/me");
+		} catch {
+			this.me = undefined;
+		}
+		return this.me;
+	}
+
+	private linked(me: Me | undefined): me is Me {
+		return Boolean(me?.available && me.linked);
+	}
+
+	/** Starts asking for Slack's requests; keeps going until stop(). */
+	start(): void {
+		this.stopped = false;
+		if (this.looping) return;
+		this.looping = true;
+		void this.loop().finally(() => {
+			this.looping = false;
+		});
+	}
+
+	stop(): void {
+		this.stopped = true;
+	}
+
+	private async loop(): Promise<void> {
+		while (!this.stopped) {
+			const me = await this.state();
+			const wanted =
+				this.linked(me) &&
+				((me.policy?.approvals && me.prefs?.approvals) ||
+					(me.policy?.remoteControl && me.prefs?.remoteControl));
+			if (!wanted) {
+				await this.sleep(CHECK_MS);
+				continue;
+			}
+			try {
+				const { commands } = await this.call<{ commands: SlackCommand[] }>(
+					"/v1/slack/inbox",
+					{
+						method: "POST",
+						body: { ...this.place(), waitSeconds: 20 },
+						timeoutMs: 30_000,
+					},
+				);
+				for (const command of commands ?? []) await this.work(command);
+			} catch (error) {
+				this.options.log?.(`slack inbox: ${(error as Error).message}`);
+				await this.sleep(RETRY_MS);
+			}
+		}
+	}
+
+	/** Does one request from Slack and tells the server how it went. */
+	async work(command: SlackCommand): Promise<void> {
+		let answer: {
+			ok: boolean;
+			result?: Record<string, unknown>;
+			error?: string;
+		};
+		try {
+			answer = { ok: true, result: await this.run(command) };
+		} catch (error) {
+			answer = { ok: false, error: (error as Error).message.slice(0, 900) };
+		}
+		await this.call(`/v1/slack/inbox/${command.id}`, {
+			method: "POST",
+			body: answer,
+		}).catch((error) =>
+			this.options.log?.(`slack answer: ${(error as Error).message}`),
+		);
+	}
+
+	private async request(kind: string, params: Record<string, unknown>) {
+		const answer = await dispatchRemote(
+			this.options.handlers,
+			{ kind, ...params },
+			this.context,
+		);
+		if (!answer.ok) throw new Error(answer.error);
+		return answer.result;
+	}
+
+	private async titleOf(folder: string | undefined, sessionId: string) {
+		const key = folder ?? "";
+		const cached = this.titles.get(key);
+		if (
+			cached &&
+			Date.now() - cached.at < 60_000 &&
+			cached.titles.has(sessionId)
+		)
+			return cached.titles.get(sessionId) ?? "";
+		try {
+			const list = (await this.request(
+				"chat.list",
+				folder ? { folder } : {},
+			)) as Array<{
+				id?: string;
+				title?: string;
+			}>;
+			const titles = new Map(
+				(Array.isArray(list) ? list : []).flatMap((chat) =>
+					chat.id ? [[chat.id, chat.title ?? ""] as [string, string]] : [],
+				),
+			);
+			this.titles.set(key, { at: Date.now(), titles });
+			return titles.get(sessionId) ?? "";
+		} catch {
+			return "";
+		}
+	}
+
+	private async runningChats() {
+		return Promise.all(
+			[...this.running].map(async ([sessionId, run]) => ({
+				sessionId,
+				...run,
+				title: (await this.titleOf(run.folder, sessionId)) || "A chat",
+			})),
+		);
+	}
+
+	private async folderNamed(words: string) {
+		const folders = (await this.context.folders()) ?? [];
+		const want = words.trim().toLowerCase();
+		if (!want || /^(personal|no project|home|none)$/.test(want))
+			return folders.find((folder) => folder.home);
+		const base = (folder: { path: string; name: string }) =>
+			[folder.name, folder.path.split("/").at(-1) ?? ""].map((name) =>
+				name.toLowerCase(),
+			);
+		return (
+			folders.find((folder) => base(folder).includes(want)) ??
+			folders.find((folder) =>
+				base(folder).some((name) => name.includes(want)),
+			) ??
+			folders.find((folder) =>
+				base(folder).some((name) => name.length > 2 && want.includes(name)),
+			)
+		);
+	}
+
+	private async run(command: SlackCommand): Promise<Record<string, unknown>> {
+		const input = command.input;
+		const text = (key: string) =>
+			typeof input[key] === "string" ? String(input[key]) : "";
+		const where = text("folder") ? { folder: text("folder") } : {};
+		switch (command.kind) {
+			case "status": {
+				const chats = await this.runningChats();
+				const folders = await this.context.folders();
+				const nameOf = (folder?: string) =>
+					folders.find((entry) => entry.path === folder)?.name ?? "";
+				return {
+					chats: chats.map((chat) => ({
+						title: chat.title,
+						folder: nameOf(chat.folder),
+						state: chat.waiting ? "needs you" : "working",
+					})),
+				};
+			}
+			case "stop": {
+				const chat = matchChat(await this.runningChats(), text("chat"));
+				if (!chat)
+					throw new Error(`Nothing called “${text("chat")}” is running here`);
+				await this.request("chat.stop", {
+					...(chat.folder ? { folder: chat.folder } : {}),
+					sessionId: chat.sessionId,
+					runId: chat.runId,
+				});
+				return { title: chat.title };
+			}
+			case "decide":
+				await this.request("chat.decide", {
+					...where,
+					sessionId: text("sessionId"),
+					runId: text("runId"),
+					requestId: text("requestId"),
+					decision: text("decision") === "approve" ? "approve" : "deny",
+				});
+				return {};
+			case "say": {
+				await this.request("chat.send", {
+					...where,
+					sessionId: text("sessionId"),
+					prompt: text("text"),
+				});
+				return {
+					title: await this.titleOf(
+						text("folder") || undefined,
+						text("sessionId"),
+					),
+				};
+			}
+			case "start": {
+				const folder = await this.folderNamed(text("folder"));
+				if (!folder)
+					throw new Error(`No project here is called “${text("folder")}”`);
+				const at = folder.home ? {} : { folder: folder.path };
+				const prompt = text("prompt");
+				const session = (await this.request("chat.create", {
+					...at,
+					title: prompt.slice(0, 80),
+				})) as { id?: string };
+				if (!session?.id) throw new Error("The chat couldn't be made");
+				await this.request("chat.send", {
+					...at,
+					sessionId: session.id,
+					prompt,
+				});
+				return {
+					sessionId: session.id,
+					title: prompt.slice(0, 80),
+					folder: folder.home ? "Personal" : folder.name,
+				};
+			}
+			default:
+				throw new Error("This copy of HitchQuill doesn't know that request");
+		}
+	}
+
+	/** Every `run` message the host sends: keeps track of running chats and
+	 * tells the server what the person may want to hear about. */
+	onRun(payload: Record<string, unknown>): void {
+		const sessionId =
+			typeof payload.sessionId === "string" ? payload.sessionId : "";
+		const runId = typeof payload.runId === "string" ? payload.runId : "";
+		if (!sessionId) return;
+		const folder =
+			typeof payload.folder === "string" ? payload.folder : undefined;
+		if (payload.child) return;
+		if (payload.end) {
+			if (this.running.get(sessionId)?.runId === runId)
+				this.running.delete(sessionId);
+			if (typeof payload.error === "string")
+				void this.notify(
+					{ type: "error", message: payload.error },
+					{ sessionId, runId, folder },
+				);
+			return;
+		}
+		const event =
+			payload.event && typeof payload.event === "object"
+				? (payload.event as Record<string, unknown>)
+				: undefined;
+		if (!event) return;
+		const current = this.running.get(sessionId);
+		if (runId && (!current || current.runId !== runId))
+			this.running.set(sessionId, {
+				runId,
+				...(folder ? { folder } : {}),
+				waiting: false,
+				since: Date.now(),
+			});
+		const run = this.running.get(sessionId);
+		if (
+			run &&
+			(event.type === "approval_request" ||
+				event.type === "clarification_request")
+		)
+			run.waiting = true;
+		if (
+			run &&
+			(event.type === "approval" || event.type === "clarification_response")
+		)
+			run.waiting = false;
+		if (event.type === "done" || event.type === "error")
+			this.running.delete(sessionId);
+		if (payload.late) return;
+		void this.notify(event, { sessionId, runId, folder });
+	}
+
+	private async notify(
+		event: Record<string, unknown>,
+		chat: { sessionId: string; runId: string; folder?: string },
+	): Promise<void> {
+		const notice = slackNotice(event);
+		if (!notice) return;
+		const me = await this.state();
+		if (!this.linked(me) || !me.policy?.notifications) return;
+		if (me.prefs?.notify && me.prefs.notify[notice.kind] === false) return;
+		const place = this.place();
+		await this.call("/v1/slack/notify", {
+			method: "POST",
+			body: {
+				placeId: place.placeId,
+				placeName: place.name,
+				placeKind: place.kind,
+				away: !this.options.focused(),
+				kind: notice.kind,
+				sessionId: chat.sessionId,
+				...(chat.folder ? { folder: chat.folder } : {}),
+				...(chat.runId ? { runId: chat.runId } : {}),
+				title: (await this.titleOf(chat.folder, chat.sessionId)).slice(0, 300),
+				text: notice.text,
+				...(notice.approval && chat.runId
+					? { approval: { ...notice.approval, runId: chat.runId } }
+					: {}),
+			},
+		}).catch((error) =>
+			this.options.log?.(`slack notify: ${(error as Error).message}`),
+		);
+	}
+}

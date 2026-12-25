@@ -34,6 +34,7 @@ import {
 import { serverFetch, signedIn, signOut } from "./library-server.js";
 import { signInHandlers, signInsData } from "./library-signins.js";
 import { skillHandlers, skillsData } from "./library-skills.js";
+import { slackHandlers } from "./library-slack.js";
 import { usageData, usageHandlers } from "./library-usage.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
@@ -256,6 +257,7 @@ export const libraryHandlers: Handlers = {
 	...activityHandlers,
 	...memoryHandlers,
 	...notificationHandlers,
+	...slackHandlers,
 	...automationHandlers,
 	...feedbackHandlers,
 	...agentHandlers,

@@ -118,6 +118,9 @@ export function clientScopeAllows(
 			(path === "/v1/library-items" && (method === "GET" || method === "PUT")))
 	)
 		return true;
+	// HitchQuill in the person's Slack (slack-hub.ts): their own link and
+	// settings, their places' messages to them, and Slack's requests for them.
+	if (scopes.includes("tasks") && slackPathAllows(method, path)) return true;
 	// The files a task brings: upload, and delete one (the user's own).
 	if (
 		scopes.includes("tasks") &&
@@ -250,8 +253,33 @@ export function workerScopeAllows(
 /** Where a cloud workspace's token may go beyond what a client token may: its
  * own heartbeat, its own Git token, and the model proxy. Everything else it
  * reaches as the person's client token would (CLIENT_TOKEN_SCOPES, no admin). */
+/** The Slack hub's routes a person's own HitchQuill calls. */
+function slackPathAllows(method: string, path: string): boolean {
+	if (method === "GET" && path === "/v1/slack/me") return true;
+	if (method === "PUT" && path === "/v1/slack/prefs") return true;
+	if ((method === "POST" || method === "DELETE") && path === "/v1/slack/link")
+		return true;
+	return (
+		method === "POST" &&
+		(path === "/v1/slack/link/confirm" ||
+			path === "/v1/slack/notify" ||
+			path === "/v1/slack/inbox" ||
+			/^\/v1\/slack\/inbox\/[0-9a-f-]{36}$/.test(path))
+	);
+}
+
 export function workspaceScopeAllows(method: string, url: string): boolean {
 	const path = (url.split("?")[0] ?? url).replace(/\/+$/, "");
+	// A cloud workspace tells its owner about its chats in Slack, and takes
+	// their requests from there, as their computer does.
+	if (
+		(method === "GET" && path === "/v1/slack/me") ||
+		(method === "POST" &&
+			(path === "/v1/slack/notify" ||
+				path === "/v1/slack/inbox" ||
+				/^\/v1\/slack\/inbox\/[0-9a-f-]{36}$/.test(path)))
+	)
+		return true;
 	if (method === "POST" && path === "/v1/workspace/heartbeat") return true;
 	if (method === "GET" && path === "/v1/workspace/git-token") return true;
 	return (

@@ -19,3 +19,36 @@
 .hq-library .lib-nav {
 	height: 100cqh;
 }
+
+/* Library → Slack (slack.js): its panel takes the shared one's place. */
+.hq-library .lib-main[hidden] {
+	display: none;
+}
+
+.hq-library .hq-slack-actions,
+.hq-library .hq-slack-code,
+.hq-library .hq-slack-quiet {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-top: 10px;
+}
+
+.hq-library .hq-slack-code .lib-input {
+	width: 9em;
+	letter-spacing: 0.2em;
+}
+
+.hq-library .hq-slack-quiet {
+	margin: 0 0 10px;
+}
+
+.hq-library .hq-slack-time {
+	width: auto;
+}
+
+.hq-library .hq-slack-examples {
+	margin: 6px 0 10px;
+	padding-left: 1.2em;
+}

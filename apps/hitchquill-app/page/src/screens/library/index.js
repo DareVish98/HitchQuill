@@ -69,6 +69,9 @@ async function load() {
 		if (frame) frame.id = "app";
 		delete (/** @type {any} */ (window).acquireVsCodeApi);
 	}
+	// The Slack section is this app's own: its tab and panel go in beside
+	// the shared page's.
+	bridge.slack.install(main);
 	host.hidden = false;
 	loaded = { host, bridge };
 }

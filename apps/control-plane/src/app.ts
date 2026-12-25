@@ -201,11 +201,22 @@ import { SecretBox } from "./secret-box.js";
 import {
 	closingTextFromLog,
 	registerSlackRoutes,
+	SlackClient,
 	type SlackConfig,
 	type SlackStartOutcome,
 	slackConfigFromEnvironment,
 	slackResultText,
 } from "./slack-app.js";
+import {
+	readSlackPolicy,
+	registerSlackHub,
+	SlackPolicyInput,
+} from "./slack-hub.js";
+import {
+	InMemorySlackHubStore,
+	PostgresSlackHubStore,
+	type SlackHubStore,
+} from "./slack-hub-store.js";
 import { completionText } from "./slack-intent.js";
 import { SlackSocket, type SocketLike } from "./slack-socket.js";
 import {
@@ -269,6 +280,7 @@ declare module "fastify" {
 		): Promise<Awaited<ReturnType<typeof dispatchScheduledTasks>> | undefined>;
 		/** Resolves when the Slack requests being worked on are done (tests). */
 		slackIdle(): Promise<void>;
+		slackHubSweep(): Promise<void>;
 	}
 }
 
@@ -1045,6 +1057,7 @@ export function createApp(
 		operationalRepository?: OperationalRepository;
 		/** Test seam; defaults to PostgreSQL. The per-user scheduled tasks. */
 		scheduledTasks?: ScheduledTaskStore;
+		slackHubStore?: SlackHubStore;
 		artifactRepository?: ArtifactRepository;
 		artifactBlobStore?: ArtifactBlobStore;
 		/** Public origin used in artifact share URLs (e.g. https://hitchquill.example.com). */
@@ -4381,6 +4394,13 @@ export function createApp(
 		outcome: RunOutcome,
 		remote: Record<string, unknown>,
 	) => Promise<void> = async () => undefined;
+	/** Tells the owner in Slack that a run of their task failed (set where
+	 * the Slack hub is). */
+	let onScheduledFailed: (
+		tenantId: string,
+		ownerUserId: string,
+		taskId: string,
+	) => Promise<void> = async () => undefined;
 	/** Records how each started run's cloud task ended: the one retry for a
 	 * run that never reached its agent, and the pause after failures in a row. */
 	const settleScheduled = async (): Promise<number> => {
@@ -4430,6 +4450,12 @@ export function createApp(
 			);
 			if (!result.settled) continue;
 			settled += 1;
+			if (outcome === "failed" && item.run.trigger !== "slack")
+				await onScheduledFailed(
+					item.tenantId,
+					item.ownerUserId,
+					item.run.taskId,
+				).catch(() => undefined);
 			if (item.run.trigger === "slack" && item.run.slack)
 				await answerInSlack(
 					item.tenantId,
@@ -5176,10 +5202,113 @@ export function createApp(
 			return { status: "waiting", reason: outcome.reason };
 		return { status: "refused", reason: outcome.reason };
 	};
+	// ---- HitchQuill in a person's Slack DMs (slack-hub.ts) ------------------
+	const slackPolicyFor = async (tenantId: string) =>
+		readSlackPolicy(
+			await operationalStore.getResource(tenantId, "slack-policy", "default"),
+		);
+	const slackHubStore: SlackHubStore =
+		options.slackHubStore ??
+		(usageStore
+			? new PostgresSlackHubStore(usageStore.pool)
+			: new InMemorySlackHubStore());
+	const slackHub = registerSlackHub(app, {
+		...(slackConfig
+			? {
+					client: new SlackClient(slackConfig.botToken, options.slack?.fetch),
+				}
+			: {}),
+		store: slackHubStore,
+		policy: slackPolicyFor,
+		auth: (request) => requiredAuth(requestAuth, request),
+		tasksFor: async (who) =>
+			((await scheduledTasks?.list(who.tenantId, who.userId)) ?? [])
+				.filter((task) => task.onDemand && task.slackAsk?.enabled)
+				.map((task) => ({
+					id: task.id,
+					name: task.name,
+					description: task.slackAsk?.description ?? "",
+				})),
+		...(slackOn ? { complete: completeForSlack } : {}),
+		...(slackConfig ? { intentModel: slackConfig.intentModel } : {}),
+		allow: (key, max, windowMs) =>
+			limiter.take(key, max, windowMs, now().getTime()).allowed,
+		now,
+		log: app.log,
+	});
+	onScheduledFailed = async (tenantId, ownerUserId, taskId) => {
+		const task = await scheduledTasks
+			?.get(tenantId, ownerUserId, taskId)
+			.catch(() => undefined);
+		if (task)
+			await slackHub.scheduledFailed(
+				{ tenantId, userId: ownerUserId },
+				{ id: task.id, name: task.name },
+			);
+	};
+	app.get("/v1/admin/slack-policy", async (request, reply) => {
+		const context = requiredAuth(requestAuth, request);
+		if (!hasRole(context, "admin"))
+			return reply.code(403).send({ error: "admin role required" });
+		const stored = await operationalStore.getResource<Record<string, unknown>>(
+			context.tenantId,
+			"slack-policy",
+			"default",
+		);
+		return {
+			...readSlackPolicy(stored),
+			version: Number(stored?.version ?? 0),
+			...(stored?.updatedAt ? { updatedAt: stored.updatedAt } : {}),
+			...(typeof stored?.updatedBy === "string"
+				? { updatedBy: stored.updatedBy }
+				: {}),
+			configured: {
+				bot: Boolean(slackConfig),
+				socket: Boolean(slackConfig?.appToken),
+			},
+			defaults: readSlackPolicy({}),
+		};
+	});
+	app.put("/v1/admin/slack-policy", async (request, reply) => {
+		const context = requiredAuth(requestAuth, request);
+		if (!hasRole(context, "admin"))
+			return reply.code(403).send({ error: "admin role required" });
+		const { expectedVersion, ...input } = SlackPolicyInput.parse(request.body);
+		const saved = await operationalStore.putResource(
+			context.tenantId,
+			"slack-policy",
+			"default",
+			{
+				...readSlackPolicy(input),
+				updatedBy: context.userId,
+				updatedAt: now().toISOString(),
+			},
+			context.userId,
+			expectedVersion,
+		);
+		return {
+			...readSlackPolicy(saved),
+			version: Number(saved.version ?? 0),
+			updatedAt: saved.updatedAt,
+			updatedBy: context.userId,
+			configured: {
+				bot: Boolean(slackConfig),
+				socket: Boolean(slackConfig?.appToken),
+			},
+			defaults: readSlackPolicy({}),
+		};
+	});
 	const slack = registerSlackRoutes(
 		app,
 		slackOn && slackConfig
 			? {
+					hub: slackHub,
+					asksAllowed: async () => {
+						const policy = await slackPolicyFor(
+							slackConfig.tenantId ?? adminTenant,
+						);
+						return policy.enabled && policy.asks;
+					},
 					config: slackConfig,
 					...(options.slack?.fetch ? { fetch: options.slack.fetch } : {}),
 					now,
@@ -5202,12 +5331,14 @@ export function createApp(
 			: undefined,
 	);
 	app.decorate("slackIdle", () => slack.idle());
+	app.decorate("slackHubSweep", () => slackHub.sweep());
 	// With an app-level token, events come over Socket Mode: no public route.
 	if (slackOn && slackConfig?.appToken) {
 		const socket = new SlackSocket({
 			appToken: slackConfig.appToken,
 			onEvent: slack.receiveEvent,
 			onAction: slack.receiveAction,
+			onCommand: slack.receiveCommand,
 			log: app.log,
 			...(options.slack?.fetch ? { fetch: options.slack.fetch } : {}),
 			...(options.slack?.connect ? { connect: options.slack.connect } : {}),

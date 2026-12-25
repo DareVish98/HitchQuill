@@ -4,6 +4,7 @@
  * daemons of the folders the app works in. The page never talks to a daemon
  * itself and never sees credentials.
  */
+
 import { execFile, spawn } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,6 +30,7 @@ import {
 } from "./host/resume-after-update.js";
 import { startScheduled, useScheduledCloud } from "./host/scheduled.js";
 import { appScheduledCloud } from "./host/scheduled-cloud.js";
+import { SlackBridge } from "./host/slack-bridge.js";
 import type { HostContext } from "./host/types.js";
 import { bundleOf, UpdateInstaller } from "./host/updater.js";
 import { Settings } from "./settings.js";
@@ -46,6 +48,7 @@ if (app.isPackaged && process.platform === "darwin") {
 }
 registerAdminScheme();
 const handlers = allHandlers();
+let slack: SlackBridge | undefined;
 const settings = new Settings(
 	resolve(app.getPath("userData"), "settings.json"),
 );
@@ -110,6 +113,8 @@ const context: HostContext = {
 				window.webContents.send("hq:event", { topic, ...payload });
 		// And to the browser tabs using this computer, if any.
 		remote.event({ topic, ...payload });
+		// And what the person chose to hear about in Slack.
+		if (topic === "run") slack?.onRun(payload);
 	},
 	environment: { kind: "computer", name: computerName() },
 	settings,
@@ -261,6 +266,18 @@ const remote = remoteControlService({
 });
 context.remoteControl = remote;
 
+// ---- HitchQuill in the person's Slack (slack-bridge.ts) ----------------
+slack = new SlackBridge({
+	context,
+	handlers,
+	focused: () =>
+		BrowserWindow.getAllWindows().some(
+			(window) => !window.isDestroyed() && window.isFocused(),
+		),
+	log: (message) => console.log(`[slack] ${message}`),
+});
+slack.start();
+
 // ---- The person's other places (docs/design/cloud-workspace.md) -------
 // Their cloud workspace and other computers, opened as a browser tab would
 // open them, so the page lists their chats beside this computer's. Only to
@@ -296,7 +313,16 @@ ipcMain.handle("hq:request", async (event, input: unknown) => {
 		throw new Error("Not the HitchQuill page");
 	// The in-app browser answers for the window the request came from.
 	if (isBrowserRequest(input)) return browserRequest(event.sender, input);
-	return dispatch(handlers, input, context);
+	const result = await dispatch(handlers, input, context);
+	// Library → Slack changed: look again at once.
+	const kind = (input as { kind?: unknown }).kind;
+	if (
+		typeof kind === "string" &&
+		kind.startsWith("library.slack.") &&
+		kind !== "library.slack.state"
+	)
+		void slack?.state(true);
+	return result;
 });
 
 app.whenReady().then(async () => {

@@ -22,6 +22,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { SlackRunContext } from "./scheduled-task-store.js";
+import type { SlackHub } from "./slack-hub.js";
 import {
 	type ChatMessage,
 	decideIntent,
@@ -165,13 +166,13 @@ export class SlackClient {
 
 	async postMessage(message: {
 		channel: string;
-		threadTs: string;
+		threadTs?: string;
 		text: string;
 		blocks?: unknown[];
 	}): Promise<string | undefined> {
 		const body = await this.call("chat.postMessage", {
 			channel: message.channel,
-			thread_ts: message.threadTs,
+			...(message.threadTs ? { thread_ts: message.threadTs } : {}),
 			text: message.text,
 			unfurl_links: false,
 			...(message.blocks ? { blocks: message.blocks } : {}),
@@ -190,6 +191,58 @@ export class SlackClient {
 			ts: message.ts,
 			text: message.text,
 			blocks: message.blocks ?? [],
+		});
+	}
+
+	/** A message in the app's DM with a person (chat:write: a user id as
+	 * the channel posts in their Messages tab), and where it went. */
+	async postDirect(
+		user: string,
+		text: string,
+		blocks?: unknown[],
+		threadTs?: string,
+	): Promise<{ ts?: string; channel?: string }> {
+		const body = await this.call("chat.postMessage", {
+			channel: user,
+			text,
+			unfurl_links: false,
+			...(threadTs ? { thread_ts: threadTs } : {}),
+			...(blocks ? { blocks } : {}),
+		});
+		return {
+			...(typeof body.ts === "string" ? { ts: body.ts } : {}),
+			...(typeof body.channel === "string" ? { channel: body.channel } : {}),
+		};
+	}
+
+	/** The Slack account with this email (users:read.email), if any. */
+	async lookupByEmail(
+		email: string,
+	): Promise<{ id: string; name: string } | undefined> {
+		try {
+			const body = await this.call("users.lookupByEmail", { email }, true);
+			const user = (body.user ?? {}) as Record<string, unknown>;
+			const profile = (user.profile ?? {}) as Record<string, unknown>;
+			if (typeof user.id !== "string") return undefined;
+			const name = [profile.display_name, profile.real_name, user.name].find(
+				(value): value is string => typeof value === "string" && !!value.trim(),
+			);
+			return { id: user.id, name: name ?? user.id };
+		} catch (error) {
+			if (error instanceof Error && /users_not_found/.test(error.message))
+				return undefined;
+			throw error;
+		}
+	}
+
+	/** Answers a slash command through its response URL (no token). */
+	async respond(responseUrl: string, body: Record<string, unknown>) {
+		if (!/^https:\/\/hooks\.slack\.com\//.test(responseUrl)) return;
+		await this.fetchImpl(responseUrl, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(body),
+			signal: AbortSignal.timeout(10_000),
 		});
 	}
 
@@ -293,6 +346,10 @@ export type SlackDeps = {
 	complete(model: string, messages: ChatMessage[]): Promise<string>;
 	/** Counts one request against a key (false when over the limit). */
 	allow(key: string, max: number, windowMs: number): boolean;
+	/** DMs, buttons and /hq for a person's own HitchQuill (slack-hub.ts). */
+	hub?: SlackHub;
+	/** Whether an admin lets people ask for tasks here (default: yes). */
+	asksAllowed?(): Promise<boolean>;
 };
 
 /** Slack's mrkdwn special characters, made plain. */
@@ -374,6 +431,8 @@ export function registerSlackRoutes(
 	receiveEvent(body: Record<string, unknown>): void;
 	/** Works an interactivity payload (from either way in); never throws. */
 	receiveAction(payload: Record<string, unknown>): void;
+	/** Works a slash command; never throws. */
+	receiveCommand(payload: Record<string, unknown>): void;
 } {
 	const pending = new Set<Promise<void>>();
 	const idle = async () => {
@@ -415,7 +474,21 @@ export function registerSlackRoutes(
 	};
 	const receiveAction = (payload: Record<string, unknown>) => {
 		if (!deps || !client || payload.type !== "block_actions") return;
+		const first = Array.isArray(payload.actions)
+			? (payload.actions[0] as Record<string, unknown> | undefined)
+			: undefined;
+		const hub = deps.hub;
+		if (hub && String(first?.action_id ?? "").startsWith("hq_hub:")) {
+			track(() => hub.onAction(payload));
+			return;
+		}
 		track(() => handleAction(payload));
+	};
+	/** `/hq …` (Socket Mode delivers it like an event). */
+	const receiveCommand = (payload: Record<string, unknown>) => {
+		const hub = deps?.hub;
+		if (!hub || !client) return;
+		track(() => hub.onSlash(payload));
 	};
 
 	app.register(async (scope) => {
@@ -592,6 +665,27 @@ export function registerSlackRoutes(
 				botUser && mention.startsWith(`<@${botUser}`) ? "" : mention,
 			)
 			.trim();
+		// A DM may be for the person's own HitchQuill rather than a task.
+		if (
+			isDirect &&
+			deps.hub &&
+			(await deps.hub.onDirect({
+				user,
+				channel,
+				ts,
+				...(typeof event.thread_ts === "string" && event.thread_ts
+					? { threadTs: event.thread_ts }
+					: {}),
+				text,
+			}))
+		)
+			return;
+		if (deps.asksAllowed && !(await deps.asksAllowed()))
+			return say(
+				channel,
+				threadTs,
+				"Asking for tasks in Slack is turned off by your admin.",
+			);
 		if (!deps.allow(`slack-ask:${user}`, SLACK_REQUESTS_PER_HOUR, 3_600_000))
 			return say(
 				channel,
@@ -750,7 +844,13 @@ export function registerSlackRoutes(
 		);
 	};
 
-	return { ...(client ? { client } : {}), idle, receiveEvent, receiveAction };
+	return {
+		...(client ? { client } : {}),
+		idle,
+		receiveEvent,
+		receiveAction,
+		receiveCommand,
+	};
 }
 
 /** What can be asked for here, shortly. */

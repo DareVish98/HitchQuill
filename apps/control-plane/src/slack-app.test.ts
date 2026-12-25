@@ -521,6 +521,7 @@ function harness(options: { slack?: boolean; socket?: boolean } = {}) {
 	const state = {
 		thread: [] as Array<{ ts: string; text: string }>,
 		model: '{"action":"none"}' as string | Error,
+		posted: 0,
 	};
 	const slackFetch = (async (
 		input: string | URL | Request,
@@ -540,7 +541,18 @@ function harness(options: { slack?: boolean; socket?: boolean } = {}) {
 				profile: { display_name: "Pat", email: "pat@example.test" },
 			};
 		if (method === "conversations.replies") answer.messages = state.thread;
-		if (method === "chat.postMessage") answer.ts = "900.1";
+		if (method === "chat.postMessage") {
+			state.posted += 1;
+			answer.ts = `900.${state.posted}`;
+			answer.channel = body.channel === "U1" ? "D1" : body.channel;
+		}
+		if (method === "users.lookupByEmail")
+			if (body.email === "alice@example.test")
+				answer.user = { id: "U1", profile: { display_name: "Alice" } };
+			else
+				return new Response(
+					JSON.stringify({ ok: false, error: "users_not_found" }),
+				);
 		if (method === "apps.connections.open")
 			answer.url = `wss://slack.example.test/link/${sockets.length}`;
 		return new Response(JSON.stringify(answer));
@@ -979,5 +991,272 @@ describe("the Slack routes", () => {
 		await h.event("Ev6", { ...mention("hi"), user: "UBOT" });
 		await h.event("Ev7", { ...mention("hi"), subtype: "message_changed" });
 		expect(h.posts()).toHaveLength(before);
+	});
+});
+
+describe("HitchQuill in a person's Slack", () => {
+	const PLACE = { placeId: "mac-1", name: "Mac", kind: "computer" };
+	const link = async (h: ReturnType<typeof harness>) => {
+		const asked = await h.app.inject({
+			method: "POST",
+			url: "/v1/slack/link",
+			headers: bearer("alice"),
+			payload: {},
+		});
+		expect(asked.json(), asked.body).toMatchObject({
+			pending: { sentTo: "Alice" },
+		});
+		const dm = h.slackCalls.find(
+			(call) =>
+				call.method === "chat.postMessage" &&
+				String(call.body.text).includes("code is"),
+		);
+		expect(dm?.body.channel).toBe("U1");
+		const code = /\*(\d{6})\*/.exec(String(dm?.body.text))?.[1] ?? "";
+		const wrong = await h.app.inject({
+			method: "POST",
+			url: "/v1/slack/link/confirm",
+			headers: bearer("alice"),
+			payload: { code: code === "000000" ? "111111" : "000000" },
+		});
+		expect(wrong.statusCode).toBe(400);
+		const right = await h.app.inject({
+			method: "POST",
+			url: "/v1/slack/link/confirm",
+			headers: bearer("alice"),
+			payload: { code },
+		});
+		expect(right.json(), right.body).toMatchObject({
+			available: true,
+			linked: { slackUserId: "U1", name: "Alice" },
+		});
+		return right.json() as { prefs: Record<string, unknown> };
+	};
+	const inbox = async (h: ReturnType<typeof harness>) => {
+		const response = await h.app.inject({
+			method: "POST",
+			url: "/v1/slack/inbox",
+			headers: bearer("alice"),
+			payload: { ...PLACE, waitSeconds: 0 },
+		});
+		expect(response.statusCode, response.body).toBe(200);
+		return response.json().commands as Array<{
+			id: string;
+			kind: string;
+			input: Record<string, unknown>;
+		}>;
+	};
+	const answer = (
+		h: ReturnType<typeof harness>,
+		id: string,
+		payload: Record<string, unknown>,
+	) =>
+		h.app.inject({
+			method: "POST",
+			url: `/v1/slack/inbox/${id}`,
+			headers: bearer("alice"),
+			payload,
+		});
+	const notify = (
+		h: ReturnType<typeof harness>,
+		extra: Record<string, unknown> = {},
+	) =>
+		h.app.inject({
+			method: "POST",
+			url: "/v1/slack/notify",
+			headers: bearer("alice"),
+			payload: {
+				placeId: PLACE.placeId,
+				placeName: PLACE.name,
+				placeKind: "computer",
+				away: true,
+				kind: "done",
+				sessionId: "s1",
+				folder: "/work/app",
+				title: "Fix the flaky test",
+				text: "Finished.",
+				...extra,
+			},
+		});
+
+	it("links by a code sent in Slack, and notifies in one thread per chat", async () => {
+		const h = harness();
+		// Before linking: nothing is sent.
+		expect((await notify(h)).json()).toMatchObject({ sent: false });
+		await link(h);
+		const first = await notify(h);
+		expect(first.json()).toEqual({ sent: true });
+		const second = await notify(h, { kind: "error", text: "Stopped." });
+		expect(second.json()).toEqual({ sent: true });
+		const posts = h.posts().slice(-2);
+		expect(posts[0]?.body.channel).toBe("U1");
+		expect(String(posts[0]?.body.text)).toContain("*Fix the flaky test* · Mac");
+		// The second goes in the first one's thread.
+		expect(posts[0]?.body.thread_ts).toBeUndefined();
+		expect(posts[1]?.body.thread_ts).toBe(`900.${h.state.posted - 1}`);
+		// A plan is off unless chosen.
+		expect((await notify(h, { kind: "plan" })).json()).toMatchObject({
+			sent: false,
+			reason: "not chosen",
+		});
+	});
+
+	it("approves from a button, through the person's own computer", async () => {
+		const h = harness();
+		await link(h);
+		await notify(h, {
+			kind: "approval",
+			text: "needs your approval.",
+			approval: { requestId: "req-1", runId: "run-1", summary: "rm -rf build" },
+		});
+		const blocks = h.posts().at(-1)?.body.blocks as Array<
+			Record<string, unknown>
+		>;
+		const buttons = (blocks?.[1]?.elements ?? []) as Array<
+			Record<string, unknown>
+		>;
+		expect(buttons.map((button) => button.action_id)).toEqual([
+			"hq_hub:approve",
+			"hq_hub:deny",
+		]);
+		// Someone else pressing it does nothing.
+		const press = (user: string) =>
+			h.action({
+				type: "block_actions",
+				user: { id: user },
+				channel: { id: "D1" },
+				message: { ts: "900.2", text: "*Fix the flaky test* · Mac" },
+				actions: [buttons[0]],
+			});
+		await press("U9");
+		expect(await inbox(h)).toEqual([]);
+		await press("U1");
+		const [command] = await inbox(h);
+		expect(command).toMatchObject({
+			kind: "decide",
+			input: {
+				sessionId: "s1",
+				runId: "run-1",
+				requestId: "req-1",
+				decision: "approve",
+				folder: "/work/app",
+			},
+		});
+		await answer(h, String(command?.id), { ok: true, result: {} });
+		const update = h.slackCalls.filter((call) => call.method === "chat.update");
+		expect(String(update.at(-1)?.body.text)).toContain("Approved from Slack");
+	});
+
+	it("answers what's running from a DM, and says when the computer is away", async () => {
+		const h = harness();
+		const me = await link(h);
+		const dm = (ts: string, text: string, threadTs?: string) =>
+			h.event(`Ev-${ts}`, {
+				type: "message",
+				channel_type: "im",
+				user: "U1",
+				channel: "D1",
+				ts,
+				text,
+				...(threadTs ? { thread_ts: threadTs } : {}),
+			});
+		await dm("100.1", "what's running?");
+		expect(String(h.posts().at(-1)?.body.text)).toContain(
+			"Use HitchQuill from Slack",
+		);
+		await h.app.inject({
+			method: "PUT",
+			url: "/v1/slack/prefs",
+			headers: bearer("alice"),
+			payload: { prefs: { ...me.prefs, remoteControl: true } },
+		});
+		await dm("100.2", "what's running?");
+		expect(String(h.posts().at(-1)?.body.text)).toContain(
+			"None of your HitchQuill places",
+		);
+		await inbox(h); // the computer is there now
+		await dm("100.3", "what's running?");
+		const [status] = await inbox(h);
+		expect(status?.kind).toBe("status");
+		await answer(h, String(status?.id), {
+			ok: true,
+			result: { chats: [{ title: "Fix it", folder: "app", state: "working" }] },
+		});
+		expect(String(h.posts().at(-1)?.body.text)).toContain("*On Mac:*");
+		// A reply in a chat's thread goes to that chat.
+		await notify(h);
+		const parent = h.posts().at(-1);
+		expect(parent?.body.thread_ts).toBeUndefined();
+		await dm("100.9", "also update the docs", `900.${h.state.posted}`);
+		const [say] = await inbox(h);
+		expect(say).toMatchObject({
+			kind: "say",
+			input: { sessionId: "s1", text: "also update the docs" },
+		});
+		// Nobody takes a request: it is answered after its time.
+		await dm("101.1", "stop the flaky one");
+		h.advance(91_000);
+		await h.app.slackHubSweep();
+		expect(String(h.posts().at(-1)?.body.text)).toContain("didn't answer");
+	});
+
+	it("stays quiet when an admin turned it off", async () => {
+		const h = harness();
+		await link(h);
+		await h.ops.putResource(
+			"tenant-1",
+			"slack-policy",
+			"default",
+			{ enabled: true, notifications: false },
+			"admin",
+		);
+		expect((await notify(h)).json()).toMatchObject({
+			sent: false,
+			reason: "off",
+		});
+		const me = await h.app.inject({
+			method: "GET",
+			url: "/v1/slack/me",
+			headers: bearer("alice"),
+		});
+		expect(me.json().policy).toMatchObject({
+			enabled: true,
+			notifications: false,
+		});
+		const admin = await h.app.inject({
+			method: "GET",
+			url: "/v1/admin/slack-policy",
+			headers: bearer("alice"),
+		});
+		expect(admin.statusCode).toBe(403);
+	});
+});
+
+describe("reading what Slack asks for", () => {
+	it("reads plain requests without a model", async () => {
+		const { plainIntent, inQuietHours, defaultSlackPrefs } = await import(
+			"./slack-hub.js"
+		);
+		expect(plainIntent("what's running?")).toEqual({ action: "status" });
+		expect(plainIntent("stop the flaky test chat")).toEqual({
+			action: "stop",
+			chat: "flaky test",
+		});
+		expect(plainIntent("start in app: fix the build")).toEqual({
+			action: "start",
+			folder: "app",
+			prompt: "fix the build",
+		});
+		expect(plainIntent(`review ${MR}`)).toEqual({ action: "task" });
+		expect(plainIntent("can you look at the logs")).toBeUndefined();
+		const prefs = defaultSlackPrefs();
+		prefs.quiet = {
+			enabled: true,
+			from: "22:00",
+			to: "08:00",
+			timeZone: "UTC",
+		};
+		expect(inQuietHours(prefs, new Date("2026-03-07T23:00:00Z"))).toBe(true);
+		expect(inQuietHours(prefs, new Date("2026-03-07T12:00:00Z"))).toBe(false);
 	});
 });

@@ -21,6 +21,7 @@ export const ADMIN_PAGES = [
 	["connectors", "Connectors", "The team's connector catalog"],
 	["cloud", "Cloud tasks", "What may run in the cloud"],
 	["memory", "Memory", "What HitchQuill may learn and keep"],
+	["slack", "Slack", "What HitchQuill may do in Slack"],
 	["health", "Health", "The server and its services"],
 	["budgets", "Budgets", "Usage limits and requests for more"],
 	["feedback", "Feedback", "Notes people sent, and replies"],

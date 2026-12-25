@@ -35,6 +35,7 @@ import { CloudTasks } from "./CloudTasks";
 import { DeveloperList } from "./DeveloperList";
 import { MemoryPolicy } from "./MemoryPolicy";
 import { ModelAccess } from "./ModelAccess";
+import { SlackPolicy } from "./SlackPolicy";
 import { Failure, useLoad } from "./shared";
 import {
 	BudgetQueue,
@@ -52,6 +53,7 @@ const PAGES = [
 	["connectors", "Connectors"],
 	["cloud", "Cloud tasks"],
 	["memory", "Memory"],
+	["slack", "Slack"],
 	["health", "Health"],
 	["budgets", "Budgets"],
 	["feedback", "Feedback"],
@@ -66,6 +68,7 @@ const PAGE_ICONS: Record<Page, IconName> = {
 	connectors: "plug",
 	cloud: "cloud",
 	memory: "memory",
+	slack: "chat",
 	health: "shield",
 	budgets: "chart",
 	feedback: "chat",
@@ -2019,7 +2022,8 @@ export function AdminApp({
 		page !== "budgets" &&
 		page !== "feedback" &&
 		page !== "cloud" &&
-		page !== "memory";
+		page !== "memory" &&
+		page !== "slack";
 	const onDays = useCallback((value: number) => setDays(value), []);
 	const content = (
 		<>
@@ -2032,6 +2036,7 @@ export function AdminApp({
 			{page === "connectors" ? <ConnectorsPage identity={identity} /> : null}
 			{page === "cloud" ? <CloudTasks identity={identity} /> : null}
 			{page === "memory" ? <MemoryPolicy identity={identity} /> : null}
+			{page === "slack" ? <SlackPolicy identity={identity} /> : null}
 			{page === "health" ? <HealthPage days={days} /> : null}
 			{page === "budgets" ? <BudgetsPage identity={identity} /> : null}
 			{page === "feedback" ? <FeedbackPage identity={identity} /> : null}

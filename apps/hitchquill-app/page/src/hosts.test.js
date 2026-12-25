@@ -121,6 +121,28 @@ describe("Hosts", () => {
 		});
 	});
 
+	it("draws headquarters from a computer when the first place is the cloud", async () => {
+		const cloud = fakeHost("cloud", "Cloud", "cloud", {
+			"headquarters.world": { from: "cloud" },
+			"library.list": { from: "cloud" },
+		});
+		const mac = fakeHost("mac", "Mac", "computer", {
+			"headquarters.world": { from: "mac" },
+		});
+		const hosts = new Hosts();
+		hosts.add(cloud.host);
+		expect(await hosts.request({ kind: "headquarters.world" })).toEqual({
+			from: "cloud",
+		});
+		hosts.add(mac.host);
+		expect(await hosts.request({ kind: "headquarters.world" })).toEqual({
+			from: "mac",
+		});
+		expect(await hosts.request({ kind: "library.list" })).toEqual({
+			from: "cloud",
+		});
+	});
+
 	it("keeps the sidebar when another host cannot answer", async () => {
 		const { hosts } = twoHosts(new Error("offline"));
 		const merged = await hosts.request({ kind: "workspace.list" });

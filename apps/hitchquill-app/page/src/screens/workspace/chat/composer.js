@@ -4,6 +4,7 @@
 // and the context ring.
 
 import {
+	chatCostLines,
 	detectSlashTrigger,
 	filterSuggestions,
 	groupModels,
@@ -78,6 +79,10 @@ export class Composer {
 		this.permissionChip = $("permission-chip");
 		this.effort = /** @type {HTMLSelectElement} */ ($("effort"));
 		this.effortRow = $("effort-row");
+		this.effortChoices = $("effort-choices");
+		this.makeDefault = /** @type {HTMLButtonElement} */ (
+			$("model-make-default")
+		);
 		this.modelLabel = $("model-label");
 		this.modelCurrent = $("model-current");
 		this.modelFilter = /** @type {HTMLInputElement} */ ($("model-filter"));
@@ -180,10 +185,11 @@ export class Composer {
 			);
 			void this.view.setPermission(this.permission.value);
 		});
-		this.effort.addEventListener(
-			"change",
-			() => void this.view.savePreferences(),
-		);
+		this.effort.addEventListener("change", () => {
+			this.showModel();
+			void this.view.savePreferences();
+		});
+		this.makeDefault.addEventListener("click", () => void this.saveDefault());
 		this.modelMenu?.addEventListener("toggle", () => {
 			if (!this.modelMenu.open) return;
 			this.modelFilter.value = "";
@@ -204,10 +210,13 @@ export class Composer {
 				this.prompt.focus();
 			}
 		});
-		this.cityChip.addEventListener(
-			"click",
-			() => void this.view.revealFolder(),
-		);
+		// A new chat's chip chooses where it works (Personal or a project);
+		// once the chat exists, it shows the folder.
+		this.cityChip.addEventListener("click", () => {
+			if (!this.view.sessionId && this.view.hooks?.pickProject)
+				this.view.hooks.pickProject(this.cityChip);
+			else void this.view.revealFolder();
+		});
 		this.ring.addEventListener("click", () =>
 			this.setPopover(this.popover.hidden),
 		);
@@ -659,24 +668,25 @@ export class Composer {
 			node.setAttribute("role", "option");
 			node.setAttribute("aria-selected", String(item.id === this.model));
 			const nice = modelDisplayName(item.id);
+			// One line a model: its name. The endpoint's id is on hover.
 			node.append(
 				el(
 					"span",
 					"model-option-name",
 					item.id === "auto"
-						? item.label || "Auto"
+						? "Auto"
 						: nice && nice !== item.id
 							? nice
 							: item.label || item.id,
 				),
 			);
-			const detail = [
-				nice !== item.id && item.id !== "auto" ? item.id : "",
-				item.description,
-			]
-				.filter(Boolean)
-				.join(" · ");
-			if (detail) node.append(el("span", "model-option-detail", detail));
+			if (item.id === "auto")
+				node.append(
+					el("span", "model-option-detail", "Picks a model per request"),
+				);
+			else node.title = item.id;
+			if (item.id === this.view.defaults?.model)
+				node.append(el("span", "model-option-default", "Default"));
 			node.addEventListener("click", () => {
 				this.setModel(item.id);
 				this.modelMenu.open = false;
@@ -714,12 +724,106 @@ export class Composer {
 				: shown && shown !== this.model
 					? shown
 					: item?.label || this.model;
-		this.modelLabel.textContent = label;
+		this.modelName = label;
 		this.modelCurrent.textContent = label;
-		const efforts = item?.efforts ?? [];
-		this.effortRow.hidden =
-			this.model === "auto" ||
-			(Array.isArray(efforts) && !efforts.length && Boolean(item));
+		// The levels the provider lists for this model, then the ones it
+		// reports when asked about this model alone.
+		this.showEfforts(this.model === "auto" ? [] : (item?.efforts ?? []));
+		if (this.model !== "auto") void this.askEfforts(this.model);
+	}
+
+	/** @param {string[]} levels */
+	showEfforts(levels) {
+		this.effortRow.hidden = !levels.length;
+		this.renderEfforts(levels);
+		this.showModel();
+	}
+
+	/** Ask the provider which effort levels a model takes. @param {string} model */
+	async askEfforts(model) {
+		/** @type {{ efforts?: string[] | null } | undefined} */
+		let answer;
+		try {
+			answer = await this.view.context.request("chat.modelEfforts", { model });
+		} catch {
+			return;
+		}
+		if (this.model !== model || !Array.isArray(answer?.efforts)) return;
+		const item = this.models?.find((entry) => entry.id === model);
+		if (item) item.efforts = answer.efforts;
+		this.showEfforts(answer.efforts);
+	}
+
+	/** The effort buttons, for the levels this model has. @param {string[]} levels */
+	renderEfforts(levels) {
+		const names = Object.fromEntries(
+			[...this.effort.options].map((option) => [option.value, option.text]),
+		);
+		if (!levels.includes(this.effort.value) && levels.length)
+			this.effort.value = levels.includes("medium")
+				? "medium"
+				: (levels[levels.length - 1] ?? this.effort.value);
+		this.effortChoices.replaceChildren(
+			...levels
+				.filter((level) => names[level])
+				.map((level) => {
+					const button = /** @type {HTMLButtonElement} */ (
+						el("button", "model-effort-choice", names[level])
+					);
+					button.type = "button";
+					button.setAttribute("role", "radio");
+					button.setAttribute(
+						"aria-checked",
+						String(level === this.effort.value),
+					);
+					button.addEventListener("click", () => {
+						this.effort.value = level;
+						for (const other of this.effortChoices.children)
+							other.setAttribute("aria-checked", String(other === button));
+						this.effort.dispatchEvent(new Event("change"));
+					});
+					return button;
+				}),
+		);
+	}
+
+	/** The chip (model · effort) and the Make default button. */
+	showModel() {
+		const effort = this.effortRow.hidden
+			? ""
+			: (this.effort.selectedOptions[0]?.text ?? "");
+		const name = this.modelName ?? "Auto";
+		this.modelLabel.textContent = effort ? `${name} · ${effort}` : name;
+		const defaults = this.view.defaults ?? {};
+		const same =
+			(defaults.model || "auto") === this.model &&
+			(this.effortRow.hidden || !defaults.effort
+				? true
+				: defaults.effort === this.effort.value);
+		this.makeDefault.disabled = same;
+		this.makeDefault.textContent = same
+			? "Default for new chats"
+			: "Make default";
+	}
+
+	/** This model and effort for every new chat. */
+	async saveDefault() {
+		const values = this.values();
+		try {
+			this.view.defaults = await this.view.context.request("chat.setDefaults", {
+				model: values.model,
+				...(values.effort ? { effort: values.effort } : {}),
+			});
+		} catch (error) {
+			this.view.context.toast?.(
+				`Couldn't make it the default: ${error instanceof Error ? error.message : String(error)}`,
+			);
+			return;
+		}
+		this.showModel();
+		this.view.context.toast?.(
+			`New chats start on ${this.modelLabel.textContent}.`,
+		);
 	}
 
 	/** Unrestricted is decided at the computer for a chat on a computer
@@ -752,8 +856,13 @@ export class Composer {
 
 	/** @param {{ model?: string, effort?: string, permissionMode?: string }} preferences */
 	applyPreferences(preferences = {}) {
-		this.setModel(preferences.model || "auto");
-		if (preferences.effort) this.effort.value = preferences.effort;
+		const defaults = this.view.defaults ?? {};
+		const model = preferences.model || defaults.model || "auto";
+		const effort =
+			preferences.effort ||
+			(model === defaults.model ? defaults.effort : undefined);
+		if (effort) this.effort.value = effort;
+		this.setModel(model);
 		this.setPermission(
 			preferences.permissionMode || this.view.defaultPermission,
 		);
@@ -774,6 +883,16 @@ export class Composer {
 		this.cityChip.hidden = !name;
 		this.cityChip.innerHTML = `${iconSvg("folder", { size: "sm" })}`;
 		this.cityChip.append(name);
+		if (!this.view.sessionId && this.view.hooks?.pickProject) {
+			this.cityChip.insertAdjacentHTML(
+				"beforeend",
+				iconSvg("caret-down", { size: "sm" }),
+			);
+			this.cityChip.title = "Choose where this chat works";
+			this.cityChip.setAttribute("aria-haspopup", "menu");
+			return;
+		}
+		this.cityChip.removeAttribute("aria-haspopup");
 		this.cityChip.title = inBrowserTab()
 			? `Working in ${name}. Click to copy its path.`
 			: `Working in ${name}. Click to show it in Finder.`;
@@ -824,6 +943,7 @@ export class Composer {
 	/** @param {any} usage */
 	setUsage(usage) {
 		if (!usage) return;
+		if (usage.chatCost) this.chatCost = usage.chatCost;
 		const limit = Number(usage.availableInputTokens);
 		if (!Number.isFinite(limit) || limit <= 0) return;
 		this.usage = usage.overhead
@@ -864,7 +984,23 @@ export class Composer {
 	setPopover(open) {
 		this.popover.hidden = !open;
 		this.ring.setAttribute("aria-expanded", String(open));
-		if (open) this.renderPopover();
+		if (open) {
+			this.renderPopover();
+			this.keepInside(this.popover);
+		}
+	}
+
+	/**
+	 * Slides a popover back inside the chat when the chat is narrow (side by
+	 * side with others), so no part of it is cut off.
+	 * @param {HTMLElement} popover
+	 */
+	keepInside(popover) {
+		popover.style.removeProperty("right");
+		const host = this.view.host.getBoundingClientRect();
+		const box = popover.getBoundingClientRect();
+		const over = host.left + 8 - box.left;
+		if (over > 0) popover.style.right = `${-over}px`;
 	}
 
 	renderPopover() {
@@ -885,34 +1021,84 @@ export class Composer {
 				"ctx-total",
 				business
 					? `${Math.round(numbers.percent)}% full`
-					: `${compactTokens(numbers.used)} / ${compactTokens(numbers.limit)}`,
+					: `${compactTokens(numbers.used)} / ${compactTokens(numbers.limit)} · ${Math.round(numbers.percent)}%`,
 			),
 		);
 		this.popover.append(head);
+		const limit = Math.max(1, numbers.limit);
+		const overhead = usage.overhead || {};
+		/** @type {Array<[string, string, number]>} */
+		const parts = /** @type {Array<[string, string, number]>} */ (
+			[
+				["messages", "Messages", usage.historyTokens],
+				["attachments", "Attachments", usage.attachmentTokens],
+				["tools", "System tools", overhead.toolTokens],
+				["mcp", "MCP tools", overhead.mcpTokens],
+				["skills", "Skills & agents", overhead.skillTokens],
+				[
+					"instructions",
+					"Project instructions",
+					(overhead.instructionTokens || 0) + (overhead.knowledgeTokens || 0),
+				],
+				["prompt", "System prompt", overhead.systemPromptTokens],
+			]
+				.map(([key, label, value]) => [key, label, Number(value) || 0])
+				.filter(([, , value]) => Number(value) > 0)
+		);
+		// The bar fills as the chat does, a colour a part, as Claude's does.
+		const bar = el("div", "ctx-bar");
+		bar.setAttribute("role", "meter");
+		bar.setAttribute("aria-label", "Context used");
+		bar.setAttribute("aria-valuemin", "0");
+		bar.setAttribute("aria-valuemax", "100");
+		bar.setAttribute("aria-valuenow", String(Math.round(numbers.percent)));
+		const segments = business
+			? [["messages", numbers.used]]
+			: parts.length
+				? parts.map(([key, , value]) => [key, value])
+				: [["messages", numbers.used]];
+		for (const [key, value] of segments) {
+			const segment = el("span");
+			segment.dataset.part = String(key);
+			segment.style.flexBasis = `${Math.max(0.4, (Number(value) / limit) * 100)}%`;
+			bar.append(segment);
+		}
+		this.popover.append(bar);
 		if (business)
 			this.popover.append(
 				el("p", "ctx-note", plainContextRingText(numbers.percent)),
 			);
 		else {
-			const overhead = usage.overhead || {};
-			const rows = [
-				["Messages", usage.historyTokens],
-				["Attachments", usage.attachmentTokens],
-				["System tools", overhead.toolTokens],
-				["MCP tools", overhead.mcpTokens],
-				["Skills & agents", overhead.skillTokens],
-				[
-					"Project instructions",
-					(overhead.instructionTokens || 0) + (overhead.knowledgeTokens || 0),
-				],
-				["System prompt", overhead.systemPromptTokens],
-			].filter(([, value]) => Number(value) > 0);
-			const list = el("dl", "ctx-list");
-			for (const [label, value] of rows)
-				list.append(
-					el("dt", undefined, String(label)),
-					el("dd", undefined, compactTokens(Number(value))),
+			const list = el("div", "ctx-rows");
+			const row = (
+				/** @type {string} */ key,
+				/** @type {string} */ label,
+				/** @type {number} */ value,
+				child = false,
+			) => {
+				const item = el("div", child ? "ctx-row ctx-child" : "ctx-row");
+				const swatch = el("i");
+				swatch.dataset.part = key;
+				item.append(
+					swatch,
+					el("span", undefined, label),
+					el("span", "ctx-num", compactTokens(value)),
+					el("span", "ctx-pct", `${((value / limit) * 100).toFixed(1)}%`),
 				);
+				list.append(item);
+			};
+			for (const [key, label, value] of parts) {
+				row(key, label, value);
+				if (key !== "messages") continue;
+				// What the messages are: the person's, the model's, tool output.
+				for (const [name, tokens] of [
+					["You", usage.historyUserTokens],
+					["Assistant", usage.historyAssistantTokens],
+					["Tool results", usage.historyToolTokens],
+				])
+					if (Number(tokens) > 0) row(key, String(name), Number(tokens), true);
+			}
+			row("free", "Free space", Math.max(0, limit - numbers.used));
 			this.popover.append(list);
 			this.popover.append(
 				el(
@@ -947,5 +1133,33 @@ export class Composer {
 		actions.append(compact);
 		if (this.view.business) actions.append(toggle);
 		this.popover.append(actions);
+		this.popover.append(this.costSection());
+	}
+
+	/** What this chat has cost, as the daemon adds it up (chat-cost.ts). */
+	costSection() {
+		const section = el("div", "ctx-cost");
+		section.append(el("strong", undefined, "This chat's cost"));
+		const lines = chatCostLines(this.chatCost);
+		if (!lines) {
+			section.append(el("div", "ctx-cost-line", "Nothing spent yet."));
+			return section;
+		}
+		section.dataset.level = lines.level;
+		section.append(el("div", "ctx-cost-spend", lines.spend));
+		if (lines.percent !== null) {
+			const meter = el("div", "ctx-cost-meter");
+			meter.setAttribute("aria-hidden", "true");
+			const fill = el("span");
+			fill.style.width = `${lines.percent}%`;
+			meter.append(fill);
+			section.append(meter);
+		}
+		const detail = this.view.business
+			? []
+			: [lines.cache, lines.subagents, lines.orchestration, lines.breaks];
+		for (const text of detail)
+			if (text) section.append(el("div", "ctx-cost-line", text));
+		return section;
 	}
 }

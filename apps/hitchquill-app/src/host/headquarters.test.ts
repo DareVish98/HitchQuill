@@ -474,6 +474,24 @@ describe("following a run", () => {
 });
 
 describe("the world", () => {
+	it("shows the Personal folder once, not as a second plain-folder city", async () => {
+		const listed = await sources.listCities({
+			roots: [],
+			looks: {},
+			clean: (value) => value as never,
+		});
+		vi.spyOn(sources, "listCities").mockResolvedValue([
+			...listed,
+			{ ...listed[0], key: HOME, name: "Personal" } as never,
+		]);
+		const { world } = await ask("headquarters.world", { fresh: true });
+		expect(world.cities.map((city: { key: string }) => city.key)).toEqual([
+			"personal",
+			SHOP_KEY,
+		]);
+		expect(world.here).toBe("personal");
+	});
+
 	it("lists every city with live counts", async () => {
 		const { world } = await ask("headquarters.world", {});
 		expect(world.cities.map((city: { key: string }) => city.key)).toEqual([

@@ -36,7 +36,7 @@ import {
 	supportDetails,
 	waitingIn,
 } from "./model.js";
-import { below, closePopover, showPopover } from "./popover.js";
+import { above, below, closePopover, showPopover } from "./popover.js";
 import { installListStyles } from "./styles.js";
 
 /** @typedef {import("../../../context.js").ScreenContext} ScreenContext */
@@ -49,6 +49,7 @@ import { installListStyles } from "./styles.js";
 /**
  * @typedef {{
  *   open: (chat: Chat) => void,
+ *   openSide?: (chat: Chat) => void,
  *   newChat: (where: { city: City, folderId?: string }) => void,
  *   current: () => { sessionId?: string, folder?: string },
  *   renamed: (chat: Chat, title: string) => void,
@@ -424,6 +425,51 @@ export class ChatList {
 		});
 	}
 
+	/** Where a new chat works, from its folder chip: Personal and each
+	 * project, by place when there are several, and adding one.
+	 * @param {HTMLElement} anchor @param {string | undefined} folder */
+	showProjectMenu(anchor, folder) {
+		const cities = orderCities(this.data?.cities ?? [], []);
+		const places = new Set(
+			cities.map((city) => /** @type {any} */ (city).host ?? ""),
+		);
+		/** @type {PopoverItem[]} */
+		const items = [];
+		const where = (/** @type {any} */ city) =>
+			places.size < 2
+				? city.personal
+					? "No project"
+					: ""
+				: city.environment === "cloud"
+					? "Cloud"
+					: city.environmentName || "This computer";
+		for (const city of [
+			...cities.filter((item) => item.personal),
+			...cities.filter((item) => !item.personal && !item.locked),
+		]) {
+			const place = where(city);
+			items.push({
+				label: place
+					? `${city.personal ? "Personal" : city.name} · ${place}`
+					: city.personal
+						? "Personal"
+						: city.name,
+				description: city.personal
+					? "Chats that belong to no project"
+					: (city.folder ?? city.name),
+				swatch: city.accent || "var(--t-accent)",
+				checked: Boolean(folder) && city.folder === folder,
+				run: () => this.newChat(city),
+			});
+		}
+		const adding = this.addItems();
+		if (adding.length) items.push({ separator: true }, ...adding);
+		showPopover(this.root, above(anchor), items, {
+			label: "Where this chat works",
+			returnFocus: anchor,
+		});
+	}
+
 	/** The city a new folder goes in: the active folder's, else New's. */
 	folderCity() {
 		const key = this.activeFolder?.city;
@@ -706,6 +752,14 @@ export class ChatList {
 		/** @type {PopoverItem[]} */
 		const items = [
 			{ label: "Open", run: () => this.open(chat) },
+			...(this.hooks.openSide
+				? [
+						{
+							label: "Open to the Side",
+							run: () => this.hooks.openSide?.(chat),
+						},
+					]
+				: []),
 			{
 				label: pinned ? "Unpin" : "Pin to Top",
 				run: () => void this.pin(chat, !pinned),
@@ -2031,13 +2085,19 @@ export class ChatList {
 			const where = element(
 				"span",
 				offline ? "city-tag city-place city-offline" : "city-tag city-place",
-				/** @type {any} */ (city).environment === "cloud" ? "Cloud" : place,
+				/** @type {any} */ (city).environment === "cloud"
+					? "Cloud"
+					: place === "This computer"
+						? place
+						: `💻 ${place}`,
 			);
 			where.title = offline
 				? "This computer is off. Its chats show from the copy on the server, read-only."
 				: /** @type {any} */ (city).environment === "cloud"
 					? "Runs on the team server, with your computer off too"
-					: `Runs on ${place}`;
+					: place === "This computer"
+						? "Runs on this computer"
+						: `Runs on your computer “${place}” (its name in System Settings)`;
 			trail.append(where);
 		}
 		if (city.personal) trail.append(element("span", "city-tag", "No project"));

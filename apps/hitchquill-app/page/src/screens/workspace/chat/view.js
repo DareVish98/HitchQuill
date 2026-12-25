@@ -122,6 +122,11 @@ export class ChatView {
 		try {
 			const settings = await this.context.request("chat.settings", {});
 			this.grantMinutes = Number(settings.grantMinutes) || 30;
+			this.defaults =
+				settings.defaults && typeof settings.defaults === "object"
+					? settings.defaults
+					: {};
+			if (!this.sessionId) this.composer.applyPreferences({});
 			const business = settings.edition === "business";
 			if (business !== this.business) {
 				this.business = business;

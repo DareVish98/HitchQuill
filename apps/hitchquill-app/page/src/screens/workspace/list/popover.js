@@ -15,7 +15,7 @@ export function closePopover() {
 
 /**
  * @param {HTMLElement} host Where the menu is put (inside the list, for its styles).
- * @param {{ x: number, y: number }} at
+ * @param {{ x: number, y: number, up?: boolean }} at (up: the menu ends at y)
  * @param {PopoverItem[]} items
  * @param {{ label?: string, returnFocus?: HTMLElement | null }} [options]
  */
@@ -84,7 +84,8 @@ export function showPopover(host, at, items, options = {}) {
 	const width = view?.innerWidth ?? 9999;
 	const height = view?.innerHeight ?? 9999;
 	menu.style.left = `${Math.max(4, Math.min(at.x, width - bounds.width - 4))}px`;
-	menu.style.top = `${Math.max(4, Math.min(at.y, height - bounds.height - 4))}px`;
+	const top = at.up ? at.y - bounds.height : at.y;
+	menu.style.top = `${Math.max(4, Math.min(top, height - bounds.height - 4))}px`;
 	const enabled = () => rows.filter((row) => !row.disabled);
 	(
 		rows.find((row) => row.getAttribute("aria-checked") === "true") ||
@@ -140,4 +141,11 @@ export function showPopover(host, at, items, options = {}) {
 export function below(anchor) {
 	const bounds = anchor.getBoundingClientRect();
 	return { x: bounds.left, y: bounds.bottom + 2 };
+}
+
+/** Over a button (one near the bottom, like the composer's), lined up with
+ * its left edge. @param {HTMLElement} anchor */
+export function above(anchor) {
+	const bounds = anchor.getBoundingClientRect();
+	return { x: bounds.left, y: bounds.top - 4, up: true };
 }

@@ -38,6 +38,11 @@ export type HostContext = {
 	/** Where this host runs: a person's computer (the app, or the headless
 	 * host on a dev box) or their cloud workspace on the team server. */
 	environment?: { kind: "cloud" | "computer"; name: string };
+	/** In a cloud workspace: the server's model proxy as a provider, for
+	 * listing models (the daemon uses it the same way). */
+	modelProxyProfile?: () => Promise<
+		{ workspaceUrl: string; token: string } | undefined
+	>;
 	/** A cloud workspace's own ties to the team server
 	 * (docs/design/cloud-workspace.md); absent on a computer. */
 	cloud?: CloudWorkspace;

@@ -1,12 +1,12 @@
-// Workspace: the chat list of every project (list/sidebar.js), the chat
-// (chat/view.js) and the review pane (review/pane.js) beside it. With no chat
-// to show, the chat's column says so and offers New chat, as HitchQuill
-// Code's empty Workspace does.
+// Workspace: the chat list of every project (list/sidebar.js), the chats
+// (chat/view.js, side by side in panes.js) and the review pane
+// (review/pane.js) beside them. With no chat to show, the chat's column says
+// so and offers New chat, as HitchQuill Code's empty Workspace does.
 import "./workspace.css";
 import { iconSvg } from "@media/icons.mjs";
 import { element } from "../../dom.js";
-import { ChatView } from "./chat/view.js";
 import { ChatList } from "./list/sidebar.js";
+import { CHAT_TYPE, ChatPanes } from "./panes.js";
 import { ReviewPane } from "./review/pane.js";
 
 /** @typedef {import("../../context.js").ScreenContext} ScreenContext */
@@ -36,7 +36,7 @@ class Workspace {
 		this.context = context;
 		root.classList.add("workspace");
 		const side = element("aside", "ws-chats");
-		this.chatColumn = element("section", "ws-chat-column");
+		this.chatColumn = element("div", "ws-chat-area");
 		this.empty = this.emptyPane();
 		const review = element("aside", "ws-review");
 		root.append(side, this.chatColumn, this.empty, review);
@@ -58,22 +58,42 @@ class Workspace {
 					...(folderId ? { filing: true } : {}),
 				});
 			},
+			openSide: (chat) => {
+				this.showEmpty(false);
+				void this.panes.openSide(chat.id);
+			},
 			current: () => (this.showingEmpty ? {} : this.openChat()),
 			renamed: (chat, title) => {
-				if (this.openChat().sessionId === chat.id)
-					this.chat.title.textContent = title;
+				const pane = this.panes.paneOf(chat.id);
+				if (pane) pane.view.title.textContent = title;
 			},
 			deleting: (chat) => {
+				if (this.panes.split) this.panes.closeChat(chat.id);
 				if (this.openChat().sessionId === chat.id) this.showEmpty(true);
 				if (localStorage.getItem(LAST_KEY) === chat.id)
 					localStorage.removeItem(LAST_KEY);
 			},
 			loaded: () => this.syncTitle(),
 		});
-		this.chat = new ChatView(this.chatColumn, context, {
-			onChange: () => void this.chatChanged(),
-		});
 		this.review = new ReviewPane(review, context);
+		this.panes = new ChatPanes(this.chatColumn, context, {
+			changed: (view) => void this.chatChanged(view),
+			focused: (view) => {
+				if (this.showingEmpty) return;
+				const { sessionId } = view.current;
+				if (sessionId) localStorage.setItem(LAST_KEY, sessionId);
+				this.review.show(view.current);
+				this.list.refresh();
+			},
+			pickProject: (anchor, view) =>
+				this.list.showProjectMenu(anchor, view.folder),
+			chatFolder: (sessionId) => this.list.find(sessionId)?.folder,
+		});
+	}
+
+	/** The chat the list, review pane and New chat act on. */
+	get chat() {
+		return this.panes.view;
 	}
 
 	/** Drag handles on the chat list's and the review pane's inner edges: the
@@ -161,7 +181,7 @@ class Workspace {
 
 	dispose() {
 		this.list.dispose();
-		this.chat.dispose();
+		this.panes.dispose();
 		this.review.dispose();
 	}
 
@@ -175,6 +195,23 @@ class Workspace {
 		start.innerHTML = iconSvg("plus", { size: "sm" });
 		start.append("New chat");
 		start.addEventListener("click", () => this.list.newChat());
+		// A chat dragged from the list opens here.
+		pane.addEventListener("dragover", (event) => {
+			if (![...(event.dataTransfer?.types ?? [])].includes(CHAT_TYPE)) return;
+			event.preventDefault();
+			pane.classList.add("ws-empty-drop");
+		});
+		pane.addEventListener("dragleave", () =>
+			pane.classList.remove("ws-empty-drop"),
+		);
+		pane.addEventListener("drop", (event) => {
+			pane.classList.remove("ws-empty-drop");
+			const id = event.dataTransfer?.getData(CHAT_TYPE);
+			if (!id) return;
+			event.preventDefault();
+			const chat = this.list.find(id);
+			if (chat) this.list.open(chat);
+		});
 		pane.append(
 			element("h1", "", "Open a chat"),
 			element("p", "", "Choose a conversation or start a new one."),
@@ -201,7 +238,11 @@ class Workspace {
 			void this.list.load();
 		} else await this.list.load();
 		if (arg?.newChat || arg?.sessionId) await this.apply(arg);
-		else {
+		else if (await this.panes.restore((id) => Boolean(this.list.find(id)))) {
+			this.showEmpty(false);
+			this.review.show(this.openChat());
+			this.list.refresh();
+		} else {
 			// Coming back to Workspace shows the chat that was open last.
 			const last = localStorage.getItem(LAST_KEY);
 			const chat = last ? this.list.find(last) : undefined;
@@ -222,22 +263,29 @@ class Workspace {
 			const folder = arg.folder ?? this.list.find(arg.sessionId)?.folder;
 			this.fileNext = undefined;
 			this.showEmpty(false);
-			await this.chat.open({
-				sessionId: arg.sessionId,
-				...(folder ? { folder } : {}),
-			});
+			// Already open in a pane: that pane comes forward.
+			const shown = this.panes.paneOf(arg.sessionId);
+			if (shown) this.panes.focus(shown);
+			else
+				await this.chat.open({
+					sessionId: arg.sessionId,
+					...(folder ? { folder } : {}),
+				});
 			localStorage.setItem(LAST_KEY, arg.sessionId);
+			this.panes.save();
 		}
 		if (!this.showingEmpty) this.review.show(this.openChat());
 		this.list.refresh();
 		this.syncTitle();
 	}
 
-	/** The chat was created, renamed or finished. */
-	async chatChanged() {
-		const { sessionId } = this.openChat();
-		if (sessionId) localStorage.setItem(LAST_KEY, sessionId);
-		const filing = this.fileNext;
+	/** A chat was created, renamed or finished. @param {import("./chat/view.js").ChatView} [view] */
+	async chatChanged(view = this.chat) {
+		const { sessionId } = view.current;
+		if (view === this.chat && sessionId)
+			localStorage.setItem(LAST_KEY, sessionId);
+		this.panes.save();
+		const filing = view === this.chat ? this.fileNext : undefined;
 		if (sessionId && filing) {
 			this.fileNext = undefined;
 			await this.context

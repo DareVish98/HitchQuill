@@ -305,6 +305,14 @@ const usage = (history) => ({
 		instructionTokens: 1400,
 		systemPromptTokens: 3200,
 	},
+	chatCost: {
+		spentUsd: 0.42 + history / 100_000,
+		calls: 6,
+		approximate: true,
+		cacheHitRate: 0.91,
+		subagentUsd: 0.08,
+		subagentCalls: 2,
+	},
 });
 
 class Run {
@@ -940,10 +948,14 @@ const summary = ({
 	isRunning: Boolean(chat.activeRunId),
 });
 
+// The app shows everyone the developer chat; the business one stays
+// reachable here for its own checks.
 const edition = () =>
-	globalThis.localStorage?.getItem("hq.preview.chatEdition") === "developer"
-		? "developer"
-		: "business";
+	globalThis.localStorage?.getItem("hq.preview.chatEdition") === "business"
+		? "business"
+		: "developer";
+/** "Make default"'s model and effort. @type {{ model?: string, effort?: string }} */
+let chatDefaults = {};
 
 export const chatHandlers = {
 	"chat.list": () => chats.map(summary),
@@ -1165,7 +1177,7 @@ export const chatHandlers = {
 			id: "deterministic-fake",
 			label: "Preview model",
 			description: "Made-up answers",
-			efforts: ["low", "medium", "high"],
+			efforts: [],
 		},
 		{
 			id: "example/fast-model",
@@ -1293,5 +1305,23 @@ export const chatHandlers = {
 	"chat.restore": () => ({ restored: true }),
 	"chat.nextPrompt": () => ({ text: "Turn this into a checklist I can share" }),
 	"chat.revealFolder": () => ({ ok: true }),
-	"chat.settings": () => ({ edition: edition(), grantMinutes }),
+	"chat.settings": () => ({
+		edition: edition(),
+		grantMinutes,
+		defaults: chatDefaults,
+	}),
+	// What the provider says each model takes, asked when it's picked.
+	"chat.modelEfforts": (/** @type {any} */ input) => ({
+		efforts:
+			input.model === "deterministic-fake"
+				? ["low", "medium", "high", "xhigh", "max"]
+				: [],
+	}),
+	"chat.setDefaults": (/** @type {any} */ input) => {
+		chatDefaults = {
+			model: String(input.model),
+			...(input.effort ? { effort: String(input.effort) } : {}),
+		};
+		return chatDefaults;
+	},
 };

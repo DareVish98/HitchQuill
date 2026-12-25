@@ -21,6 +21,7 @@ import {
 import {
 	closingTextFromLog,
 	RecentKeys,
+	slackConfigFromEnvironment,
 	verifySlackSignature,
 } from "./slack-app.js";
 import {
@@ -466,7 +467,32 @@ const jobConfig: RemoteJobConfig = {
 let current: FastifyInstance | undefined;
 afterEach(async () => current?.close());
 
-function harness(options: { slack?: boolean } = {}) {
+/** A stand-in for Slack's end of a Socket Mode connection. */
+class FakeSocket {
+	sent: string[] = [];
+	closed = false;
+	private listeners = new Map<string, Array<(value?: unknown) => void>>();
+	constructor(readonly url: string) {}
+	on(event: string, listener: (value?: unknown) => void) {
+		this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener]);
+		return this;
+	}
+	emit(event: string, value?: unknown) {
+		for (const listener of this.listeners.get(event) ?? []) listener(value);
+	}
+	deliver(envelope: Record<string, unknown>) {
+		this.emit("message", Buffer.from(JSON.stringify(envelope)));
+	}
+	send(data: string) {
+		this.sent.push(data);
+	}
+	close() {
+		this.closed = true;
+	}
+}
+
+function harness(options: { slack?: boolean; socket?: boolean } = {}) {
+	const sockets: FakeSocket[] = [];
 	const jobs: Array<Record<string, unknown>> = [];
 	const secrets: unknown[] = [];
 	const ops = new InMemoryOperationalRepository();
@@ -515,6 +541,8 @@ function harness(options: { slack?: boolean } = {}) {
 			};
 		if (method === "conversations.replies") answer.messages = state.thread;
 		if (method === "chat.postMessage") answer.ts = "900.1";
+		if (method === "apps.connections.open")
+			answer.url = `wss://slack.example.test/link/${sockets.length}`;
 		return new Response(JSON.stringify(answer));
 	}) as typeof fetch;
 	const modelFetch = (async () => {
@@ -547,10 +575,17 @@ function harness(options: { slack?: boolean } = {}) {
 				: {
 						config: {
 							botToken: "xoxb-test",
-							signingSecret: SECRET,
+							...(options.socket
+								? { appToken: "xapp-test" }
+								: { signingSecret: SECRET }),
 							intentModel: "small-model",
 						},
 						fetch: slackFetch,
+						connect: (url: string) => {
+							const socket = new FakeSocket(url);
+							sockets.push(socket);
+							return socket;
+						},
 					},
 		now: () => new Date(clock),
 	});
@@ -617,6 +652,7 @@ function harness(options: { slack?: boolean } = {}) {
 		slackCalls.filter((call) => call.method === "chat.postMessage");
 	return {
 		app,
+		sockets,
 		jobs,
 		secrets,
 		ops,
@@ -641,6 +677,92 @@ const mention = (text: string, extra: Record<string, unknown> = {}) => ({
 	ts: `${Math.random()}`.slice(2, 12),
 	text: `<@UBOT> ${text}`,
 	...extra,
+});
+
+describe("Slack settings", () => {
+	it("needs the bot token and an app token or a signing secret", () => {
+		expect(slackConfigFromEnvironment({ SLACK_BOT_TOKEN: "xoxb" })).toBe(
+			undefined,
+		);
+		expect(
+			slackConfigFromEnvironment({ SLACK_APP_TOKEN: "xapp" }),
+		).toBeUndefined();
+		expect(
+			slackConfigFromEnvironment({
+				SLACK_BOT_TOKEN: "xoxb",
+				SLACK_APP_TOKEN: " xapp ",
+			}),
+		).toEqual({
+			botToken: "xoxb",
+			appToken: "xapp",
+			intentModel: "databricks-claude-haiku-5-5",
+		});
+		expect(
+			slackConfigFromEnvironment({
+				SLACK_BOT_TOKEN: "xoxb",
+				SLACK_SIGNING_SECRET: "s",
+			}),
+		).toMatchObject({ signingSecret: "s" });
+	});
+});
+
+describe("Slack over Socket Mode", () => {
+	const waitFor = async (check: () => boolean) => {
+		for (let i = 0; i < 100 && !check(); i++)
+			await new Promise((resolve) => setTimeout(resolve, 5));
+		expect(check()).toBe(true);
+	};
+
+	it("takes events over the socket, acknowledges each, and keeps the routes off", async () => {
+		const h = harness({ socket: true });
+		await h.app.ready();
+		await waitFor(() => h.sockets.length === 1);
+		const off = await h.app.inject({
+			method: "POST",
+			url: "/v1/slack/events",
+			headers: { "content-type": "application/json" },
+			payload: "{}",
+		});
+		expect(off.statusCode).toBe(404);
+		const task = await h.createTask();
+		h.state.model = `{"action":"run","taskId":"${task.id}","mr":"${MR}"}`;
+		const socket = h.sockets[0] as FakeSocket;
+		socket.deliver({ type: "hello" });
+		const envelope = {
+			envelope_id: "env-1",
+			type: "events_api",
+			payload: {
+				type: "event_callback",
+				event_id: "EvS1",
+				authorizations: [{ user_id: "UBOT" }],
+				event: mention(`review ${MR}`),
+			},
+		};
+		socket.deliver(envelope);
+		expect(socket.sent).toEqual(['{"envelope_id":"env-1"}']);
+		await h.app.slackIdle();
+		expect(h.jobs).toHaveLength(1);
+		expect(String(h.posts().at(-1)?.body.text)).toContain("On it — *Review*");
+		// Slack sends it again when an ack is late: it is worked once.
+		socket.deliver({ ...envelope, envelope_id: "env-2" });
+		await h.app.slackIdle();
+		expect(h.jobs).toHaveLength(1);
+		expect(socket.sent).toHaveLength(2);
+	});
+
+	it("opens a new socket when Slack says goodbye, and closes it with the app", async () => {
+		const h = harness({ socket: true });
+		await h.app.ready();
+		await waitFor(() => h.sockets.length === 1);
+		(h.sockets[0] as FakeSocket).deliver({
+			type: "disconnect",
+			reason: "refresh_requested",
+		});
+		expect((h.sockets[0] as FakeSocket).closed).toBe(true);
+		await waitFor(() => h.sockets.length === 2);
+		await h.app.close();
+		expect((h.sockets[1] as FakeSocket).closed).toBe(true);
+	}, 10_000);
 });
 
 describe("the Slack routes", () => {

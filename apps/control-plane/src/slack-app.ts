@@ -5,11 +5,16 @@
  * server starts a cloud run of the task as its owner, and the result is posted
  * back in the thread when the run ends.
  *
- * Slack signs every request with the app's signing secret; nothing else is
- * trusted. Off (the routes answer 404) unless SLACK_BOT_TOKEN and
- * SLACK_SIGNING_SECRET are both set.
+ * Events arrive one of two ways. With SLACK_APP_TOKEN (an xapp- token with
+ * connections:write) the server opens a Socket Mode connection to Slack
+ * (slack-socket.ts) and needs no public address. With SLACK_SIGNING_SECRET
+ * Slack posts to /v1/slack/events and /v1/slack/actions, and each request
+ * must carry the app's signature; nothing else is trusted. Off unless
+ * SLACK_BOT_TOKEN and one of the two are set; the routes answer 404 without
+ * a signing secret.
  *
- * Bot scopes used: app_mentions:read, chat:write, reactions:write,
+ * Bot scopes used: app_mentions:read, chat:write, reactions:write (optional:
+ * the 👀 on a request is left out without it),
  * users:read (users:read.email for the address), channels:history,
  * groups:history, im:history, mpim:history (to read the thread).
  * Events: app_mention, message.im. Interactivity: on, to /v1/slack/actions.
@@ -38,7 +43,10 @@ const ACTION_PREFIX = "hq_run";
 
 export type SlackConfig = {
 	botToken: string;
-	signingSecret: string;
+	/** Checks requests posted to the HTTP routes (off without it). */
+	signingSecret?: string;
+	/** An app-level token: events come over a Socket Mode connection. */
+	appToken?: string;
 	/** The serving endpoint the intent is worked out with. */
 	intentModel: string;
 	/** Only this tenant's tasks may be asked for (default: every tenant's). */
@@ -51,10 +59,12 @@ export function slackConfigFromEnvironment(
 ): SlackConfig | undefined {
 	const botToken = env.SLACK_BOT_TOKEN?.trim();
 	const signingSecret = env.SLACK_SIGNING_SECRET?.trim();
-	if (!botToken || !signingSecret) return undefined;
+	const appToken = env.SLACK_APP_TOKEN?.trim();
+	if (!botToken || (!signingSecret && !appToken)) return undefined;
 	return {
 		botToken,
-		signingSecret,
+		...(signingSecret ? { signingSecret } : {}),
+		...(appToken ? { appToken } : {}),
 		intentModel: env.SLACK_INTENT_MODEL?.trim() || DEFAULT_SLACK_INTENT_MODEL,
 		...(env.SLACK_TENANT_ID?.trim()
 			? { tenantId: env.SLACK_TENANT_ID.trim() }
@@ -360,6 +370,10 @@ export function registerSlackRoutes(
 	client?: SlackClient;
 	/** Resolves when every request being worked on is done (tests). */
 	idle(): Promise<void>;
+	/** Works an Events API body (from either way in); never throws. */
+	receiveEvent(body: Record<string, unknown>): void;
+	/** Works an interactivity payload (from either way in); never throws. */
+	receiveAction(payload: Record<string, unknown>): void;
 } {
 	const pending = new Set<Promise<void>>();
 	const idle = async () => {
@@ -383,6 +397,27 @@ export function registerSlackRoutes(
 		pending.add(promise);
 	};
 
+	const receiveEvent = (body: Record<string, unknown>) => {
+		if (!deps || !client || body.type !== "event_callback") return;
+		// Slack retries a delivery it thinks failed; each is worked once.
+		const eventId = typeof body.event_id === "string" ? body.event_id : "";
+		if (!eventId || !recent.add(`event:${eventId}`, deps.now().getTime()))
+			return;
+		const event = (body.event ?? {}) as Record<string, unknown>;
+		const authorizations = Array.isArray(body.authorizations)
+			? (body.authorizations as Array<Record<string, unknown>>)
+			: [];
+		const fromAuth = authorizations.find(
+			(item) => typeof item?.user_id === "string",
+		)?.user_id as string | undefined;
+		if (fromAuth) botUser = fromAuth;
+		track(() => handleEvent(event, eventId));
+	};
+	const receiveAction = (payload: Record<string, unknown>) => {
+		if (!deps || !client || payload.type !== "block_actions") return;
+		track(() => handleAction(payload));
+	};
+
 	app.register(async (scope) => {
 		// Slack's signature is over the bytes as sent: keep them.
 		scope.removeAllContentTypeParsers();
@@ -395,7 +430,7 @@ export function registerSlackRoutes(
 			headers: Record<string, unknown>;
 			body: unknown;
 		}): Buffer | undefined => {
-			if (!deps) return undefined;
+			if (!deps?.config.signingSecret) return undefined;
 			const raw = Buffer.isBuffer(request.body)
 				? request.body
 				: Buffer.from(typeof request.body === "string" ? request.body : "");
@@ -415,7 +450,8 @@ export function registerSlackRoutes(
 		};
 
 		scope.post("/v1/slack/events", async (request, reply) => {
-			if (!deps || !client) return reply.code(404).send({ error: "not found" });
+			if (!deps?.config.signingSecret || !client)
+				return reply.code(404).send({ error: "not found" });
 			const raw = verified(request);
 			if (!raw) return reply.code(401).send({ error: "bad signature" });
 			let body: Record<string, unknown>;
@@ -426,26 +462,13 @@ export function registerSlackRoutes(
 			}
 			if (body.type === "url_verification")
 				return reply.send({ challenge: String(body.challenge ?? "") });
-			if (body.type !== "event_callback") return reply.code(200).send();
-			// Slack retries a delivery it thinks failed; each is worked once.
-			const eventId = typeof body.event_id === "string" ? body.event_id : "";
-			const at = deps.now().getTime();
-			if (!eventId || !recent.add(`event:${eventId}`, at))
-				return reply.code(200).send();
-			const event = (body.event ?? {}) as Record<string, unknown>;
-			const authorizations = Array.isArray(body.authorizations)
-				? (body.authorizations as Array<Record<string, unknown>>)
-				: [];
-			const fromAuth = authorizations.find(
-				(item) => typeof item?.user_id === "string",
-			)?.user_id as string | undefined;
-			if (fromAuth) botUser = fromAuth;
-			track(() => handleEvent(event, eventId));
+			receiveEvent(body);
 			return reply.code(200).send();
 		});
 
 		scope.post("/v1/slack/actions", async (request, reply) => {
-			if (!deps || !client) return reply.code(404).send({ error: "not found" });
+			if (!deps?.config.signingSecret || !client)
+				return reply.code(404).send({ error: "not found" });
 			const raw = verified(request);
 			if (!raw) return reply.code(401).send({ error: "bad signature" });
 			let payload: Record<string, unknown>;
@@ -456,8 +479,7 @@ export function registerSlackRoutes(
 			} catch {
 				return reply.code(400).send({ error: "no payload" });
 			}
-			if (payload.type !== "block_actions") return reply.code(200).send();
-			track(() => handleAction(payload));
+			receiveAction(payload);
 			return reply.code(200).send();
 		});
 	});
@@ -728,7 +750,7 @@ export function registerSlackRoutes(
 		);
 	};
 
-	return { ...(client ? { client } : {}), idle };
+	return { ...(client ? { client } : {}), idle, receiveEvent, receiveAction };
 }
 
 /** What can be asked for here, shortly. */

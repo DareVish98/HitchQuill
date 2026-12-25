@@ -207,6 +207,7 @@ import {
 	slackResultText,
 } from "./slack-app.js";
 import { completionText } from "./slack-intent.js";
+import { SlackSocket, type SocketLike } from "./slack-socket.js";
 import {
 	BUNDLE_DEFAULT_RETENTION_DAYS,
 	BUNDLE_OWNER_DEFAULT_MAX_BYTES,
@@ -1096,9 +1097,14 @@ export function createApp(
 		 * changes and refusals; HITCHQUILL_AUDIT_READS=true turns reads on). */
 		auditReads?: boolean;
 		/** Asking for tasks in Slack. Defaults to the environment
-		 * (SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET, SLACK_INTENT_MODEL); null
+		 * (SLACK_BOT_TOKEN with SLACK_APP_TOKEN or SLACK_SIGNING_SECRET, SLACK_INTENT_MODEL); null
 		 * turns it off. `fetch` is how Slack is called (a test seam). */
-		slack?: { config?: SlackConfig | null; fetch?: typeof fetch };
+		slack?: {
+			config?: SlackConfig | null;
+			fetch?: typeof fetch;
+			/** Opens the Socket Mode connection (tests: a fake). */
+			connect?: (url: string) => SocketLike;
+		};
 	} = {},
 ): FastifyInstance {
 	const app = Fastify({
@@ -5196,6 +5202,19 @@ export function createApp(
 			: undefined,
 	);
 	app.decorate("slackIdle", () => slack.idle());
+	// With an app-level token, events come over Socket Mode: no public route.
+	if (slackOn && slackConfig?.appToken) {
+		const socket = new SlackSocket({
+			appToken: slackConfig.appToken,
+			onEvent: slack.receiveEvent,
+			onAction: slack.receiveAction,
+			log: app.log,
+			...(options.slack?.fetch ? { fetch: options.slack.fetch } : {}),
+			...(options.slack?.connect ? { connect: options.slack.connect } : {}),
+		});
+		app.addHook("onReady", async () => socket.start());
+		app.addHook("onClose", async () => socket.stop());
+	}
 	/** Posts how a Slack-asked run ended into its thread, once. Never throws. */
 	answerInSlack = async (tenantId, ownerUserId, run, outcome, remote) => {
 		try {

@@ -49,6 +49,13 @@ export function isAdminOnly(
 /** Routes any signed-in user may mutate (everything else needs the operator
  * role). Matched on the route pattern, never on the raw URL. */
 const USER_MUTATION_ROUTES = new Set([
+	// HitchQuill in the person's own Slack (slack-hub.ts).
+	"/v1/slack/link",
+	"/v1/slack/link/confirm",
+	"/v1/slack/prefs",
+	"/v1/slack/notify",
+	"/v1/slack/inbox",
+	"/v1/slack/inbox/:id",
 	// HitchQuill in the browser: a person's own computers (docs/web-app.md).
 	"/v1/relay/device-ticket",
 	"/v1/web/ticket",

@@ -20,6 +20,7 @@
  * the server's model proxy, Git asks the server for tokens, and a heartbeat
  * tells the server whether the workspace is in use.
  */
+
 import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -36,6 +37,7 @@ import { allHandlers } from "./host/index.js";
 import { defaultRoots, startLibrarySync } from "./host/library-sync.js";
 import { remoteOpen } from "./host/remote.js";
 import { computerName, remoteControlService } from "./host/remote-service.js";
+import { SlackBridge } from "./host/slack-bridge.js";
 import type { HostContext } from "./host/types.js";
 import { Settings } from "./settings.js";
 
@@ -182,6 +184,7 @@ export async function startHeadless(options: HeadlessOptions) {
 			: {}),
 	}));
 	const handlers = allHandlers();
+	let slack: SlackBridge | undefined;
 	const gitHosts = hostsOf(env.HITCHQUILL_WORKSPACE_GIT_HOSTS);
 	const personal = workspace
 		? resolve(env.HITCHQUILL_APP_FOLDER ?? "/workspace/Personal")
@@ -225,6 +228,7 @@ export async function startHeadless(options: HeadlessOptions) {
 		folders: () => folders.list(),
 		send(topic, payload = {}) {
 			remote.event({ topic, ...payload });
+			if (topic === "run") slack?.onRun(payload);
 		},
 		settings,
 		async openExternal(target) {
@@ -273,6 +277,14 @@ export async function startHeadless(options: HeadlessOptions) {
 	context.remoteControl = remote;
 	// The only way to use this host is from the browser: always on.
 	await remote.set(true);
+	// The person's Slack: messages about chats here, and their requests.
+	slack = new SlackBridge({
+		context,
+		handlers,
+		focused: () => false,
+		log: (message) => log(`[slack] ${message}`),
+	});
+	slack.start();
 	let stopHeartbeat: (() => void) | undefined;
 	if (workspace) {
 		if (gitHosts.length)

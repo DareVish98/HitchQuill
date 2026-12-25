@@ -12,4 +12,10 @@ describe("Library section ids", () => {
 		expect(normalTab("mcp")).toBe("connectors");
 		expect(normalTab("nope")).toBeUndefined();
 	});
+
+	it("has Slack, right after Notifications", () => {
+		const at = LIBRARY_TABS.indexOf("notifications");
+		expect(LIBRARY_TABS[at + 1]).toBe("slack");
+		expect(normalTab("Slack")).toBe("slack");
+	});
 });

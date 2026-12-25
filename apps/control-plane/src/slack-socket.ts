@@ -23,6 +23,7 @@ export type SlackSocketOptions = {
 	appToken: string;
 	onEvent(body: Record<string, unknown>): void;
 	onAction(payload: Record<string, unknown>): void;
+	onCommand?(payload: Record<string, unknown>): void;
 	log: {
 		error(object: Record<string, unknown>, message: string): void;
 		info?(object: Record<string, unknown>, message: string): void;
@@ -172,6 +173,7 @@ export class SlackSocket {
 		try {
 			if (type === "events_api") this.options.onEvent(payload);
 			else if (type === "interactive") this.options.onAction(payload);
+			else if (type === "slash_commands") this.options.onCommand?.(payload);
 		} catch (error) {
 			this.options.log.error(
 				{ error: error instanceof Error ? error.message : String(error) },

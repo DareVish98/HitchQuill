@@ -22,7 +22,8 @@ export type ResourceKind =
 	| "feedback"
 	| "feedback-attachment"
 	| "remote-task-policy"
-	| "memory-policy";
+	| "memory-policy"
+	| "slack-policy";
 
 export type StoredResource<T = Record<string, unknown>> = T & {
 	version?: number;

@@ -14,6 +14,8 @@ export const LIBRARY_TABS = [
 	"signins",
 	"history",
 	"notifications",
+	// This app's own section (slack.js), drawn beside the shared page's.
+	"slack",
 	"scheduledSettings",
 	"orchestrationSettings",
 	"feedback",

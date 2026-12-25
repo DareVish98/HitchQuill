@@ -175,6 +175,7 @@ export const ALLOWED_REMOTELY: ReadonlySet<string> = new Set([
 	"library.setNotification",
 	"library.setAutomation",
 	"automation.defaults",
+	"library.slack.state",
 	"library.startAgent",
 	"library.syncNow",
 	"library.syncStatus",

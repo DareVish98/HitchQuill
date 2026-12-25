@@ -11,6 +11,7 @@ import { policyFor, reasonFor } from "../../here.js";
 
 /** @typedef {import("../../context.js").ScreenContext} ScreenContext */
 
+import { SlackSection } from "./slack.js";
 import { LIBRARY_TABS, normalTab } from "./tabs.js";
 
 export { LIBRARY_TABS, normalTab };
@@ -95,6 +96,8 @@ export class LibraryBridge {
 	unlisten = undefined;
 	/** Raised on every detach, so an answer for a screen that left is dropped. */
 	visit = 0;
+	/** Library → Slack: this app's own section, beside the shared page's. */
+	slack = new SlackSection(this);
 
 	api = {
 		getState: () => {
@@ -158,6 +161,12 @@ export class LibraryBridge {
 			this.context?.navigate(tab);
 			return;
 		}
+		if (tab === "slack") {
+			this.tab = tab;
+			this.slack.show();
+			return;
+		}
+		this.slack.hide(tab);
 		this.tab = tab;
 		this.deliver({ type: "tab", tab });
 		void this.load(tab);

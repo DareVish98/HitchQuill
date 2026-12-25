@@ -126,9 +126,27 @@ export function row({
 				title: titleTip,
 			})
 		: h("div", { class: "lib-row-title", text: title, title: titleTip });
+	// A row with a title that opens something opens from anywhere on it;
+	// buttons and links inside it keep their own click.
+	const opens = titleAction
+		? {
+				"data-opens": "true",
+				onclick: (/** @type {MouseEvent} */ event) => {
+					const target = /** @type {HTMLElement} */ (event.target);
+					if (target.closest("button, a, select, input, textarea, label"))
+						return;
+					if (getSelection()?.toString()) return;
+					titleAction(event);
+				},
+			}
+		: {};
 	return h(
 		"div",
-		{ class: `lib-row${tone ? ` is-${tone}` : ""}`, ...(attrs ?? {}) },
+		{
+			class: `lib-row${tone ? ` is-${tone}` : ""}`,
+			...opens,
+			...(attrs ?? {}),
+		},
 		lead ? h("div", { class: "lib-row-lead" }, lead) : null,
 		h(
 			"div",

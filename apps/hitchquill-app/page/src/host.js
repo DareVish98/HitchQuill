@@ -6,8 +6,11 @@
 // the person's cloud workspace and other computers: requests then go through
 // a Hosts router (hosts.js), so the sidebar shows every place's chats. In the
 // browser, web/boot.js sets up the router itself and `window.hq` is already it.
+
+import { sharedReads } from "./dedupe.js";
 import { Hosts } from "./hosts.js";
 import { peerHosts } from "./peers.js";
+import { noteCached, timeRequest } from "./perf.js";
 
 const own = /** @type {any} */ (window).hq;
 /** @type {Hosts | undefined} */
@@ -27,10 +30,29 @@ export function pageHosts() {
 	return appHosts ?? /** @type {any} */ (window).hqWeb?.hosts;
 }
 
-/** @param {string} kind @param {Record<string, unknown>} [fields] */
-export async function request(kind, fields = {}) {
+/** @param {string} kind @param {Record<string, unknown>} fields */
+async function send(kind, fields) {
+	const done = timeRequest(kind);
 	try {
 		return await bridge.request({ ...fields, kind });
+	} finally {
+		done();
+	}
+}
+let sent = 0;
+const shared = sharedReads((kind, fields) => {
+	sent++;
+	return send(kind, fields);
+});
+
+/** @param {string} kind @param {Record<string, unknown>} [fields] */
+export async function request(kind, fields = {}) {
+	const before = sent;
+	const answer = shared(kind, fields);
+	// The same read already on its way: this one waits for its answer.
+	if (sent === before) noteCached(kind);
+	try {
+		return await answer;
 	} catch (error) {
 		throw new Error(
 			String(/** @type {any} */ (error)?.message ?? error).replace(

@@ -19,6 +19,7 @@ import {
 	runStrip,
 } from "@media/scheduled-ui.mjs";
 import { DESKTOP_ONLY, inBrowserTab, policyFor } from "../../here.js";
+import { shown } from "../../shown.js";
 import { cityReader, groupByCity } from "../orchestrations/cities.js";
 import { mountCloudRun } from "./cloud-run.js";
 import { editorDialog, newEditorState, openEditor } from "./editor.js";
@@ -143,7 +144,7 @@ class ScheduledScreen {
 			}),
 		];
 		this.timer = setInterval(() => {
-			if (!document.hidden && !this.run) void this.load();
+			if (shown(this.shadow.host) && !this.run) void this.load();
 		}, REFRESH_MS);
 	}
 
@@ -204,6 +205,8 @@ class ScheduledScreen {
 	/** Another read of the list soon, for a burst of changes. */
 	soon() {
 		clearTimeout(this.reloadTimer);
+		// Hidden, it reads again when it shows (show()).
+		if (!shown(this.shadow.host)) return;
 		this.reloadTimer = setTimeout(() => void this.load(), 150);
 	}
 
@@ -1160,6 +1163,9 @@ class ScheduledScreen {
 let current;
 
 export default {
+	/** Kept mounted while another screen shows (main.js): the tasks are there
+	 * at once on the way back and are read again behind them. */
+	keep: true,
 	/** @param {HTMLElement} root @param {ScreenContext} context @param {any} arg */
 	mount(root, context, arg) {
 		const screen = new ScheduledScreen(root, context);
@@ -1175,5 +1181,15 @@ export default {
 		if (!current) return;
 		current.apply(arg);
 		current.render();
+	},
+	hide() {
+		if (current) clearTimeout(current.reloadTimer);
+	},
+	/** @param {any} arg */
+	show(arg) {
+		if (!current) return;
+		current.apply(arg);
+		current.render();
+		void current.load();
 	},
 };

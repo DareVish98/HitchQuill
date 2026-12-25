@@ -11,6 +11,7 @@ import {
 	focusedDraft,
 	restoreFocus,
 } from "@media/orchestration-ui.mjs";
+import { shown } from "../../shown.js";
 import { cityReader, groupByCity, plainError } from "./cities.js";
 import { orchestrationGrid } from "./grid.js";
 import { orchestrationDetail } from "./map.js";
@@ -65,6 +66,9 @@ const BUSY_MS = 4_000;
 const QUIET_MS = 15_000;
 
 export default {
+	/** Kept mounted while another screen shows (main.js): the list is there
+	 * at once on the way back and is read again behind it. */
+	keep: true,
 	/** @param {HTMLElement} root @param {ScreenContext} context @param {any} arg */
 	mount(root, context, arg) {
 		const screen = new OrchestrationsScreen(root, context);
@@ -77,6 +81,18 @@ export default {
 	update(arg) {
 		this.screen?.apply(arg);
 		this.screen?.draw();
+	},
+	hide() {
+		const screen = this.screen;
+		if (!screen) return;
+		clearTimeout(screen.timer);
+		clearTimeout(screen.soonTimer);
+	},
+	/** @param {any} arg */
+	show(arg) {
+		this.screen?.apply(arg);
+		this.screen?.draw();
+		void this.screen?.load();
 	},
 };
 
@@ -160,6 +176,8 @@ class OrchestrationsScreen {
 	/** Reads again shortly, once, however many events arrive. */
 	soon() {
 		clearTimeout(this.soonTimer);
+		// Hidden, it reads again when it shows (show()).
+		if (!shown(this.root)) return;
 		this.soonTimer = window.setTimeout(() => void this.load(), 250);
 	}
 
@@ -192,7 +210,9 @@ class OrchestrationsScreen {
 			["running", "starting", "queued"].includes(item.status),
 		);
 		this.timer = window.setTimeout(
-			() => void this.load(),
+			() => {
+				if (shown(this.root)) void this.load();
+			},
 			busy ? BUSY_MS : QUIET_MS,
 		);
 	}

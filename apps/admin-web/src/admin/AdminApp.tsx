@@ -94,6 +94,7 @@ function DayPicker({
 				value={days}
 				onChange={(event) => onChange(Number(event.target.value))}
 			>
+				<option value={0}>This month</option>
 				<option value={7}>Last 7 days</option>
 				<option value={30}>Last 30 days</option>
 				<option value={90}>Last 90 days</option>
@@ -112,14 +113,14 @@ function DaySegments({
 }) {
 	return (
 		<fieldset className="seg" aria-label="Period">
-			{[7, 30, 90].map((value) => (
+			{[0, 7, 30, 90].map((value) => (
 				<button
 					key={value}
 					type="button"
 					aria-pressed={value === days}
 					onClick={() => onChange(value)}
 				>
-					{value} days
+					{value ? `${value} days` : "This month"}
 				</button>
 			))}
 		</fieldset>
@@ -2166,6 +2167,7 @@ export function AdminApp({
 						<Seg
 							label="Period"
 							options={[
+								[0, "This month"],
 								[7, "7 days"],
 								[30, "30 days"],
 								[90, "90 days"],

@@ -275,21 +275,18 @@ export class BudgetGate {
 	private appPrice(
 		call: SettledCall,
 		model: string,
-	): { reportedCostMicros?: number; reportedCostBasis?: "table" } {
+	): { reportedCostMicros: number; reportedCostBasis: "table" | "list" } {
 		const priced = priceCall(
 			call,
 			model,
 			this.options.prices?.(),
 			new Date((this.options.now ?? Date.now)()).toISOString(),
 		);
-		// Only a figure from the Databricks rate card is sent (see the usage
-		// reporter); with the card not loaded the server's own rows decide.
-		return priced.basis === "table"
-			? {
-					reportedCostMicros: Number(priced.micros),
-					reportedCostBasis: "table",
-				}
-			: {};
+		// The same figure the usage report carries (see the usage reporter).
+		return {
+			reportedCostMicros: Number(priced.micros),
+			reportedCostBasis: priced.basis === "table" ? "table" : "list",
+		};
 	}
 
 	settle(runId: string, usage: { calls?: SettledCall[] }): void {

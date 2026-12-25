@@ -6585,13 +6585,19 @@ export function createApp(
 		const query = request.query as { userId?: string; self?: string };
 		const requestedUser = dashboardRequestedUser(context.userId, query);
 		if (requestedUser) assertSelfOrOperator(context, requestedUser);
-		const { days } = z
-			.object({ days: z.coerce.number().int().min(1).max(366).optional() })
+		const { days, since } = z
+			.object({
+				days: z.coerce.number().int().min(1).max(366).optional(),
+				// The asker's own month start: every page's "this month" is the
+				// same month, the person's, not UTC's.
+				since: z.string().datetime({ offset: true }).optional(),
+			})
 			.parse(request.query);
 		return usageStore.dashboard(
 			context.tenantId,
 			hasRole(context, "operator") ? requestedUser : context.userId,
 			days,
+			since,
 		);
 	});
 
@@ -6670,6 +6676,15 @@ export function createApp(
 		if (!usageStore)
 			return reply.code(503).send({ error: "budget store unavailable" });
 		return usageStore.upsertPolicy(context.tenantId, context.userId, input);
+	});
+
+	// The rate rows every signed-in app prices with when it has no rate card of
+	// its own, so a chat's cost, the Library and this server's usage agree.
+	app.get("/v1/prices", async (request, reply) => {
+		const context = requiredAuth(requestAuth, request);
+		if (!priceAdmin)
+			return reply.code(503).send({ error: "usage store unavailable" });
+		return { prices: await priceAdmin.list(context.tenantId) };
 	});
 
 	app.post("/v1/prices", async (request, reply) => {

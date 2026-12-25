@@ -4990,8 +4990,12 @@ export type UsageLedgerEntry = z.infer<typeof UsageLedgerEntry>;
 
 /** What the server counts for the signed-in person over a period. */
 export const ServerUsageParams = z.object({
-	/** Whole days back; absent means the calendar month so far (UTC). */
+	/** Whole days back; absent means the calendar month so far. */
 	days: z.number().int().min(1).max(366).optional(),
+	/** Where "this month" starts for the person asking (their local midnight
+	 * on the 1st), so every page's month is the same month. Without it the
+	 * server's month is UTC's. */
+	since: z.string().datetime({ offset: true }).optional(),
 });
 export type ServerUsageParams = z.infer<typeof ServerUsageParams>;
 export const ServerUsageResult = z.object({

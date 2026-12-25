@@ -34,7 +34,7 @@ import {
 	type SteeringMessage,
 	type WorkLocation,
 } from "@hitchquill/protocol";
-import { chatCostSummary } from "./chat-cost.js";
+import { chatCostSummary, runUsageParts } from "./chat-cost.js";
 import { compactsAtWorkingSize } from "./context-limits.js";
 import { streamLargeSession } from "./large-session-stream.js";
 import { type JournaledCall, RunJournal } from "./run-journal.js";
@@ -1093,7 +1093,9 @@ export class SessionStore {
 			// What this chat has cost, from the usage its runs recorded: the figure
 			// behind the chat's Usage link. The agent used to answer "I can't see
 			// the cost" because nothing here carried it.
-			const cost = chatCostSummary(session.runs.map((run) => run.usage));
+			const cost = chatCostSummary(
+				session.runs.flatMap((run) => runUsageParts(run)),
+			);
 			return {
 				id: session.id,
 				title: session.title,
@@ -2155,18 +2157,22 @@ export class SessionStore {
 		runId: string,
 		purpose: string,
 		usage: RunUsage,
-	): Promise<void> {
+	): Promise<number> {
+		// Every helper call is billed, so each is kept: two compactions or two
+		// follow-up answers in one run are two calls, not one. Returns where it
+		// sits, which is part of the key the usage report sends it under.
+		let position = -1;
 		await this.mutate(sessionId, (session, now) => {
 			const run = session.runs.find((candidate) => candidate.id === runId);
 			if (!run) throw new Error(`unknown run: ${runId}`);
 			const items = run.auxiliaryUsages ?? [];
-			const existing = items.find((item) => item.purpose === purpose);
-			if (existing) existing.usage = structuredClone(usage);
-			else items.push({ purpose, usage: structuredClone(usage) });
+			position = items.length;
+			items.push({ purpose, usage: structuredClone(usage) });
 			run.auxiliaryUsages = items;
 			run.usage = combinedRunUsage(run);
 			run.updatedAt = now;
 		});
+		return position;
 	}
 
 	async recordEvidence(

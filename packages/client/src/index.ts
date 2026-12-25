@@ -241,6 +241,20 @@ export interface RpcTransport {
 	restart?(): void | Promise<void>;
 }
 
+/** One rate-table row, as @hitchquill/core/pricing's ModelPrice. */
+export type UsagePrice = {
+	modelPattern: string;
+	serviceTier: string;
+	contextLength?: string;
+	effectiveDate?: string;
+	inputPerMillion: number;
+	cachedInputPerMillion: number;
+	cacheWritePerMillion: number;
+	outputPerMillion: number;
+	priority: number;
+	source: string;
+};
+
 export class RpcError extends Error {
 	constructor(
 		readonly code: number,
@@ -1903,6 +1917,21 @@ export class HitchQuillClient {
 			ProviderModelsParams.parse(params),
 		);
 		return ProviderModelsResult.parse(result);
+	}
+
+	/** The rate table this daemon prices every cost with (empty while it
+	 * loads; list rates fill the gaps), for the Library to price runs alike. */
+	async usagePrices(): Promise<{ prices: UsagePrice[] }> {
+		await this.initialize();
+		const result = await this.rpc.request<{ prices?: unknown }>(
+			"usage/prices",
+			{},
+		);
+		return {
+			prices: Array.isArray(result?.prices)
+				? (result.prices as UsagePrice[])
+				: [],
+		};
 	}
 
 	async getProviderCapabilities(

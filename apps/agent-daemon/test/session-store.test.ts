@@ -208,7 +208,7 @@ describe("durable session store", () => {
 		);
 	});
 
-	it("includes title and summary calls once in the parent request audit", async () => {
+	it("includes every title and summary call in the parent request audit", async () => {
 		const { path, store } = await temporaryStore("hitchquill-auxiliary-usage-");
 		await store.beginRun("usage-session", "parent-run", "Investigate issue");
 		await store.recordRunUsage("usage-session", "parent-run", {
@@ -242,7 +242,9 @@ describe("durable session store", () => {
 				calls: [{ inputTokens: 30, outputTokens: 7 }],
 			},
 		);
-		await store.recordAuxiliaryRunUsage(
+		// A second summary in the same run is a second billed call: both count,
+		// each at its own place (part of the key the server keeps it under).
+		const position = await store.recordAuxiliaryRunUsage(
 			"usage-session",
 			"parent-run",
 			"rolling-summary",
@@ -254,13 +256,19 @@ describe("durable session store", () => {
 				calls: [{ inputTokens: 35, outputTokens: 8 }],
 			},
 		);
+		expect(position).toBe(2);
 		const run = (await new SessionStore(path).get("usage-session"))?.runs[0];
 		expect(run?.usage).toMatchObject({
-			inputTokens: 155,
-			outputTokens: 23,
-			modelCalls: 3,
+			inputTokens: 185,
+			outputTokens: 30,
+			modelCalls: 4,
 		});
-		expect(run?.usage?.calls).toHaveLength(3);
+		expect(run?.usage?.calls).toHaveLength(4);
+		expect(run?.auxiliaryUsages?.map((item) => item.purpose)).toEqual([
+			"title",
+			"rolling-summary",
+			"rolling-summary",
+		]);
 	});
 
 	it("migrates the legacy prompt map into the versioned schema", async () => {

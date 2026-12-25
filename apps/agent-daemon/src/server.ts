@@ -393,6 +393,7 @@ import {
 	chatSubagentSpend,
 	effectiveChatBudgetUsd,
 	longChatHint,
+	runUsageParts,
 	subagentSpend,
 } from "./chat-cost.js";
 import { parseChatFolderSuggestion } from "./chat-folder-suggestion.js";
@@ -509,6 +510,7 @@ import {
 import {
 	listedModelRate,
 	loadedBudgetPrices,
+	type ModelPrice,
 	primeBudgetPrices,
 	runBudgetNotice,
 	runBudgetStopReason,
@@ -1539,6 +1541,8 @@ export class AgentServer {
 	private readonly budgetGate: BudgetGate;
 	/** Models an administrator switched off: hidden from lists, refused on request. */
 	private readonly modelGate: ModelControlsGate;
+	/** Whether usage is reported to the team's server. */
+	private reportsUsage = false;
 	private readonly usageReporter: UsageReporter;
 	private readonly artifactRegistry: ArtifactRegistry;
 	private readonly telemetry: TelemetryRecorder;
@@ -2318,11 +2322,11 @@ export class AgentServer {
 					},
 				}),
 		);
+		this.reportsUsage = options.artifacts?.usageReporting === true;
 		this.usageReporter = new UsageReporter(
 			{
 				signedIn: () =>
-					options.artifacts?.usageReporting === true &&
-					this.artifactClient.status().signedIn,
+					this.reportsUsage && this.artifactClient.status().signedIn,
 				post: (path, body) => this.artifactClient.post(path, body),
 			},
 			() => new Date(),
@@ -2760,14 +2764,12 @@ export class AgentServer {
 			{ sessionId, runId },
 		);
 		if (typeof generated !== "string" && generated.usage)
-			await this.sessions
-				.recordAuxiliaryRunUsage(
-					sessionId,
-					runId,
-					"rolling-summary",
-					generated.usage,
-				)
-				.catch(() => undefined);
+			await this.recordHelperUsage(
+				sessionId,
+				runId,
+				"rolling-summary",
+				generated.usage,
+			).catch(() => undefined);
 		const text = (
 			typeof generated === "string" ? generated : generated.text
 		).trim();
@@ -2921,23 +2923,15 @@ export class AgentServer {
 		} finally {
 			await stream.return(undefined).catch(() => undefined);
 			if (usage) {
-				await this.sessions
-					.recordAuxiliaryRunUsage(
-						input.sessionId,
-						input.runId,
-						"compaction-summary",
-						usage,
-					)
-					.catch(() => undefined);
-				this.usageReporter.run({
-					runId: input.runId,
-					sessionId: input.sessionId,
-					providerId: this.configuredProviderProfile?.kind ?? "provider",
-					model: base.model,
-					autoRouted: false,
-					escalated: false,
-					usage,
-				});
+				await this.recordHelperUsage(
+					input.sessionId,
+					input.runId,
+					"compaction-summary",
+					{
+						...usage,
+						...(usage.model || !base.model ? {} : { model: base.model }),
+					},
+				);
 			}
 		}
 		const summary = text.trim();
@@ -4620,7 +4614,7 @@ export class AgentServer {
 							params.sessionId &&
 							params.runId
 						) {
-							await this.sessions.recordAuxiliaryRunUsage(
+							await this.recordHelperUsage(
 								params.sessionId,
 								params.runId,
 								"title",
@@ -4694,7 +4688,7 @@ export class AgentServer {
 							params.sessionId &&
 							params.runId
 						) {
-							await this.sessions.recordAuxiliaryRunUsage(
+							await this.recordHelperUsage(
 								params.sessionId,
 								params.runId,
 								"next-prompt",
@@ -4737,7 +4731,7 @@ export class AgentServer {
 							params.sessionId &&
 							params.runId
 						) {
-							await this.sessions.recordAuxiliaryRunUsage(
+							await this.recordHelperUsage(
 								params.sessionId,
 								params.runId,
 								"folder-suggestion",
@@ -4789,7 +4783,7 @@ export class AgentServer {
 							params.sessionId &&
 							params.runId
 						) {
-							await this.sessions.recordAuxiliaryRunUsage(
+							await this.recordHelperUsage(
 								params.sessionId,
 								params.runId,
 								"rolling-summary",
@@ -4901,7 +4895,11 @@ export class AgentServer {
 					// What the server counts for this person over a period, so the
 					// Usage page can say what it does not show.
 					const params = ServerUsageParams.parse(request.params);
-					const query = `self=1${params.days ? `&days=${params.days}` : ""}`;
+					const query = `self=1${params.days ? `&days=${params.days}` : ""}${
+						!params.days && params.since
+							? `&since=${encodeURIComponent(params.since)}`
+							: ""
+					}`;
 					try {
 						const response = await this.artifactClient.getWithStatus(
 							`/v1/usage/dashboard?${query}`,
@@ -5078,6 +5076,11 @@ export class AgentServer {
 							return pricePerMillion ? { ...model, pricePerMillion } : model;
 						}),
 					});
+					break;
+				}
+				case "usage/prices": {
+					// The table the Library prices runs with: the one chats use.
+					this.respond(request.id, { prices: await this.usagePrices() });
 					break;
 				}
 				case "provider/model-pricing": {
@@ -7723,7 +7726,7 @@ export class AgentServer {
 				}
 			},
 			recordUsage: async (sessionId, runId, usage) =>
-				this.sessions.recordAuxiliaryRunUsage(
+				this.recordHelperUsage(
 					sessionId,
 					runId,
 					"memory-learn",
@@ -8738,18 +8741,7 @@ export class AgentServer {
 							},
 							liveReported,
 						);
-					const priceWarehouseId =
-						this.autoMode?.priceWarehouseId ??
-						process.env.HITCHQUILL_AUTO_MODEL_PRICE_WAREHOUSE_ID?.trim();
-					const priceProfile = this.configuredProviderProfile;
-					if (priceWarehouseId && priceProfile?.kind === "databricks")
-						// Same rate table the Library prices with.
-						primeBudgetPrices(() =>
-							this.providerRuntime.listModelPrices(
-								priceProfile,
-								priceWarehouseId,
-							),
-						);
+					this.primePrices();
 					this.budgetGate.noteUsage(params.runId, event.usage);
 					// Each finished call's real usage replaces the estimate reserved for it.
 					this.budgetGate.settle(params.runId, event.usage);
@@ -9489,14 +9481,12 @@ export class AgentServer {
 				scope.sessionId &&
 				scope.runId
 			)
-				await this.sessions
-					.recordAuxiliaryRunUsage(
-						scope.sessionId,
-						scope.runId,
-						"auto-sort",
-						generated.usage,
-					)
-					.catch(() => undefined);
+				await this.recordHelperUsage(
+					scope.sessionId,
+					scope.runId,
+					"auto-sort",
+					generated.usage,
+				).catch(() => undefined);
 			const text = typeof generated === "string" ? generated : generated.text;
 			const picked = parseAutoSort(text, categories);
 			return picked
@@ -15853,6 +15843,101 @@ export class AgentServer {
 		}
 	}
 
+	/**
+	 * Keeps a helper call's usage on its run (a title, a compaction, a
+	 * follow-up answer...) and reports it to the server at once, under the key
+	 * the daily reconcile sends it again with, so the server counts it once and
+	 * its usage pages are not a day behind the chat.
+	 */
+	private async recordHelperUsage(
+		sessionId: string,
+		runId: string,
+		purpose: string,
+		usage: Parameters<SessionStore["recordAuxiliaryRunUsage"]>[3],
+	): Promise<void> {
+		const position = await this.sessions.recordAuxiliaryRunUsage(
+			sessionId,
+			runId,
+			purpose,
+			usage,
+		);
+		if ((usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) <= 0) return;
+		this.usageReporter.run({
+			runId: `${runId}:${purpose}:${position}`,
+			sessionId,
+			providerId: this.configuredProviderProfile?.kind ?? "provider",
+			model: usage.model,
+			autoRouted: false,
+			escalated: false,
+			usage,
+		});
+	}
+
+	/**
+	 * Loads the one rate table every cost here is priced with: the Databricks
+	 * rate card when this provider has one, otherwise the rows the team's
+	 * server prices with. The usage report carries the figures worked out from
+	 * it, and the server stores them, so a chat's cost, the Library, the usage
+	 * page and admin's totals are the same numbers.
+	 */
+	private primePrices(): void {
+		const warehouse =
+			this.autoMode?.priceWarehouseId ??
+			process.env.HITCHQUILL_AUTO_MODEL_PRICE_WAREHOUSE_ID?.trim();
+		const profile = this.configuredProviderProfile;
+		if (warehouse && profile?.kind === "databricks") {
+			primeBudgetPrices(() =>
+				this.providerRuntime.listModelPrices(profile, warehouse),
+			);
+			return;
+		}
+		// Only where usage goes to the server: its rows are what it prices with.
+		if (this.reportsUsage && this.artifactClient.status().signedIn)
+			primeBudgetPrices(() => this.serverPrices());
+	}
+
+	/** The server's rate rows (GET /v1/prices), as a rate table. */
+	private async serverPrices(): Promise<ModelPrice[]> {
+		const answer = await this.artifactClient.getWithStatus(
+			"/v1/prices",
+			10_000,
+		);
+		const rows = (answer.body as { prices?: unknown } | undefined)?.prices;
+		if (answer.status !== 200 || !Array.isArray(rows))
+			throw new Error(`server rates unavailable (${answer.status})`);
+		return rows.flatMap((row) => {
+			const item = row as Record<string, unknown>;
+			const number = (value: unknown) =>
+				typeof value === "number" && Number.isFinite(value) ? value : 0;
+			if (typeof item.modelId !== "string" || !item.modelId) return [];
+			return [
+				{
+					modelPattern: item.modelId,
+					serviceTier:
+						typeof item.serviceTier === "string"
+							? item.serviceTier
+							: "standard",
+					contextLength: item.contextLength === "long" ? "long" : "short",
+					...(typeof item.effectiveAt === "string"
+						? { effectiveDate: item.effectiveAt.slice(0, 10) }
+						: {}),
+					inputPerMillion: number(item.inputPerMillion),
+					cachedInputPerMillion: number(item.cacheReadPerMillion),
+					cacheWritePerMillion: number(item.cacheWritePerMillion),
+					outputPerMillion: number(item.outputPerMillion),
+					priority: 0,
+					source: "HitchQuill server rates",
+				} satisfies ModelPrice,
+			];
+		});
+	}
+
+	/** The rate table as loaded (empty while it loads): list rates fill gaps. */
+	async usagePrices(): Promise<ModelPrice[]> {
+		this.primePrices();
+		return loadedBudgetPrices() ?? [];
+	}
+
 	private async chatCostFor(
 		params: Pick<PromptParamsType, "sessionId" | "chatBudgetUsd"> & {
 			runId?: string;
@@ -15860,10 +15945,11 @@ export class AgentServer {
 		partial?: Parameters<typeof chatCostSummary>[0][number],
 		loaded?: Awaited<ReturnType<SessionStore["get"]>>,
 	): Promise<ReturnType<typeof chatCostSummary>> {
+		this.primePrices();
 		const session = loaded ?? (await this.sessions.get(params.sessionId));
 		const prior = (session?.runs ?? [])
 			.filter((run) => run.id !== params.runId)
-			.map((run) => run.usage);
+			.flatMap((run) => runUsageParts(run));
 		const limit = effectiveChatBudgetUsd(params.chatBudgetUsd);
 		const cost = chatCostSummary(
 			chatCostUsages(session?.runs ?? [], params.runId, partial),
@@ -21844,14 +21930,12 @@ export class AgentServer {
 			]);
 			const text = typeof generated === "string" ? generated : generated.text;
 			if (typeof generated !== "string" && generated.usage)
-				await this.sessions
-					.recordAuxiliaryRunUsage(
-						params.sessionId,
-						activeRunId,
-						"followup-router",
-						generated.usage,
-					)
-					.catch(() => undefined);
+				await this.recordHelperUsage(
+					params.sessionId,
+					activeRunId,
+					"followup-router",
+					generated.usage,
+				).catch(() => undefined);
 			return guard(parseFollowUpRoute(text));
 		} catch {
 			return guard(
@@ -22222,14 +22306,12 @@ export class AgentServer {
 					typeof generated === "string" ? generated : generated.text
 				).trim();
 				if (typeof generated !== "string" && generated.usage)
-					await this.sessions
-						.recordAuxiliaryRunUsage(
-							sessionId,
-							activeRunId,
-							"followup-quick-answer",
-							generated.usage,
-						)
-						.catch(() => undefined);
+					await this.recordHelperUsage(
+						sessionId,
+						activeRunId,
+						"followup-quick-answer",
+						generated.usage,
+					).catch(() => undefined);
 				if (text) return finish({ text });
 				// Empty reply: fall through to the full side agent.
 			}
@@ -22518,14 +22600,12 @@ export class AgentServer {
 			);
 			const text = typeof generated === "string" ? generated : generated.text;
 			if (typeof generated !== "string" && generated.usage && params.runId)
-				await this.sessions
-					.recordAuxiliaryRunUsage(
-						params.sessionId,
-						params.runId,
-						"commit-message",
-						generated.usage,
-					)
-					.catch(() => undefined);
+				await this.recordHelperUsage(
+					params.sessionId,
+					params.runId,
+					"commit-message",
+					generated.usage,
+				).catch(() => undefined);
 			const parsed = parseCommitSuggestion(text);
 			if (parsed?.subject)
 				return { ...parsed, source: "model", files: diff.files };
@@ -23933,6 +24013,7 @@ const ANSWERED_DURING_RECOVERY = new Set([
 	"mcp/call",
 	"usage/ledger",
 	"usage/server",
+	"usage/prices",
 	"artifact/list",
 	"artifact/status",
 	"provider/models",

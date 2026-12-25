@@ -1801,33 +1801,34 @@ export function rangePeriods(
 	if (range === "24h") {
 		const hour = new Date(now);
 		hour.setMinutes(0, 0, 0);
+		// The last 24 hours exactly, as the server counts a day; the hour it
+		// starts in is the chart's first, part of it.
+		const since = new Date(now.getTime() - 86_400_000);
+		const first = new Date(since);
+		first.setMinutes(0, 0, 0);
 		const keys: string[] = [];
-		for (let offset = 23; offset >= 0; offset--)
-			keys.push(new Date(hour.getTime() - offset * 3_600_000).toISOString());
-		return {
-			since: new Date(hour.getTime() - 23 * 3_600_000),
-			resolution: "hour",
-			keys,
-		};
+		for (let at = first.getTime(); at <= hour.getTime(); at += 3_600_000)
+			keys.push(new Date(at).toISOString());
+		return { since, resolution: "hour", keys };
 	}
-	// The month so far is as many days as the date says: the 1st is one day.
-	const days =
+	// The same windows the server, the Usage page and Admin count: this month
+	// from local midnight on the 1st, the others N × 24 hours back from now.
+	const since =
 		range === "month"
-			? now.getDate()
-			: { "7d": 7, "30d": 30, "90d": 90 }[range];
+			? new Date(now.getFullYear(), now.getMonth(), 1)
+			: new Date(
+					now.getTime() - { "7d": 7, "30d": 30, "90d": 90 }[range] * 86_400_000,
+				);
 	const keys: string[] = [];
-	const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-	for (let offset = days - 1; offset >= 0; offset--)
-		keys.push(
-			localDayKey(
-				new Date(day.getFullYear(), day.getMonth(), day.getDate() - offset),
-			),
-		);
-	const since = new Date(
-		day.getFullYear(),
-		day.getMonth(),
-		day.getDate() - (days - 1),
-	);
+	const today = localDayKey(now);
+	for (
+		let day = new Date(since.getFullYear(), since.getMonth(), since.getDate());
+		keys.length < 400;
+		day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)
+	) {
+		keys.push(localDayKey(day));
+		if (keys.at(-1) === today) break;
+	}
 	return { since, resolution: "day", keys };
 }
 

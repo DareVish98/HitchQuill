@@ -201,19 +201,44 @@ export function longChatHint(
  * chat that had two sub-agents deep in their work look as if it had spent
  * almost nothing until the run ended.
  */
+type PricedRun = {
+	id: string;
+	model?: string;
+	usage?: RunUsage;
+	primaryUsage?: RunUsage;
+	subagentUsages?: ReadonlyArray<{ usage: RunUsage }>;
+	auxiliaryUsages?: ReadonlyArray<{ usage: RunUsage }>;
+};
+
+/**
+ * A finished run's usage as the parts it was made of: its own calls, each
+ * sub-agent's and each helper call's, the same split the usage report sends
+ * the server. Priced part by part, a run costs the same here, in the Library
+ * and on the server; priced as the merged total it would lose each part's own
+ * model and cache figures.
+ */
+export function runUsageParts(run: PricedRun): RunUsage[] {
+	// An older run kept only the merged total: that is the figure there is.
+	if (!run.primaryUsage) return run.usage ? [run.usage] : [];
+	const children = [
+		...(run.subagentUsages ?? []).map((child) => child.usage),
+		...(run.auxiliaryUsages ?? []).map((item) => item.usage),
+	];
+	const own = run.primaryUsage;
+	return [
+		own.model || !run.model ? own : { ...own, model: run.model },
+		...children,
+	];
+}
+
 export function chatCostUsages(
-	runs: ReadonlyArray<{
-		id: string;
-		usage?: RunUsage;
-		subagentUsages?: ReadonlyArray<{ usage: RunUsage }>;
-		auxiliaryUsages?: ReadonlyArray<{ usage: RunUsage }>;
-	}>,
+	runs: ReadonlyArray<PricedRun>,
 	runningRunId: string | undefined,
 	partial?: RunUsage,
 ): Array<RunUsage | undefined> {
 	const prior = runs
 		.filter((run) => run.id !== runningRunId)
-		.map((run) => run.usage);
+		.flatMap((run) => runUsageParts(run));
 	const running = runs.find((run) => run.id === runningRunId);
 	return [
 		...prior,

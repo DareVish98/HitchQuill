@@ -291,9 +291,13 @@ export const compact = (value: number) =>
 	new Intl.NumberFormat("en-US", { notation: "compact" }).format(value);
 export const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
 
+/** A rolling window of `days`, or with 0 this month from local midnight on
+ * the 1st: the same windows the Usage page and the app's Usage count. */
 export function rangeQuery(days: number): string {
 	const to = new Date();
-	const from = new Date(to.getTime() - days * 24 * 60 * 60 * 1000);
+	const from = days
+		? new Date(to.getTime() - days * 24 * 60 * 60 * 1000)
+		: new Date(to.getFullYear(), to.getMonth(), 1);
 	return `from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`;
 }
 

@@ -45,7 +45,7 @@ function billing(
 ): {
 	serviceTier?: string;
 	reportedCostMicros?: number;
-	reportedCostBasis?: "table";
+	reportedCostBasis?: "table" | "list";
 } {
 	const tier = call.serviceTier?.trim().toLowerCase();
 	const priced = priceCall(call, model, prices?.(), at);
@@ -53,15 +53,12 @@ function billing(
 		...(tier && tier !== "standard" && tier !== "default"
 			? { serviceTier: tier }
 			: {}),
-		// Only a figure taken from the Databricks rate card is sent: the server
-		// stores it as the call's cost. With the card not loaded the app would
-		// only be guessing at list rates, and the server's own rows are better.
-		...(priced.basis === "table"
-			? {
-					reportedCostMicros: Number(priced.micros),
-					reportedCostBasis: "table",
-				}
-			: {}),
+		// The server stores this figure as the call's cost, so its usage pages
+		// show what the chat and the Library showed. The rate table is the
+		// Databricks rate card or the server's own rows (GET /v1/prices); list
+		// rates only for a model neither carries.
+		reportedCostMicros: Number(priced.micros),
+		reportedCostBasis: priced.basis === "table" ? "table" : "list",
 	};
 }
 

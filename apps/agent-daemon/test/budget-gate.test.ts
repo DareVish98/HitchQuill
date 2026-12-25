@@ -409,11 +409,13 @@ describe("settling what each call really used", () => {
 				outputTokens: 1_000,
 				cachedInputTokens: 80_000,
 				cacheWriteTokens: 0,
+				reportedCostMicros: expect.any(Number),
+				reportedCostBasis: "list",
 			},
 		]);
 	});
 
-	it("settles at the price the app works out from the Databricks rate card, and says nothing of price without it", async () => {
+	it("settles at the price the app works out from the rate table, and at list rates without one", async () => {
 		const table = [
 			{
 				modelPattern: "claude-opus-5",
@@ -435,10 +437,14 @@ describe("settling what each call really used", () => {
 			reportedCostMicros: 165_000,
 			reportedCostBasis: "table",
 		});
-		// No rate card loaded: only list-rate guesses, which are not sent.
+		// No rate table loaded: the list-rate figure, marked as such, so the
+		// server settles at what the chat shows.
 		const bare = await reservedFor(["call-1"]);
 		bare.gate.settle("run-1", { calls: [finished("call-1")] });
-		expect(bare.settlements[0]).not.toHaveProperty("reportedCostMicros");
+		expect(bare.settlements[0]).toMatchObject({
+			reportedCostMicros: expect.any(Number),
+			reportedCostBasis: "list",
+		});
 	});
 
 	it("reports each call once, however often the run reports its usage so far", async () => {

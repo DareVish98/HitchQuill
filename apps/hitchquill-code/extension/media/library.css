@@ -395,6 +395,44 @@ code {
 	font-variant-numeric: tabular-nums;
 }
 
+/* An artifact's live version: a small dropdown inside its detail line. */
+.lib-ver-line {
+	display: flex;
+	align-items: center;
+	white-space: pre;
+}
+
+.lib-ver-line > span:first-child {
+	flex: none;
+}
+
+.lib-ver-rest {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.lib-ver-btn {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	margin: 0 -4px;
+	padding: 0 4px;
+	border: 1px solid transparent;
+	border-radius: var(--t-radius-sm, 4px);
+	background: none;
+	color: var(--t-fg);
+	font: inherit;
+	cursor: pointer;
+}
+
+.lib-ver-btn:hover,
+.lib-ver-btn:focus-visible {
+	border-color: var(--t-border);
+	background: var(--t-hover, rgba(127, 127, 127, 0.12));
+}
+
 .lib-row-sub.is-fail {
 	color: var(--t-fail);
 	white-space: normal;

@@ -3280,21 +3280,47 @@ function renderCanvases(data) {
 						.filter(Boolean)
 						.join(" · "),
 					sub: [
-						[
-							artifact.visibility === "org" ? "Organization" : "Private",
-							`v${integer.format(artifact.version)}${
-								artifact.latestVersion &&
-								artifact.latestVersion !== artifact.version
-									? ` (latest v${integer.format(artifact.latestVersion)})`
-									: ""
-							}`,
-							`updated ${timeAgo(artifact.updatedAt)}`,
-							artifact.editedAt
-								? `file edited ${timeAgo(artifact.editedAt)}`
-								: null,
-						]
-							.filter(Boolean)
-							.join(" · "),
+						h(
+							"div",
+							{ class: "lib-row-sub lib-ver-line" },
+							h("span", {
+								text: `${artifact.visibility === "org" ? "Organization" : "Private"} · `,
+							}),
+							// The live version is a dropdown: pick which version the link shows.
+							h(
+								"button",
+								{
+									type: "button",
+									class: "lib-ver-btn",
+									"aria-haspopup": "menu",
+									"data-key": `ver:${artifact.id}`,
+									title: "Choose which version the link shows",
+									onclick: () =>
+										act("chooseArtifactVersion", { id: artifact.id }),
+								},
+								h("span", {
+									text: `v${integer.format(artifact.version)}${
+										artifact.latestVersion &&
+										artifact.latestVersion !== artifact.version
+											? ` of ${integer.format(artifact.latestVersion)}`
+											: ""
+									}`,
+								}),
+								icon("chevron-down", { size: "sm" }),
+							),
+							h("span", {
+								class: "lib-ver-rest",
+								text: [
+									"",
+									`updated ${timeAgo(artifact.updatedAt)}`,
+									artifact.editedAt
+										? `file edited ${timeAgo(artifact.editedAt)}`
+										: null,
+								]
+									.filter((part) => part !== null)
+									.join(" · "),
+							}),
+						),
 						artifact.editedSincePublishing
 							? h("span", {
 									class: "t-tag",

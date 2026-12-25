@@ -585,8 +585,20 @@ test("latest result: text, cut note, chat link rules, and the quiet cases", () =
 		resultView({ ...done, last: { ...done.last, result: "Long…" } }).cut,
 		true,
 	);
-	// Cloud tasks have no chat to open.
-	assert.equal(resultView({ ...done, place: "cloud" }).sessionId, undefined);
+	// A cloud run opens the chat its result was brought into, and has none
+	// to open when it was not brought into one.
+	assert.equal(
+		resultView({ ...done, place: "cloud" }).sessionId,
+		done.last.sessionId,
+	);
+	assert.equal(
+		resultView({
+			...done,
+			place: "cloud",
+			last: { ...done.last, sessionId: undefined },
+		}).sessionId,
+		undefined,
+	);
 	// A cloud run with no answer kept points at its progress and output.
 	assert.match(
 		resultView({

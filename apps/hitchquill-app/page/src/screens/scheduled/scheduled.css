@@ -21,6 +21,19 @@
 .ct-app {
 	height: 100%;
 }
+/* Two columns: one row as tall as the page, so the log scrolls inside it
+ * instead of growing past the bottom (where the page clips it). Narrow
+ * windows stack the columns and scroll the page (cloud-task.css). */
+@media (min-width: 821px) {
+	.ct-app {
+		grid-template-rows: minmax(0, 1fr);
+	}
+	.ct-app .ct-main,
+	.ct-app .ct-side {
+		height: 100%;
+		min-height: 0;
+	}
+}
 
 .ct-back {
 	align-self: flex-start;

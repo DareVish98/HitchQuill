@@ -722,6 +722,12 @@ describe("cloud tasks, with a server", () => {
 			permissionMode: "review",
 		});
 		expect(String(delivered[0]?.prompt)).toContain("It is all fine.");
+		// The run then opens the chat its result went to.
+		const shown = (await tasks.snapshot()).tasks[0] as {
+			last?: { sessionId?: string };
+		};
+		expect(shown.last?.sessionId).toBeTruthy();
+		expect(shown.last?.sessionId).toBe(delivered[0]?.sessionId);
 	});
 });
 

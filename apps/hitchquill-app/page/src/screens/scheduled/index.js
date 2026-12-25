@@ -945,10 +945,12 @@ class ScheduledScreen {
 										const inPlace =
 											!line.sessionId && !run.cloudTaskId && run.reason;
 										const opened = inPlace && this.runOpen.has(rowKey);
-										const open = line.sessionId
-											? () => this.openChat(line.sessionId, task)
-											: run.cloudTaskId
-												? () => this.openRun(run.cloudTaskId, task.name)
+										// A cloud run opens its log; the chat its result went
+										// to has a button of its own.
+										const open = run.cloudTaskId
+											? () => this.openRun(run.cloudTaskId, task.name)
+											: line.sessionId
+												? () => this.openChat(line.sessionId, task)
 												: inPlace
 													? () => {
 															if (opened) this.runOpen.delete(rowKey);
@@ -992,6 +994,22 @@ class ScheduledScreen {
 															: null,
 													)
 												: undefined,
+											actions:
+												run.cloudTaskId && line.sessionId
+													? [
+															button(
+																"Open chat",
+																() => this.openChat(line.sessionId, task),
+																{
+																	kind: "t-ghost",
+																	iconName: "chat",
+																	key: `${rowKey}:chat`,
+																	title:
+																		"The chat this run's result was brought into",
+																},
+															),
+														]
+													: undefined,
 											meta: [
 												chip(word, tone),
 												open

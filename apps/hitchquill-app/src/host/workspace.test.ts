@@ -390,6 +390,26 @@ describe("workspace requests", () => {
 		expect(byId.s1).toMatchObject({ city: "git:x/shop", status: "running" });
 	});
 
+	it("starts a stopped city whose chats are encrypted, so it is never left locked", async () => {
+		const { context, shop } = fakeHost();
+		repoCities.list = [repoCity("git:x/shop", "Shop", [shop], [])];
+		mkdirSync(join(shop, ".hitchquill"), { recursive: true });
+		writeFileSync(
+			join(shop, ".hitchquill", "sessions.json"),
+			JSON.stringify({ format: "hitchquill-encrypted-session-store" }),
+		);
+		const listed = (await run(context, "workspace.list")) as unknown as {
+			cities: Array<{ key: string; locked?: boolean }>;
+			chats: Array<{ id: string; city: string }>;
+		};
+		expect(
+			listed.cities.find((city) => city.key === "git:x/shop")?.locked,
+		).toBeUndefined();
+		expect(listed.chats.find((chat) => chat.id === "s1")?.city).toBe(
+			"git:x/shop",
+		);
+	});
+
 	it("files chats into a city's folders, and only that city's chats", async () => {
 		const { context, home } = fakeHost();
 		const created = (await run(context, "workspace.createFolder", {

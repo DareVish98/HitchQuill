@@ -830,8 +830,8 @@ export function resultView(task) {
 	const last = task.last ?? task.runs?.[0];
 	if (!last) return null;
 	const text = String(last.result ?? "").trim();
-	const canOpenChat = Boolean(last.sessionId) && task.place !== "cloud";
-	const sessionId = canOpenChat ? last.sessionId : undefined;
+	// A cloud run has a chat only when its result was brought into one.
+	const sessionId = last.sessionId || undefined;
 	if (text)
 		return { text, cut: text.endsWith("…"), sessionId, message: undefined };
 	if (last.status === "running")

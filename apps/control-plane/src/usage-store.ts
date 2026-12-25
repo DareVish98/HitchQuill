@@ -2595,6 +2595,7 @@ export class UsageStore implements PriceAdmin {
 		tenantId: string,
 		userId?: string,
 		days?: number,
+		monthStart?: string,
 	): Promise<object> {
 		const parameters: unknown[] = [tenantId];
 		let userFilter = "";
@@ -2602,11 +2603,22 @@ export class UsageStore implements PriceAdmin {
 			parameters.push(userId);
 			userFilter = `AND user_id=$${parameters.length}`;
 		}
-		// `days` is a validated whole number, so it can sit in the text.
+		// `days` is a validated whole number, so it can sit in the text. A month
+		// start the asker sent (their local 1st, within the last 32 days) is a
+		// parameter; without one the month is UTC's.
 		const lookback = days ? Math.min(Math.max(Math.trunc(days), 1), 366) : 0;
+		const start = monthStart ? new Date(monthStart) : undefined;
+		const startOk =
+			start !== undefined &&
+			Number.isFinite(start.getTime()) &&
+			start.getTime() <= Date.now() + 86_400_000 &&
+			start.getTime() >= Date.now() - 32 * 86_400_000;
+		if (!lookback && startOk) parameters.push(start.toISOString());
 		const since = lookback
 			? `now() - interval '${lookback} days'`
-			: "(date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')";
+			: startOk
+				? `$${parameters.length}::timestamptz`
+				: "(date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')";
 		const unpriced =
 			"count(*) FILTER (WHERE price_snapshot_id IS NULL AND reported_cost_basis IS DISTINCT FROM 'table' AND NOT local_model)::text unpriced_requests";
 		const [totals, breakdown, byDay, denials] = await Promise.all([
@@ -3074,16 +3086,14 @@ function priceEvent(
 	reported: { micros?: number; basis?: string },
 ): { cost: bigint; own: bigint } {
 	const own = ownCost(price, modelId, call);
-	// The app prices from the Databricks rate card, the table every figure the
-	// person sees comes from, and the server's rows are a copy that can lag
-	// behind it. So a figure the app took from the card is the call's cost; the
+	// The app's figure is the call's cost: it is the number the person already
+	// saw on the chat and in the Library, priced from the rate card or, without
+	// one, from these very rows (GET /v1/prices), so every view agrees. The
 	// server's own figure stays beside it (`own`) to show where the two differ.
-	// A figure the app took from list rates (card not loaded) is not preferred
-	// over the server's rows. An absurd figure (over 100x the server's) is a
-	// bug or tampering, not a rate.
+	// An absurd figure (over 100x the server's) is a bug or tampering, not a
+	// rate.
 	const fromCard =
 		reported.micros !== undefined &&
-		reported.basis !== "list" &&
 		Number.isSafeInteger(reported.micros) &&
 		reported.micros >= 0 &&
 		BigInt(reported.micros) <= own * 100n + 1_000_000n;

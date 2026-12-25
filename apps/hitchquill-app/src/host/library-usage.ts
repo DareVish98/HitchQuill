@@ -4,9 +4,10 @@
  * Every finished run with provider-reported usage is kept as one audit record
  * (the shell's format, one JSON file per run), so a month's figure outlives
  * the chat. Records the shell (HitchQuill Code) already keeps on this computer
- * count too. Prices: the app has no Databricks rate table, so runs are priced
- * at the model family's list rates and marked as estimates, as the shell does
- * when no rate covers a run.
+ * count too. Prices: the daemon's rate table (`usage/prices`), the one each
+ * chat's cost and the usage the server stores are priced with, so a run costs
+ * the same here as on the chat, the Usage page and in Admin. A model the table
+ * does not carry is priced at list rates and marked as an estimate.
  */
 
 import { createHash, randomUUID } from "node:crypto";
@@ -14,7 +15,7 @@ import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { usageAuditDirs } from "@hitchquill/core/usage-audit";
-import type { Session } from "@hitchquill/protocol";
+import type { Session, SessionRun } from "@hitchquill/protocol";
 import { id } from "./check.js";
 import { errorText, type Reply } from "./library-common.js";
 import {
@@ -34,6 +35,53 @@ import { type Handlers, type HostContext, handler } from "./types.js";
 export { usageNodes };
 
 const FINISHED = ["completed", "cancelled", "failed", "interrupted"];
+
+type RunUsage = NonNullable<SessionRun["usage"]>;
+type RunCall = NonNullable<RunUsage["calls"]>[number];
+
+/**
+ * A run's usage with every part's calls listed (its own, each sub-agent's,
+ * each helper call's), each with its own model. The merged usage the daemon
+ * keeps loses the calls when one part has none, and pricing that total as one
+ * call is not what the chat or the server priced. A part without calls counts
+ * as one call of its totals.
+ */
+export function pricedRunUsage(run: SessionRun): RunUsage | undefined {
+	const usage = run.usage;
+	if (!usage) return undefined;
+	const children = [
+		...(run.subagentUsages ?? []).map((child) => child.usage),
+		...(run.auxiliaryUsages ?? []).map((item) => item.usage),
+	];
+	const own = run.primaryUsage;
+	// An older run kept only the merged total: that is the figure there is.
+	if (!children.length || !own) return usage;
+	const parts = [{ ...own, model: own.model ?? run.model }, ...children];
+	const calls: RunCall[] = parts.flatMap((part) => {
+		const known =
+			part.calls?.length &&
+			(part.modelCalls === undefined || part.calls.length === part.modelCalls);
+		if (known)
+			return (part.calls ?? []).map((call) =>
+				call.model || !part.model ? call : { ...call, model: part.model },
+			);
+		if (part.inputTokens + part.outputTokens <= 0) return [];
+		return [
+			{
+				inputTokens: part.inputTokens,
+				outputTokens: part.outputTokens,
+				...(part.cachedInputTokens !== undefined
+					? { cachedInputTokens: part.cachedInputTokens }
+					: {}),
+				...(part.cacheWriteTokens !== undefined
+					? { cacheWriteTokens: part.cacheWriteTokens }
+					: {}),
+				...(part.model ? { model: part.model } : {}),
+			} as RunCall,
+		];
+	});
+	return calls.length ? { ...usage, calls } : usage;
+}
 
 /** One run's record file: the shell's name for it, so both read the same. */
 function auditFile(root: string, sessionId: string, runId: string): string {
@@ -71,8 +119,13 @@ async function keep(root: string, record: AuditRecord): Promise<void> {
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 		const previous = JSON.parse(await readFile(path, "utf8")) as AuditRecord;
+		// Kept as is unless the usage or its price changed (a record written
+		// before the rate table loaded is priced again once it has).
 		if (
 			JSON.stringify(previous.usage) === JSON.stringify(record.usage) &&
+			previous.estimatedCostUsd === record.estimatedCostUsd &&
+			JSON.stringify(previous.callEstimates ?? null) ===
+				JSON.stringify(record.callEstimates ?? null) &&
 			(previous.prompt !== undefined || record.prompt === undefined)
 		)
 			return;
@@ -321,6 +374,7 @@ async function countUsage(
 	const root = auditRoot();
 	await mkdir(root, { recursive: true, mode: 0o700 });
 	const totals = serverTotals(context);
+	const prices = await ratesOf(context);
 	const {
 		found,
 		seen,
@@ -328,8 +382,13 @@ async function countUsage(
 	} = await sessions(context, await readSynced(root));
 	await eachLimited(found, 16, async ({ session, repository }) => {
 		for (const run of session.runs ?? [])
-			if (run.usage && FINISHED.includes(run.status))
-				await keep(root, auditRecord(session, run, [], repository));
+			if (run.usage && FINISHED.includes(run.status)) {
+				const usage = pricedRunUsage(run);
+				await keep(
+					root,
+					auditRecord(session, { ...run, usage }, prices, repository),
+				);
+			}
 	});
 	await writeSynced(root, seen).catch(() => undefined);
 	const { records, skipped } = await readRecords(auditDirs());
@@ -355,7 +414,7 @@ async function countUsage(
 	const { ranges, seriesModels } = summarizeUsageRanges(
 		plain,
 		now,
-		[],
+		prices,
 		skipped,
 	);
 	return {
@@ -367,7 +426,7 @@ async function countUsage(
 		),
 		ranges,
 		seriesModels,
-		serverTotals: await totals,
+		...(await totals),
 		issues: issues.map(snapshotNode),
 		nodes: nodes.map(snapshotNode),
 	};
@@ -382,30 +441,60 @@ const DAYS: Record<UsageRangeId, number | undefined> = {
 };
 
 /** What the team server counts for this person, when one answers. */
-async function serverTotals(
-	context: HostContext,
-): Promise<Partial<Record<UsageRangeId, number>> | undefined> {
+async function serverTotals(context: HostContext): Promise<{
+	serverTotals?: UsageSnapshot["serverTotals"];
+	serverCloud?: UsageSnapshot["serverCloud"];
+}> {
 	try {
 		const client = await context.client();
+		const now = new Date();
+		// This month from local midnight on the 1st, as the page counts it.
+		const monthStart = new Date(
+			now.getFullYear(),
+			now.getMonth(),
+			1,
+		).toISOString();
 		const results = await Promise.all(
 			(Object.entries(DAYS) as Array<[UsageRangeId, number | undefined]>).map(
 				async ([range, days]) => ({
 					range,
 					result: await client.getServerUsage(
-						days === undefined ? {} : { days },
+						days === undefined ? { since: monthStart } : { days },
 					),
 				}),
 			),
 		);
-		const totals: Partial<Record<UsageRangeId, number>> = {};
+		const totals: NonNullable<UsageSnapshot["serverTotals"]> = {};
+		const cloud: NonNullable<UsageSnapshot["serverCloud"]> = {};
 		for (const { range, result } of results) {
-			if (!result.available || typeof result.costUsd !== "number")
-				return undefined;
+			if (!result.available || typeof result.costUsd !== "number") return {};
 			totals[range] = result.costUsd;
+			// Cloud task runs: in the server's figure, with no chat here.
+			if (typeof result.cloudCostUsd === "number" && result.cloudCostUsd > 0)
+				cloud[range] = {
+					costUsd: result.cloudCostUsd,
+					runs: result.cloudRuns ?? 0,
+				};
 		}
-		return totals;
+		return {
+			serverTotals: totals,
+			...(Object.keys(cloud).length ? { serverCloud: cloud } : {}),
+		};
 	} catch {
-		return undefined;
+		return {};
+	}
+}
+
+/** The daemon's rate table; none (list rates) when it can't say. */
+async function ratesOf(context: HostContext) {
+	try {
+		const client = await context.client();
+		return (await client.usagePrices()).prices.map((price) => ({
+			...price,
+			currency: "USD" as const,
+		}));
+	} catch {
+		return [];
 	}
 }
 

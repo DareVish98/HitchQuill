@@ -31,11 +31,11 @@ type Metric = "cost_micros" | "tokens" | "requests";
 
 const get = (path: string) => fetch(`/api${path}`, { credentials: "include" });
 
-/** The first day the period covers, as the server counts it. */
+/** The first moment the period covers, as the server is asked to count it:
+ * this month from local midnight on the 1st, as the app's Usage counts it. */
 function periodStart(period: Period): Date {
 	const now = new Date();
-	if (period === "month")
-		return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+	if (period === "month") return new Date(now.getFullYear(), now.getMonth(), 1);
 	return new Date(now.getTime() - Number(period) * 86_400_000);
 }
 
@@ -101,6 +101,7 @@ export function UsagePage({
 	useEffect(() => {
 		const params = new URLSearchParams({ userId: identity.userId });
 		if (period !== "month") params.set("days", period);
+		else params.set("since", periodStart("month").toISOString());
 		let live = true;
 		// The old period's figures go at once, so they never sit on the new axis.
 		setDashboard(null);

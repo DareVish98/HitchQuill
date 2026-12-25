@@ -8,6 +8,7 @@ import {
 	chatCostUsages,
 	chatSubagentSpend,
 	effectiveChatBudgetUsd,
+	runUsageParts,
 	subagentSpend,
 } from "../src/chat-cost.js";
 import { DeterministicFakeProvider } from "../src/provider.js";
@@ -350,5 +351,43 @@ describe("how much of a chat's spend was its sub-agents'", () => {
 		const spent = subagentSpend(usage(10));
 		expect(spent.calls).toBe(10);
 		expect(spent.usd).toBeCloseTo(10 * one, 6);
+	});
+});
+
+describe("a run's cost, part by part", () => {
+	it("prices each part with its own model and cache figures, as the server does", () => {
+		// The run's own calls on Opus with their cache; a helper call on Haiku
+		// that kept no call list. Merged, the run would lose both.
+		const own = {
+			...call({ model: "claude-opus-5-5" }),
+			calls: [call({ model: "claude-opus-5-5" })],
+		};
+		const helper = call({ model: "claude-haiku-4-5", cachedInputTokens: 0 });
+		const run = {
+			id: "r1",
+			usage: { inputTokens: 200_000, outputTokens: 2_000 },
+			primaryUsage: own,
+			auxiliaryUsages: [{ purpose: "title", usage: helper }],
+		};
+		const parts = runUsageParts(run);
+		expect(parts).toEqual([own, helper]);
+		expect(chatCostSummary(chatCostUsages([run], undefined)).spentUsd).toBe(
+			chatCostSummary([own, helper]).spentUsd,
+		);
+	});
+
+	it("keeps an older run's merged total when it has nothing else", () => {
+		const usage = call();
+		expect(runUsageParts({ id: "old", usage })).toEqual([usage]);
+	});
+
+	it("fills the run's model in for its own calls", () => {
+		const own = { inputTokens: 10, outputTokens: 1 };
+		const [part] = runUsageParts({
+			id: "r",
+			model: "claude-opus-5-5",
+			primaryUsage: own,
+		});
+		expect(part?.model).toBe("claude-opus-5-5");
 	});
 });

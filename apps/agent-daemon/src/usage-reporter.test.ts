@@ -149,8 +149,12 @@ describe("usage reporter", () => {
 		).run(report);
 		await settle();
 		expect(bare).toHaveLength(2);
-		for (const post of bare)
-			expect(post).not.toHaveProperty("reportedCostMicros");
+		// No rate table: the list-rate figure is still sent, marked as such, so
+		// the server stores what the chat showed.
+		for (const post of bare) {
+			expect(post.reportedCostMicros).toEqual(expect.any(Number));
+			expect(post.reportedCostBasis).toBe("list");
+		}
 		// The saved-run replay prices the same calls the same way.
 		const replay = eventsOfRun(
 			{ ...report, occurredAt: "2026-10-23T12:00:00.000Z" },

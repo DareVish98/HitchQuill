@@ -200,3 +200,18 @@
 	padding-left: var(--t-space-2);
 	color: var(--t-fg);
 }
+
+/* Free space's swatch: the bar's empty track. */
+.context-popover .ctx-row [data-part="free"] {
+	background: var(--ctx-free);
+	box-shadow: inset 0 0 0 1px var(--t-line, rgba(127, 127, 127, 0.3));
+}
+
+.context-popover .ctx-bar {
+	margin-top: calc(var(--t-space-1, 4px) * -1);
+}
+
+/* The pane's Split and Close buttons sit on the header's right. */
+:host-context(.ws-panes) #threadbar {
+	padding-right: 104px;
+}

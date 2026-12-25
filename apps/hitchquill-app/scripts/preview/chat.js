@@ -305,6 +305,14 @@ const usage = (history) => ({
 		instructionTokens: 1400,
 		systemPromptTokens: 3200,
 	},
+	chatCost: {
+		spentUsd: 0.42 + history / 100_000,
+		calls: 6,
+		approximate: true,
+		cacheHitRate: 0.91,
+		subagentUsd: 0.08,
+		subagentCalls: 2,
+	},
 });
 
 class Run {

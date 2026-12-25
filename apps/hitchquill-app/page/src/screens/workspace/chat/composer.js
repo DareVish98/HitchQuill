@@ -4,6 +4,7 @@
 // and the context ring.
 
 import {
+	chatCostLines,
 	detectSlashTrigger,
 	filterSuggestions,
 	groupModels,
@@ -942,6 +943,7 @@ export class Composer {
 	/** @param {any} usage */
 	setUsage(usage) {
 		if (!usage) return;
+		if (usage.chatCost) this.chatCost = usage.chatCost;
 		const limit = Number(usage.availableInputTokens);
 		if (!Number.isFinite(limit) || limit <= 0) return;
 		this.usage = usage.overhead
@@ -982,7 +984,23 @@ export class Composer {
 	setPopover(open) {
 		this.popover.hidden = !open;
 		this.ring.setAttribute("aria-expanded", String(open));
-		if (open) this.renderPopover();
+		if (open) {
+			this.renderPopover();
+			this.keepInside(this.popover);
+		}
+	}
+
+	/**
+	 * Slides a popover back inside the chat when the chat is narrow (side by
+	 * side with others), so no part of it is cut off.
+	 * @param {HTMLElement} popover
+	 */
+	keepInside(popover) {
+		popover.style.removeProperty("right");
+		const host = this.view.host.getBoundingClientRect();
+		const box = popover.getBoundingClientRect();
+		const over = host.left + 8 - box.left;
+		if (over > 0) popover.style.right = `${-over}px`;
 	}
 
 	renderPopover() {
@@ -1003,34 +1021,84 @@ export class Composer {
 				"ctx-total",
 				business
 					? `${Math.round(numbers.percent)}% full`
-					: `${compactTokens(numbers.used)} / ${compactTokens(numbers.limit)}`,
+					: `${compactTokens(numbers.used)} / ${compactTokens(numbers.limit)} · ${Math.round(numbers.percent)}%`,
 			),
 		);
 		this.popover.append(head);
+		const limit = Math.max(1, numbers.limit);
+		const overhead = usage.overhead || {};
+		/** @type {Array<[string, string, number]>} */
+		const parts = /** @type {Array<[string, string, number]>} */ (
+			[
+				["messages", "Messages", usage.historyTokens],
+				["attachments", "Attachments", usage.attachmentTokens],
+				["tools", "System tools", overhead.toolTokens],
+				["mcp", "MCP tools", overhead.mcpTokens],
+				["skills", "Skills & agents", overhead.skillTokens],
+				[
+					"instructions",
+					"Project instructions",
+					(overhead.instructionTokens || 0) + (overhead.knowledgeTokens || 0),
+				],
+				["prompt", "System prompt", overhead.systemPromptTokens],
+			]
+				.map(([key, label, value]) => [key, label, Number(value) || 0])
+				.filter(([, , value]) => Number(value) > 0)
+		);
+		// The bar fills as the chat does, a colour a part, as Claude's does.
+		const bar = el("div", "ctx-bar");
+		bar.setAttribute("role", "meter");
+		bar.setAttribute("aria-label", "Context used");
+		bar.setAttribute("aria-valuemin", "0");
+		bar.setAttribute("aria-valuemax", "100");
+		bar.setAttribute("aria-valuenow", String(Math.round(numbers.percent)));
+		const segments = business
+			? [["messages", numbers.used]]
+			: parts.length
+				? parts.map(([key, , value]) => [key, value])
+				: [["messages", numbers.used]];
+		for (const [key, value] of segments) {
+			const segment = el("span");
+			segment.dataset.part = String(key);
+			segment.style.flexBasis = `${Math.max(0.4, (Number(value) / limit) * 100)}%`;
+			bar.append(segment);
+		}
+		this.popover.append(bar);
 		if (business)
 			this.popover.append(
 				el("p", "ctx-note", plainContextRingText(numbers.percent)),
 			);
 		else {
-			const overhead = usage.overhead || {};
-			const rows = [
-				["Messages", usage.historyTokens],
-				["Attachments", usage.attachmentTokens],
-				["System tools", overhead.toolTokens],
-				["MCP tools", overhead.mcpTokens],
-				["Skills & agents", overhead.skillTokens],
-				[
-					"Project instructions",
-					(overhead.instructionTokens || 0) + (overhead.knowledgeTokens || 0),
-				],
-				["System prompt", overhead.systemPromptTokens],
-			].filter(([, value]) => Number(value) > 0);
-			const list = el("dl", "ctx-list");
-			for (const [label, value] of rows)
-				list.append(
-					el("dt", undefined, String(label)),
-					el("dd", undefined, compactTokens(Number(value))),
+			const list = el("div", "ctx-rows");
+			const row = (
+				/** @type {string} */ key,
+				/** @type {string} */ label,
+				/** @type {number} */ value,
+				child = false,
+			) => {
+				const item = el("div", child ? "ctx-row ctx-child" : "ctx-row");
+				const swatch = el("i");
+				swatch.dataset.part = key;
+				item.append(
+					swatch,
+					el("span", undefined, label),
+					el("span", "ctx-num", compactTokens(value)),
+					el("span", "ctx-pct", `${((value / limit) * 100).toFixed(1)}%`),
 				);
+				list.append(item);
+			};
+			for (const [key, label, value] of parts) {
+				row(key, label, value);
+				if (key !== "messages") continue;
+				// What the messages are: the person's, the model's, tool output.
+				for (const [name, tokens] of [
+					["You", usage.historyUserTokens],
+					["Assistant", usage.historyAssistantTokens],
+					["Tool results", usage.historyToolTokens],
+				])
+					if (Number(tokens) > 0) row(key, String(name), Number(tokens), true);
+			}
+			row("free", "Free space", Math.max(0, limit - numbers.used));
 			this.popover.append(list);
 			this.popover.append(
 				el(
@@ -1065,5 +1133,33 @@ export class Composer {
 		actions.append(compact);
 		if (this.view.business) actions.append(toggle);
 		this.popover.append(actions);
+		this.popover.append(this.costSection());
+	}
+
+	/** What this chat has cost, as the daemon adds it up (chat-cost.ts). */
+	costSection() {
+		const section = el("div", "ctx-cost");
+		section.append(el("strong", undefined, "This chat's cost"));
+		const lines = chatCostLines(this.chatCost);
+		if (!lines) {
+			section.append(el("div", "ctx-cost-line", "Nothing spent yet."));
+			return section;
+		}
+		section.dataset.level = lines.level;
+		section.append(el("div", "ctx-cost-spend", lines.spend));
+		if (lines.percent !== null) {
+			const meter = el("div", "ctx-cost-meter");
+			meter.setAttribute("aria-hidden", "true");
+			const fill = el("span");
+			fill.style.width = `${lines.percent}%`;
+			meter.append(fill);
+			section.append(meter);
+		}
+		const detail = this.view.business
+			? []
+			: [lines.cache, lines.subagents, lines.orchestration, lines.breaks];
+		for (const text of detail)
+			if (text) section.append(el("div", "ctx-cost-line", text));
+		return section;
 	}
 }

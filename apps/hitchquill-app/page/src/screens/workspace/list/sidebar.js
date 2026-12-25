@@ -49,6 +49,7 @@ import { installListStyles } from "./styles.js";
 /**
  * @typedef {{
  *   open: (chat: Chat) => void,
+ *   openSide?: (chat: Chat) => void,
  *   newChat: (where: { city: City, folderId?: string }) => void,
  *   current: () => { sessionId?: string, folder?: string },
  *   renamed: (chat: Chat, title: string) => void,
@@ -751,6 +752,14 @@ export class ChatList {
 		/** @type {PopoverItem[]} */
 		const items = [
 			{ label: "Open", run: () => this.open(chat) },
+			...(this.hooks.openSide
+				? [
+						{
+							label: "Open to the Side",
+							run: () => this.hooks.openSide?.(chat),
+						},
+					]
+				: []),
 			{
 				label: pinned ? "Unpin" : "Pin to Top",
 				run: () => void this.pin(chat, !pinned),

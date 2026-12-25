@@ -1200,6 +1200,68 @@ describe("HitchQuill in a person's Slack", () => {
 		expect(String(h.posts().at(-1)?.body.text)).toContain("didn't answer");
 	});
 
+	it("approves by typing, for the one chat waiting or the thread's chat", async () => {
+		const h = harness();
+		await link(h);
+		const dm = (ts: string, text: string, threadTs?: string) =>
+			h.event(`Ev-${ts}`, {
+				type: "message",
+				channel_type: "im",
+				user: "U1",
+				channel: "D1",
+				ts,
+				text,
+				...(threadTs ? { thread_ts: threadTs } : {}),
+			});
+		await inbox(h); // the computer is there
+		await dm("200.1", "approve");
+		const [first] = await inbox(h);
+		expect(first).toMatchObject({
+			kind: "decide",
+			input: { decision: "approve" },
+		});
+		expect(first?.input).not.toHaveProperty("requestId");
+		await answer(h, String(first?.id), {
+			ok: true,
+			result: { title: "Fix the flaky test", summary: "rm -rf build" },
+		});
+		expect(String(h.posts().at(-1)?.body.text)).toMatch(
+			/Approved .*Fix the flaky test.* on Mac/,
+		);
+		await dm("200.2", "deny the docs chat");
+		const [second] = await inbox(h);
+		expect(second?.input).toEqual({ decision: "deny", chat: "docs" });
+		await answer(h, String(second?.id), { ok: true, result: { none: true } });
+		expect(String(h.posts().at(-1)?.body.text)).toContain(
+			"Nothing on Mac is waiting",
+		);
+		// In a chat's thread, a bare "deny" answers that chat.
+		await notify(h);
+		await dm("200.3", "deny", `900.${h.state.posted}`);
+		const [third] = await inbox(h);
+		expect(third).toMatchObject({
+			kind: "decide",
+			input: { sessionId: "s1", decision: "deny" },
+		});
+		// Approvals off in Library → Slack: it says so and asks nothing.
+		const me = await h.app.inject({
+			method: "GET",
+			url: "/v1/slack/me",
+			headers: bearer("alice"),
+		});
+		await h.app.inject({
+			method: "PUT",
+			url: "/v1/slack/prefs",
+			headers: bearer("alice"),
+			payload: { prefs: { ...me.json().prefs, approvals: false } },
+		});
+		await dm("200.4", "approve");
+		expect(await inbox(h)).toEqual([]);
+		expect(String(h.posts().at(-1)?.body.text)).toContain(
+			"Turn on approvals from Slack",
+		);
+	});
+
 	it("stays quiet when an admin turned it off", async () => {
 		const h = harness();
 		await link(h);
@@ -1248,6 +1310,20 @@ describe("reading what Slack asks for", () => {
 			prompt: "fix the build",
 		});
 		expect(plainIntent(`review ${MR}`)).toEqual({ action: "task" });
+		expect(plainIntent("approve")).toEqual({
+			action: "decide",
+			decision: "approve",
+		});
+		expect(plainIntent("/hq deny it")).toEqual({
+			action: "decide",
+			decision: "deny",
+		});
+		expect(plainIntent("approve the flaky test chat")).toEqual({
+			action: "decide",
+			decision: "approve",
+			chat: "flaky test",
+		});
+		expect(plainIntent("approval process docs")).toBeUndefined();
 		expect(plainIntent("can you look at the logs")).toBeUndefined();
 		const prefs = defaultSlackPrefs();
 		prefs.quiet = {

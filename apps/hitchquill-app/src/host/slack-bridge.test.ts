@@ -219,6 +219,93 @@ describe("HitchQuill in Slack, on this computer", () => {
 		});
 	});
 
+	it("approves by words: the one chat waiting, or the one named", async () => {
+		const { bridge, calls, done } = setup();
+		const ask = (sessionId: string, runId: string, requestId: string) =>
+			bridge.onRun({
+				sessionId,
+				runId,
+				event: {
+					type: "approval_request",
+					requestId,
+					command: "rm",
+					args: ["-rf", "build"],
+				},
+			});
+		await bridge.work({
+			id: "d0",
+			kind: "decide",
+			input: { decision: "approve" },
+		});
+		expect(calls.at(-1)?.body).toEqual({ ok: true, result: { none: true } });
+		ask("s1", "r1", "q1");
+		await bridge.work({
+			id: "d1",
+			kind: "decide",
+			input: { decision: "approve" },
+		});
+		expect(done.at(-1)).toEqual({
+			kind: "chat.decide",
+			params: {
+				sessionId: "s1",
+				runId: "r1",
+				requestId: "q1",
+				decision: "approve",
+			},
+		});
+		expect(calls.at(-1)?.body).toEqual({
+			ok: true,
+			result: { title: "Fix the flaky test", summary: "rm -rf build" },
+		});
+		// Answered: nothing is waiting any more.
+		await bridge.work({
+			id: "d2",
+			kind: "decide",
+			input: { decision: "deny" },
+		});
+		expect(calls.at(-1)?.body).toEqual({ ok: true, result: { none: true } });
+		ask("s1", "r1", "q2");
+		ask("s2", "r2", "q3");
+		await bridge.work({
+			id: "d3",
+			kind: "decide",
+			input: { decision: "deny" },
+		});
+		expect(calls.at(-1)?.body).toMatchObject({
+			ok: false,
+			error: expect.stringContaining("2 chats are waiting"),
+		});
+		await bridge.work({
+			id: "d4",
+			kind: "decide",
+			input: { decision: "deny", chat: "docs" },
+		});
+		expect(done.at(-1)?.params).toMatchObject({
+			sessionId: "s2",
+			requestId: "q3",
+			decision: "deny",
+		});
+		// From a chat's thread: that chat only.
+		await bridge.work({
+			id: "d5",
+			kind: "decide",
+			input: { decision: "approve", sessionId: "s1" },
+		});
+		expect(done.at(-1)?.params).toMatchObject({
+			sessionId: "s1",
+			requestId: "q2",
+		});
+		// An answer given in HitchQuill clears it too.
+		ask("s2", "r2", "q4");
+		bridge.onRun({ sessionId: "s2", runId: "r2", event: { type: "approval" } });
+		await bridge.work({
+			id: "d6",
+			kind: "decide",
+			input: { decision: "approve" },
+		});
+		expect(calls.at(-1)?.body).toEqual({ ok: true, result: { none: true } });
+	});
+
 	it("sends nothing until the person linked Slack", async () => {
 		const { bridge, calls } = setup({ linked: null });
 		bridge.onRun({ sessionId: "s1", runId: "r1", event: { type: "done" } });

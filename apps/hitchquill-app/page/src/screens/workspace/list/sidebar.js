@@ -21,6 +21,7 @@ import { element } from "../../../dom.js";
 import { DESKTOP_ONLY, inBrowserTab } from "../../../here.js";
 import { pageHosts } from "../../../host.js";
 import { moveChat } from "../../../hosts.js";
+import { shown } from "../../../shown.js";
 import {
 	countInFolder,
 	exportName,
@@ -146,14 +147,16 @@ export class ChatList {
 			if (message.end || message.event?.type === "approval_request")
 				this.reloadSoon();
 		});
+		// Hidden behind another screen it reads nothing (Workspace reads the
+		// list again when it shows).
 		this.timer = window.setInterval(() => {
-			if (!document.hidden) void this.load();
+			if (shown(this.root)) void this.load();
 		}, 15_000);
 		// Ages ("4m") drift; redraw them without asking the host.
 		this.tick = window.setInterval(() => {
 			if (
 				this.data &&
-				!document.hidden &&
+				shown(this.root) &&
 				!this.editing &&
 				!this.confirming &&
 				!document.querySelector(".ws-popover")

@@ -4,6 +4,7 @@
 // page asks its extension; this file answers each one with a request, a
 // navigation to the screen that owns it, or Mini HQ.
 import hqCss from "@media/headquarters/hq.css" with { type: "text" };
+import { shown } from "../../shown.js";
 import { createCity } from "./city.js";
 import { isMiniOpen, openMini, updateMini } from "./mini.js";
 import { adopt, scopedSheet } from "./scope.js";
@@ -39,6 +40,9 @@ function keepAttention(context) {
 }
 
 export default {
+	/** Kept mounted while another screen shows (main.js): the city is there at
+	 * once on the way back and is read again behind it. */
+	keep: true,
 	/** @param {HTMLElement} root @param {ScreenContext} context @param {any} arg */
 	mount(root, context, arg) {
 		const screen = new Headquarters(root, context);
@@ -53,6 +57,17 @@ export default {
 	/** @param {any} arg */
 	update(arg) {
 		this.screen?.apply(arg);
+	},
+	/** Back on show: a new visit, as a mount was. @param {any} arg */
+	show(arg) {
+		const screen = this.screen;
+		if (!screen) return;
+		screen.apply(arg);
+		void screen
+			.both(true)
+			.catch((error) =>
+				screen.context.toast(`Headquarters: ${error?.message ?? error}`),
+			);
 	},
 };
 
@@ -69,6 +84,7 @@ class Headquarters {
 		app.setAttribute("aria-label", "Headquarters");
 		wrap.append(app);
 		root.append(wrap);
+		this.wrap = wrap;
 		/** The city on screen: its key, or undefined for the app's own. */
 		this.city = undefined;
 		/** @type {any} */
@@ -97,11 +113,12 @@ class Headquarters {
 		void this.both(true).catch((error) =>
 			context.toast(`Headquarters: ${error?.message ?? error}`),
 		);
+		// Hidden (another screen on show) it reads nothing; show() reads.
 		this.timer = window.setInterval(() => {
-			if (!document.hidden) void this.refresh().catch(() => {});
+			if (shown(wrap)) void this.refresh().catch(() => {});
 		}, POLL);
 		this.worldTimer = window.setInterval(() => {
-			if (!document.hidden) void this.loadWorld().catch(() => {});
+			if (shown(wrap)) void this.loadWorld().catch(() => {});
 		}, WORLD_POLL);
 	}
 
@@ -166,9 +183,9 @@ class Headquarters {
 		this.flushFocus();
 	}
 
+	/** The city and the world, read side by side. */
 	async both(visit = false) {
-		await this.refresh(visit);
-		await this.loadWorld();
+		await Promise.all([this.refresh(visit), this.loadWorld()]);
 	}
 
 	/** @param {any} message what the shell's page would post its extension */
@@ -351,6 +368,9 @@ class Headquarters {
 		const poll = () => {
 			follow.timer = window.setTimeout(async () => {
 				if (this.follow !== follow || follow.done) return;
+				// Hidden behind another screen: the run is followed again
+				// once Headquarters shows.
+				if (!shown(this.wrap)) return poll();
 				const page = await this.context
 					.request("headquarters.followEvents", {
 						...city,

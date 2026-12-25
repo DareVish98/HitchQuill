@@ -39,6 +39,21 @@ body {
 	position: relative;
 }
 
+/* Every screen has an element of its own in the frame's; those kept for a
+ * quick way back stay in it, hidden (main.js). */
+#screen {
+	display: grid;
+	grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+#screen > .screen {
+	grid-area: 1 / 1;
+}
+
+#screen > .screen[hidden] {
+	display: none !important;
+}
+
 .footer {
 	display: flex;
 	align-items: center;

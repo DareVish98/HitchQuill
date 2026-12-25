@@ -6,6 +6,7 @@
 // the chat's run moves, when the host says something it reads changed, and
 // every few seconds while anything is still going.
 import { createCiGraph } from "@media/ci-graph-ui.mjs";
+import { shown } from "../../../shown.js";
 import { defaultBrowserUrl, openInBrowser } from "./browser.js";
 import { changesPanel, placeCiTip } from "./changes.js";
 import {
@@ -380,7 +381,7 @@ export class ReviewPane {
 				snapshot.jiraTickets?.some((ticket) => !ticket.read && !ticket.error));
 		this.timer = window.setTimeout(
 			() => {
-				if (!document.hidden && !this.root.hidden) void this.refresh();
+				if (shown(this.root)) void this.refresh();
 				else this.poll();
 			},
 			busy ? 4_000 : 15_000,

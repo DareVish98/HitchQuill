@@ -7820,6 +7820,11 @@ fail_download() {
   echo "Couldn't finish downloading HitchQuill Code. Check your connection and run this again." >&2
   exit 1
 }
+# Every piece from one build: the address the latest build redirects to,
+# looked up once. A release going out mid-download otherwise mixes two builds'
+# pieces, and the app it unpacks will not open (its signature is broken).
+FIXED="$(curl -sSL -r 0-0 -o /dev/null -w '%{url_effective}' "$URL" || true)"
+case "$FIXED" in https://*) URL="$FIXED" ;; esac
 SIZE="$(curl -sSL -r 0-0 -D - -o /dev/null "$URL" | tr -d '\\r' | awk -F/ 'tolower($0) ~ /^content-range:/ {print $2}' | tail -1 || true)"
 if [[ "$SIZE" =~ ^[0-9]+$ ]] && [ "$SIZE" -gt 0 ]; then
   CHUNK=8388608
@@ -7855,6 +7860,11 @@ fi
 ditto -x -k "$WORK/hitchquill.zip" "$WORK/app"
 if [ ! -d "$WORK/app/$APP_NAME" ]; then
   echo "The download didn't contain $APP_NAME." >&2
+  exit 1
+fi
+# A damaged download is never put in place of a working copy.
+if ! codesign --verify --deep --strict "$WORK/app/$APP_NAME" >/dev/null 2>&1; then
+  echo "The download was damaged (its signature doesn't check out). Run this again." >&2
   exit 1
 fi
 if pgrep -f "$DEST/$APP_NAME/Contents/MacOS/" >/dev/null 2>&1; then
@@ -7982,6 +7992,11 @@ fail_download() {
   echo "Couldn't finish downloading HitchQuill. Check your connection and run this again." >&2
   exit 1
 }
+# Every piece from one build: the address the latest build redirects to,
+# looked up once. A release going out mid-download otherwise mixes two builds'
+# pieces, and the app it unpacks will not open (its signature is broken).
+FIXED="$(curl -sSL -r 0-0 -o /dev/null -w '%{url_effective}' "$URL" || true)"
+case "$FIXED" in https://*) URL="$FIXED" ;; esac
 SIZE="$(curl -sSL -r 0-0 -D - -o /dev/null "$URL" | tr -d '\\r' | awk -F/ 'tolower($0) ~ /^content-range:/ {print $2}' | tail -1 || true)"
 if [[ "$SIZE" =~ ^[0-9]+$ ]] && [ "$SIZE" -gt 0 ]; then
   CHUNK=8388608
@@ -8017,6 +8032,11 @@ fi
 ditto -x -k "$WORK/hitchquill.zip" "$WORK/app"
 if [ ! -d "$WORK/app/$APP_NAME" ]; then
   echo "The download didn't contain $APP_NAME." >&2
+  exit 1
+fi
+# A damaged download is never put in place of a working copy.
+if ! codesign --verify --deep --strict "$WORK/app/$APP_NAME" >/dev/null 2>&1; then
+  echo "The download was damaged (its signature doesn't check out). Run this again." >&2
   exit 1
 fi
 # HitchQuill's processes from the installed copy, found by the program each one

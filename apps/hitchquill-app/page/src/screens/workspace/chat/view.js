@@ -16,12 +16,19 @@ import { icon } from "@media/icons.mjs";
 import { inBrowserTab, policyFor } from "../../../here.js";
 import { pageHosts } from "../../../host.js";
 import { moveChat } from "../../../hosts.js";
+import { shown } from "../../../shown.js";
 import { Approvals } from "./approvals.js";
 import { Composer } from "./composer.js";
 import { FollowUps } from "./followups.js";
 import { chatMarkup } from "./markup.js";
 import { Mockups } from "./mockups.js";
 import { Plans } from "./plans.js";
+import {
+	keepSnapshot,
+	sameHistory,
+	snapshotKey,
+	snapshotOf,
+} from "./snapshots.js";
 import { activitySentence } from "./steps.js";
 import { chatStyles } from "./styles.js";
 import { Tasks } from "./tasks.js";
@@ -89,7 +96,9 @@ export class ChatView {
 		this.title.id = "thread-title";
 		this.build();
 		this.off = context.on("run", (message) => this.onRun(message));
-		this.timer = setInterval(() => this.tick(), 1000);
+		this.timer = setInterval(() => {
+			if (shown(this.host)) this.tick();
+		}, 1000);
 		this.ready = this.loadSettings();
 	}
 
@@ -311,29 +320,56 @@ export class ChatView {
 	}
 
 	/** An existing chat. @param {{ sessionId: string, folder?: string }} target */
-	async open({ sessionId, folder }) {
+	async open(target) {
+		const opening = this.openChat(target);
+		this.opening = opening;
+		try {
+			await opening;
+		} finally {
+			if (this.opening === opening) this.opening = undefined;
+		}
+	}
+
+	/** A chat opened before draws at once from what it was last time, and the
+	 * fresh answer follows; a run going, approvals and the cost come only from
+	 * the fresh answer. @param {{ sessionId: string, folder?: string }} target */
+	async openChat({ sessionId, folder }) {
 		await this.ready;
 		if (this.sessionId) this.saveDraft(this.composer.prompt.value);
 		const generation = ++this.generation;
+		const draft = this.drafts.get(sessionId) || "";
 		this.folder = folder;
 		this.sessionId = sessionId;
 		this.reset();
 		this.setReadOnly(undefined);
 		this.setFolder(folder);
-		this.setStatus("Loading…");
+		const key = snapshotKey(folder, sessionId);
+		const snapshot = snapshotOf(key);
+		if (snapshot) this.drawSnapshot(snapshot, draft);
+		else this.setStatus("Loading…");
 		/** @type {any} */
 		let chat;
 		try {
 			chat = await this.call("chat.open");
 		} catch (error) {
 			if (generation !== this.generation) return;
+			if (snapshot) this.setStatus("Ready");
 			this.setBanner(`Couldn't open this chat: ${messageOf(error)}`, "error");
 			return;
 		}
 		if (generation !== this.generation) return;
+		keepSnapshot(key, chat);
 		if (!chat) {
+			if (snapshot) this.reset();
 			this.setBanner("This chat no longer exists.", "warning");
 			return;
+		}
+		// What was typed while the fresh answer came stays.
+		const typed = snapshot ? this.composer.prompt.value : draft;
+		const redraw = !sameHistory(snapshot, chat);
+		if (snapshot && redraw) {
+			this.reset();
+			this.setFolder(folder);
 		}
 		this.setReadOnly(chat);
 		this.title.textContent = chat.title || "New chat";
@@ -350,11 +386,13 @@ export class ChatView {
 		// A run still going is drawn from its events: those kept here, or the
 		// whole stream again from the daemon.
 		const fromEvents = Boolean(active && (buffered?.length || !chat.streaming));
-		this.transcript.replay(
-			this.historyItems(chat, fromEvents ? active : undefined),
-		);
-		this.older = chat.hasOlder ? { cursor: undefined } : undefined;
-		if (this.older) this.transcript.olderButton(() => void this.loadOlder());
+		if (redraw) {
+			this.transcript.replay(
+				this.historyItems(chat, fromEvents ? active : undefined),
+			);
+			this.older = chat.hasOlder ? { cursor: undefined } : undefined;
+			if (this.older) this.transcript.olderButton(() => void this.loadOlder());
+		}
 		const last = chat.runs?.at(-1);
 		this.lastOutcome =
 			last?.status === "completed"
@@ -401,12 +439,29 @@ export class ChatView {
 					item.runId,
 				);
 		this.setStatus("Ready");
-		this.composer.prompt.value = this.drafts.get(sessionId) || "";
+		this.composer.prompt.value = typed;
 		this.composer.grow();
 		this.composer.refresh();
 		this.updateThreadState();
-		this.transcript.scrollToLatest(true);
+		if (redraw) this.transcript.scrollToLatest(true);
 		void this.refreshUsage();
+	}
+
+	/** The conversation as it was last time, while the fresh answer is read:
+	 * its messages only, so nothing that waits on the person shows from it.
+	 * @param {any} chat @param {string} draft */
+	drawSnapshot(chat, draft) {
+		this.title.textContent = chat.title || "New chat";
+		this.$("thread-meta").textContent = chat.updatedAt
+			? formatRelativeTime(Date.parse(chat.updatedAt))
+			: "";
+		this.transcript.replay(this.historyItems(chat, chat.activeRunId));
+		this.older = chat.hasOlder ? { cursor: undefined } : undefined;
+		if (this.older) this.transcript.olderButton(() => void this.loadOlder());
+		this.composer.prompt.value = draft;
+		this.composer.grow();
+		this.setStatus("Updating…");
+		this.transcript.scrollToLatest(true);
 	}
 
 	/**
@@ -520,6 +575,9 @@ export class ChatView {
 	 */
 	async sendText(text, options = {}) {
 		const { images = [], files = [], plan = false, delivery } = options;
+		// Drawn from the last visit: whether a run is going is known once the
+		// fresh answer is in.
+		if (this.opening) await this.opening;
 		if (!this.sessionId) {
 			try {
 				const session = await this.context.request("chat.create", {

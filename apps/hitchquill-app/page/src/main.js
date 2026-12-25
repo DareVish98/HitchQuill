@@ -19,6 +19,7 @@ import { drawBar } from "./frame/bar.js";
 import { Router } from "./frame/router.js";
 import { on, pageHosts, request } from "./host.js";
 import { onPeers, peerList, startCloud } from "./peers.js";
+import { settled } from "./perf.js";
 import { SCREENS } from "./screens/index.js";
 
 const info = await request("app.info");
@@ -60,8 +61,15 @@ document.body.classList.add(
 );
 if (platform === "darwin" && !info.remote) $("app").classList.add("mac");
 
-/** @type {{ route: string, cleanup: () => void, screen: any } | undefined} */
+/** @typedef {{ route: string, root: HTMLElement, cleanup: () => void, screen: any }} Mounted */
+/** The screen on show. @type {Mounted | undefined} */
 let mounted;
+/** Screens that stay mounted while another shows (those with `keep`), so
+ * coming back is instant: each one reads again in the background when it is
+ * shown, and pauses its polls while hidden. @type {Map<string, Mounted>} */
+const kept = new Map();
+let savedRoute =
+	typeof info.preferences.route === "string" ? info.preferences.route : "";
 const router = new Router(show);
 const context = makeContext({
 	navigate: (route, arg) => router.go(route, arg),
@@ -78,22 +86,53 @@ function show(place) {
 	if (mounted?.route === place.route && mounted.screen.update) {
 		mounted.screen.update(place.arg);
 	} else {
-		mounted?.cleanup();
-		const root = $("screen");
-		root.replaceChildren();
-		// One screen's classes never carry over into the next.
-		root.className = "screen";
-		root.dataset.route = place.route;
-		mounted = {
-			route: place.route,
-			screen,
-			cleanup: screen.mount(root, context, place.arg) ?? (() => {}),
-		};
+		if (mounted) leave(mounted);
+		const waiting = kept.get(place.route);
+		if (waiting) {
+			waiting.root.hidden = false;
+			$("screen").dataset.route = place.route;
+			mounted = waiting;
+			waiting.screen.show(place.arg);
+		} else {
+			// Each screen has an element of its own, so one screen's classes
+			// never carry over into the next.
+			const root = element("div", "screen");
+			root.dataset.route = place.route;
+			// What was there before the first screen (the browser's start
+			// page, web/boot.js) goes.
+			for (const child of [...$("screen").children])
+				if (!child.matches(".screen[data-route]")) child.remove();
+			$("screen").append(root);
+			$("screen").dataset.route = place.route;
+			mounted = {
+				route: place.route,
+				root,
+				screen,
+				cleanup: screen.mount(root, context, place.arg) ?? (() => {}),
+			};
+			if (screen.keep) kept.set(place.route, mounted);
+		}
 	}
-	void request("app.setPreference", { key: "route", value: place.route }).catch(
-		() => {},
-	);
+	// Remembered for the next start; asked only when it changes.
+	if (savedRoute !== place.route) {
+		savedRoute = place.route;
+		void request("app.setPreference", {
+			key: "route",
+			value: place.route,
+		}).catch(() => {});
+	}
 	bar();
+}
+
+/** A screen that keeps is hidden; any other is taken down. @param {Mounted} screen */
+function leave(screen) {
+	if (screen.screen.keep) {
+		screen.screen.hide?.();
+		screen.root.hidden = true;
+		return;
+	}
+	screen.cleanup();
+	screen.root.remove();
 }
 
 function bar() {
@@ -314,6 +353,17 @@ const start =
 		? info.preferences.route
 		: "headquarters";
 router.go(start);
+// For scripts/perf.mjs: go somewhere, then wait until it has drawn.
+/** @type {any} */ (window).hqPerf.go = async (
+	/** @type {string} */ route,
+	/** @type {any} */ arg,
+) => {
+	const from = performance.now();
+	router.go(route, arg);
+	const sync = performance.now() - from;
+	await settled();
+	return { sync, total: performance.now() - from, from };
+};
 // The top bar's count, whichever screen opens first.
 void request("headquarters.attention")
 	.then((answer) => context.setAttention(Number(answer?.waiting) || 0))

@@ -24,10 +24,15 @@ const handlers = {
 	...libraryHandlers,
 };
 
+/** How long the stand-in takes to answer: ?latency=150 is closer to a busy
+ * daemon than the default. */
+const latency =
+	Number(new URLSearchParams(location.search).get("latency")) || 40;
+
 window.hq = {
 	onEvent: listen,
 	async request(request) {
-		await wait(40);
+		await wait(latency);
 		const { kind, ...fields } = request ?? {};
 		const handler = Object.hasOwn(handlers, kind) ? handlers[kind] : undefined;
 		if (!handler) throw new Error(`That request is not allowed (${kind})`);

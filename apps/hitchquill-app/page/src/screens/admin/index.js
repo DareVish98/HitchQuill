@@ -135,7 +135,24 @@ function frame(body, context, gone) {
 	body.append(view);
 }
 
+/** How long a hidden Admin may show what it last read when it comes back.
+ * The admin pages read usage and cost once per section, so past this they
+ * load again (their own count of waiting requests refreshes this often). */
+const KEEP_MS = 60_000;
+
+/** @type {{ redraw: () => void, hiddenAt: number } | undefined} */
+let current;
+
 export default {
+	/** Kept mounted while another screen shows (main.js), so a quick way back
+	 * does not load the admin website again. */
+	keep: true,
+	hide() {
+		if (current) current.hiddenAt = Date.now();
+	},
+	show() {
+		if (current && Date.now() - current.hiddenAt > KEEP_MS) current.redraw();
+	},
 	/** @param {HTMLElement} root @param {ScreenContext} context */
 	mount(root, context) {
 		const page = element("div", "hq-admin");
@@ -157,12 +174,18 @@ export default {
 		root.append(page);
 		let gone = false;
 		void draw(body, context, () => gone);
+		const mine = {
+			redraw: () => void draw(body, context, () => gone),
+			hiddenAt: 0,
+		};
+		current = mine;
 		// Signing in or out elsewhere changes what this screen may show.
 		const off = context.on("account", (message) => {
 			if (message?.change === "status") void draw(body, context, () => gone);
 		});
 		return () => {
 			gone = true;
+			if (current === mine) current = undefined;
 			window.dispatchEvent(new MessageEvent("message", { data: null }));
 			off?.();
 			page.remove();

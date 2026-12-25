@@ -14,6 +14,10 @@ import { ReviewPane } from "./review/pane.js";
 const LAST_KEY = "hq.workspace.lastChat";
 
 export default {
+	/** Kept mounted while another screen shows (main.js): the list and the
+	 * open chats are there at once on the way back. Their runs' events keep
+	 * coming while hidden, so a run going and its approvals stay current. */
+	keep: true,
 	/** @param {HTMLElement} root @param {ScreenContext} context @param {any} arg */
 	mount(root, context, arg) {
 		const view = new Workspace(root, context);
@@ -27,6 +31,10 @@ export default {
 	/** @param {any} arg */
 	update(arg) {
 		void this.view?.apply(arg);
+	},
+	/** @param {any} arg */
+	show(arg) {
+		void this.view?.resume(arg);
 	},
 };
 
@@ -249,6 +257,17 @@ class Workspace {
 			if (chat) await this.apply({ sessionId: chat.id, folder: chat.folder });
 			else this.showEmpty(true);
 		}
+	}
+
+	/** Back on show: what it asks for, and a fresh read of what can change
+	 * behind it (the list, the review pane, each open chat's cost).
+	 * @param {any} arg */
+	async resume(arg) {
+		void this.list.load();
+		for (const view of this.panes.leaves().map((leaf) => leaf.view))
+			void view.refreshUsage();
+		if (arg?.newChat || arg?.sessionId) await this.apply(arg);
+		else if (!this.showingEmpty) this.review.show(this.openChat());
 	}
 
 	/** @param {any} arg */

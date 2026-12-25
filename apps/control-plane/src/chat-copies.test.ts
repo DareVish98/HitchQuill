@@ -104,13 +104,17 @@ describe("chat copies (service)", () => {
 		const store = new InMemoryChatCopyStore();
 		const copies = service({}, store);
 		const key = { ...alice, computerId: MAC, sessionId: SESSION };
-		await copies.put(key, summary("Plan"), JSON.stringify({ secret: "hi" }));
+		await copies.put(
+			key,
+			summary("Plan for today"),
+			JSON.stringify({ secret: "my secret note" }),
+		);
 		const raw = await store.get(key);
-		expect(raw?.summarySealed).not.toContain("Plan");
-		expect(raw?.bundleSealed).not.toContain("hi");
+		expect(raw?.summarySealed).not.toContain("Plan for today");
+		expect(raw?.bundleSealed).not.toContain("my secret note");
 		expect(await copies.get(key)).toMatchObject({
-			summary: { title: "Plan" },
-			bundle: { secret: "hi" },
+			summary: { title: "Plan for today" },
+			bundle: { secret: "my secret note" },
 		});
 		// Another person's row of the same ids does not open.
 		const bob = { ...key, userId: "bob" };

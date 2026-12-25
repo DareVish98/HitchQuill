@@ -216,6 +216,7 @@ export type RemoteIntent =
 	| { action: "status" }
 	| { action: "stop"; chat: string }
 	| { action: "start"; folder: string; prompt: string }
+	| { action: "decide"; decision: "approve" | "deny"; chat?: string }
 	| { action: "help" }
 	| { action: "task" };
 
@@ -240,6 +241,18 @@ export function plainIntent(text: string): RemoteIntent | undefined {
 		words,
 	);
 	if (stop?.[1]) return { action: "stop", chat: stop[1].trim() };
+	const decide =
+		/^(approve|allow|deny|reject|decline)(?:\s+(?:it|that|this))?(?:\s+(?:for|in|on)?\s*(?:the\s+)?(.+?)(?:\s+chat)?)?[.!]?$/i.exec(
+			words,
+		);
+	if (decide?.[1]) {
+		const chat = decide[2]?.trim();
+		return {
+			action: "decide",
+			decision: /^(approve|allow)$/i.test(decide[1]) ? "approve" : "deny",
+			...(chat ? { chat } : {}),
+		};
+	}
 	const start =
 		/^(?:start|new|open)\s+(?:a\s+)?(?:new\s+)?(?:chat\s+)?(?:in|on|for)\s+([^:]+?)\s*:\s*([\s\S]+)$/i.exec(
 			words,
@@ -265,6 +278,13 @@ export function parseRemoteIntent(text: string): RemoteIntent {
 				return { action: "status" };
 			case "task":
 				return { action: "task" };
+			case "approve":
+			case "deny":
+				return {
+					action: "decide",
+					decision: value.action === "approve" ? "approve" : "deny",
+					...(str("chat") ? { chat: str("chat").slice(0, 200) } : {}),
+				};
 			case "stop":
 				return str("chat")
 					? { action: "stop", chat: str("chat").slice(0, 200) }
@@ -289,6 +309,8 @@ const INTENT_PROMPT = `You read a message a person sent to HitchQuill (an AI cod
 {"action":"status"} — they ask what is running or how their chats are going.
 {"action":"stop","chat":"<words naming the chat>"} — they want a running chat stopped.
 {"action":"start","folder":"<project or repository name, or personal>","prompt":"<what the new chat should do, in their words>"} — they want new work started.
+{"action":"approve","chat":"<words naming the chat, or empty>"} — they approve what a chat is waiting on.
+{"action":"deny","chat":"<words naming the chat, or empty>"} — they turn down what a chat is waiting on.
 {"action":"task"} — they want one of the team's tasks run, usually on a merge request.
 {"action":"help"} — anything else.
 Never invent a folder or a chat name; use their words.`;
@@ -306,6 +328,7 @@ export const HELP_TEXT = [
 	"*Using HitchQuill from Slack*",
 	"• `what's running?`",
 	"• `stop <chat name>`",
+	"• `approve` or `deny` (add a chat name when several are waiting)",
 	"• `start in <project>: <what to do>`",
 	"• Reply in a chat's thread here to send it a message.",
 	"• Paste a merge request link to ask for one of the team's tasks.",
@@ -818,7 +841,7 @@ export function registerSlackHub(
 			);
 			return post(
 				command.reply,
-				command.kind === "decide"
+				command.kind === "decide" && command.input.requestId
 					? `${label}Couldn't answer from Slack: ${why}. Open HitchQuill to answer it.`
 					: `${slackEscape(where)}: ${why}`,
 			);
@@ -826,11 +849,25 @@ export function registerSlackHub(
 		const value = result.result ?? {};
 		const title = typeof value.title === "string" ? value.title : undefined;
 		switch (command.kind) {
-			case "decide":
+			case "decide": {
+				const verb =
+					command.input.decision === "approve" ? "✅ Approved" : "🚫 Denied";
+				if (command.input.requestId)
+					return post(command.reply, `${label}${verb} from Slack.`);
+				if (value.none)
+					return post(
+						command.reply,
+						`Nothing on ${slackEscape(where)} is waiting for an approval.`,
+					);
+				const summary =
+					typeof value.summary === "string" && value.summary.trim()
+						? `\n> ${slackEscape(value.summary.trim()).slice(0, 600)}`
+						: "";
 				return post(
 					command.reply,
-					`${label}${command.input.decision === "approve" ? "✅ Approved" : "🚫 Denied"} from Slack.`,
+					`${verb} ${quoteTitle(title)} on ${slackEscape(where)}.${summary}`,
 				);
+			}
 			case "status": {
 				const chats = Array.isArray(value.chats)
 					? (value.chats as Array<Record<string, unknown>>)
@@ -916,7 +953,7 @@ export function registerSlackHub(
 			const where = await placeName(command);
 			await post(
 				command.reply,
-				command.kind === "decide"
+				command.kind === "decide" && command.input.requestId
 					? `${command.reply.label ? `${command.reply.label}\n` : ""}${slackEscape(where)} didn't answer in time. Open HitchQuill to answer it.`
 					: `${slackEscape(where)} didn't answer. Is HitchQuill open there?`,
 			).catch((error) => fail(error, "slack expiry message failed"));
@@ -939,6 +976,20 @@ export function registerSlackHub(
 			return "Using HitchQuill from Slack is turned off by your admin.";
 		if (!readSlackPrefs(link.prefs).remoteControl)
 			return `Turn on "Use HitchQuill from Slack" in ${LIBRARY} first.`;
+		return undefined;
+	};
+
+	const approvalsAllowed = async (link: {
+		tenantId: string;
+		prefs: unknown;
+	}) => {
+		const policy = await deps.policy(link.tenantId);
+		if (!policy.enabled)
+			return "HitchQuill in Slack is turned off by your admin.";
+		if (!policy.approvals)
+			return "Approving from Slack is turned off by your admin.";
+		if (!readSlackPrefs(link.prefs).approvals)
+			return `Turn on approvals from Slack in ${LIBRARY} first.`;
 		return undefined;
 	};
 
@@ -977,6 +1028,26 @@ export function registerSlackHub(
 				thread.tenantId === link.tenantId &&
 				thread.userId === link.userId
 			) {
+				const plain = plainIntent(text);
+				if (plain?.action === "decide" && !plain.chat) {
+					const why = await approvalsAllowed(link);
+					if (why) {
+						await say(why);
+						return true;
+					}
+					await enqueue(
+						link,
+						thread.placeId,
+						"decide",
+						{
+							sessionId: thread.sessionId,
+							...(thread.folder ? { folder: thread.folder } : {}),
+							decision: plain.decision,
+						},
+						target,
+					);
+					return true;
+				}
 				const why = await remoteAllowed(link);
 				if (why) {
 					await say(why);
@@ -1006,6 +1077,30 @@ export function registerSlackHub(
 		}
 		if (intent.action === "help") {
 			await say(HELP_TEXT);
+			return true;
+		}
+		if (intent.action === "decide") {
+			const why = await approvalsAllowed(link);
+			if (why) {
+				await say(why);
+				return true;
+			}
+			const places = await online(link);
+			if (!places.length) {
+				await say("None of your HitchQuill places is open right now.");
+				return true;
+			}
+			for (const place of places)
+				await enqueue(
+					link,
+					place.placeId,
+					"decide",
+					{
+						decision: intent.decision,
+						...(intent.chat ? { chat: intent.chat } : {}),
+					},
+					target,
+				);
 			return true;
 		}
 		const why = await remoteAllowed(link);

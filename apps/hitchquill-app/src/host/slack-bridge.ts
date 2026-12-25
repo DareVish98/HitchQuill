@@ -33,6 +33,8 @@ type Running = {
 	runId: string;
 	waiting: boolean;
 	since: number;
+	/** The approval it is waiting on, while it waits. */
+	pending?: { requestId: string; summary: string };
 };
 
 export type SlackCommand = {
@@ -368,15 +370,55 @@ export class SlackBridge {
 				});
 				return { title: chat.title };
 			}
-			case "decide":
+			case "decide": {
+				const decision = text("decision") === "approve" ? "approve" : "deny";
+				if (text("requestId")) {
+					await this.request("chat.decide", {
+						...where,
+						sessionId: text("sessionId"),
+						runId: text("runId"),
+						requestId: text("requestId"),
+						decision,
+					});
+					return {};
+				}
+				// Typed in Slack: the approval the words (or the thread) point at.
+				const waiting = (await this.runningChats()).filter(
+					(chat) =>
+						chat.pending &&
+						(!text("sessionId") || chat.sessionId === text("sessionId")),
+				);
+				const chat = text("chat")
+					? matchChat(waiting, text("chat"))
+					: waiting.length === 1
+						? waiting[0]
+						: undefined;
+				if (!chat?.pending) {
+					if (!waiting.length) return { none: true };
+					if (text("chat"))
+						throw new Error(
+							`Nothing called “${text("chat")}” is waiting for an approval here`,
+						);
+					throw new Error(
+						`${waiting.length} chats are waiting: ${waiting
+							.slice(0, 5)
+							.map((entry) => `“${entry.title}”`)
+							.join(
+								", ",
+							)}. Say which, like \`approve ${waiting[0]?.title.split(/\s+/).slice(0, 2).join(" ")}\``,
+					);
+				}
 				await this.request("chat.decide", {
-					...where,
-					sessionId: text("sessionId"),
-					runId: text("runId"),
-					requestId: text("requestId"),
-					decision: text("decision") === "approve" ? "approve" : "deny",
+					...(chat.folder ? { folder: chat.folder } : {}),
+					sessionId: chat.sessionId,
+					runId: chat.runId,
+					requestId: chat.pending.requestId,
+					decision,
 				});
-				return {};
+				const run = this.running.get(chat.sessionId);
+				if (run) run.pending = undefined;
+				return { title: chat.title, summary: chat.pending.summary };
+			}
 			case "say": {
 				await this.request("chat.send", {
 					...where,
@@ -457,11 +499,17 @@ export class SlackBridge {
 				event.type === "clarification_request")
 		)
 			run.waiting = true;
+		if (run && event.type === "approval_request") {
+			const notice = slackNotice(event);
+			if (notice?.approval) run.pending = notice.approval;
+		}
 		if (
 			run &&
 			(event.type === "approval" || event.type === "clarification_response")
-		)
+		) {
 			run.waiting = false;
+			run.pending = undefined;
+		}
 		if (event.type === "done" || event.type === "error")
 			this.running.delete(sessionId);
 		if (payload.late) return;

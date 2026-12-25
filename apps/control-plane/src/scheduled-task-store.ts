@@ -1101,7 +1101,7 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 					        THEN trigger_context
 					      ELSE NULL END
 					  WHERE tenant_id=$1 AND id=$2 AND status='waiting'
-					  RETURNING task_id,slot,trigger`,
+					  RETURNING task_id,slot,trigger,retry_at`,
 					[
 						tenantId,
 						runRowId,
@@ -1125,6 +1125,11 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 					    AND slot < $3 AND id <> $4 AND trigger <> 'slack'`,
 					[tenantId, row.task_id, row.slot, runRowId, now],
 				);
+			// A run that could not start and will not be tried again (a sign-in
+			// that must be done again, a refused request) counts as a failure:
+			// otherwise a task keeps failing every time it is due.
+			if (row && outcome.status === "failed" && !row.retry_at)
+				await this.countFailure(client, tenantId, String(row.task_id), now);
 			await client.query("COMMIT");
 		} catch (error) {
 			await client.query("ROLLBACK").catch(() => undefined);
@@ -1418,6 +1423,38 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 		}));
 	}
 
+	/** One more failure in a row; the task pauses at FAILED_RUNS_BEFORE_PAUSE.
+	 * True when this paused it. */
+	private async countFailure(
+		client: pg.PoolClient,
+		tenantId: string,
+		taskId: string,
+		now: Date,
+	): Promise<boolean> {
+		const streak = (
+			await client.query(
+				`UPDATE scheduled_tasks SET failed_streak=failed_streak+1
+				  WHERE tenant_id=$1 AND id=$2
+				  RETURNING failed_streak,enabled,deleted_at`,
+				[tenantId, taskId],
+			)
+		).rows[0];
+		if (
+			!streak ||
+			Number(streak.failed_streak) < FAILED_RUNS_BEFORE_PAUSE ||
+			!streak.enabled ||
+			streak.deleted_at
+		)
+			return false;
+		await client.query(
+			`UPDATE scheduled_tasks SET enabled=false,next_run_at=NULL,paused_reason=$3,
+			        failed_streak=0,updated_at=$4,version=version+1
+			  WHERE tenant_id=$1 AND id=$2`,
+			[tenantId, taskId, REASON_FAILED_STREAK, now],
+		);
+		return true;
+	}
+
 	async settleRun(
 		tenantId: string,
 		runRowId: string,
@@ -1450,30 +1487,9 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 			}
 			const taskId = String(row.task_id);
 			let paused = false;
-			if (outcome === "failed") {
-				const streak = (
-					await client.query(
-						`UPDATE scheduled_tasks SET failed_streak=failed_streak+1
-						  WHERE tenant_id=$1 AND id=$2
-						  RETURNING failed_streak,enabled,deleted_at`,
-						[tenantId, taskId],
-					)
-				).rows[0];
-				if (
-					streak &&
-					Number(streak.failed_streak) >= FAILED_RUNS_BEFORE_PAUSE &&
-					streak.enabled &&
-					!streak.deleted_at
-				) {
-					await client.query(
-						`UPDATE scheduled_tasks SET enabled=false,next_run_at=NULL,paused_reason=$3,
-						        failed_streak=0,updated_at=$4,version=version+1
-						  WHERE tenant_id=$1 AND id=$2`,
-						[tenantId, taskId, REASON_FAILED_STREAK, now],
-					);
-					paused = true;
-				}
-			} else if (outcome === "completed")
+			if (outcome === "failed")
+				paused = await this.countFailure(client, tenantId, taskId, now);
+			else if (outcome === "completed")
 				await client.query(
 					"UPDATE scheduled_tasks SET failed_streak=0 WHERE tenant_id=$1 AND id=$2",
 					[tenantId, taskId],
@@ -2134,6 +2150,16 @@ export class InMemoryScheduledTasks implements ScheduledTaskStore {
 					older.reason = "a newer run took its place";
 					older.updatedAt = now.toISOString();
 				}
+		// A run that could not start and will not be tried again counts as a
+		// failure (see the Postgres store).
+		if (outcome.status === "failed" && !run.retryAt) {
+			const task = this.tasks.get(this.key(tenantId, run.taskId));
+			if (task) {
+				task.failedStreak += 1;
+				if (task.failedStreak >= FAILED_RUNS_BEFORE_PAUSE)
+					await this.pause(tenantId, task.id, REASON_FAILED_STREAK, now);
+			}
+		}
 	}
 
 	async latestStartedRunId(tenantId: string, taskId: string) {

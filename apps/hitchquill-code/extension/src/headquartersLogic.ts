@@ -161,6 +161,8 @@ export type SiteInput = {
 	next?: string;
 	/** The chat it works in, when it has one. */
 	sessionId?: string;
+	/** Why its last run failed, when it did. */
+	problem?: string;
 	/** An orchestration's steps, with the steps each one starts after. */
 	children?: Array<{
 		id: string;
@@ -803,6 +805,9 @@ export type McpHealthInput = {
 
 const SIGN_IN =
 	/\b(401|403)\b|unauthori[sz]ed|forbidden|expired|sign[\s-]?in|log[\s-]?in|re-?auth|oauth|invalid[_\s-]?token|token (has )?expired|needs[_\s-]?auth|auth[_\s-]?required/i;
+/** The server's words for a task's sign-in that must be done again. */
+const TASK_SIGN_IN =
+	/needs to be done again in HitchQuill|sign-?in .*(expired|revoked)/i;
 const RATE_LIMIT =
 	/rate[\s_-]?limit|\b429\b|too many requests|overloaded|quota exceeded|throttl/i;
 
@@ -819,6 +824,7 @@ export function incidentsFor(input: {
 	sites?: Array<
 		Pick<SiteInput, "id" | "kind" | "name" | "state" | "job"> & {
 			sessionId?: string;
+			problem?: string;
 		}
 	>;
 	titles?: ReadonlyMap<string, string>;
@@ -866,6 +872,21 @@ export function incidentsFor(input: {
 		});
 	}
 	for (const site of sites) {
+		// A task's sign-in that must be done again: every run fails until it
+		// is (and the task pauses itself), so say that and go to the sign-ins.
+		if (site.problem && TASK_SIGN_IN.test(site.problem)) {
+			out.push({
+				id: `task-signin:${site.id}`,
+				kind: "signin",
+				title: "Sign-in needed",
+				service: site.name,
+				detail:
+					"Its runs fail until the sign-in it was given is done again in Library, Sign-ins.",
+				action: "Open Sign-ins",
+				siteId: site.id,
+			});
+			continue;
+		}
 		if (site.state !== "Failed") continue;
 		out.push({
 			id: `failed:${site.id}`,

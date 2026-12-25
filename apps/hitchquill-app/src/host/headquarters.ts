@@ -158,7 +158,7 @@ export const scheduledSource: {
 		context: HostContext,
 	) => Promise<{ tasks: ScheduledTask[]; runs: ScheduledRun[] }>;
 } = {
-	list: async (context) => (await scheduledService(context).storeOf()).list(),
+	list: async (context) => scheduledService(context).everyTask(),
 };
 
 /** Where a building opens in the app: a screen and what it shows. */
@@ -376,6 +376,9 @@ export async function sitesFor(input: {
 			).length,
 			...(summary.next ? { next: summary.next } : {}),
 			...(last?.sessionId ? { sessionId: last.sessionId } : {}),
+			...(last?.status === "failed" && last.reason
+				? { problem: last.reason }
+				: {}),
 			nav: { route: "scheduled", arg: { taskId: task.id } },
 		});
 	}
@@ -1214,7 +1217,9 @@ export const headquartersHandlers: Handlers = {
 			const listed = listedOf(target.key);
 			const incident = listed.incidents.find((item) => item.id === incidentId);
 			let nav: Nav | null = null;
-			if (incident?.kind === "signin")
+			if (incident?.id.startsWith("task-signin:"))
+				nav = { route: "library", arg: { tab: "signins" } };
+			else if (incident?.kind === "signin")
 				nav = {
 					route: "library",
 					arg: {

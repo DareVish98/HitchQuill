@@ -104,6 +104,8 @@ class ScheduledScreen {
 		this.expanded = new Set();
 		/** Tasks whose whole prompt (Instructions) is shown. */
 		this.promptOpen = new Set();
+		/** Run rows opened in place (runs with no chat or log to open). */
+		this.runOpen = new Set();
 		/** The open task's run history: how many runs, which kind. */
 		this.history = { id: "", limit: FIRST_RUNS, status: "all" };
 		/** The span the cost row totals. */
@@ -934,18 +936,59 @@ class ScheduledScreen {
 											line.status,
 											"",
 										];
+										const rowKey = `sched-history:${task.id}:${run.id ?? run.startedAt}`;
+										// A run that never started has no chat or log: it opens
+										// in place, with its whole reason and what fixes it.
+										const inPlace =
+											!line.sessionId && !run.cloudTaskId && run.reason;
+										const opened = inPlace && this.runOpen.has(rowKey);
 										const open = line.sessionId
 											? () => this.openChat(line.sessionId, task)
 											: run.cloudTaskId
 												? () => this.openRun(run.cloudTaskId, task.name)
-												: undefined;
+												: inPlace
+													? () => {
+															if (opened) this.runOpen.delete(rowKey);
+															else this.runOpen.add(rowKey);
+															this.render();
+															this.focusKey(`${rowKey}:title`);
+														}
+													: undefined;
 										return row({
-											key: `sched-history:${task.id}:${run.id ?? run.startedAt}`,
+											key: rowKey,
 											lead: icon("clock", { size: "sm" }),
 											title: line.when || "A run",
 											titleAction: open,
+											titleHint: inPlace
+												? opened
+													? "Show less"
+													: "Show why it did not run"
+												: undefined,
 											// Each row keeps its cost (runLine puts it in its kind).
-											sub: [line.status, line.kind].filter(Boolean).join(" · "),
+											sub: opened
+												? line.kind || undefined
+												: [line.status, line.kind].filter(Boolean).join(" · "),
+											extra: opened
+												? h(
+														"div",
+														{ class: "sc-run-why" },
+														h("p", {
+															class: "sc-run-reason",
+															text: run.reason,
+														}),
+														needsSignIn(run.reason)
+															? button(
+																	"Open Sign-ins",
+																	() => this.ui.openSignins(),
+																	{
+																		kind: "t-ghost",
+																		iconName: "lock",
+																		key: `${rowKey}:signins`,
+																	},
+																)
+															: null,
+													)
+												: undefined,
 											meta: [chip(word, tone)],
 										});
 									}),
@@ -1029,6 +1072,14 @@ class ScheduledScreen {
 		const strip = runStrip(task);
 		const expanded = this.expanded.has(task.id);
 		const outputs = [
+			// A sign-in that must be done again: straight to where it is done.
+			failed && needsSignIn(last.reason)
+				? button("Open Sign-ins", () => this.ui.openSignins(), {
+						kind: "t-primary",
+						iconName: "lock",
+						key: `sched-fix-signin:${task.id}`,
+					})
+				: null,
 			result?.sessionId
 				? button("Open chat", () => this.openChat(result.sessionId, task), {
 						kind: "t-ghost",
@@ -1154,6 +1205,15 @@ class ScheduledScreen {
 				: null,
 		);
 	}
+}
+
+/** A run that failed because a sign-in must be done again (the server's
+ * words for an expired or revoked sign-in a task was given).
+ * @param {string | undefined | null} reason */
+export function needsSignIn(reason) {
+	return /needs to be done again in HitchQuill|sign-?in .*(expired|revoked)/i.test(
+		reason ?? "",
+	);
 }
 
 /** @type {ScheduledScreen | undefined} */

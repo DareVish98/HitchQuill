@@ -1527,6 +1527,29 @@ describe("pausing a task by itself", () => {
 		});
 	});
 
+	it("pauses after three runs in a row that could not start", async () => {
+		const h = harness();
+		const task = await create(h, "alice", { schedule: HOURLY });
+		h.kubeState.failJobs = true;
+		h.at("2026-03-07T16:00:05.000Z");
+		for (let n = 0; n < 2; n++) {
+			await h.call("POST", `/v1/scheduled-tasks/${task.id}/run-now`, "alice");
+			h.advance(60_000);
+		}
+		expect((await taskOf(h, task.id))?.enabled).toBe(true);
+		// A scheduled run that fails to start is tried once more first; the
+		// retry that fails too is the third failure.
+		h.at("2026-03-07T17:00:05.000Z");
+		await h.app.dispatchScheduledTasks(h.now());
+		expect((await taskOf(h, task.id))?.enabled).toBe(true);
+		h.advance(5 * 60_000);
+		await h.app.dispatchScheduledTasks(h.now());
+		expect(await taskOf(h, task.id)).toMatchObject({
+			enabled: false,
+			pausedReason: "Paused after 3 failed runs in a row",
+		});
+	});
+
 	it("pauses after three failed runs in a row, not after skips or a success between", async () => {
 		const h = harness();
 		const task = await create(h, "alice", { schedule: HOURLY });

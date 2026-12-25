@@ -156,6 +156,24 @@ const tasks = [
 			],
 		},
 	),
+	// A cloud task whose sign-in expired: its runs never started, and it
+	// paused itself after three of them.
+	task(
+		"t-review",
+		"Merge request review sweep",
+		{ kind: "weekdays", time: "09:00" },
+		{
+			place: "cloud",
+			enabled: false,
+			pausedReason: "Paused after 3 failed runs in a row",
+			runs: [30, 60, 90].map((minutes) =>
+				run("t-review", minutes, "failed", {
+					reason:
+						'The sign-in "Analytics warehouse" needs to be done again in HitchQuill (Library, Sign-ins for cloud tasks): the warehouse no longer accepts this sign-in (it expired or was revoked). Sign in again.',
+				}),
+			),
+		},
+	),
 ];
 
 /** The screen's view of a task, as the host sends it. */

@@ -849,6 +849,38 @@ export class ScheduledService {
 		return (await this.projectFolders()).map((folder) => folder.path);
 	}
 
+	private everyCache?: {
+		at: number;
+		value: Promise<{ tasks: ScheduledTask[]; runs: ScheduledRun[] }>;
+	};
+
+	/** Every task Headquarters shows: this computer's, and the cloud ones
+	 * with their latest runs when the server can be reached. The cloud part
+	 * is read at most every 30 seconds. */
+	async everyTask(): Promise<{ tasks: ScheduledTask[]; runs: ScheduledRun[] }> {
+		const own = await (await this.storeOf()).list();
+		const cloud = this.cloud();
+		if (!cloud) return own;
+		const now = Date.now();
+		if (!this.everyCache || now - this.everyCache.at > 30_000)
+			this.everyCache = {
+				at: now,
+				value: (async () => {
+					if (!(await cloud.availability()).ok) return { tasks: [], runs: [] };
+					const rows = await cloud.list();
+					return {
+						tasks: rows.map((row) => row.task),
+						runs: rows.flatMap((row) => row.runs),
+					};
+				})().catch(() => ({ tasks: [], runs: [] })),
+			};
+		const remote = await this.everyCache.value;
+		return {
+			tasks: [...own.tasks, ...remote.tasks],
+			runs: [...own.runs, ...remote.runs],
+		};
+	}
+
 	async storeOf(): Promise<ScheduledTaskStore> {
 		if (this.store) return this.store;
 		this.storing ??= (async () => {

@@ -26,6 +26,48 @@ const vendor = (path) =>
 const NOW = Date.parse("2026-12-18T15:00:00Z");
 const at = (minutesAgo) => new Date(NOW - minutesAgo * 60_000).toISOString();
 
+test("a task whose sign-in must be done again says so, failed or paused", () => {
+	const problem =
+		'The sign-in "dbc-1" needs to be done again in HitchQuill (Library, Sign-ins for cloud tasks): it expired.';
+	const incidents = incidentsFor({
+		now: NOW,
+		sites: [
+			{
+				id: "t1",
+				kind: "schedule",
+				name: "Sweep",
+				state: "Failed",
+				job: "",
+				problem,
+			},
+			{
+				id: "t2",
+				kind: "schedule",
+				name: "Paused",
+				state: "Paused",
+				job: "",
+				problem,
+			},
+			{
+				id: "t3",
+				kind: "schedule",
+				name: "Other",
+				state: "Failed",
+				job: "",
+				problem: "exit 1",
+			},
+		],
+	});
+	assert.deepEqual(
+		incidents.map((incident) => [incident.id, incident.action]),
+		[
+			["task-signin:t1", "Open Sign-ins"],
+			["task-signin:t2", "Open Sign-ins"],
+			["failed:t3", "Inspect"],
+		],
+	);
+});
+
 test("incidents come from live signals and stay apart from decisions", () => {
 	const incidents = incidentsFor({
 		now: NOW,

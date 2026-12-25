@@ -578,7 +578,8 @@ suite("scheduled tasks in PostgreSQL", () => {
 		// Started late after an outage: a catch-up.
 		const [late] = mineOf(await claim(iso("2026-03-02T09:20:00Z")));
 		expect(late?.run.trigger).toBe("catch-up");
-		// Three agent failures in a row pause the task, once, with the reason.
+		// Three failures in a row pause the task, once, with the reason: the
+		// retry that could not start counts, then two agent failures.
 		const fail = async (day: string, n: number) => {
 			const [c] =
 				n === 0 && late ? [late] : mineOf(await claim(iso(`${day}T09:00:30Z`)));
@@ -597,8 +598,7 @@ suite("scheduled tasks in PostgreSQL", () => {
 			);
 		};
 		expect((await fail("2026-03-02", 0)).paused).toBe(false);
-		expect((await fail("2026-03-03", 1)).paused).toBe(false);
-		expect((await fail("2026-03-04", 2)).paused).toBe(true);
+		expect((await fail("2026-03-03", 1)).paused).toBe(true);
 		expect(await store.get(tenant, "settle", task.id)).toMatchObject({
 			enabled: false,
 			nextRunAt: null,

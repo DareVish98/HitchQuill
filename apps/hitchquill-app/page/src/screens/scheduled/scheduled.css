@@ -196,3 +196,14 @@
 	font-size: 12.5px;
 	line-height: 1.5;
 }
+
+/* A run row that opens (its log, its chat, or its reason in place). */
+.lib-row[data-opens] {
+	cursor: pointer;
+}
+.lib-row[data-opens]:hover {
+	background: var(--t-surface-2, rgba(255, 255, 255, 0.04));
+}
+.lib-row[data-opens] .lib-row-meta svg {
+	opacity: 0.6;
+}

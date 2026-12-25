@@ -992,7 +992,19 @@ class ScheduledScreen {
 															: null,
 													)
 												: undefined,
-											meta: [chip(word, tone)],
+											meta: [
+												chip(word, tone),
+												open
+													? icon(
+															inPlace && opened
+																? "chevron-down"
+																: "chevron-right",
+															{
+																size: "sm",
+															},
+														)
+													: null,
+											],
 										});
 									}),
 								),

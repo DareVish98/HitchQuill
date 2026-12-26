@@ -176,6 +176,7 @@ export async function bundleFor(
 	folder: string | undefined,
 	sessionId: string,
 	mode: "move" | "copy",
+	options: { full?: boolean } = {},
 ): Promise<
 	| {
 			bundle: HandoffBundle;
@@ -191,7 +192,9 @@ export async function bundleFor(
 	const exported = await client.exportSession({
 		sessionId,
 		format: "json",
-		shareSafe: true,
+		// A synced copy is the person's own, sealed on the server: it keeps
+		// every step as it was, so it shows the same everywhere.
+		shareSafe: options.full !== true,
 	});
 	if (exported.content.length > MAX_EXPORT_CHARS) return undefined;
 	const home = await homeOf(context);
@@ -217,6 +220,63 @@ export async function bundleFor(
 				sessionId,
 			},
 		},
+	};
+}
+
+/** A chat from another place as a new chat here: in this host's checkout of
+ * its repository (cloned first in a cloud workspace), or in Personal. */
+export async function importBundle(
+	context: HostContext,
+	bundle: HandoffBundle,
+): Promise<{
+	folder: string | undefined;
+	sessionId: string;
+	notes?: string[];
+}> {
+	const notes: string[] = [];
+	let folder: string | undefined;
+	let placed: Awaited<ReturnType<typeof checkOut>> | undefined;
+	if (bundle.repo) {
+		folder = await checkoutOf(context, bundle.repo.remote);
+		if (!folder && context.cloud)
+			folder = (await addRepository(context, bundle.repo.remote)).folder;
+		if (folder) {
+			placed = await checkOut(
+				context,
+				folder,
+				bundle.repo,
+				bundle.from.sessionId,
+			);
+			if (placed.note) notes.push(placed.note);
+		} else
+			notes.push(
+				`${bundle.repo.remote} isn't checked out here, so the chat is in Personal.`,
+			);
+	}
+	const client = await context.client(folder);
+	const session = await client.importSession({
+		session: bundle.session,
+		title: bundle.title,
+	});
+	const worktree = placed?.worktree;
+	if (worktree && bundle.repo && placed)
+		await client
+			.setWorkLocation({
+				sessionId: session.id,
+				workLocation: {
+					mode: "existing",
+					path: worktree,
+					branch: placed.branch,
+					baseRef: bundle.repo.commit,
+					baseCommit: bundle.repo.commit,
+					nameSource: "auto",
+				},
+			})
+			.catch(() => notes.push(`Its work is checked out in ${worktree}.`));
+	return {
+		folder: folder ?? (await homeOf(context)),
+		sessionId: session.id,
+		...(notes.length ? { notes } : {}),
 	};
 }
 
@@ -342,53 +402,7 @@ export const handoffHandlers: Handlers = {
 	),
 	"chat.handoff.import": handler(
 		(input) => ({ bundle: checkBundle(input.bundle) }),
-		async ({ bundle }, context) => {
-			const notes: string[] = [];
-			let folder: string | undefined;
-			let placed: Awaited<ReturnType<typeof checkOut>> | undefined;
-			if (bundle.repo) {
-				folder = await checkoutOf(context, bundle.repo.remote);
-				if (!folder && context.cloud)
-					folder = (await addRepository(context, bundle.repo.remote)).folder;
-				if (folder) {
-					placed = await checkOut(
-						context,
-						folder,
-						bundle.repo,
-						bundle.from.sessionId,
-					);
-					if (placed.note) notes.push(placed.note);
-				} else
-					notes.push(
-						`${bundle.repo.remote} isn't checked out here, so the chat is in Personal.`,
-					);
-			}
-			const client = await context.client(folder);
-			const session = await client.importSession({
-				session: bundle.session,
-				title: bundle.title,
-			});
-			const worktree = placed?.worktree;
-			if (worktree && bundle.repo && placed)
-				await client
-					.setWorkLocation({
-						sessionId: session.id,
-						workLocation: {
-							mode: "existing",
-							path: worktree,
-							branch: placed.branch,
-							baseRef: bundle.repo.commit,
-							baseCommit: bundle.repo.commit,
-							nameSource: "auto",
-						},
-					})
-					.catch(() => notes.push(`Its work is checked out in ${worktree}.`));
-			return {
-				folder: folder ?? (await homeOf(context)),
-				sessionId: session.id,
-				...(notes.length ? { notes } : {}),
-			};
-		},
+		async ({ bundle }, context) => importBundle(context, bundle),
 	),
 	"chat.handoff.done": handler(
 		(input) => {

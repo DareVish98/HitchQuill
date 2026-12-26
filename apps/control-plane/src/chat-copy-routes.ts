@@ -14,8 +14,9 @@ import type { ComputerRegistry } from "./web-relay.js";
  * Library items their places keep in step (chat-copies.ts). Every route
  * answers "mine": another person's computer or chat is a 404. The person's
  * app token, browser session and cloud workspace may use them; a task's
- * token may not. A workspace never sends copies (its chats live on the
- * server already).
+ * token may not. A chat is copied under the computer it started on; a turn
+ * taken in the cloud workspace writes the same copy (a newer `revision`),
+ * which the computer brings in before its next turn.
  */
 
 export type ChatCopyRouteDeps = {
@@ -47,6 +48,10 @@ const Summary = z
 		lastText: z.string().max(300).optional(),
 		branch: z.string().max(200).optional(),
 		remote: z.string().max(2048).optional(),
+		/** Turns written so far, counted by every place that writes the copy. */
+		revision: z.number().int().min(0).max(100_000_000).optional(),
+		/** Which place wrote this revision: a computer id or "cloud". */
+		by: z.string().min(1).max(128).optional(),
 	})
 	.strict();
 
@@ -156,7 +161,7 @@ export function registerChatCopyRoutes(deps: ChatCopyRouteDeps): void {
 		"/v1/chat-copies/:computerId/:sessionId",
 		{ bodyLimit: BODY_LIMIT },
 		async (request, reply) => {
-			const me = person(request, reply, { workspace: false });
+			const me = person(request, reply);
 			if (!me) return reply;
 			const { computerId, sessionId } = z
 				.object({ computerId: ID, sessionId: ID })
@@ -200,6 +205,11 @@ export function registerChatCopyRoutes(deps: ChatCopyRouteDeps): void {
 	app.get("/v1/chat-copies", async (request, reply) => {
 		const me = person(request, reply);
 		if (!me) return reply;
+		// One chat's summary (its revision), without its export: the quick
+		// look a place takes before running a turn.
+		const only = z
+			.object({ computerId: ID.optional(), sessionId: ID.optional() })
+			.parse(request.query ?? {});
 		const computers = new Map(
 			(
 				(await deps.registry?.list(
@@ -210,14 +220,20 @@ export function registerChatCopyRoutes(deps: ChatCopyRouteDeps): void {
 			).map((computer) => [computer.computerId, computer]),
 		);
 		return {
-			copies: (await me.copies.list(me.who)).map((copy) => {
-				const computer = computers.get(copy.computerId);
-				return {
-					...copy,
-					computerName: computer?.name ?? "A computer",
-					online: computer?.online ?? false,
-				};
-			}),
+			copies: (await me.copies.list(me.who))
+				.filter(
+					(copy) =>
+						(!only.computerId || copy.computerId === only.computerId) &&
+						(!only.sessionId || copy.sessionId === only.sessionId),
+				)
+				.map((copy) => {
+					const computer = computers.get(copy.computerId);
+					return {
+						...copy,
+						computerName: computer?.name ?? "A computer",
+						online: computer?.online ?? false,
+					};
+				}),
 		};
 	});
 

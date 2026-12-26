@@ -20,6 +20,7 @@ import type { HitchQuillClient, RunHandle } from "@hitchquill/client";
 import { PromptParams, type Session } from "@hitchquill/protocol";
 import { accountService } from "./account.js";
 import { copyDeleted, turnEnded } from "./chat-copies.js";
+import { pullNewer } from "./chat-sync.js";
 import {
 	count,
 	flag,
@@ -391,6 +392,13 @@ export function openPayload(session: Session, subagents: SubagentRun[] = []) {
 	};
 }
 
+/** Whether a turn of this chat is streaming from this host now. */
+function runningHere(sessionId: string): boolean {
+	for (const handle of runs.values())
+		if (handle.sessionId === sessionId) return true;
+	return false;
+}
+
 // ---------- streaming ----------
 
 async function stream(
@@ -507,6 +515,11 @@ export const chatHandlers: Handlers = {
 	}),
 	/** Everything a chat shows when it opens, and what waits on the person. */
 	"chat.open": handler(where, async ({ folder, sessionId }, context) => {
+		// A turn taken elsewhere since: brought in behind the open, and the
+		// page told (`chat.synced`) so it shows it.
+		void pullNewer(context, folder, sessionId, { timeoutMs: 10_000 }).catch(
+			() => false,
+		);
 		const client = await clientFor(context, folder);
 		const session = await client.getSession(sessionId);
 		if (!session) return null;
@@ -559,6 +572,12 @@ export const chatHandlers: Handlers = {
 	"chat.send": handler(checkSend, async (params, context) => {
 		refuseIfMoved(context, params.sessionId);
 		const client = await clientFor(context, params.folder);
+		// The turn starts from the newest copy of the chat: one quick look,
+		// and a newer one brought in first. Not while it runs here.
+		if (!runningHere(params.sessionId))
+			await pullNewer(context, params.folder, params.sessionId).catch(
+				() => false,
+			);
 		const handle = await client.prompt(promptParams(params));
 		await savePreferences(context, params.sessionId, {
 			permissionMode: params.permissionMode,

@@ -73,6 +73,46 @@ describe("durable session store", () => {
 			"not an exported chat",
 		);
 	});
+	it("brings another place's newer copy into the same chat, keeping where it runs", async () => {
+		const here = await temporaryStore("hitchquill-sync-here-");
+		await here.store.beginRun("kept", "run-1", "Write down the plan");
+		await here.store.updateRun("kept", "run-1", "completed");
+		const location = {
+			mode: "new" as const,
+			path: "/tmp/worktree-k",
+			branch: "hitchquill/worktree-k",
+			baseRef: "HEAD",
+			baseCommit: "abcdef",
+			nameSource: "auto" as const,
+		};
+		await here.store.setWorkLocation("kept", location);
+		// The cloud's copy: the same chat with a turn taken in the browser.
+		const there = await temporaryStore("hitchquill-sync-there-");
+		const linked = await there.store.importSession(
+			JSON.parse(await here.store.export("kept", "json", false)),
+		);
+		await there.store.beginRun(linked.id, "run-2", "From the browser");
+		await there.store.updateRun(linked.id, "run-2", "running");
+		const copy = JSON.parse(await there.store.export(linked.id, "json", false));
+		const synced = await here.store.syncSession("kept", copy);
+		expect(synced.id).toBe("kept");
+		expect(synced.workLocation).toEqual(location);
+		expect(synced.messages.map((message) => message.content)).toEqual(
+			expect.arrayContaining(["Write down the plan", "From the browser"]),
+		);
+		// Nothing in a copy is still running here.
+		expect(synced.runs.find((run) => run.id === "run-2")?.status).toBe(
+			"interrupted",
+		);
+		expect((await here.store.get("kept"))?.messages).toHaveLength(
+			synced.messages.length,
+		);
+		await expect(
+			here.store.syncSession("kept", { title: "x" }),
+		).rejects.toThrow("not an exported chat");
+		await expect(here.store.syncSession("gone", copy)).rejects.toThrow();
+	});
+
 	it("lists encrypted session summaries without loading transcripts", async () => {
 		const { root, path } = await temporaryStore(
 			"hitchquill-session-summaries-",

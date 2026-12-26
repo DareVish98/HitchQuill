@@ -114,6 +114,7 @@ export const ALLOWED_REMOTELY: ReadonlySet<string> = new Set([
 	"chatCopies.list",
 	"chatCopies.moved",
 	"chatCopies.status",
+	"chatCopies.syncNow",
 	"chatCopies.view",
 	"headquarters.attention",
 	"headquarters.autoLayout",

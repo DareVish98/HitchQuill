@@ -430,11 +430,52 @@ describe("cloud workspaces, end to end", () => {
 				await readFile(resolve(mac, ".hitchquill", "MEMORY.md"), "utf8"),
 			).toContain("Tag releases");
 
-			expect(
-				(await api("/v1/chat-copies")).copies.some(
+			// ...and the turn reaches the server in the background, whole.
+			const copyOf = async () =>
+				(await api("/v1/chat-copies")).copies.find(
 					(copy: any) => copy.sessionId === kept.id,
-				),
-			).toBe(false);
+				);
+			await wait(async () => (await copyOf())?.summary?.revision === 1);
+			expect((await copyOf()).summary).toMatchObject({
+				by: macRow.computerId,
+				title: "Offline notes",
+			});
+
+			// The browser has the chat from the cloud, without the Mac.
+			await cloudLine.request({ kind: "chatCopies.syncNow" });
+			const linked = (
+				await cloudLine.request({ kind: "workspace.list", fresh: true })
+			).chats.find((chat: any) => chat.origin?.sessionId === kept.id);
+			expect(linked).toMatchObject({
+				title: "Offline notes",
+				origin: { computerId: macRow.computerId, sessionId: kept.id },
+			});
+			const seen = await cloudLine.request({
+				kind: "chat.open",
+				folder: linked.folder,
+				sessionId: linked.id,
+			});
+			expect(JSON.stringify(seen.messages)).toContain("Write down the plan");
+
+			// A turn in the browser runs in the cloud and writes the same copy.
+			await cloudLine.request({
+				kind: "chat.send",
+				folder: linked.folder,
+				sessionId: linked.id,
+				prompt: "From the browser",
+			});
+			await wait(async () => (await copyOf())?.summary?.by === "cloud");
+			expect((await copyOf()).summary.revision).toBe(2);
+
+			// The Mac brings it in before its next turn: one chat, same context.
+			await macLine.request({ kind: "chatCopies.syncNow" });
+			const back = await macLine.request({
+				kind: "chat.open",
+				folder: mac,
+				sessionId: kept.id,
+			});
+			expect(JSON.stringify(back.messages)).toContain("From the browser");
+			expect(JSON.stringify(back.messages)).toContain("Write down the plan");
 
 			// Stopping the workspace ends its token: the pod can do nothing more.
 			await api("/v1/web/workspace", { method: "DELETE" });

@@ -22,6 +22,7 @@ import {
 } from "@shell/chatFolders";
 import { cityLook, PERSONAL_CITY } from "@shell/cityIdentity";
 import { listCities, type RepoCity } from "@shell/repoCities";
+import { linkOf } from "./chat-sync.js";
 import { flag, id, list, optionalId, RequestError, text } from "./check.js";
 import { movedChats } from "./moved-chats.js";
 import { refuseOnComputer } from "./remote.js";
@@ -553,6 +554,9 @@ async function listWorkspace(
 				const waiting = folder.approvals.filter(
 					(item) => item.sessionId === summary.id,
 				).length;
+				// A cloud chat carried on for a computer: the app shows the
+				// computer's own chat instead (page/src/hosts.js).
+				const origin = linkOf(context, summary.id);
 				out.chats.push({
 					id: summary.id,
 					sessionId: summary.id,
@@ -575,6 +579,14 @@ async function listWorkspace(
 					...(folderId ? { folderId } : {}),
 					...(preview ? { preview } : {}),
 					...(waiting ? { pendingApprovals: waiting } : {}),
+					...(origin
+						? {
+								origin: {
+									computerId: origin.computerId,
+									sessionId: origin.sessionId,
+								},
+							}
+						: {}),
 					...(Object.hasOwn(moved, summary.id)
 						? {
 								movedTo: {

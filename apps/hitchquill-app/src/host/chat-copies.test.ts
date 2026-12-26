@@ -8,6 +8,7 @@ import {
 	turnEnded,
 	uploadCopy,
 } from "./chat-copies.js";
+import { pullNewer } from "./chat-sync.js";
 import { dispatch } from "./dispatch.js";
 import { setHandoffDeps } from "./handoff.js";
 import { markMoved, movedTo } from "./moved-chats.js";
@@ -46,7 +47,7 @@ function fakeServer(options: { workspaces?: boolean; taken?: boolean } = {}) {
 	const copies = new Map<string, unknown>();
 	let taken = options.taken ?? false;
 	const fetch = (async (url: string, init: RequestInit = {}) => {
-		const { pathname } = new URL(url);
+		const { pathname, searchParams } = new URL(url);
 		const method = init.method ?? "GET";
 		const body = init.body ? JSON.parse(String(init.body)) : undefined;
 		calls.push({ method, path: pathname, body });
@@ -82,6 +83,20 @@ function fakeServer(options: { workspaces?: boolean; taken?: boolean } = {}) {
 		if (copy && method === "DELETE") return json({ ok: true });
 		if (/^\/v1\/chat-copies\/[^/]+$/.test(pathname) && method === "DELETE")
 			return json({ deleted: 3 });
+		if (pathname === "/v1/chat-copies" && searchParams.has("sessionId"))
+			return json({
+				copies: [...copies.entries()]
+					.filter(
+						([key]) =>
+							key ===
+							`${searchParams.get("computerId")}/${searchParams.get("sessionId")}`,
+					)
+					.map(([key, value]) => ({
+						computerId: key.split("/")[0],
+						sessionId: key.split("/")[1],
+						...(value as object),
+					})),
+			});
 		if (pathname === "/v1/chat-copies")
 			return json({
 				copies: [
@@ -97,7 +112,12 @@ function fakeServer(options: { workspaces?: boolean; taken?: boolean } = {}) {
 function contextFor(overrides: Partial<HostContext> = {}) {
 	const values = new Map<string, unknown>();
 	const exported: unknown[] = [];
+	const synced: Array<{ sessionId: string; session: string }> = [];
 	const client = {
+		async syncSession(params: { sessionId: string; session: string }) {
+			synced.push(params);
+			return {};
+		},
 		async getSession(id: string) {
 			return id === "missing" ? undefined : sessionOf(id);
 		},
@@ -132,7 +152,7 @@ function contextFor(overrides: Partial<HostContext> = {}) {
 		environment: { kind: "computer", name: "Studio Mac" },
 		...overrides,
 	};
-	return { context, values, exported };
+	return { context, values, exported, synced };
 }
 
 describe("the server's copy of a computer's chats", () => {
@@ -154,10 +174,109 @@ describe("the server's copy of a computer's chats", () => {
 		setHandoffDeps({});
 	});
 
-	it("is off: chats that should be everywhere run in the cloud", async () => {
-		const { context } = contextFor();
-		await context.settings.set(ENABLED, true);
-		expect(await copiesEnabled(context)).toBe(false);
+	it("is always on with a team server, whatever the old switch says", async () => {
+		const { context, values } = contextFor();
+		expect(await copiesEnabled(context)).toBe(true);
+		values.set(ENABLED, false);
+		expect(await copiesEnabled(context)).toBe(true);
+		setChatCopiesDeps({ server: async () => undefined });
+		expect(await copiesEnabled(contextFor().context)).toBe(false);
+	});
+
+	it("never sends a cloud workspace's own chat: it is on the server already", async () => {
+		const cloud = contextFor({
+			cloud: {
+				serverUrl: "https://hq.example.test",
+				token: async () => "ws",
+				gitHosts: [],
+				reposDir: "/workspace/repos",
+			},
+		}).context;
+		expect(await uploadCopy(cloud, HOME, "s1")).toBe(false);
+	});
+
+	it("registers the computer, then sends the chat after its turn ends", async () => {
+		const { context, values, exported } = contextFor();
+		turnEnded(context, HOME, "s1");
+		turnEnded(context, HOME, "s1"); // one upload per burst
+		await new Promise((done) => setTimeout(done, 30));
+		const id = values.get("computerId") as string;
+		expect(id).toMatch(/^[0-9a-f-]{36}$/);
+		const ticket = server.calls.find(
+			(call) => call.path === "/v1/relay/device-ticket",
+		);
+		expect(ticket?.body).toMatchObject({ computerId: id, name: "Studio Mac" });
+		const puts = server.calls.filter((call) => call.method === "PUT");
+		expect(puts).toHaveLength(1);
+		expect(puts[0]?.path).toBe(`/v1/chat-copies/${id}/s1`);
+		expect(puts[0]?.body).toMatchObject({
+			summary: {
+				title: "Plan the release",
+				folder: HOME,
+				folderName: "Personal",
+				messages: 2,
+				lastText: "The billing fix ships.",
+				updatedAt: "2026-12-23T11:00:00.000Z",
+				revision: 1,
+				by: id,
+			},
+			bundle: {
+				version: 1,
+				title: "Plan the release",
+				from: { environment: "computer", name: "Studio Mac", sessionId: "s1" },
+			},
+		});
+		// Every step as it shows: the copy is the person's own, sealed.
+		expect(exported[0]).toMatchObject({ shareSafe: false });
+	});
+
+	it("brings in a newer turn written in the cloud, once, before the next turn", async () => {
+		const { context, values, synced } = contextFor();
+		expect(await uploadCopy(context, HOME, "s1")).toBe(true);
+		const id = values.get("computerId") as string;
+		// Nothing newer than what this computer wrote.
+		expect(await pullNewer(context, HOME, "s1")).toBe(false);
+		// The browser takes a turn: the cloud writes revision 2.
+		const later = { ...sessionOf("s1"), title: "Plan the release" };
+		later.messages.push({
+			id: "m4",
+			role: "assistant",
+			content: "From the browser",
+		});
+		server.copies.set(`${id}/s1`, {
+			summary: { title: "Plan the release", revision: 2, by: "cloud" },
+			bundle: {
+				version: 1,
+				title: "Plan the release",
+				session: JSON.stringify(later),
+				from: {
+					environment: "cloud",
+					name: "Cloud",
+					folder: "/workspace/Personal",
+					sessionId: "c1",
+				},
+			},
+		});
+		expect(await pullNewer(context, HOME, "s1")).toBe(true);
+		expect(synced).toHaveLength(1);
+		expect(synced[0]?.sessionId).toBe("s1");
+		expect(synced[0]?.session).toContain("From the browser");
+		expect(await pullNewer(context, HOME, "s1")).toBe(false);
+		// This computer's next copy follows on: revision 3.
+		expect(await uploadCopy(context, HOME, "s1")).toBe(true);
+		const put = server.calls.filter((call) => call.method === "PUT").at(-1);
+		expect(put?.body).toMatchObject({ summary: { revision: 3, by: id } });
+	});
+
+	it("takes a new id when another computer holds this one", async () => {
+		server = fakeServer({ taken: true });
+		setChatCopiesDeps({ fetch: server.fetch });
+		const { context, values } = contextFor();
+		values.set("computerId", "11111111-1111-1111-1111-111111111111");
+		expect(await uploadCopy(context, HOME, "s1")).toBe(true);
+		expect(values.get("computerId")).not.toBe(
+			"11111111-1111-1111-1111-111111111111",
+		);
 	});
 
 	it("never sends a chat that continues somewhere else", async () => {
@@ -168,6 +287,45 @@ describe("the server's copy of a computer's chats", () => {
 			sessionId: "c1",
 		});
 		expect(await uploadCopy(context, HOME, "s1")).toBe(false);
+	});
+
+	it("names only pushed work for a chat in a repository", async () => {
+		const git: string[][] = [];
+		setHandoffDeps({
+			run: async (_command: string, args: string[]) => {
+				git.push(args);
+				const line = args.join(" ");
+				if (line === "remote get-url origin")
+					return "git@gitlab.example.test:team/app.git\n";
+				if (line.includes("@{u}") && line.startsWith("rev-parse"))
+					return "origin/feat/billing\n";
+				if (line === "merge-base HEAD @{u}") return `${"a".repeat(40)}\n`;
+				return "";
+			},
+			snapshot: async () => {
+				throw new Error("a copy never pushes a snapshot");
+			},
+		});
+		const { context } = contextFor({
+			folders: async () => [
+				{ path: HOME, name: "Personal", home: true },
+				{ path: REPO, name: "app", home: false },
+			],
+		});
+		expect(await uploadCopy(context, REPO, "s1")).toBe(true);
+		const put = server.calls.find((call) => call.method === "PUT");
+		expect(put?.body).toMatchObject({
+			summary: { folderName: "app", branch: "feat/billing" },
+			bundle: {
+				repo: {
+					remote: "https://gitlab.example.test/team/app.git",
+					branch: "feat/billing",
+					commit: "a".repeat(40),
+					snapshot: false,
+				},
+			},
+		});
+		expect(git.some((args) => args[0] === "push")).toBe(false);
 	});
 
 	it("turning the switch off deletes this computer's copies", async () => {
@@ -186,6 +344,49 @@ describe("the server's copy of a computer's chats", () => {
 					call.method === "DELETE" && call.path === "/v1/chat-copies/own",
 			),
 		).toBe(true);
+	});
+
+	it("lists the other computers' copies and opens one read-only", async () => {
+		const { context, values } = contextFor();
+		values.set("computerId", "own");
+		const list = await dispatch(
+			chatCopyHandlers,
+			{ kind: "chatCopies.list" },
+			context,
+		);
+		expect(list).toEqual({
+			copies: [{ computerId: "other", sessionId: "b" }],
+		});
+		// Another computer sent this one.
+		const sender = contextFor();
+		await uploadCopy(sender.context, HOME, "s9");
+		const senderId = sender.values.get("computerId") as string;
+		const view = await dispatch(
+			chatCopyHandlers,
+			{ kind: "chatCopies.view", computerId: senderId, sessionId: "s9" },
+			context,
+		);
+		expect(view).toMatchObject({
+			id: "s9",
+			title: "Plan the release",
+			readOnly: true,
+			offline: { computerId: senderId, name: "Studio Mac" },
+			hasOlder: false,
+			streaming: false,
+			activeRunId: undefined,
+		});
+		expect((view as { messages: unknown[] }).messages).toHaveLength(2); // the hidden one is not shown
+	});
+
+	it("marks chats continued elsewhere while this computer was off", async () => {
+		const { context, values } = contextFor();
+		values.set("computerId", "own");
+		expect(await applyMoved(context)).toBe(1);
+		expect(movedTo(context, "s-away")).toMatchObject({
+			name: "Cloud",
+			sessionId: "c1",
+		});
+		expect(await applyMoved(context)).toBe(0);
 	});
 
 	it("refuses an odd computer id", async () => {

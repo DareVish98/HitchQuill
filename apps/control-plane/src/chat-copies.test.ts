@@ -311,13 +311,26 @@ describe("chat copy routes", () => {
 		expect(bob.statusCode).toBe(404);
 	});
 
-	it("refuse copies for computers that are not the person's, the cloud, tasks and workspaces", async () => {
+	it("refuse copies for computers that are not the person's, the cloud and tasks", async () => {
 		const { app } = await routes();
 		expect((await put(app, OTHER)).statusCode).toBe(404);
 		expect((await put(app, CLOUD)).statusCode).toBe(404);
 		expect((await put(app, MAC, "bob")).statusCode).toBe(404);
 		expect((await put(app, MAC, "task")).statusCode).toBe(403);
-		expect((await put(app, MAC, "workspace")).statusCode).toBe(403);
+		// The person's workspace writes a computer's copy back after a turn
+		// taken in the browser.
+		expect((await put(app, MAC, "workspace")).statusCode).toBe(200);
+		expect((await put(app, CLOUD, "workspace")).statusCode).toBe(404);
+		const one = await app.inject({
+			method: "GET",
+			url: `/v1/chat-copies?computerId=${MAC}&sessionId=${SESSION}`,
+		});
+		expect(one.json().copies).toHaveLength(1);
+		const none = await app.inject({
+			method: "GET",
+			url: `/v1/chat-copies?computerId=${MAC}&sessionId=nope`,
+		});
+		expect(none.json().copies).toHaveLength(0);
 		const read = await app.inject({
 			method: "GET",
 			url: "/v1/chat-copies",

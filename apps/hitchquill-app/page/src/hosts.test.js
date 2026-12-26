@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Hosts, moveChat, startInCloud } from "./hosts.js";
+import { Hosts, moveChat } from "./hosts.js";
 
 /** A host that answers from a table and records what it was asked. */
 function fakeHost(id, name, environment, answers) {
@@ -73,6 +73,41 @@ describe("Hosts", () => {
 		]);
 		expect(merged.folders[1].city).toBe("mac~personal");
 		expect(merged.pinned).toEqual(["cloud-chat", "mac-chat"]);
+	});
+
+	it("shows a computer's chat once when the cloud carries it on too", async () => {
+		const cloudList = list("personal", "/workspace/Personal", "cloud-chat");
+		cloudList.chats.push({
+			id: "linked",
+			sessionId: "linked",
+			city: "personal",
+			folder: "/workspace/Personal",
+			title: "Plan",
+			origin: { computerId: "mac-id", sessionId: "mac-chat" },
+		});
+		const cloud = fakeHost("cloud", "Cloud", "cloud", {
+			"workspace.list": cloudList,
+		});
+		const mac = fakeHost("mac", "MacBook", "computer", {
+			"workspace.list": list("personal", "/Users/me", "mac-chat"),
+		});
+		const both = new Hosts();
+		both.add(mac.host);
+		both.add(cloud.host);
+		const ids = (await both.request({ kind: "workspace.list" })).chats.map(
+			(chat) => chat.id,
+		);
+		expect(ids).toEqual(["mac-chat", "cloud-chat"]);
+		// In the browser the cloud's is the only one: it shows.
+		const alone = new Hosts();
+		alone.add(
+			fakeHost("cloud", "Cloud", "cloud", { "workspace.list": cloudList }).host,
+		);
+		expect(
+			(await alone.request({ kind: "workspace.list" })).chats.map(
+				(chat) => chat.id,
+			),
+		).toEqual(["cloud-chat", "linked"]);
 	});
 
 	it("sends a chat's requests to its own host", async () => {
@@ -220,73 +255,5 @@ describe("moveChat", () => {
 		await expect(
 			moveChat(hosts, { folder: "/Users/me", sessionId: "mac-chat" }, "mac"),
 		).rejects.toThrow("already there");
-	});
-});
-
-describe("startInCloud", () => {
-	/** @param {any} bundle */
-	function withExport(bundle) {
-		const { hosts, cloud, mac } = twoHosts();
-		mac.host.bridge.request = async (message) => {
-			mac.asked.push(message);
-			if (message.kind === "chat.handoff.export") return { bundle };
-			if (message.kind === "workspace.list")
-				return list("personal", "/Users/me", "mac-chat");
-			return { ok: true };
-		};
-		cloud.host.bridge.request = async (message) => {
-			cloud.asked.push(message);
-			if (message.kind === "workspace.list")
-				return list("personal", "/workspace/Personal", "cloud-chat");
-			return { folder: "/workspace/repos/a/b", sessionId: "in-cloud" };
-		};
-		return { hosts, cloud, mac };
-	}
-
-	it("runs a new chat in a repository in the cloud and deletes the empty one", async () => {
-		const { hosts, cloud, mac } = withExport({
-			version: 1,
-			title: "New chat",
-			repo: { remote: "https://git.example/a/b.git", commit: "abc1234" },
-		});
-		await hosts.request({ kind: "workspace.list" });
-		const moved = await startInCloud(hosts, {
-			folder: "/Users/me",
-			sessionId: "mac-chat",
-		});
-		expect(moved).toEqual({
-			host: "cloud",
-			folder: "/workspace/repos/a/b",
-			sessionId: "in-cloud",
-		});
-		expect(cloud.asked.at(-1)?.kind).toBe("chat.handoff.import");
-		expect(mac.asked.at(-1)).toEqual({
-			kind: "chat.delete",
-			folder: "/Users/me",
-			sessionId: "mac-chat",
-		});
-		expect(
-			hosts.route({ kind: "chat.send", sessionId: "in-cloud" }).host.id,
-		).toBe("cloud");
-	});
-
-	it("leaves a chat in a folder that is not a repository where it is", async () => {
-		const { hosts, cloud, mac } = withExport({ version: 1, title: "New chat" });
-		await hosts.request({ kind: "workspace.list" });
-		expect(
-			await startInCloud(hosts, { folder: "/Users/me", sessionId: "mac-chat" }),
-		).toBeUndefined();
-		expect(cloud.asked.some((m) => m.kind === "chat.handoff.import")).toBe(
-			false,
-		);
-		expect(mac.asked.some((m) => m.kind === "chat.delete")).toBe(false);
-	});
-
-	it("does nothing without a cloud workspace", async () => {
-		const hosts = new Hosts();
-		hosts.add(fakeHost("here", "This computer", "computer", {}).host);
-		expect(
-			await startInCloud(hosts, { folder: "/Users/me", sessionId: "s" }),
-		).toBeUndefined();
 	});
 });

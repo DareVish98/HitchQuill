@@ -1409,6 +1409,56 @@ export class SessionStore {
 		);
 	}
 
+	/** Another place's newer copy of this chat (`export(id, "json")`): its
+	 * messages, compactions, steps and title replace this chat's, which keeps
+	 * its id, where it runs, its settings and its queue. The copy holds the
+	 * whole history inline, so older segments are no longer needed. */
+	async syncSession(
+		sessionId: string,
+		exported: unknown,
+	): Promise<SessionRecord> {
+		const source =
+			exported && typeof exported === "object" && !Array.isArray(exported)
+				? (exported as Record<string, unknown>)
+				: undefined;
+		if (!source || !Array.isArray(source.messages))
+			throw new Error("That is not an exported chat");
+		return this.writeExisting(sessionId, (session) => {
+			const runs = (Array.isArray(source.runs) ? source.runs : []).map(
+				(run) => {
+					const record = { ...(run as Record<string, unknown>) };
+					// A copy is made between turns: nothing in it is still running.
+					if (
+						typeof record.status === "string" &&
+						["queued", "running", "waiting_approval", "waiting_input"].includes(
+							record.status,
+						)
+					)
+						record.status = "interrupted";
+					return record;
+				},
+			);
+			const candidate = {
+				...structuredClone(session),
+				title:
+					(typeof source.title === "string" && source.title.trim()) ||
+					session.title,
+				messages: structuredClone(source.messages),
+				compactions: Array.isArray(source.compactions)
+					? structuredClone(source.compactions)
+					: [],
+				historySegments: [],
+				compactionSegments: [],
+				runs,
+			};
+			const parsed = SessionSchema.safeParse(candidate);
+			if (!parsed.success)
+				throw new Error("That copy of the chat could not be read here");
+			Object.assign(session, parsed.data);
+			return structuredClone(session);
+		});
+	}
+
 	/** A child of `parentId` of this kind that was never run, edited or queued. */
 	private async findUntouchedFork(
 		parentId: string,

@@ -1,15 +1,15 @@
 /**
- * The server's copy of this computer's chats (docs/design/cloud-workspace.md,
- * "When a computer is off"): after each turn the chat goes to the team
- * server, sealed there and readable only by its owner, so the browser and the
- * person's other places still show it, read-only, while this computer is off,
- * and can carry it on in the cloud from what is pushed.
+ * The server's copy of each chat (docs/design/cloud-workspace.md, "Chats in
+ * sync"): after each turn the whole chat goes to the team server in the
+ * background, sealed there and readable only by its owner, so the browser
+ * shows it and can carry it on in the cloud workspace, and the computer
+ * brings in what was done there (chat-sync.ts).
  *
- * - On by default for people with cloud workspaces, with a switch
- *   (`chatCopies.set`); off deletes this computer's copies on the server.
- * - A cloud workspace never uploads: its chats live on the server already.
- * - The copy is the same bundle Continue in… carries (handoff.ts), made
- *   without pushing anything: only what is already pushed is named.
+ * - Always on with a team server; nothing to turn on.
+ * - A cloud workspace uploads only the chats it carries on for a computer
+ *   (its own chats live on the server already).
+ * - The copy is the same bundle Continue in… carries (handoff.ts), with every
+ *   step as it shows, made without pushing anything.
  * - Deleting a chat here deletes its copy; a chat continued somewhere else
  *   while this computer was off is marked moved here when it comes back.
  *
@@ -20,6 +20,14 @@ import { basename } from "node:path";
 import type { Session } from "@hitchquill/protocol";
 import { accountService } from "./account.js";
 import { openPayload } from "./chat.js";
+import {
+	forgetLink,
+	knownRevision,
+	originOf,
+	placeOf,
+	setKnown,
+	syncAll,
+} from "./chat-sync.js";
 import { id, oneOf, RequestError, record, text } from "./check.js";
 import { bundleFor, checkBundle, type HandoffBundle } from "./handoff.js";
 import { markMoved, movedTo } from "./moved-chats.js";
@@ -27,6 +35,8 @@ import { computerName, ownComputerIdentity } from "./remote-service.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
 export const ENABLED = "chatCopies.enabled";
+/** Whether this computer's newest chats were sent once already. */
+const SEEDED = "chatSync.seeded";
 /** Chats `chatCopies.set` uploads when the switch goes on. */
 const RECENT = 50;
 const COMPUTER = /^[A-Za-z0-9:_-]{1,128}$/;
@@ -40,6 +50,8 @@ export type CopySummary = {
 	lastText?: string;
 	branch?: string;
 	remote?: string;
+	revision?: number;
+	by?: string;
 };
 
 export type MovedTarget = {
@@ -75,7 +87,7 @@ async function defaultServer(
 let deps: ChatCopiesDeps = {
 	fetch: (...args) => globalThis.fetch(...args),
 	server: defaultServer,
-	debounceMs: 5_000,
+	debounceMs: 1_000,
 	now: Date.now,
 };
 export function setChatCopiesDeps(next: Partial<ChatCopiesDeps>): void {
@@ -156,16 +168,14 @@ export async function hasWorkspaces(context: HostContext): Promise<boolean> {
 	return on;
 }
 
-/** Whether this computer can keep copies at all (never the cloud itself). */
+/** Whether this place can send copies: it has a team server. */
 async function available(context: HostContext): Promise<boolean> {
-	if (context.cloud) return false;
 	return Boolean(await deps.server(context).catch(() => undefined));
 }
 
-/** Copies are no longer made: chats that should be reachable everywhere run
- * in the cloud workspace instead. */
-export async function copiesEnabled(_context: HostContext): Promise<boolean> {
-	return false;
+/** Copies are always on with a team server. */
+export async function copiesEnabled(context: HostContext): Promise<boolean> {
+	return available(context);
 }
 
 /** This computer's id on the server, registered there once per run (the same
@@ -240,16 +250,20 @@ function summaryOf(
 	};
 }
 
-/** Sends one chat's copy now. False when it was not sent (off, moved, too
- * long, a cloud chat). */
+/** Sends one chat's copy now, as the next revision. False when it was not
+ * sent (no server, moved, too long, a cloud workspace's own chat). */
 export async function uploadCopy(
 	context: HostContext,
 	folder: string | undefined,
 	sessionId: string,
 ): Promise<boolean> {
-	if (context.cloud || movedTo(context, sessionId)) return false;
+	if (movedTo(context, sessionId)) return false;
 	if (!(await copiesEnabled(context))) return false;
-	const made = await bundleFor(context, folder, sessionId, "copy");
+	const origin = await originOf(context, sessionId);
+	if (!origin) return false;
+	const made = await bundleFor(context, folder, sessionId, "copy", {
+		full: true,
+	});
 	if (!made) return false;
 	const home = (await context.folders()).find((item) => item.home)?.path;
 	const summary = summaryOf(
@@ -257,27 +271,33 @@ export async function uploadCopy(
 		JSON.parse(made.bundle.session) as Session,
 		home,
 	);
-	const computerId = await registeredComputer(context);
+	// The cloud writes the computer's chat: it keeps the computer's folder.
+	if (origin.folder !== undefined) summary.folder = origin.folder;
+	if (origin.folderName) summary.folderName = origin.folderName;
+	const revision = knownRevision(context, sessionId) + 1;
 	await ownServer(
 		context,
-		`/v1/chat-copies/${encodeURIComponent(computerId)}/${encodeURIComponent(sessionId)}`,
+		`/v1/chat-copies/${encodeURIComponent(origin.computerId)}/${encodeURIComponent(origin.sessionId)}`,
 		{
 			method: "PUT",
-			body: { summary, bundle: made.bundle },
+			body: {
+				summary: { ...summary, revision, by: placeOf(context) },
+				bundle: made.bundle,
+			},
 			timeoutMs: 60_000,
 		},
 	);
+	await setKnown(context, sessionId, revision);
 	return true;
 }
 
-/** A turn ended (chat.ts): the copy follows a few seconds later, once per
- * burst of turns. */
+/** A turn ended (chat.ts): the copy follows a moment later, in the
+ * background, once per burst of turns. */
 export function turnEnded(
 	context: HostContext,
 	folder: string | undefined,
 	sessionId: string,
 ): void {
-	if (context.cloud) return;
 	const { timers } = per(context);
 	const key = `${folder ?? ""}\u0000${sessionId}`;
 	clearTimeout(timers.get(key));
@@ -294,12 +314,15 @@ export async function copyDeleted(
 	context: HostContext,
 	sessionId: string,
 ): Promise<void> {
-	if (context.cloud) return;
-	const computerId = ownId(context);
-	if (!computerId || !(await copiesEnabled(context))) return;
+	const origin = context.cloud
+		? await forgetLink(context, sessionId)
+		: ownId(context)
+			? { computerId: ownId(context) as string, sessionId }
+			: undefined;
+	if (!origin || !(await copiesEnabled(context))) return;
 	await ownServer(
 		context,
-		`/v1/chat-copies/${encodeURIComponent(computerId)}/${encodeURIComponent(sessionId)}`,
+		`/v1/chat-copies/${encodeURIComponent(origin.computerId)}/${encodeURIComponent(origin.sessionId)}`,
 		{ method: "DELETE" },
 	).catch(() => undefined);
 }
@@ -361,19 +384,38 @@ export async function applyMoved(context: HostContext): Promise<number> {
 	return marked;
 }
 
-/** At launch and every ten minutes: picks up chats moved while this
- * computer was off. Returns the stop. */
+/** At launch and every half minute: brings in turns taken elsewhere (and, on
+ * a computer, chats moved while it was off). Returns the stop. */
 export function startChatCopies(
 	context: HostContext,
 	options: { everyMs?: number; log?: (message: string) => void } = {},
 ): () => void {
-	if (context.cloud) return () => undefined;
-	const tick = () =>
-		void applyMoved(context).catch((error) =>
-			options.log?.(`[copies] ${String(error)}`),
-		);
+	let busy = false;
+	const tick = () => {
+		if (busy) return;
+		busy = true;
+		void (async () => {
+			if (!context.cloud) {
+				// The first time: this computer's newest chats, so the browser
+				// has them before their next turn.
+				if (
+					!context.settings.get<boolean>(SEEDED) &&
+					(await copiesEnabled(context))
+				) {
+					await uploadRecent(context);
+					await context.settings.set(SEEDED, true);
+				}
+				await applyMoved(context);
+			}
+			await syncAll(context);
+		})()
+			.catch((error) => options.log?.(`[copies] ${String(error)}`))
+			.finally(() => {
+				busy = false;
+			});
+	};
 	const first = setTimeout(tick, 5_000);
-	const every = setInterval(tick, options.everyMs ?? 10 * 60_000);
+	const every = setInterval(tick, options.everyMs ?? 30_000);
 	(first as { unref?: () => void }).unref?.();
 	(every as { unref?: () => void }).unref?.();
 	return () => {
@@ -404,6 +446,11 @@ type Copy = {
 };
 
 export const chatCopyHandlers: Handlers = {
+	/** Brings in turns taken elsewhere now, instead of at the next tick. */
+	"chatCopies.syncNow": handler(
+		() => ({}),
+		async (_params, context) => ({ changed: await syncAll(context) }),
+	),
 	"chatCopies.status": handler(
 		() => ({}),
 		async (_params, context) => ({

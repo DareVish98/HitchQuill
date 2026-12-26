@@ -35,6 +35,8 @@ export type CopySummary = {
 	lastText?: string;
 	branch?: string;
 	remote?: string;
+	revision?: number;
+	by?: string;
 };
 
 export type MovedTo = {

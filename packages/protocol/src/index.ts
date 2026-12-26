@@ -1144,6 +1144,16 @@ export const SessionImportParams = z.object({
 		.max(12 * 1024 * 1024),
 	title: z.string().trim().min(1).max(200).optional(),
 });
+/** Replace a chat's history with another place's newer copy of the same
+ * chat (`exportSession`, json): its messages, compactions, steps and title,
+ * keeping where it runs here. Turns made in the browser reach the app so. */
+export const SessionSyncParams = z.object({
+	sessionId: z.string().min(1).max(200),
+	session: z
+		.string()
+		.min(2)
+		.max(12 * 1024 * 1024),
+});
 /** Truncate a conversation in place to just before `toMessageId`. The
  * dropped tail is archived in the session file (Session.rewinds). With
  * restoreCode, every checkpoint the dropped runs created is restored. */
@@ -1302,6 +1312,7 @@ export type GenerateSummaryResult = z.infer<typeof GenerateSummaryResult>;
 export type SessionDeleteParams = z.infer<typeof SessionDeleteParams>;
 export type SessionForkParams = z.infer<typeof SessionForkParams>;
 export type SessionImportParams = z.infer<typeof SessionImportParams>;
+export type SessionSyncParams = z.infer<typeof SessionSyncParams>;
 export type SessionResumeParams = z.infer<typeof SessionResumeParams>;
 export type SessionRewindParams = z.input<typeof SessionRewindParams>;
 export type SessionRewindResult = z.infer<typeof SessionRewindResult>;

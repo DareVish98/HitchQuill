@@ -84,6 +84,32 @@ describe("shared daemon compatibility", () => {
 			}
 		},
 	);
+	it("stops waiting when the daemon reports that it could not start", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "hitchquill-failed-start-"));
+		const registryPath = join(directory, "daemon.json");
+		try {
+			const transport = new SocketDaemonTransport(registryPath, async () => {
+				const failed = {
+					...registry,
+					apiVersion: HITCHQUILL_DAEMON_API_VERSION,
+					pid: 0,
+					ready: false,
+					state: "failed",
+					error: { code: "SESSION_STORE_KEY_MISSING", message: "no key" },
+				};
+				await writeDaemonRegistry(registryPath, failed);
+				return failed;
+			});
+			const started = Date.now();
+			await expect(transport.start()).rejects.toMatchObject({
+				message: "no key",
+				code: "SESSION_STORE_KEY_MISSING",
+			});
+			expect(Date.now() - started).toBeLessThan(5_000);
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
+	});
 });
 
 class MemoryTransport implements RpcTransport {

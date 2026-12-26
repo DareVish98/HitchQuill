@@ -688,6 +688,17 @@ export function madePanel(/** @type {Pane} */ pane, snapshot) {
 					);
 				}
 				row.append(share);
+				// A published file can be published again at any time (a change
+				// the timestamps missed, or another version to go live).
+				if (link && !changed && !publishing)
+					row.append(
+						madeButton(
+							"upload",
+							"Publish update",
+							`Publish update to ${item.title}`,
+							() => pane.act({ type: "publishDeliverable", id: item.id }),
+						),
+					);
 			}
 			if (!item.path && link)
 				row.append(

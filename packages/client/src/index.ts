@@ -734,6 +734,22 @@ export class SocketDaemonTransport implements RpcTransport {
 			registry = await readDaemonRegistry(this.registryPath).catch(
 				() => registry,
 			);
+			// A daemon that could not start says so in its registry (its history
+			// key is missing, say). Waiting the full 90 seconds for it to become
+			// ready kept every screen that asked for it loading.
+			const failed = registry as
+				| (DaemonRegistry & {
+						state?: string;
+						error?: { code?: string; message?: string };
+				  })
+				| undefined;
+			if (failed && !failed.ready && failed.state === "failed") {
+				const error = new Error(
+					failed.error?.message ?? "HitchQuill could not start here",
+				) as Error & { code?: string };
+				if (failed.error?.code) error.code = failed.error.code;
+				throw error;
+			}
 			if (registry?.ready && registry.pid && isDaemonAlive(registry.pid)) {
 				try {
 					await this.openSocket(registry);

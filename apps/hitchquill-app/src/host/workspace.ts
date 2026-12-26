@@ -54,6 +54,8 @@ export type WorkspaceCity = {
 	more: number;
 	/** Added in the app (so it can be removed again). */
 	added?: boolean;
+	/** Cloud: a computer's folder whose chats it carries on. */
+	synced?: boolean;
 };
 
 export type WorkspaceChat = {
@@ -77,6 +79,8 @@ export type WorkspaceChat = {
 	pendingApprovals?: number;
 	/** Carried on in another place (handoff.ts): read-only here. */
 	movedTo?: { name: string; sessionId: string };
+	/** Cloud: the computer's chat this one carries on (chat-sync.ts). */
+	origin?: { computerId: string; sessionId: string };
 };
 
 export type WorkspaceFolder = {
@@ -619,7 +623,36 @@ async function listWorkspace(
 			...(city.roots.some((root) => added.has(root)) ? { added: true } : {}),
 		});
 	}
+	groupLinked(context, out);
 	return out;
+}
+
+/** Cloud workspace: a computer's chats it carries on show under the
+ * computer's folder name (as they do there), not all in Personal. */
+function groupLinked(context: HostContext, out: WorkspaceList): void {
+	if (!context.cloud) return;
+	const personal = out.cities.find((city) => city.personal);
+	const added = new Map<string, WorkspaceCity>();
+	for (const chat of out.chats) {
+		const link = linkOf(context, chat.id);
+		const name = link?.folderName?.trim();
+		if (!link || !name || name === "Personal" || chat.city !== personal?.key)
+			continue;
+		const key = `synced-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+		if (!added.has(key)) {
+			const city: WorkspaceCity = {
+				...personal,
+				key,
+				name,
+				personal: false,
+				more: 0,
+				synced: true,
+			};
+			added.set(key, city);
+			out.cities.push(city);
+		}
+		chat.city = key;
+	}
 }
 
 /** The ids of a city's chats, read fresh. */

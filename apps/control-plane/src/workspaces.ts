@@ -300,6 +300,7 @@ export function buildWorkspaceJob(
 			value: "/run/hitchquill/workspace-token",
 		},
 		{ name: "HITCHQUILL_WORKSPACE_ID", value: row.id },
+		{ name: "HITCHQUILL_WORKSPACE_IMAGE", value: config.image },
 		...(computerId
 			? [{ name: "HITCHQUILL_WORKSPACE_COMPUTER_ID", value: computerId }]
 			: []),
@@ -891,6 +892,24 @@ export class WorkspaceService {
 		}
 	}
 
+	/** Stops an idle workspace on an older release and starts it on this one
+	 * (its volume, so its chats and checkouts, stay). */
+	private async restart(
+		context: Pick<AuthContext, "tenantId" | "userId"> &
+			Partial<Pick<AuthContext, "name" | "edition" | "roles">>,
+	): Promise<void> {
+		await this.stop(context.tenantId, context.userId, {
+			reason: "new release",
+		});
+		await this.start({
+			tenantId: context.tenantId,
+			userId: context.userId,
+			...(context.name ? { name: context.name } : {}),
+			edition: context.edition ?? "developer",
+			roles: context.roles ?? [],
+		} as Parameters<WorkspaceService["start"]>[0]);
+	}
+
 	/** Stops the pod and revokes its token; the volume stays. */
 	async stop(
 		tenantId: string,
@@ -944,9 +963,10 @@ export class WorkspaceService {
 	/** The pod says how it is. Idle is decided from `busy` and `activeAt`,
 	 * never from tabs: the desktop app stays connected as a tab. */
 	async heartbeat(
-		context: Pick<AuthContext, "tenantId" | "userId" | "workspace">,
-		input: { busy: boolean; tabs: number; activeAt?: string },
-	): Promise<{ ok: boolean; stopAt?: string }> {
+		context: Pick<AuthContext, "tenantId" | "userId" | "workspace"> &
+			Partial<Pick<AuthContext, "name" | "edition" | "roles">>,
+		input: { busy: boolean; tabs: number; activeAt?: string; image?: string },
+	): Promise<{ ok: boolean; stopAt?: string; restarting?: boolean }> {
 		const workspace = context.workspace;
 		if (!workspace) return { ok: false };
 		const row = await this.deps.store.get(context.tenantId, context.userId);
@@ -980,6 +1000,16 @@ export class WorkspaceService {
 			workspace.generation,
 		);
 		if (!updated) return { ok: false };
+		// A newer release is out: the workspace starts afresh on it, but only
+		// while nothing runs in it. A pod that names no image is from before.
+		if (!input.busy && input.image !== this.deps.config.image) {
+			void this.restart(context).catch((error) =>
+				this.deps.log?.("could not restart a workspace", {
+					err: error instanceof Error ? error.message : String(error),
+				}),
+			);
+			return { ok: true, restarting: true };
+		}
 		const started = Date.parse(updated.startedAt ?? now.toISOString());
 		return {
 			ok: true,

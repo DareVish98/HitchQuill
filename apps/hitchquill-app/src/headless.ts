@@ -313,6 +313,11 @@ export async function startHeadless(options: HeadlessOptions) {
 					busy: (await (await account()).workingRuns().catch(() => 0)) > 0,
 					tabs: (await remote.state()).browsers,
 					...(at ? { activeAt: new Date(at).toISOString() } : {}),
+					// The image the pod runs: the server starts it afresh, once it
+					// is idle, when a newer one is out.
+					...(env.HITCHQUILL_WORKSPACE_IMAGE
+						? { image: env.HITCHQUILL_WORKSPACE_IMAGE }
+						: {}),
 				};
 			},
 			everyMs: heartbeatMs(env.HITCHQUILL_WORKSPACE_HEARTBEAT_SECONDS),

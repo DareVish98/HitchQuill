@@ -335,6 +335,8 @@ export type Heartbeat = {
 	busy: boolean;
 	tabs: number;
 	activeAt?: string;
+	/** The image the pod runs (HITCHQUILL_WORKSPACE_IMAGE). */
+	image?: string;
 };
 
 /** Tells the team server, every `everyMs`, whether the workspace is in use:

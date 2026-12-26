@@ -1,6 +1,6 @@
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.js";
 import { clientScopeAllows, workspaceScopeAllows } from "./auth.js";
 import {
@@ -24,6 +24,8 @@ import {
 	workspaceConfigFromEnvironment,
 	workspaceNames,
 } from "./workspaces.js";
+
+const IMAGE = "registry.example.test/hitchquill-workspace:1";
 
 const ISSUER = "https://identity.example.test";
 const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -79,7 +81,7 @@ const config = (patch: Partial<WorkspaceConfig> = {}): WorkspaceConfig => ({
 	enabled: true,
 	users: [],
 	namespace: "hq",
-	image: "registry.example.test/hitchquill-workspace:1",
+	image: IMAGE,
 	apiUrl: "http://control-plane.hq.svc:4310",
 	serviceAccountName: "hitchquill-worker",
 	gitHosts: [GIT_HOST],
@@ -395,7 +397,7 @@ describe("the reaper", () => {
 		// The app stays connected as a tab: that alone keeps nothing alive.
 		await workspaces.heartbeat(
 			{ ...alice, workspace: ws },
-			{ busy: false, tabs: 2 },
+			{ busy: false, tabs: 2, image: IMAGE },
 		);
 		clock += 21 * 60_000;
 		// Something said it was used before the workspace started: no later.
@@ -404,6 +406,7 @@ describe("the reaper", () => {
 			{
 				busy: false,
 				tabs: 2,
+				image: IMAGE,
 				activeAt: new Date(clock - 60 * 60_000).toISOString(),
 			},
 		);
@@ -437,11 +440,44 @@ describe("the reaper", () => {
 			{
 				busy: false,
 				tabs: 1,
+				image: IMAGE,
 				activeAt: new Date(clock - 60_000).toISOString(),
 			},
 		);
 		expect(await workspaces.reap()).toBe(0);
 		expect((await store.get("t", "alice"))?.state).toBe("running");
+	});
+
+	it("starts an idle workspace afresh on a newer release, never a busy one", async () => {
+		const { service: workspaces, store, fake } = service();
+		const started = await workspaces.start(alice);
+		if (!started.ok) throw new Error("not started");
+		const ws = { id: started.row.id, generation: started.row.generation };
+		// Busy on the old image: left alone.
+		expect(
+			await workspaces.heartbeat(
+				{ ...alice, workspace: ws },
+				{ busy: true, tabs: 1, image: "registry.example.test/old:0" },
+			),
+		).not.toHaveProperty("restarting");
+		// Idle, from before images were named: started again on this one.
+		const beat = await workspaces.heartbeat(
+			{ ...alice, workspace: ws },
+			{ busy: false, tabs: 1 },
+		);
+		expect(beat).toMatchObject({ ok: true, restarting: true });
+		await vi.waitFor(async () =>
+			expect((await store.get("t", "alice"))?.generation).toBe(
+				ws.generation + 1,
+			),
+		);
+		expect((await store.get("t", "alice"))?.state).toBe("starting");
+		const job = [...fake.jobs.values()].at(-1) as any;
+		expect(
+			job.spec.template.spec.containers[0].env.find(
+				(entry: any) => entry.name === "HITCHQUILL_WORKSPACE_IMAGE",
+			)?.value,
+		).toBe(IMAGE);
 	});
 
 	it("stops any workspace after the most hours it may run", async () => {
@@ -579,7 +615,7 @@ describe("workspace routes", () => {
 			method: "POST",
 			url: "/v1/workspace/heartbeat",
 			headers: bearer(token),
-			payload: { busy: false, tabs: 1 },
+			payload: { busy: false, tabs: 1, image: IMAGE },
 		});
 		expect(beat.statusCode).toBe(200);
 		expect(beat.json().stopAt).toBe("2026-12-23T21:00:00.000Z");
@@ -611,7 +647,7 @@ describe("workspace routes", () => {
 			method: "POST",
 			url: "/v1/workspace/heartbeat",
 			headers: bearer(token),
-			payload: { busy: false, tabs: 1 },
+			payload: { busy: false, tabs: 1, image: IMAGE },
 		});
 		expect(late.statusCode).toBe(401);
 	});

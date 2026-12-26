@@ -96,6 +96,8 @@ describe("durable session store", () => {
 		const copy = JSON.parse(await there.store.export(linked.id, "json", false));
 		const synced = await here.store.syncSession("kept", copy);
 		expect(synced.id).toBe("kept");
+		// It keeps the copy's times, so lists sort as where it was last used.
+		expect(synced.updatedAt).toBe(copy.updatedAt);
 		expect(synced.workLocation).toEqual(location);
 		expect(synced.messages.map((message) => message.content)).toEqual(
 			expect.arrayContaining(["Write down the plan", "From the browser"]),

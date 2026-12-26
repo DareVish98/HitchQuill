@@ -3734,6 +3734,7 @@ export function createApp(
 				busy: z.boolean(),
 				tabs: z.number().int().min(0).max(1000),
 				activeAt: z.string().datetime({ offset: true }).optional(),
+				image: z.string().max(512).optional(),
 			})
 			.parse(request.body);
 		const result = await workspaces.heartbeat(context, body);

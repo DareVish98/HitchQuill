@@ -1423,40 +1423,56 @@ export class SessionStore {
 				: undefined;
 		if (!source || !Array.isArray(source.messages))
 			throw new Error("That is not an exported chat");
-		return this.writeExisting(sessionId, (session) => {
-			const runs = (Array.isArray(source.runs) ? source.runs : []).map(
-				(run) => {
-					const record = { ...(run as Record<string, unknown>) };
-					// A copy is made between turns: nothing in it is still running.
-					if (
-						typeof record.status === "string" &&
-						["queued", "running", "waiting_approval", "waiting_input"].includes(
-							record.status,
+		return this.writeExisting(
+			sessionId,
+			(session) => {
+				const runs = (Array.isArray(source.runs) ? source.runs : []).map(
+					(run) => {
+						const record = { ...(run as Record<string, unknown>) };
+						// A copy is made between turns: nothing in it is still running.
+						if (
+							typeof record.status === "string" &&
+							[
+								"queued",
+								"running",
+								"waiting_approval",
+								"waiting_input",
+							].includes(record.status)
 						)
-					)
-						record.status = "interrupted";
-					return record;
-				},
-			);
-			const candidate = {
-				...structuredClone(session),
-				title:
-					(typeof source.title === "string" && source.title.trim()) ||
-					session.title,
-				messages: structuredClone(source.messages),
-				compactions: Array.isArray(source.compactions)
-					? structuredClone(source.compactions)
-					: [],
-				historySegments: [],
-				compactionSegments: [],
-				runs,
-			};
-			const parsed = SessionSchema.safeParse(candidate);
-			if (!parsed.success)
-				throw new Error("That copy of the chat could not be read here");
-			Object.assign(session, parsed.data);
-			return structuredClone(session);
-		});
+							record.status = "interrupted";
+						return record;
+					},
+				);
+				const candidate = {
+					...structuredClone(session),
+					title:
+						(typeof source.title === "string" && source.title.trim()) ||
+						session.title,
+					messages: structuredClone(source.messages),
+					compactions: Array.isArray(source.compactions)
+						? structuredClone(source.compactions)
+						: [],
+					historySegments: [],
+					compactionSegments: [],
+					runs,
+				};
+				// The chat was last used when its copy was: lists sort by that.
+				const at = (value: unknown) =>
+					typeof value === "string" && !Number.isNaN(Date.parse(value))
+						? value
+						: undefined;
+				const parsed = SessionSchema.safeParse({
+					...candidate,
+					createdAt: at(source.createdAt) ?? session.createdAt,
+					updatedAt: at(source.updatedAt) ?? new Date().toISOString(),
+				});
+				if (!parsed.success)
+					throw new Error("That copy of the chat could not be read here");
+				Object.assign(session, parsed.data);
+				return structuredClone(session);
+			},
+			{ keepUpdatedAt: true },
+		);
 	}
 
 	/** A child of `parentId` of this kind that was never run, edited or queued. */
@@ -3147,6 +3163,7 @@ export class SessionStore {
 	private writeExisting<T>(
 		sessionId: string,
 		change: (session: SessionRecord) => T | Promise<T>,
+		options: { keepUpdatedAt?: boolean } = {},
 	): Promise<T> {
 		return (async () => {
 			await this.ensureMigrated();
@@ -3155,7 +3172,8 @@ export class SessionStore {
 					const session = await this.loadSessionFileUnsafe(sessionId);
 					if (!session) throw new Error(`unknown session: ${sessionId}`);
 					const result = await change(session);
-					session.updatedAt = new Date().toISOString();
+					if (!options.keepUpdatedAt)
+						session.updatedAt = new Date().toISOString();
 					await this.saveSessionFileUnsafe(session);
 					await this.updateManifestEntry(session);
 					return result;

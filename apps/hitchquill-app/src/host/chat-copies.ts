@@ -39,7 +39,7 @@ export const ENABLED = "chatCopies.enabled";
 // (A new name: 2.0.31 marked it done even when the server refused.)
 const SEEDED = "chatSync.sent";
 /** Chats `chatCopies.set` uploads when the switch goes on. */
-const RECENT = 50;
+const RECENT = 150;
 const COMPUTER = /^[A-Za-z0-9:_-]{1,128}$/;
 
 export type CopySummary = {

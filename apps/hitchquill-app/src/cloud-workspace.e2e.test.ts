@@ -446,6 +446,8 @@ describe("cloud workspaces, end to end", () => {
 			const linked = (
 				await cloudLine.request({ kind: "workspace.list", fresh: true })
 			).chats.find((chat: any) => chat.origin?.sessionId === kept.id);
+			// It keeps the time it was last used on the Mac.
+			expect(linked.updatedAt).toBe((await copyOf()).summary.updatedAt);
 			expect(linked).toMatchObject({
 				title: "Offline notes",
 				origin: { computerId: macRow.computerId, sessionId: kept.id },

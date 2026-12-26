@@ -30,7 +30,7 @@ const LINKS = "chatSync.links";
 /** Every place: the newest revision each chat here holds. */
 const KNOWN = "chatSync.revisions";
 /** Linked chats the cloud makes from copies, newest first. */
-const RECENT = 50;
+const RECENT = 150;
 
 export type Origin = {
 	computerId: string;
@@ -40,6 +40,8 @@ export type Origin = {
 	folderName?: string;
 	/** Cloud: the folder the linked chat is in here. */
 	here?: string;
+	/** Cloud: 2 once the chat holds its copy's times (2.0.34). */
+	v?: number;
 };
 
 type Listed = {
@@ -214,12 +216,21 @@ export async function syncAll(context: HostContext): Promise<number> {
 		const local = byOrigin.get(key);
 		try {
 			if (local) {
+				const link = all[local];
+				if (!link) continue;
+				// Linked before chats kept their copy's times: brought in once.
+				const stale = link.v !== 2;
 				if (
-					copy.summary.by === "cloud" ||
-					revision <= knownRevision(context, local)
+					!stale &&
+					(copy.summary.by === "cloud" ||
+						revision <= knownRevision(context, local))
 				)
 					continue;
-				await bringIn(context, all[local]?.here, local, all[local], revision);
+				await bringIn(context, link.here, local, link, revision);
+				if (stale) {
+					all[local] = { ...link, v: 2 };
+					await context.settings.set(LINKS, { ...all });
+				}
 			} else {
 				const full = await ownServer<{ bundle: unknown }>(
 					context,
@@ -227,7 +238,13 @@ export async function syncAll(context: HostContext): Promise<number> {
 					{ timeoutMs: 60_000 },
 				);
 				const bundle = checkBundle(full.bundle);
-				const made = await importBundle(context, bundle);
+				// A repository the workspace can't clone (no Git sign-in yet,
+				// say): the chat still comes, in Personal.
+				const made = await importBundle(context, bundle).catch((error) => {
+					if (!bundle.repo) throw error;
+					const { repo: _repo, ...rest } = bundle;
+					return importBundle(context, rest);
+				});
 				// Import leaves out the steps' runs: the sync brings them too.
 				await (await context.client(made.folder)).syncSession({
 					sessionId: made.sessionId,
@@ -239,6 +256,7 @@ export async function syncAll(context: HostContext): Promise<number> {
 					folder: copy.summary.folder,
 					folderName: copy.summary.folderName,
 					here: made.folder,
+					v: 2,
 				};
 				await context.settings.set(LINKS, { ...all });
 				await setKnown(context, made.sessionId, revision);

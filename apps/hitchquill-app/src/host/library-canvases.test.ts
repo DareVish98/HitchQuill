@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { findCanvases } from "./library-canvases.js";
+import { findCanvases, withSources } from "./library-canvases.js";
+import type { HostContext } from "./types.js";
 
 function file(root: string, path: string): void {
 	mkdirSync(join(root, path, ".."), { recursive: true });
@@ -35,5 +36,46 @@ describe("findCanvases", () => {
 			join(".hitchquill", "canvases", "made.canvas.tsx"),
 			join("docs", "plan.canvas.html"),
 		]);
+	});
+});
+
+describe("withSources", () => {
+	it("finds the source of a page a project folder published", async () => {
+		const home = mkdtempSync(join(tmpdir(), "home-"));
+		const project = mkdtempSync(join(tmpdir(), "project-"));
+		mkdirSync(join(project, ".hitchquill"), { recursive: true });
+		writeFileSync(
+			join(project, ".hitchquill", "artifacts.json"),
+			JSON.stringify({
+				version: 1,
+				artifacts: {
+					"pages/show.html": { artifactId: "a1", sourceSha256: "abc" },
+				},
+			}),
+		);
+		const context = {
+			folders: async () => [
+				{ path: home, name: "Home", home: true },
+				{ path: project, name: "Project", home: false },
+			],
+		} as unknown as HostContext;
+		const base = {
+			url: "https://example.com/artifact/a1",
+			title: "Show",
+			visibility: "org" as const,
+			version: 9,
+			owner: "me",
+			createdAt: "2026-12-01T00:00:00.000Z",
+			updatedAt: "2026-12-01T00:00:00.000Z",
+		};
+		const [found, homeOwn, unknown] = await withSources(context, [
+			{ ...base, id: "a1" },
+			{ ...base, id: "a2", path: "mine.html" },
+			{ ...base, id: "a3" },
+		]);
+		expect(found?.path).toBe(join(project, "pages/show.html"));
+		expect(found?.sourceSha256).toBe("abc");
+		expect(homeOwn?.path).toBe("mine.html");
+		expect(unknown?.path).toBeUndefined();
 	});
 });

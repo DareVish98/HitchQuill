@@ -710,6 +710,13 @@ export class ArtifactRegistry {
 		return entry?.serverUrl === serverUrl ? entry : undefined;
 	}
 
+	/** The record for a file whatever server it was published to: a server
+	 * that replaced an earlier one keeps its artifact ids, so updating that id
+	 * keeps the link (and a 404 there publishes anew). */
+	async getAnyServer(sourcePath: string): Promise<RegistryEntry | undefined> {
+		return (await this.read()).artifacts[sourcePath];
+	}
+
 	async pathFor(artifactId: string): Promise<string | undefined> {
 		return (await this.sourceFor(artifactId))?.path;
 	}

@@ -118,4 +118,15 @@ describe("requests while the daemon is still recovering after a restart", () => 
 		])
 			expect(answersDuringRecovery(method)).toBe(false);
 	});
+
+	it("publishes and manages pages while old history cannot be opened", () => {
+		for (const method of [
+			"artifact/publish",
+			"artifact/versions",
+			"artifact/setLiveVersion",
+			"artifact/setVisibility",
+			"artifact/delete",
+		])
+			expect(answersDuringRecovery(method)).toBe(true);
+	});
 });

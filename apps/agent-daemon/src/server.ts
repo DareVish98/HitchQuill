@@ -15663,7 +15663,12 @@ export class AgentServer {
 		const sourcePath =
 			input.sourcePath ??
 			(external ? input.path : (bundle.sources[0] ?? input.path));
-		const remembered = await this.artifactRegistry.get(sourcePath, serverUrl);
+		const sameServer = await this.artifactRegistry.get(sourcePath, serverUrl);
+		// A record from an earlier server: its id is tried here, and is not
+		// insisted on when this server has no such page of ours.
+		const remembered =
+			sameServer ?? (await this.artifactRegistry.getAnyServer(sourcePath));
+		const earlierServer = !sameServer && Boolean(remembered);
 		const targetId = input.artifactId ?? remembered?.artifactId;
 		const title =
 			input.title ??
@@ -15699,7 +15704,10 @@ export class AgentServer {
 					// an explicitly requested id must exist.
 					if (
 						input.artifactId ||
-						!(error instanceof ArtifactServerError && error.status === 404)
+						!(
+							error instanceof ArtifactServerError &&
+							(error.status === 404 || (earlierServer && error.status === 403))
+						)
 					)
 						throw error;
 					published = await this.artifactClient.create({
@@ -24016,6 +24024,15 @@ const ANSWERED_DURING_RECOVERY = new Set([
 	"usage/prices",
 	"artifact/list",
 	"artifact/status",
+	// Publishing and managing pages reads files and the server, never chat
+	// history, so a folder whose old history cannot be opened still publishes.
+	"artifact/publish",
+	"artifact/versions",
+	"artifact/setLiveVersion",
+	"artifact/setVisibility",
+	"artifact/delete",
+	"artifact/signIn",
+	"artifact/signOut",
 	"provider/models",
 	"provider/capabilities",
 	"skill/list",

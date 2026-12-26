@@ -350,7 +350,10 @@ async function loadArtifacts(context: HostContext): Promise<void> {
 		return;
 	}
 	try {
-		published.artifacts = (await client.listArtifacts({ limit: 100 })).items;
+		published.artifacts = await withSources(
+			context,
+			(await client.listArtifacts({ limit: 100 })).items,
+		);
 		published.error = undefined;
 	} catch (error) {
 		published.error = `${errorText(error)} Check the server address, then refresh.`;
@@ -358,6 +361,76 @@ async function loadArtifacts(context: HostContext): Promise<void> {
 }
 
 /** The made file's full path for a published artifact's workspace path. */
+/** Which folder published an artifact, when that is not the home folder. */
+const sourceFolders = new Map<string, string>();
+
+type SourceRecord = {
+	artifactId?: string;
+	sourceSha256?: string;
+	sourceSizeBytes?: number;
+	sourceModifiedAt?: string;
+	firstPublishedAt?: string;
+};
+
+/** The home daemon only knows the files the home folder published. An
+ * artifact published from a project folder gets its source from that
+ * folder's own record, as an absolute path, so it can be updated, shown in
+ * Finder and checked for edits like any other. */
+export async function withSources(
+	context: HostContext,
+	items: ArtifactSummary[],
+): Promise<ArtifactSummary[]> {
+	sourceFolders.clear();
+	const missing = new Set(
+		items.filter((item) => !item.path).map((item) => item.id),
+	);
+	if (missing.size === 0) return items;
+	const found = new Map<
+		string,
+		{ folder: string; path: string } & SourceRecord
+	>();
+	for (const folder of await context.folders()) {
+		if (folder.home) continue;
+		let record: { artifacts?: Record<string, SourceRecord> } | undefined;
+		try {
+			record = JSON.parse(
+				readFileSync(
+					join(folder.path, ".hitchquill", "artifacts.json"),
+					"utf8",
+				),
+			);
+		} catch {
+			continue;
+		}
+		for (const [path, entry] of Object.entries(record?.artifacts ?? {})) {
+			const artifactId = entry?.artifactId;
+			if (!artifactId || !missing.has(artifactId) || found.has(artifactId))
+				continue;
+			found.set(artifactId, {
+				...entry,
+				folder: folder.path,
+				path: isAbsolute(path) ? path : join(folder.path, path),
+			});
+		}
+	}
+	return items.map((item) => {
+		const source = found.get(item.id);
+		if (!source) return item;
+		sourceFolders.set(item.id, source.folder);
+		return {
+			...item,
+			path: source.path,
+			...(item.sourceSha256 || !source.sourceSha256
+				? {}
+				: { sourceSha256: source.sourceSha256 }),
+			...(item.sourceSizeBytes !== undefined ||
+			source.sourceSizeBytes === undefined
+				? {}
+				: { sourceSizeBytes: source.sourceSizeBytes }),
+		};
+	});
+}
+
 function artifactPath(home: string, artifact: ArtifactSummary) {
 	const known = artifact.path;
 	if (!known) return undefined;
@@ -586,7 +659,10 @@ export const canvasHandlers: Handlers = {
 			const path = artifactPath(await homeFolder(context), found);
 			if (!path || !existsSync(path))
 				return failed("The file this page was published from is gone.");
-			await (await homeClient(context)).publishArtifact({
+			const folder = sourceFolders.get(found.id);
+			await (
+				await (folder ? context.client(folder) : homeClient(context))
+			).publishArtifact({
 				path,
 				title: found.title,
 				visibility: found.visibility,

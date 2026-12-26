@@ -11,7 +11,7 @@
  * (`folder` + `sessionId`), and anything the page may act on (a file, a job, a
  * server) must be one this chat's own review lists.
  */
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { homedir } from "node:os";
@@ -67,6 +67,7 @@ import {
 	RequestError,
 	text,
 } from "./check.js";
+import { serverUrl } from "./library-common.js";
 import { refuseOnComputer, remoteOpen } from "./remote.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
@@ -1517,6 +1518,63 @@ export function deliverablesOf(
 		});
 }
 
+type RegistryRecord = {
+	artifactId?: string;
+	url?: string;
+	serverUrl?: string;
+	publishedAt?: string;
+};
+
+/** A file published from anywhere (the Library, another chat, an earlier
+ * version) is published here too: each folder's own record of what it
+ * published gives the link, so this tab and the Library agree. A record from
+ * an earlier server keeps its id, which the current server serves. */
+export function withRegistryLinks(
+	items: MadeItem[],
+	bases: string[],
+	server: string | undefined,
+): MadeItem[] {
+	const links = new Map<string, { url: string; at?: number }>();
+	for (const base of bases) {
+		let record: { artifacts?: Record<string, RegistryRecord> } | undefined;
+		try {
+			record = JSON.parse(
+				readFileSync(resolve(base, ".hitchquill", "artifacts.json"), "utf8"),
+			);
+		} catch {
+			continue;
+		}
+		for (const [path, entry] of Object.entries(record?.artifacts ?? {})) {
+			const url =
+				server && entry.serverUrl && entry.serverUrl !== server
+					? entry.artifactId
+						? `${server.replace(/\/+$/, "")}/artifact/${encodeURIComponent(entry.artifactId)}`
+						: undefined
+					: entry.url;
+			if (!url || !/^https:\/\//.test(url)) continue;
+			const at = entry.publishedAt ? Date.parse(entry.publishedAt) : undefined;
+			const full = resolve(base, path);
+			if (!links.has(full))
+				links.set(full, { url, ...(Number.isFinite(at) ? { at } : {}) });
+		}
+	}
+	if (links.size === 0) return items;
+	return items.map((item) => {
+		if (!item.path || item.shared || item.url) return item;
+		const link = links.get(resolve(item.path));
+		if (!link) return item;
+		const modified = existsSync(item.path)
+			? statSync(item.path).mtimeMs
+			: undefined;
+		return {
+			...item,
+			shared: link.url,
+			...(link.at ? { sharedAt: link.at } : {}),
+			changed: Boolean(link.at && modified && modified > link.at + 1500),
+		};
+	});
+}
+
 async function workersOf(
 	client: HitchQuillClient,
 	sessionId: string,
@@ -1782,11 +1840,10 @@ async function snapshot(
 			})
 			.map((file) => ({ ...file, path: displayPath(file.path, root) })),
 		servers,
-		deliverables: madeOf(
-			loaded,
-			history,
-			new Set(kept.trashed ?? []),
-			children,
+		deliverables: withRegistryLinks(
+			madeOf(loaded, history, new Set(kept.trashed ?? []), children),
+			loaded.bases,
+			await serverUrl(context).catch(() => undefined),
 		),
 		plan: plan ? { text: plan } : undefined,
 	};

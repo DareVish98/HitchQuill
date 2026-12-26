@@ -171,7 +171,10 @@ export async function syncAll(context: HostContext): Promise<number> {
 		context,
 		`/v1/chat-copies${query}`,
 	);
-	const listed = (copies ?? []).filter((copy) => !copy.movedTo);
+	// A copy whose summary can't be read here is left alone.
+	const listed = (copies ?? []).filter(
+		(copy) => !copy.movedTo && copy.summary && typeof copy.summary === "object",
+	);
 	let changed = 0;
 	if (!context.cloud) {
 		for (const copy of listed) {

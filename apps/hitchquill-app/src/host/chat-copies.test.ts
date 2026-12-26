@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	applyMoved,
 	chatCopyHandlers,
 	copiesEnabled,
 	ENABLED,
 	setChatCopiesDeps,
+	startChatCopies,
 	turnEnded,
 	uploadCopy,
 } from "./chat-copies.js";
@@ -266,6 +267,52 @@ describe("the server's copy of a computer's chats", () => {
 		expect(await uploadCopy(context, HOME, "s1")).toBe(true);
 		const put = server.calls.filter((call) => call.method === "PUT").at(-1);
 		expect(put?.body).toMatchObject({ summary: { revision: 3, by: id } });
+	});
+
+	it("sends this computer's newest chats once, and again later if the server refused", async () => {
+		vi.useFakeTimers();
+		let now = 0;
+		let refuse = true;
+		const fetch = (async (url: string, init: RequestInit = {}) => {
+			if ((init.method ?? "GET") === "PUT" && refuse)
+				return new Response('{"error":"bad summary"}', { status: 400 });
+			return server.fetch(url, init);
+		}) as typeof globalThis.fetch;
+		setChatCopiesDeps({ fetch, now: () => now });
+		const { context, values } = contextFor();
+		const logged: string[] = [];
+		const stop = startChatCopies(context, {
+			everyMs: 1_000,
+			log: (line) => logged.push(line),
+		});
+		const settle = async (ms: number) => {
+			await vi.advanceTimersByTimeAsync(ms);
+			for (let i = 0; i < 20; i += 1) await Promise.resolve();
+		};
+		try {
+			await settle(5_000);
+			await vi.waitFor(() =>
+				expect(logged.join("\n")).toContain("not sent yet"),
+			);
+			expect(values.get("chatSync.sent")).toBeUndefined();
+			refuse = false;
+			// Not asked again at once...
+			await settle(1_000);
+			expect(values.get("chatSync.sent")).toBeUndefined();
+			// ...but ten minutes on, and then it is done.
+			now = 10 * 60_000;
+			await settle(1_000);
+			await vi.waitFor(() => expect(values.get("chatSync.sent")).toBe(true));
+			expect(
+				server.calls.some(
+					(call) => call.method === "PUT" && call.path.endsWith("/s1"),
+				),
+			).toBe(true);
+		} finally {
+			stop();
+			vi.useRealTimers();
+			setChatCopiesDeps({ now: Date.now });
+		}
 	});
 
 	it("takes a new id when another computer holds this one", async () => {

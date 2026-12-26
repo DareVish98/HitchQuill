@@ -361,6 +361,9 @@ async function uploadRecent(
 		try {
 			if (await uploadCopy(context, chat.folder, chat.id)) sent += 1;
 		} catch (cause) {
+			// A folder whose history can't be opened here (its key is gone) can
+			// never be sent: asking again would not change that.
+			if (String(cause).includes("SESSION_STORE_KEY_MISSING")) continue;
 			failed += 1;
 			error ??= cause;
 		}

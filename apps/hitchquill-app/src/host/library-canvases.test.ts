@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { findCanvases, withSources } from "./library-canvases.js";
+import { findCanvases, isCanvasPath, withSources } from "./library-canvases.js";
 import type { HostContext } from "./types.js";
 
 function file(root: string, path: string): void {
@@ -77,5 +77,24 @@ describe("withSources", () => {
 		expect(found?.sourceSha256).toBe("abc");
 		expect(homeOwn?.path).toBe("mine.html");
 		expect(unknown?.path).toBeUndefined();
+	});
+});
+
+describe("isCanvasPath", () => {
+	it("counts a page kept right in a canvases folder, as Made for you does", () => {
+		expect(isCanvasPath("canvases/show.html")).toBe(true);
+		expect(isCanvasPath("docs/canvases/show.htm")).toBe(true);
+		expect(isCanvasPath("a/plan.canvas.tsx")).toBe(true);
+		expect(isCanvasPath("canvases/_frames/sheet.html")).toBe(false);
+		expect(isCanvasPath("pages/show.html")).toBe(false);
+	});
+
+	it("finds them in a checkout", async () => {
+		const root = mkdtempSync(join(tmpdir(), "canvases-pages-"));
+		execFileSync("git", ["init", "-q", root]);
+		file(root, "canvases/show.html");
+		file(root, "canvases/_frames/sheet.html");
+		file(root, "pages/other.html");
+		expect(await findCanvases(root)).toEqual([join("canvases", "show.html")]);
 	});
 });

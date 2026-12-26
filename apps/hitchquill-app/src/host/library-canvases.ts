@@ -63,6 +63,12 @@ type CanvasNode =
 	| { kind: "canvas"; label: string; repoRoot: string; path: string };
 
 const CANVAS = /\.canvas\.(tsx|html?)$/i;
+/** A page kept right in a `canvases` folder is a canvas too, as the chat's
+ * Made for you tab counts it, so both lists show the same things. */
+const IN_CANVASES = /(?:^|[\\/])canvases[\\/][^\\/]+\.html?$/i;
+export function isCanvasPath(path: string): boolean {
+	return CANVAS.test(path) || IN_CANVASES.test(path);
+}
 const SKIP = new Set([
 	"node_modules",
 	".git",
@@ -106,6 +112,10 @@ function gitCanvases(root: string): Promise<string[] | undefined> {
 				"*.canvas.tsx",
 				"*.canvas.html",
 				"*.canvas.htm",
+				":(glob)canvases/*.html",
+				":(glob)canvases/*.htm",
+				":(glob)**/canvases/*.html",
+				":(glob)**/canvases/*.htm",
 			],
 			{ timeout: 15_000, maxBuffer: 8 * 1024 * 1024 },
 			(error, stdout) => {
@@ -113,7 +123,7 @@ function gitCanvases(root: string): Promise<string[] | undefined> {
 				resolve(
 					stdout
 						.split("\n")
-						.filter((line) => line && CANVAS.test(line))
+						.filter((line) => line && isCanvasPath(line))
 						.filter((line) => !line.split("/").includes("worktrees"))
 						.map((line) => line.split("/").join(sep)),
 				);
@@ -172,7 +182,7 @@ async function walkCanvases(
 			if (skip.has(path) || (depth === 0 && skip.has(name))) continue;
 			if (entry.isDirectory()) {
 				if (depth < maxDepth) queue.push([path, depth + 1]);
-			} else if (entry.isFile() && CANVAS.test(name))
+			} else if (entry.isFile() && isCanvasPath(relative(root, path)))
 				found.push(relative(root, path));
 		}
 	};
@@ -231,7 +241,9 @@ export function canvasTree(
 		}
 		folder.files.push({
 			kind: "canvas",
-			label: (parts.at(-1) ?? path).replace(CANVAS, ""),
+			label: (parts.at(-1) ?? path)
+				.replace(CANVAS, "")
+				.replace(/\.html?$/i, ""),
 			repoRoot,
 			path: parts.join("/"),
 		});
@@ -306,7 +318,7 @@ async function canvasFile(
 	if (
 		isAbsolute(path) ||
 		relative(repoRoot, full).startsWith("..") ||
-		!CANVAS.test(path) ||
+		!isCanvasPath(path) ||
 		!existsSync(full)
 	)
 		throw new RequestError("That canvas is gone");
@@ -535,6 +547,20 @@ export async function moveToTrash(path: string): Promise<void> {
 	await rename(path, target);
 }
 
+/** The daemon of the folder a file is in (its record of what it published
+ * lives there), or the home folder's for a file in none. */
+async function clientFor(context: HostContext, path: string) {
+	const owner = (await context.folders())
+		.filter(
+			(folder) =>
+				!folder.home &&
+				!relative(folder.path, path).startsWith("..") &&
+				!isAbsolute(relative(folder.path, path)),
+		)
+		.sort((a, b) => b.path.length - a.path.length)[0];
+	return owner ? context.client(owner.path) : homeClient(context);
+}
+
 async function publish(
 	context: HostContext,
 	path: string,
@@ -551,7 +577,7 @@ async function publish(
 		return failed(
 			"A TSX canvas can't be published yet; ask the chat to build it as an HTML page, which publishes here.",
 		);
-	const client = await homeClient(context);
+	const client = await clientFor(context, path);
 	const result = await client.publishArtifact({ path, title, visibility });
 	useStore(context);
 	const kind = kindOfPath(path);
@@ -605,7 +631,9 @@ export const canvasHandlers: Handlers = {
 			return publish(
 				context,
 				file,
-				basename(path).replace(CANVAS, ""),
+				basename(path)
+					.replace(CANVAS, "")
+					.replace(/\.html?$/i, ""),
 				visibility,
 			);
 		},

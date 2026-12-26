@@ -3343,7 +3343,9 @@ function renderCanvases(data) {
 							})
 						: h("span", { class: "lib-faint", text: "Published elsewhere" }),
 					actions: [
-						artifact.editedSincePublishing && data.publishSupported
+						// Shown while any update of it publishes (from the ⋯ menu too).
+						(artifact.editedSincePublishing && data.publishSupported) ||
+						state.updating.has(artifact.id)
 							? button(
 									state.updating.has(artifact.id)
 										? "Publishing…"

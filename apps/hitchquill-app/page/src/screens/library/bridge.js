@@ -402,6 +402,12 @@ export class LibraryBridge {
 		}
 		const extra = await this.ask(action, fields);
 		if (extra === undefined) return this.done(action, fields);
+		// A page's row says Publishing… from the click until the host answers.
+		const busy =
+			action === "updateArtifact" && typeof fields.id === "string"
+				? `updateArtifact:${fields.id}`
+				: undefined;
+		if (busy) this.deliver({ type: "busy", action: busy, busy: true });
 		try {
 			await this.settle(
 				await this.request(`library.${action}`, { ...fields, ...extra }),
@@ -413,6 +419,7 @@ export class LibraryBridge {
 				tone: "error",
 			});
 		} finally {
+			if (busy) this.deliver({ type: "busy", action: busy, busy: false });
 			this.done(action, fields);
 		}
 	}

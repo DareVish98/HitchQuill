@@ -315,6 +315,33 @@ describe("the server's copy of a computer's chats", () => {
 		}
 	});
 
+	it("counts a chat whose history can't be opened here as done, not failed", async () => {
+		vi.useFakeTimers();
+		const { context, values } = contextFor({
+			client: async () =>
+				({
+					async listSessionSummaries() {
+						return [
+							{ id: "locked", title: "a", updatedAt: "2026-12-23T09:00:00Z" },
+						];
+					},
+					async getSession() {
+						throw new Error(
+							"SESSION_STORE_KEY_MISSING: The encrypted history key is unavailable",
+						);
+					},
+				}) as never,
+		});
+		const stop = startChatCopies(context, { everyMs: 1_000 });
+		try {
+			await vi.advanceTimersByTimeAsync(5_000);
+			await vi.waitFor(() => expect(values.get("chatSync.sent")).toBe(true));
+		} finally {
+			stop();
+			vi.useRealTimers();
+		}
+	});
+
 	it("takes a new id when another computer holds this one", async () => {
 		server = fakeServer({ taken: true });
 		setChatCopiesDeps({ fetch: server.fetch });

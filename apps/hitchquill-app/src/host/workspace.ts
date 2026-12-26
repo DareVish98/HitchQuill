@@ -419,6 +419,10 @@ type FolderChats = {
 	error?: string;
 };
 
+/** Folders whose daemon could not start, and when: tried again after a while. */
+const cannotStart = new Map<string, number>();
+const RETRY_START_MS = 5 * 60_000;
+
 async function readFolder(
 	context: HostContext,
 	city: CityPlace,
@@ -436,7 +440,12 @@ async function readFolder(
 	const saved = city.live.includes(root)
 		? undefined
 		: await readSavedChats(root);
-	if (city.live.includes(root) || saved === "encrypted")
+	const failedAt = cannotStart.get(root);
+	const startable =
+		city.live.includes(root) ||
+		(saved === "encrypted" &&
+			(failedAt === undefined || Date.now() - failedAt > RETRY_START_MS));
+	if (startable)
 		try {
 			const client = await context.client(root);
 			const [chats, approvals, runs, sessions] = await Promise.all([
@@ -458,6 +467,7 @@ async function readFolder(
 				const preview = previewOf(last?.content);
 				if (preview) previews.set(session.id, preview);
 			}
+			cannotStart.delete(root);
 			return {
 				root,
 				chats,
@@ -466,6 +476,9 @@ async function readFolder(
 				previews,
 			};
 		} catch (error) {
+			// One whose history cannot be opened is not started again on every
+			// refresh: it stays Locked until the next try.
+			if (!city.live.includes(root)) cannotStart.set(root, Date.now());
 			// The home daemon must answer; another city's may have just stopped.
 			if (city.personal)
 				return {

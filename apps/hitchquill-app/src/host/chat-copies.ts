@@ -36,7 +36,8 @@ import { type Handlers, type HostContext, handler } from "./types.js";
 
 export const ENABLED = "chatCopies.enabled";
 /** Whether this computer's newest chats were sent once already. */
-const SEEDED = "chatSync.seeded";
+// (A new name: 2.0.31 marked it done even when the server refused.)
+const SEEDED = "chatSync.sent";
 /** Chats `chatCopies.set` uploads when the switch goes on. */
 const RECENT = 50;
 const COMPUTER = /^[A-Za-z0-9:_-]{1,128}$/;
@@ -303,7 +304,9 @@ export function turnEnded(
 	clearTimeout(timers.get(key));
 	const timer = setTimeout(() => {
 		timers.delete(key);
-		void uploadCopy(context, folder, sessionId).catch(() => undefined);
+		void uploadCopy(context, folder, sessionId).catch((error) =>
+			console.log(`[copies] not sent: ${String(error)}`),
+		);
 	}, deps.debounceMs);
 	(timer as { unref?: () => void }).unref?.();
 	timers.set(key, timer);
@@ -328,7 +331,12 @@ export async function copyDeleted(
 }
 
 /** The newest chats of every folder, uploaded one at a time. */
-async function uploadRecent(context: HostContext): Promise<number> {
+/** The newest chats of every folder not sent yet, one at a time. Returns
+ * how many were sent and how many could not be (the first failure in
+ * `error`), so the first send is tried again until it went through. */
+async function uploadRecent(
+	context: HostContext,
+): Promise<{ sent: number; failed: number; error?: unknown }> {
 	const found: Array<{ folder: string; id: string; updatedAt: string }> = [];
 	for (const folder of await context.folders()) {
 		const client = await context.client(folder.path).catch(() => undefined);
@@ -346,10 +354,18 @@ async function uploadRecent(context: HostContext): Promise<number> {
 	}
 	found.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 	let sent = 0;
-	for (const chat of found.slice(0, RECENT))
-		if (await uploadCopy(context, chat.folder, chat.id).catch(() => false))
-			sent += 1;
-	return sent;
+	let failed = 0;
+	let error: unknown;
+	for (const chat of found.slice(0, RECENT)) {
+		if (knownRevision(context, chat.id) > 0) continue;
+		try {
+			if (await uploadCopy(context, chat.folder, chat.id)) sent += 1;
+		} catch (cause) {
+			failed += 1;
+			error ??= cause;
+		}
+	}
+	return { sent, failed, ...(error ? { error } : {}) };
 }
 
 /** Chats continued elsewhere while this computer was off: marked here, so
@@ -391,6 +407,7 @@ export function startChatCopies(
 	options: { everyMs?: number; log?: (message: string) => void } = {},
 ): () => void {
 	let busy = false;
+	let seedAt = Number.NEGATIVE_INFINITY;
 	const tick = () => {
 		if (busy) return;
 		busy = true;
@@ -398,12 +415,20 @@ export function startChatCopies(
 			if (!context.cloud) {
 				// The first time: this computer's newest chats, so the browser
 				// has them before their next turn.
+				// Marked done only once every chat went through; a server that
+				// refuses (an older one, say) is asked again ten minutes on.
 				if (
 					!context.settings.get<boolean>(SEEDED) &&
+					deps.now() - seedAt >= 10 * 60_000 &&
 					(await copiesEnabled(context))
 				) {
-					await uploadRecent(context);
-					await context.settings.set(SEEDED, true);
+					seedAt = deps.now();
+					const seeded = await uploadRecent(context);
+					if (seeded.failed)
+						options.log?.(
+							`[copies] ${seeded.failed} chat(s) not sent yet: ${String(seeded.error)}`,
+						);
+					else await context.settings.set(SEEDED, true);
 				}
 				await applyMoved(context);
 			}

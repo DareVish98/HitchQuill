@@ -5,6 +5,7 @@ import {
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
@@ -18,6 +19,7 @@ import {
 	mergeRequestsInTranscript,
 	readHistory,
 	reviewTranscript,
+	withRegistryLinks,
 	withTranscriptDetails,
 } from "./review.js";
 
@@ -344,5 +346,47 @@ describe("reading a chat's older history", () => {
 		expect(asked).toEqual([undefined]);
 		expect(finds.through).toBe(2);
 		expect(finds.mrs).toEqual([]);
+	});
+});
+
+describe("withRegistryLinks", () => {
+	it("marks a file published from elsewhere, on the current server", () => {
+		const base = mkdtempSync(join(tmpdir(), "made-links-"));
+		mkdirSync(join(base, ".hitchquill"), { recursive: true });
+		const path = join(base, "canvases", "show.html");
+		mkdirSync(join(base, "canvases"), { recursive: true });
+		writeFileSync(path, "<html></html>");
+		const old = new Date(Date.now() - 3_600_000);
+		utimesSync(path, old, old);
+		writeFileSync(
+			join(base, ".hitchquill", "artifacts.json"),
+			JSON.stringify({
+				version: 1,
+				artifacts: {
+					"canvases/show.html": {
+						artifactId: "abc",
+						serverUrl: "https://old.example.com",
+						url: "https://old.example.com/artifact/abc",
+						publishedAt: new Date().toISOString(),
+					},
+				},
+			}),
+		);
+		const [item] = withRegistryLinks(
+			[
+				{
+					id: `file:${path}`,
+					kind: "canvas",
+					title: "Show",
+					path,
+					action: "created",
+					at: Date.now(),
+				} as never,
+			],
+			[base],
+			"https://new.example.com",
+		);
+		expect(item?.shared).toBe("https://new.example.com/artifact/abc");
+		expect(item?.changed).toBe(false);
 	});
 });

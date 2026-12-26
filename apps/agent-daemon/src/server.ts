@@ -307,6 +307,7 @@ import {
 	type SessionRun,
 	SessionSearchParams,
 	SessionSetSummaryParams,
+	SessionSyncParams,
 	SessionUpdate,
 	SessionWakeParams,
 	SessionWorkLocationGetParams,
@@ -4965,6 +4966,24 @@ export class AgentServer {
 						await this.sessions.importSession(exported, {
 							...(params.title ? { title: params.title } : {}),
 						}),
+					);
+					break;
+				}
+				case "session/sync": {
+					const params = SessionSyncParams.parse(request.params);
+					if (this.hasActiveSession(params.sessionId))
+						throw new Error(
+							"This chat is running here; its copy is brought in after the turn.",
+						);
+					let exported: unknown;
+					try {
+						exported = JSON.parse(params.session);
+					} catch {
+						throw new Error("That is not an exported chat");
+					}
+					this.respond(
+						request.id,
+						await this.sessions.syncSession(params.sessionId, exported),
 					);
 					break;
 				}

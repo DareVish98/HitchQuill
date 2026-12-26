@@ -163,12 +163,6 @@ export class Hosts {
 			);
 			if (computer) return { host: computer, message: rest };
 		}
-		// A new chat that names no folder runs in the cloud workspace when it is
-		// up, so it is the same chat from the app and from any browser.
-		if (rest.kind === "chat.create" && !rest.folder) {
-			const cloud = this.hosts.find((host) => host.environment === "cloud");
-			if (cloud) return { host: cloud, message: rest };
-		}
 		return { host: primary, message: rest };
 	}
 
@@ -433,6 +427,12 @@ export class Hosts {
 				if (answer.detail) /** @type {any} */ (out).detail = answer.detail;
 			}
 		}
+		// A cloud chat carried on for a computer that is here too: that
+		// computer's own chat stands for it (the two are kept in step).
+		const ids = new Set(out.chats.map((chat) => chat.sessionId ?? chat.id));
+		out.chats = out.chats.filter(
+			(chat) => !(chat.origin && ids.has(chat.origin.sessionId)),
+		);
 		return out;
 	}
 
@@ -483,38 +483,6 @@ export async function moveChat(hosts, chat, toHostId) {
 		},
 	});
 	return { host: to.id, folder: made.folder, sessionId: made.sessionId };
-}
-
-/**
- * Runs a new, empty chat made in a computer's folder in the cloud workspace
- * instead, so every turn of it shows in the app and in any browser. The
- * workspace clones the folder's repository (with the computer's unpushed work)
- * and the empty chat on the computer is deleted. Nothing happens, and the
- * answer is undefined, when the cloud workspace is not up, the chat is
- * already there, or the folder is not a repository the cloud can clone.
- * @param {Hosts} hosts
- * @param {{ folder?: string, sessionId: string }} chat
- */
-export async function startInCloud(hosts, chat) {
-	const cloud = hosts.hosts.find((host) => host.environment === "cloud");
-	if (!cloud) return undefined;
-	const { host: from } = hosts.route({ kind: "chat.handoff.export", ...chat });
-	if (from.id === cloud.id) return undefined;
-	const { bundle } = await hosts.request({
-		kind: "chat.handoff.export",
-		host: from.id,
-		...chat,
-	});
-	if (!bundle?.repo) return undefined;
-	const made = await hosts.request({
-		kind: "chat.handoff.import",
-		host: cloud.id,
-		bundle,
-	});
-	await hosts
-		.request({ kind: "chat.delete", host: from.id, ...chat })
-		.catch(() => undefined);
-	return { host: cloud.id, folder: made.folder, sessionId: made.sessionId };
 }
 
 /**

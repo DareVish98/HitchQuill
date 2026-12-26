@@ -169,6 +169,7 @@ import {
 	type SessionRewindResult,
 	SessionSearchParams,
 	SessionSetSummaryParams,
+	SessionSyncParams,
 	SessionUpdate,
 	SessionWakeParams,
 	SessionWorkLocationGetParams,
@@ -1744,6 +1745,13 @@ export class HitchQuillClient {
 			"session/import",
 			SessionImportParams.parse(params),
 		);
+	}
+
+	/** Another place's newer copy of this chat replaces its history here. */
+	syncSession(
+		params: Parameters<typeof SessionSyncParams.parse>[0],
+	): Promise<Session> {
+		return this.rpc.request("session/sync", SessionSyncParams.parse(params));
 	}
 
 	/** Truncate the chat in place to just before `toMessageId` (optionally

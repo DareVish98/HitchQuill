@@ -253,22 +253,32 @@ app live, with nothing copied: it is the same chat, driven through the relay,
 as a computer's chats are in the browser today. A cloud chat keeps running
 when the Mac sleeps, and the app picks it up again when it wakes.
 
-The composer's **environment picker** (Claude Code's "local or cloud") decides
-where a *new* chat runs: Cloud, or one of the computers. In the app it
-defaults to this Mac; in the browser, to Cloud.
+A *new* chat runs where it is started: in the app on this computer, in the
+browser in the cloud workspace.
 
-### When a computer is off
+### Chats in sync
 
-The browser cannot reach a sleeping Mac. To still show its chats, the app
-keeps a **copy of each chat on the server**: at the end of every turn it sends
-the chat's transcript and summary (title, folder, branch, repository remote,
-last commit) to the control plane, which stores it sealed with
-`HITCHQUILL_SECRET_KEYS` in the person's own record. Only that person's
-signed-in session can read it; there is no admin view of it (Admin shows only
-counts and storage). Deleting a chat on the Mac deletes the copy.
+A chat runs where the person types: on their computer (on its files, as fast
+as ever), or in their cloud workspace from the browser. The two are one chat:
 
-With the Mac off, its chats show in the browser read-only, marked "MacBook ·
-offline", with **Continue in cloud**.
+- **After each turn**, in the background, the place that ran it sends the
+  whole chat to the team server: the prompt, every step as it shows (thinking,
+  tool calls and results) and the reply. It is sealed with
+  `HITCHQUILL_SECRET_KEYS` in the person's own record and only their signed-in
+  session can read it; there is no admin view of it (Admin shows only counts
+  and storage). Each copy is a numbered **revision** and says who wrote it.
+- **The browser** shows the computer's chats from these copies, without the
+  computer: the cloud workspace keeps a linked chat for each (in its own
+  checkout of the repository, from what is pushed) and runs the browser's
+  turns there. Those turns write the same copy back, under the computer's ids.
+- **Before a turn, and when a chat opens**, a place brings in a newer revision
+  written elsewhere (one small request when there is none), so the next turn
+  has the same context wherever it runs. Every half minute each place also
+  brings in what changed, so lists and open chats stay current.
+- Nothing waits on a copy: it is sent after a turn, never during one.
+- Deleting a chat deletes its copy, and the cloud's linked chat with it.
+- A turn in the browser sees what is pushed; one on the computer sees
+  everything, uncommitted changes included.
 
 ### Moving a chat
 

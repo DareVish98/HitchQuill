@@ -390,7 +390,7 @@ describe("cloud workspaces, end to end", () => {
 				}),
 			).rejects.toThrow(/continues in Cloud/);
 
-			// The Mac keeps a copy of each chat on the server after each turn.
+			// The Mac's chats are its own: no copy of them goes to the server.
 			const kept = await hosts.request({
 				kind: "chat.create",
 				host: macRow.computerId,
@@ -403,11 +403,6 @@ describe("cloud workspaces, end to end", () => {
 				sessionId: kept.id,
 				prompt: "Write down the plan",
 			});
-			await wait(async () =>
-				(await api("/v1/chat-copies")).copies.some(
-					(copy: any) => copy.sessionId === kept.id,
-				),
-			);
 			// Its Library reached the server too (sign-ins never do).
 			await wait(async () =>
 				(await api("/v1/library-items")).items.some(
@@ -435,52 +430,11 @@ describe("cloud workspaces, end to end", () => {
 				await readFile(resolve(mac, ".hitchquill", "MEMORY.md"), "utf8"),
 			).toContain("Tag releases");
 
-			// The Mac goes to sleep: its chats stay, read-only, from the copy.
-			macLine.stop();
-			hosts.remove(macRow.computerId);
-			await computer.remote.set(false);
-			await wait(async () =>
-				(await listComputers()).computers.some(
-					(item: any) => item.computerId === macRow.computerId && !item.online,
-				),
-			);
-			const asleep = await hosts.request({ kind: "workspace.list" });
-			const copy = asleep.chats.find((chat: any) => chat.sessionId === kept.id);
-			expect(copy).toMatchObject({
-				title: "Offline notes",
-				offline: true,
-				host: `copy:${macRow.computerId}`,
-			});
-			const view = await hosts.request({
-				kind: "chat.open",
-				host: copy.host,
-				folder: copy.folder,
-				sessionId: kept.id,
-			});
-			expect(view).toMatchObject({ readOnly: true });
-			expect(JSON.stringify(view.messages)).toContain("Write down the plan");
-			await expect(
-				hosts.request({
-					kind: "chat.send",
-					host: copy.host,
-					folder: copy.folder,
-					sessionId: kept.id,
-					prompt: "more",
-				}),
-			).rejects.toThrow(/is off/);
-
-			// Continue in Cloud from the copy; the server remembers the move.
-			const resumed = await moveChat(hosts, copy, "cloud");
-			expect(resumed.host).toBe("cloud");
-			const later = await hosts.request({ kind: "workspace.list" });
 			expect(
-				later.chats.find((chat: any) => chat.sessionId === resumed.sessionId),
-			).toMatchObject({ title: "Offline notes", host: "cloud" });
-			expect(
-				(await api("/v1/chat-copies")).copies.find(
-					(item: any) => item.sessionId === kept.id,
+				(await api("/v1/chat-copies")).copies.some(
+					(copy: any) => copy.sessionId === kept.id,
 				),
-			).toMatchObject({ movedTo: { sessionId: resumed.sessionId } });
+			).toBe(false);
 
 			// Stopping the workspace ends its token: the pod can do nothing more.
 			await api("/v1/web/workspace", { method: "DELETE" });

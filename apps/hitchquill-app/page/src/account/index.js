@@ -147,7 +147,6 @@ export async function startAccount(screenContext) {
 		else void signInGate();
 	}
 	void watchRemoteControl(ctx);
-	void refreshChatCopies(ctx);
 }
 
 /** "Use this computer from the browser" (docs/web-app.md): its state, kept
@@ -225,111 +224,6 @@ function showPairing(screenContext) {
 			row.append(refuse);
 			return row;
 		}),
-	);
-}
-
-/** Turns using this computer from the browser on or off, saying what it
- * means first. */
-export async function toggleRemoteControl() {
-	const ctxNow = context();
-	if (remote?.enabled) {
-		const choice = await ctxNow.prompt({
-			kind: "choice",
-			title: "Stop using this computer from the browser?",
-			prompt:
-				remote.browsers > 0
-					? `${remote.browsers === 1 ? "A browser tab is" : `${remote.browsers} browser tabs are`} using this computer now. They are disconnected.`
-					: "Browser tabs can no longer reach this computer until you turn it on again.",
-			buttons: ["Turn off"],
-			tone: "warning",
-		});
-		if (!choice || !("index" in choice)) return;
-		remote = await ctxNow.request("account.remote.set", { enabled: false });
-		changed();
-		tell("This computer is no longer reachable from the browser.");
-		return;
-	}
-	if (!remote?.available) {
-		tell(
-			"Using this computer from the browser needs your team's HitchQuill server.",
-		);
-		return;
-	}
-	const choice = await ctxNow.prompt({
-		kind: "choice",
-		title: "Use this computer from the browser?",
-		prompt: `You can then open HitchQuill at ${remote.url ?? "your team server's /app page"} in a browser, signed in as you, and work with the chats on this computer: they run here, on your files, as they do in this window.\n\nOnly you can connect, only while HitchQuill is open here, and each browser first types a code shown here. Approvals still ask before anything runs; unrestricted chats, standing approvals and trusted scheduled tasks are set only here. Sign-ins, secrets and security settings stay here. You can turn it off or disconnect browsers at any time.`,
-		buttons: ["Turn on"],
-		tone: "info",
-	});
-	if (!choice || !("index" in choice)) return;
-	try {
-		remote = await ctxNow.request("account.remote.set", { enabled: true });
-		changed();
-		tell(
-			remote?.url
-				? `This computer can be used from the browser at ${remote.url}`
-				: "This computer can be used from the browser.",
-		);
-	} catch (error) {
-		tell(`Couldn't turn it on. ${error.message}`, { tone: "error" });
-	}
-}
-
-/** "Keep a copy of this computer's chats on the server": so its chats show,
- * read-only, in the browser and the cloud while it is off. Only at the
- * computer, and only with a server that has cloud workspaces. */
-let copies =
-	/** @type {{ available: boolean, enabled: boolean } | undefined} */ (
-		undefined
-	);
-
-/** @param {ScreenContext} screenContext */
-async function refreshChatCopies(screenContext) {
-	if (screenContext.info.remote) return;
-	copies = await screenContext
-		.request("chatCopies.status")
-		.catch(() => undefined);
-	changed();
-}
-
-/** Turns the server's copy of this computer's chats on or off. */
-export async function toggleChatCopies() {
-	const ctxNow = context();
-	if (!copies?.available) return;
-	if (copies.enabled) {
-		const choice = await ctxNow.prompt({
-			kind: "choice",
-			title: "Stop keeping a copy of this computer's chats on the server?",
-			prompt:
-				"The copies already on the server are deleted. While this computer is off, its chats no longer show in the browser or the cloud, and can't be continued there.",
-			buttons: ["Turn off"],
-			tone: "warning",
-		});
-		if (!choice || !("index" in choice)) return;
-	}
-	try {
-		copies = await ctxNow.request("chatCopies.set", {
-			enabled: !copies.enabled,
-		});
-		changed();
-		tell(
-			copies?.enabled
-				? "This computer's chats are copied to the server, readable only by you."
-				: "This computer's chats are no longer copied, and its copies are deleted.",
-		);
-	} catch (error) {
-		tell(`Couldn't change it. ${error.message}`, { tone: "error" });
-	}
-}
-
-/** Sends every browser tab using this computer away. Each must type a new
- * code from this computer to come back. */
-export async function disconnectBrowsers() {
-	remote = await context().request("account.remote.disconnect");
-	changed();
-	tell(
-		"Disconnected. A browser needs a new code from this computer to connect again.",
 	);
 }
 
@@ -538,40 +432,6 @@ export function profileItems(runnable) {
 		(item) =>
 			runnable(item) && (item.id !== "dashboard" || Boolean(status?.server)),
 	);
-	if (!inBrowser && remote?.available) {
-		const at = items.findIndex((item) => item.section !== "settings");
-		items.splice(at < 0 ? items.length : at, 0, {
-			id: "remoteControl",
-			label: remote.enabled
-				? "Stop using this computer from the browser"
-				: "Use this computer from the browser",
-			...(remote.enabled
-				? {
-						description: remote.browsers
-							? `${remote.browsers} browser ${remote.browsers === 1 ? "tab" : "tabs"} connected`
-							: remote.connected
-								? "On · no browser connected"
-								: (remote.problem ?? "On · connecting"),
-					}
-				: { description: "Open your chats here from any browser" }),
-			command: "hitchquill.remoteControl",
-			section: "settings",
-		});
-	}
-	if (!inBrowser && copies?.available) {
-		const at = items.findIndex((item) => item.section !== "settings");
-		items.splice(at < 0 ? items.length : at, 0, {
-			id: "chatCopies",
-			label: copies.enabled
-				? "Stop copying this computer's chats to the server"
-				: "Keep a copy of this computer's chats on the server",
-			description: copies.enabled
-				? "On · its chats show in the browser while it is off"
-				: "Off · its chats show elsewhere only while it is on",
-			command: "hitchquill.chatCopies",
-			section: "settings",
-		});
-	}
 	return items;
 }
 
@@ -587,7 +447,6 @@ export function toggleProfile(anchor, options) {
 		return;
 	}
 	void refreshAccount(true).catch(() => undefined);
-	void refreshChatCopies(context());
 	const items = profileItems(options.runnable);
 	anchor.classList.add("open");
 	closeProfile = openHitchQuillProfile(

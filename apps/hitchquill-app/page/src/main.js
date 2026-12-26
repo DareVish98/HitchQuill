@@ -215,7 +215,6 @@ function openAccount(anchor) {
  * computer this tab uses; with several places (cloud workspaces on), one
  * entry for each, and the computers still waiting for this browser's code. */
 function computerPart() {
-	const web = /** @type {any} */ (window).hqWeb;
 	const hosts = pageHosts();
 	const parts = [];
 	if (hosts?.hosts.length) {
@@ -235,11 +234,6 @@ function computerPart() {
 					: `Chats here run on ${host.name}.`;
 			parts.push(entry);
 		}
-		for (const computer of web?.unpaired ?? []) {
-			const pair = button(`💻 Show ${computer.name}`, () => web.pair(computer));
-			pair.title = `Type the code ${computer.name} shows to see its chats here.`;
-			parts.push(pair);
-		}
 		const cloud = peerList().find((peer) => peer.kind === "cloud");
 		if (cloud && !cloud.online) {
 			const go = button(
@@ -257,11 +251,7 @@ function computerPart() {
 		}
 		return parts;
 	}
-	if (!info.remote || !web) return [];
-	const which = button(`💻 ${web.computer.name}`, () => web.switchComputer());
-	which.title = "Your chats run on this computer. Choose another computer.";
-	which.classList.add("hq-footer-computer");
-	return [which];
+	return [];
 }
 
 on("hosts", () => footer());

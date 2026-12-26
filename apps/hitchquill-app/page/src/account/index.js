@@ -643,30 +643,9 @@ function runAccountCommand(id) {
 export function footerParts(runCommand) {
 	const parts = [];
 	if (statusLine) parts.push(element("span", "hq-footer-status", statusLine));
-	// This computer is being used from a browser right now: say so, with a
-	// way to end it.
-	if (remote?.enabled && remote.browsers > 0) {
-		const used = element("span", "hq-footer-remote");
-		used.append(
-			element(
-				"span",
-				undefined,
-				remote.browsers === 1
-					? "Used from a browser"
-					: `Used from ${remote.browsers} browser tabs`,
-			),
-		);
-		const off = element("button", "hq-footer-remote-off", "Disconnect");
-		off.type = "button";
-		off.title = "Send the browser away; it needs a new code to come back";
-		off.addEventListener("click", () => void disconnectBrowsers());
-		const stop = element("button", "hq-footer-remote-off", "Turn off");
-		stop.type = "button";
-		stop.title = "Stop using this computer from the browser";
-		stop.addEventListener("click", () => void toggleRemoteControl());
-		used.append(off, stop);
-		parts.push(used);
-	}
+	// Browser use is shown and turned off in the profile menu ("Stop using
+	// this computer from the browser", with how many tabs are connected),
+	// not in the footer.
 	const line = footerConnection({
 		status: connection,
 		workAccount: Boolean(status?.workAccount),

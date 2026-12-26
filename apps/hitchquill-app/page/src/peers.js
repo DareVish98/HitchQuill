@@ -13,6 +13,8 @@
 let known = [];
 /** @type {Set<() => void>} */
 const changed = new Set();
+/** Whether this page already asked the cloud workspace to start. */
+let started = false;
 
 export function peerList() {
 	return known;
@@ -43,6 +45,18 @@ export function peerHosts(hosts, own) {
 			peers = [];
 		}
 		known = peers;
+		// The cloud workspace is where new chats run: start it with the app,
+		// once, if it is stopped.
+		const cloud = peers.find((peer) => peer.kind === "cloud");
+		if (
+			cloud &&
+			!cloud.online &&
+			!started &&
+			cloud.workspace?.state !== "starting"
+		) {
+			started = true;
+			void own.peers.start(cloud.id).catch(() => undefined);
+		}
 		const online = new Set(
 			peers.filter((peer) => peer.online).map((peer) => peer.id),
 		);

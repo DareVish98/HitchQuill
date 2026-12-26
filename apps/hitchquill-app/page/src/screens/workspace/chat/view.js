@@ -15,7 +15,7 @@ import {
 import { icon } from "@media/icons.mjs";
 import { inBrowserTab, policyFor } from "../../../here.js";
 import { pageHosts } from "../../../host.js";
-import { moveChat } from "../../../hosts.js";
+import { moveChat, startInCloud } from "../../../hosts.js";
 import { shown } from "../../../shown.js";
 import { Approvals } from "./approvals.js";
 import { Composer } from "./composer.js";
@@ -580,9 +580,23 @@ export class ChatView {
 		if (this.opening) await this.opening;
 		if (!this.sessionId) {
 			try {
-				const session = await this.context.request("chat.create", {
+				let session = await this.context.request("chat.create", {
 					folder: this.folder,
 				});
+				// In the app a chat in one of this computer's repositories runs
+				// in the cloud workspace, so it is the same chat in the browser.
+				const hosts = pageHosts();
+				if (hosts && this.folder && !inBrowserTab()) {
+					const moved = await startInCloud(hosts, {
+						folder: this.folder,
+						sessionId: session.id,
+					}).catch(() => undefined);
+					if (moved) {
+						session = { ...session, id: moved.sessionId };
+						this.folder = moved.folder;
+						this.setFolder(moved.folder);
+					}
+				}
 				this.sessionId = session.id;
 				this.title.textContent = session.title || "New chat";
 				this.hooks.onChange();

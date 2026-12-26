@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Hosts, moveChat } from "./hosts.js";
+import { Hosts, moveChat, startInCloud } from "./hosts.js";
 
 /** A host that answers from a table and records what it was asked. */
 function fakeHost(id, name, environment, answers) {
@@ -221,173 +221,72 @@ describe("moveChat", () => {
 			moveChat(hosts, { folder: "/Users/me", sessionId: "mac-chat" }, "mac"),
 		).rejects.toThrow("already there");
 	});
+});
 
-	describe("the server's copies of a computer that is off", () => {
-		const copy = (computerId, computerName, sessionId, extra = {}) => ({
-			computerId,
-			computerName,
-			online: false,
-			sessionId,
-			updatedAt: "2026-12-23T10:00:00.000Z",
-			bytes: 100,
-			summary: {
-				title: `Copy ${sessionId}`,
-				folder: "/Users/me/repo",
-				folderName: "repo",
-				updatedAt: "2026-12-23T10:00:00.000Z",
-				messages: 4,
-				lastText: "Last words",
-			},
-			...extra,
+describe("startInCloud", () => {
+	/** @param {any} bundle */
+	function withExport(bundle) {
+		const { hosts, cloud, mac } = twoHosts();
+		mac.host.bridge.request = async (message) => {
+			mac.asked.push(message);
+			if (message.kind === "chat.handoff.export") return { bundle };
+			if (message.kind === "workspace.list")
+				return list("personal", "/Users/me", "mac-chat");
+			return { ok: true };
+		};
+		cloud.host.bridge.request = async (message) => {
+			cloud.asked.push(message);
+			if (message.kind === "workspace.list")
+				return list("personal", "/workspace/Personal", "cloud-chat");
+			return { folder: "/workspace/repos/a/b", sessionId: "in-cloud" };
+		};
+		return { hosts, cloud, mac };
+	}
+
+	it("runs a new chat in a repository in the cloud and deletes the empty one", async () => {
+		const { hosts, cloud, mac } = withExport({
+			version: 1,
+			title: "New chat",
+			repo: { remote: "https://git.example/a/b.git", commit: "abc1234" },
 		});
-
-		function cloudOnly(copies, more = {}) {
-			const cloud = fakeHost("cloud", "Cloud", "cloud", {
-				"workspace.list": list("personal", "/workspace/Personal", "cloud-chat"),
-				"chatCopies.list": { copies },
-				"chatCopies.view": (message) => ({
-					title: "Copied",
-					messages: [{ role: "user", content: "hi" }],
-					seen: message,
-				}),
-				"chatCopies.get": { summary: {}, bundle: { version: 1, title: "T" } },
-				"chatCopies.moved": { ok: true },
-				"chat.handoff.import": {
-					folder: "/workspace/repos/a",
-					sessionId: "in-cloud",
-				},
-				...more,
-			});
-			const hosts = new Hosts();
-			hosts.add(cloud.host);
-			return { hosts, cloud };
-		}
-
-		it("lists them read-only, one offline city per computer and folder", async () => {
-			const { hosts } = cloudOnly([
-				copy("mac", "MacBook", "s1"),
-				copy("mac", "MacBook", "s2"),
-			]);
-			const merged = await hosts.request({ kind: "workspace.list" });
-			expect(merged.cities.map((city) => city.key)).toEqual([
-				"personal",
-				"copy:mac~/Users/me/repo",
-			]);
-			expect(merged.cities[1]).toMatchObject({
-				name: "repo",
-				environmentName: "MacBook · offline",
-				offline: true,
-				host: "copy:mac",
-			});
-			expect(merged.chats.slice(1)).toEqual([
-				expect.objectContaining({
-					sessionId: "s1",
-					title: "Copy s1",
-					city: "copy:mac~/Users/me/repo",
-					host: "copy:mac",
-					offline: true,
-					preview: "Last words",
-				}),
-				expect.objectContaining({ sessionId: "s2" }),
-			]);
+		await hosts.request({ kind: "workspace.list" });
+		const moved = await startInCloud(hosts, {
+			folder: "/Users/me",
+			sessionId: "mac-chat",
 		});
-
-		it("leaves out a computer that is connected: its own list counts", async () => {
-			const { hosts, cloud, mac } = twoHosts();
-			cloud.host.bridge.request = async (message) =>
-				message.kind === "chatCopies.list"
-					? { copies: [copy("mac", "MacBook", "mac-chat")] }
-					: list("personal", "/workspace/Personal", "cloud-chat");
-			const merged = await hosts.request({ kind: "workspace.list" });
-			expect(merged.chats.map((chat) => chat.sessionId)).toEqual([
-				"cloud-chat",
-				"mac-chat",
-			]);
-			expect(merged.chats[1].host).toBe("mac");
-			expect(mac.asked.at(-1).kind).toBe("workspace.list");
+		expect(moved).toEqual({
+			host: "cloud",
+			folder: "/workspace/repos/a/b",
+			sessionId: "in-cloud",
 		});
-
-		it("still lists the sidebar when the copies can't be read", async () => {
-			const { hosts } = cloudOnly([], {
-				"chatCopies.list": new Error("unknown request"),
-			});
-			const merged = await hosts.request({ kind: "workspace.list" });
-			expect(merged.chats.map((chat) => chat.sessionId)).toEqual([
-				"cloud-chat",
-			]);
+		expect(cloud.asked.at(-1)?.kind).toBe("chat.handoff.import");
+		expect(mac.asked.at(-1)).toEqual({
+			kind: "chat.delete",
+			folder: "/Users/me",
+			sessionId: "mac-chat",
 		});
+		expect(
+			hosts.route({ kind: "chat.send", sessionId: "in-cloud" }).host.id,
+		).toBe("cloud");
+	});
 
-		it("opens one from the server and refuses anything that would change it", async () => {
-			const { hosts, cloud } = cloudOnly([copy("mac", "MacBook", "s1")]);
-			await hosts.request({ kind: "workspace.list" });
-			const opened = await hosts.request({
-				kind: "chat.open",
-				folder: "/Users/me/repo",
-				sessionId: "s1",
-			});
-			expect(opened).toMatchObject({
-				title: "Copied",
-				readOnly: true,
-				offline: { computerId: "mac", name: "MacBook" },
-			});
-			expect(cloud.asked.at(-1)).toEqual({
-				kind: "chatCopies.view",
-				computerId: "mac",
-				sessionId: "s1",
-			});
-			expect(
-				await hosts.request({ kind: "chat.older", sessionId: "s1" }),
-			).toEqual({ messages: [] });
-			await expect(
-				hosts.request({ kind: "chat.send", sessionId: "s1", prompt: "hi" }),
-			).rejects.toThrow("MacBook is off. Continue in Cloud to carry on.");
-			expect(cloud.asked.some((message) => message.kind === "chat.send")).toBe(
-				false,
-			);
-		});
+	it("leaves a chat in a folder that is not a repository where it is", async () => {
+		const { hosts, cloud, mac } = withExport({ version: 1, title: "New chat" });
+		await hosts.request({ kind: "workspace.list" });
+		expect(
+			await startInCloud(hosts, { folder: "/Users/me", sessionId: "mac-chat" }),
+		).toBeUndefined();
+		expect(cloud.asked.some((m) => m.kind === "chat.handoff.import")).toBe(
+			false,
+		);
+		expect(mac.asked.some((m) => m.kind === "chat.delete")).toBe(false);
+	});
 
-		it("continues one in the cloud from the copy, and tells the server", async () => {
-			const { hosts, cloud } = cloudOnly([copy("mac", "MacBook", "s1")]);
-			await hosts.request({ kind: "workspace.list" });
-			const moved = await moveChat(
-				hosts,
-				{ folder: "/Users/me/repo", sessionId: "s1" },
-				"cloud",
-			);
-			expect(moved).toEqual({
-				host: "cloud",
-				folder: "/workspace/repos/a",
-				sessionId: "in-cloud",
-			});
-			expect(cloud.asked.slice(-3)).toEqual([
-				{ kind: "chatCopies.get", computerId: "mac", sessionId: "s1" },
-				{
-					kind: "chat.handoff.import",
-					bundle: { version: 1, title: "T" },
-				},
-				{
-					kind: "chatCopies.moved",
-					computerId: "mac",
-					sessionId: "s1",
-					to: { environment: "cloud", name: "Cloud", sessionId: "in-cloud" },
-				},
-			]);
-			expect(
-				hosts.route({ kind: "chat.open", sessionId: "in-cloud" }).host.id,
-			).toBe("cloud");
-		});
-
-		it("shows a copy that was continued elsewhere with where it went", async () => {
-			const { hosts } = cloudOnly([
-				copy("mac", "MacBook", "s1", {
-					movedTo: { name: "Cloud", sessionId: "in-cloud", at: "x" },
-				}),
-			]);
-			const merged = await hosts.request({ kind: "workspace.list" });
-			expect(merged.chats[1].movedTo).toEqual({
-				name: "Cloud",
-				sessionId: "in-cloud",
-			});
-		});
+	it("does nothing without a cloud workspace", async () => {
+		const hosts = new Hosts();
+		hosts.add(fakeHost("here", "This computer", "computer", {}).host);
+		expect(
+			await startInCloud(hosts, { folder: "/Users/me", sessionId: "s" }),
+		).toBeUndefined();
 	});
 });

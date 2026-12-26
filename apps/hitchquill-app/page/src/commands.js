@@ -12,13 +12,7 @@ import {
 	setupProvider,
 	showShortcuts,
 } from "./account/dialogs.js";
-import {
-	restartDaemons,
-	signIn,
-	signOut,
-	toggleChatCopies,
-	toggleRemoteControl,
-} from "./account/index.js";
+import { restartDaemons, signIn, signOut } from "./account/index.js";
 
 import { inBrowserTab } from "./here.js";
 
@@ -55,10 +49,6 @@ export const COMMANDS = {
 	},
 	"hitchquill.signOut": () => signOut(),
 	"hitchquill.restartDaemon": () => restartDaemons(),
-	// This app only: using this computer from a browser (docs/web-app.md).
-	"hitchquill.remoteControl": () => toggleRemoteControl(),
-	// The server's copy of this computer's chats (docs/design/cloud-workspace.md).
-	"hitchquill.chatCopies": () => toggleChatCopies(),
 };
 
 /** What only the person at the computer does: signing it in or out, its
@@ -69,8 +59,6 @@ export const COMPUTER_ONLY = new Set([
 	"hitchquill.signOut",
 	"hitchquill.checkForUpdates",
 	"hitchquill.setupProvider",
-	"hitchquill.remoteControl",
-	"hitchquill.chatCopies",
 ]);
 
 /** @param {{ command: string }} item */

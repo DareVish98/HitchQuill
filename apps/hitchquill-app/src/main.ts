@@ -331,9 +331,8 @@ app.whenReady().then(async () => {
 	await settleUpdate();
 	openWindow();
 	watchForUpdates();
-	void remote
-		.resume()
-		.catch((error) => console.log(`[browser] not started: ${String(error)}`));
+	// The browser uses the cloud workspace, never this computer: the line
+	// for browser tabs is not opened.
 	// The installer stopped the folders' agents to update them: their chats
 	// carry on now, in agents of this version.
 	void resumeAfterUpdate({

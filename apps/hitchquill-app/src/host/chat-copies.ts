@@ -162,11 +162,10 @@ async function available(context: HostContext): Promise<boolean> {
 	return Boolean(await deps.server(context).catch(() => undefined));
 }
 
-export async function copiesEnabled(context: HostContext): Promise<boolean> {
-	if (context.cloud) return false;
-	const set = context.settings.get<boolean>(ENABLED);
-	if (typeof set === "boolean") return set && (await available(context));
-	return (await available(context)) && (await hasWorkspaces(context));
+/** Copies are no longer made: chats that should be reachable everywhere run
+ * in the cloud workspace instead. */
+export async function copiesEnabled(_context: HostContext): Promise<boolean> {
+	return false;
 }
 
 /** This computer's id on the server, registered there once per run (the same

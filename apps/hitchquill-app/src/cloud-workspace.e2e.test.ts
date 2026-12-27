@@ -448,58 +448,66 @@ describe("cloud workspaces, end to end", () => {
 				await readFile(resolve(mac, ".hitchquill", "MEMORY.md"), "utf8"),
 			).toContain("Tag releases");
 
-			// ...and the turn reaches the server in the background, whole.
-			const copyOf = async () =>
-				(await api("/v1/chat-copies")).copies.find(
-					(copy: any) => copy.sessionId === kept.id,
+			// ...and the turn reaches the store in the background, whole.
+			const recordOf = async () =>
+				(await api("/v1/sync")).records.find(
+					(record: any) => record.kind === "chat" && record.id === kept.id,
 				);
-			await wait(async () => (await copyOf())?.summary?.revision === 1);
-			expect((await copyOf()).summary).toMatchObject({
-				by: macRow.computerId,
-				title: "Offline notes",
-			});
+			await macLine.request({ kind: "chatCopies.syncNow" });
+			await wait(
+				async () => (await recordOf())?.body?.title === "Offline notes",
+			);
+			expect((await recordOf()).by).toBe(macRow.computerId);
+			const sent = (await recordOf()).body;
+			expect(sent).toMatchObject({ project: "personal" });
 
-			// The browser has the chat from the cloud, without the Mac.
+			// The browser has the chat from the store, without the Mac, under
+			// the same id and in the same sidebar folder.
 			await cloudLine.request({ kind: "chatCopies.syncNow" });
 			const cloudList = await cloudLine.request({
 				kind: "workspace.list",
 				fresh: true,
 			});
-			const linked = cloudList.chats.find(
-				(chat: any) => chat.origin?.sessionId === kept.id,
-			);
+			const linked = cloudList.chats.find((chat: any) => chat.id === kept.id);
+			expect(linked).toMatchObject({ title: "Offline notes" });
+			// It keeps the time it was last used on the Mac.
+			expect(linked.updatedAt).toBe(sent.updatedAt);
 			const filedIn = cloudList.folders.find(
 				(folder: any) => folder.id === linked.folderId,
 			);
 			expect(filedIn?.name).toBe("Nightly");
+			expect(filedIn.id).toBe(nightly.folder.id);
 			expect(
 				cloudList.folders.find((folder: any) => folder.id === filedIn.parentId)
 					?.name,
 			).toBe("Scheduled tasks");
-			// It keeps the time it was last used on the Mac.
-			expect(linked.updatedAt).toBe((await copyOf()).summary.updatedAt);
-			expect(linked).toMatchObject({
-				title: "Offline notes",
-				origin: { computerId: macRow.computerId, sessionId: kept.id },
-			});
 			const seen = await cloudLine.request({
 				kind: "chat.open",
 				folder: linked.folder,
 				sessionId: linked.id,
 			});
 			expect(JSON.stringify(seen.messages)).toContain("Write down the plan");
+			// Every step as it showed on the Mac, not a summary.
+			const macView = await macLine.request({
+				kind: "chat.open",
+				folder: mac,
+				sessionId: kept.id,
+			});
+			expect(seen.messages).toEqual(macView.messages);
 
-			// A turn in the browser runs in the cloud and writes the same copy.
+			// A turn in the browser runs in the cloud and writes the same record.
 			await cloudLine.request({
 				kind: "chat.send",
 				folder: linked.folder,
 				sessionId: linked.id,
 				prompt: "From the browser",
 			});
-			await wait(async () => (await copyOf())?.summary?.by === "cloud");
-			expect((await copyOf()).summary.revision).toBe(2);
+			await wait(async () => {
+				await cloudLine.request({ kind: "chatCopies.syncNow" });
+				return (await recordOf())?.by === "cloud";
+			});
 
-			// The Mac brings it in before its next turn: one chat, same context.
+			// The Mac brings it in: one chat, same context.
 			await macLine.request({ kind: "chatCopies.syncNow" });
 			const back = await macLine.request({
 				kind: "chat.open",

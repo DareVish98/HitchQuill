@@ -219,6 +219,16 @@ import {
 } from "./slack-hub-store.js";
 import { completionText } from "./slack-intent.js";
 import { SlackSocket, type SocketLike } from "./slack-socket.js";
+import { registerSyncRoutes } from "./sync-routes.js";
+import {
+	InMemorySyncBlobStore,
+	InMemorySyncRecordStore,
+	PostgresSyncBlobStore,
+	PostgresSyncRecordStore,
+	type SyncBlobStore,
+	type SyncRecordStore,
+	SyncService,
+} from "./sync-store.js";
 import {
 	BUNDLE_DEFAULT_RETENTION_DAYS,
 	BUNDLE_OWNER_DEFAULT_MAX_BYTES,
@@ -1096,6 +1106,7 @@ export function createApp(
 		};
 		/** The server copy of computer chats and the synced Library items
 		 * (chat-copies.ts). Default: Postgres with a database, else memory. */
+		sync?: { records?: SyncRecordStore; blobs?: SyncBlobStore };
 		chatCopies?: {
 			copies?: ChatCopyStore;
 			items?: LibraryItemStore;
@@ -3573,6 +3584,30 @@ export function createApp(
 				now,
 			})
 		: undefined;
+	// One store per person (docs/design/one-store.md).
+	const syncService = secretBox
+		? new SyncService({
+				records:
+					options.sync?.records ??
+					(usageStore
+						? new PostgresSyncRecordStore(usageStore.pool)
+						: new InMemorySyncRecordStore()),
+				blobs:
+					options.sync?.blobs ??
+					(usageStore
+						? new PostgresSyncBlobStore(usageStore.pool)
+						: new InMemorySyncBlobStore()),
+				box: secretBox,
+				now,
+			})
+		: undefined;
+	registerSyncRoutes({
+		app,
+		auth: (request) => requiredAuth(requestAuth, request),
+		...(syncService ? { sync: syncService } : {}),
+		allow: (key, max, windowMs) =>
+			limiter.take(key, max, windowMs, now().getTime()).allowed,
+	});
 	registerChatCopyRoutes({
 		app,
 		auth: (request) => requiredAuth(requestAuth, request),

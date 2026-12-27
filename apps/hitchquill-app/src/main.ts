@@ -13,7 +13,6 @@ import { registerAdminScheme, serveAdmin } from "./admin-protocol.js";
 import { repairBundle } from "./bundle-repair.js";
 import { accountService } from "./host/account.js";
 import { browserRequest, isBrowserRequest } from "./host/browser.js";
-import { startChatCopies } from "./host/chat-copies.js";
 import { watchMcpTokens } from "./host/connector-auth.js";
 import { dispatch } from "./host/dispatch.js";
 import { Folders } from "./host/folders.js";
@@ -31,6 +30,7 @@ import {
 import { startScheduled, useScheduledCloud } from "./host/scheduled.js";
 import { appScheduledCloud } from "./host/scheduled-cloud.js";
 import { SlackBridge } from "./host/slack-bridge.js";
+import { startStoreSync } from "./host/store-sync.js";
 import type { HostContext } from "./host/types.js";
 import { bundleOf, UpdateInstaller } from "./host/updater.js";
 import { Settings } from "./settings.js";
@@ -349,9 +349,9 @@ app.whenReady().then(async () => {
 	setInterval(() => void peers.list().catch(() => undefined), 60_000).unref();
 	// Cloud tasks a team server holds show in Scheduled, as in HitchQuill Code.
 	useScheduledCloud(appScheduledCloud(context));
-	// The server's copy of this computer's chats, and the Library kept the
-	// same in every place (docs/design/cloud-workspace.md).
-	startChatCopies(context, { log: (message) => console.log(message) });
+	// The one store, only with a team server (docs/design/one-store.md), and
+	// the Library kept the same in every place.
+	startStoreSync(context, { log: (message) => console.log(message) });
 	startLibrarySync(context, { log: (message) => console.log(message) });
 	// Scheduled tasks run from launch, not from when the screen first opens.
 	void startScheduled(context).catch((error) =>

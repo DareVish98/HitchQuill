@@ -113,6 +113,17 @@ describe("durable session store", () => {
 			here.store.syncSession("kept", { title: "x" }),
 		).rejects.toThrow("not an exported chat");
 		await expect(here.store.syncSession("gone", copy)).rejects.toThrow();
+		// Asked to, it makes another place's chat here under the same id.
+		const made = await there.store.syncSession("kept", copy, { create: true });
+		expect(made.id).toBe("kept");
+		expect(made.updatedAt).toBe(copy.updatedAt);
+		expect(made.workLocation).toBeUndefined();
+		expect(made.messages.map((message) => message.content)).toContain(
+			"From the browser",
+		);
+		expect((await there.store.get("kept"))?.rootSessionId).toBe(
+			copy.rootSessionId,
+		);
 	});
 
 	it("lists encrypted session summaries without loading transcripts", async () => {

@@ -29,7 +29,6 @@ import { CredentialKey } from "@shell/credentialBroker";
 import { setAccountDeps } from "./host/account.js";
 import { loadBuildConfig } from "./host/account-config.js";
 import { MemoryStore, PrivateFileStore } from "./host/account-secrets.js";
-import { startChatCopies } from "./host/chat-copies.js";
 import { setUpGitCredentials, startHeartbeat } from "./host/cloud-workspace.js";
 import { setConnectorDeps } from "./host/connector-auth.js";
 import { Folders } from "./host/folders.js";
@@ -38,6 +37,7 @@ import { defaultRoots, startLibrarySync } from "./host/library-sync.js";
 import { remoteOpen } from "./host/remote.js";
 import { computerName, remoteControlService } from "./host/remote-service.js";
 import { SlackBridge } from "./host/slack-bridge.js";
+import { startStoreSync } from "./host/store-sync.js";
 import type { HostContext } from "./host/types.js";
 import { Settings } from "./settings.js";
 
@@ -327,9 +327,9 @@ export async function startHeadless(options: HeadlessOptions) {
 			stopped: () => process.exit(0),
 		});
 	}
-	// The server's copy of a computer's chats (never the cloud's own), and the
-	// Library kept the same in every place (docs/design/cloud-workspace.md).
-	const stopCopies = startChatCopies(context, { log });
+	// The one store (docs/design/one-store.md), and the Library kept the same
+	// in every place.
+	const stopCopies = startStoreSync(context, { log });
 	const stopLibrary = startLibrarySync(context, {
 		roots: defaultRoots(context, env),
 		log,

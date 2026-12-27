@@ -57,6 +57,8 @@ export type HandoffBundle = {
 		name: string;
 		folder: string;
 		sessionId: string;
+		/** The sidebar folders the chat is filed in there, outermost first. */
+		chatFolders?: string[];
 	};
 };
 
@@ -228,6 +230,9 @@ export async function bundleFor(
 export async function importBundle(
 	context: HostContext,
 	bundle: HandoffBundle,
+	/** Where the chat goes when it has no repository checked out here
+	 * (Personal when not given). */
+	into?: string,
 ): Promise<{
 	folder: string | undefined;
 	sessionId: string;
@@ -250,9 +255,10 @@ export async function importBundle(
 			if (placed.note) notes.push(placed.note);
 		} else
 			notes.push(
-				`${bundle.repo.remote} isn't checked out here, so the chat is in Personal.`,
+				`${bundle.repo.remote} isn't checked out here, so the chat is in ${into ? basename(into) : "Personal"}.`,
 			);
 	}
+	folder ??= into;
 	const client = await context.client(folder);
 	const session = await client.importSession({
 		session: bundle.session,
@@ -320,8 +326,20 @@ export function checkBundle(value: unknown): HandoffBundle {
 			name: text(from.name, "name", { max: 80 }),
 			folder: text(from.folder, "folder", { max: 4096, empty: true }),
 			sessionId: id(from.sessionId, "sessionId"),
+			...chatFoldersOf(from.chatFolders),
 		},
 	};
+}
+
+/** A bundle's sidebar folder path, if it has a readable one. */
+function chatFoldersOf(value: unknown): { chatFolders?: string[] } {
+	if (!Array.isArray(value)) return {};
+	const names = value
+		.slice(0, 8)
+		.filter((name): name is string => typeof name === "string")
+		.map((name) => name.trim().slice(0, 120))
+		.filter(Boolean);
+	return names.length ? { chatFolders: names } : {};
 }
 
 /** The folder here whose origin is that repository, if any. */

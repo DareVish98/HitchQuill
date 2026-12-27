@@ -23,9 +23,12 @@ import { openPayload } from "./chat.js";
 import {
 	forgetLink,
 	knownRevision,
+	linkOf,
 	originOf,
 	placeOf,
+	pullNewer,
 	setKnown,
+	sidebarPath,
 	syncAll,
 } from "./chat-sync.js";
 import { id, oneOf, RequestError, record, text } from "./check.js";
@@ -38,6 +41,8 @@ export const ENABLED = "chatCopies.enabled";
 /** Whether this computer's newest chats were sent once already. */
 // (A new name: 2.0.31 marked it done even when the server refused.)
 const SEEDED = "chatSync.sent";
+/** Whether every chat went again with its sidebar folders (2.0.35). */
+const FOLDERS_SENT = "chatSync.foldersSent";
 /** Chats `chatCopies.set` uploads when the switch goes on. */
 const RECENT = 150;
 const COMPUTER = /^[A-Za-z0-9:_-]{1,128}$/;
@@ -267,6 +272,11 @@ export async function uploadCopy(
 	});
 	if (!made) return false;
 	const home = (await context.folders()).find((item) => item.home)?.path;
+	// Where it is filed, so the browser files it the same way.
+	const chatFolders = context.cloud
+		? (linkOf(context, sessionId)?.sidebar ?? [])
+		: sidebarPath(folder ?? home ?? "", sessionId);
+	if (chatFolders.length) made.bundle.from.chatFolders = chatFolders;
 	const summary = summaryOf(
 		made.bundle,
 		JSON.parse(made.bundle.session) as Session,
@@ -336,6 +346,8 @@ export async function copyDeleted(
  * `error`), so the first send is tried again until it went through. */
 async function uploadRecent(
 	context: HostContext,
+	/** Every chat again, sent before or not (newer turns brought in first). */
+	again = false,
 ): Promise<{ sent: number; failed: number; error?: unknown }> {
 	const found: Array<{ folder: string; id: string; updatedAt: string }> = [];
 	for (const folder of await context.folders()) {
@@ -357,8 +369,10 @@ async function uploadRecent(
 	let failed = 0;
 	let error: unknown;
 	for (const chat of found.slice(0, RECENT)) {
-		if (knownRevision(context, chat.id) > 0) continue;
+		if (!again && knownRevision(context, chat.id) > 0) continue;
 		try {
+			if (again && knownRevision(context, chat.id) > 0)
+				await pullNewer(context, chat.folder, chat.id, { timeoutMs: 10_000 });
 			if (await uploadCopy(context, chat.folder, chat.id)) sent += 1;
 		} catch (cause) {
 			// A folder whose history can't be opened here (its key is gone) can
@@ -420,18 +434,23 @@ export function startChatCopies(
 				// has them before their next turn.
 				// Marked done only once every chat went through; a server that
 				// refuses (an older one, say) is asked again ten minutes on.
+				const seededOnce = context.settings.get<boolean>(SEEDED) === true;
 				if (
-					!context.settings.get<boolean>(SEEDED) &&
+					(!seededOnce || !context.settings.get<boolean>(FOLDERS_SENT)) &&
 					deps.now() - seedAt >= 10 * 60_000 &&
 					(await copiesEnabled(context))
 				) {
 					seedAt = deps.now();
-					const seeded = await uploadRecent(context);
+					// Sent before 2.0.35: once more, with their sidebar folders.
+					const seeded = await uploadRecent(context, seededOnce);
 					if (seeded.failed)
 						options.log?.(
 							`[copies] ${seeded.failed} chat(s) not sent yet: ${String(seeded.error)}`,
 						);
-					else await context.settings.set(SEEDED, true);
+					else {
+						await context.settings.set(SEEDED, true);
+						await context.settings.set(FOLDERS_SENT, true);
+					}
 				}
 				await applyMoved(context);
 			}

@@ -271,6 +271,13 @@ as ever), or in their cloud workspace from the browser. The two are one chat:
   computer: the cloud workspace keeps a linked chat for each (in its own
   checkout of the repository, from what is pushed) and runs the browser's
   turns there. Those turns write the same copy back, under the computer's ids.
+- **Where they show**: a chat in a repository the workspace has checked out
+  sits in that repository's city. Any other chat from a computer folder sits in
+  a plain folder of the same name (`Computer folders/<name>` in the
+  workspace's home), so the chat list and the HQ map show it as its own city;
+  a Personal chat stays in Personal. Each copy names the sidebar folders the
+  chat is filed in ("Scheduled tasks / Weekly"), and the workspace files it the
+  same way.
 - **Before a turn, and when a chat opens**, a place brings in a newer revision
   written elsewhere (one small request when there is none), so the next turn
   has the same context wherever it runs. Every half minute each place also

@@ -1,7 +1,7 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readChatFolders } from "@shell/chatFolders";
+import { createChatFolder, readChatFolders } from "@shell/chatFolders";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setChatCopiesDeps } from "./chat-copies.js";
 import { syncOnce } from "./store-sync.js";
@@ -252,6 +252,25 @@ describe("the one store, from a computer", () => {
 		await syncOnce(context);
 		expect(exported).toEqual(["old"]);
 		expect(store.records.has("chat/old")).toBe(true);
+	});
+
+	it("in the cloud, drops the empty folders the old copies left, once", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const { context, values } = contextFor(home, []);
+		(context as { cloud?: boolean }).cloud = true;
+		const left = join(home, "Computer folders", "atlas");
+		const kept = join(home, "Computer folders", "Argus");
+		await mkdir(left, { recursive: true });
+		await mkdir(kept, { recursive: true });
+		createChatFolder(kept, "MR Reviews");
+		values.set("folders", [left, kept]);
+		await syncOnce(context);
+		expect(values.get("folders")).toEqual([kept]);
+		expect(values.get("store.leftoversTidied")).toBe(true);
 	});
 
 	it("brings in another place's chat under its id, and retries one that failed", async () => {

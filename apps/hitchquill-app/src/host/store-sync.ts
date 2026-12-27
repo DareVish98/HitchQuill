@@ -38,6 +38,8 @@ const STATE = "store.state";
 const BACKFILLED = "store.backfilled";
 /** Cloud: a computer folder's chats, in a plain folder of the same name. */
 const COMPUTER_FOLDERS = "Computer folders";
+/** Cloud: the empty folders the copies before 2.0.36 left are gone. */
+const LEFTOVERS_TIDIED = "store.leftoversTidied";
 /** The settings list of folders a host works in. */
 const ADDED = "folders";
 /** Settings that are the person's, not the machine's. */
@@ -270,6 +272,10 @@ export async function syncOnce(
 	if (context.cloud) await dropOldLinks(context);
 	const state = stateOf(context);
 	const brought = await bringInAll(context, state, by, log);
+	if (context.cloud && !context.settings.get<boolean>(LEFTOVERS_TIDIED)) {
+		await dropEmptyLeftovers(context, state).catch(() => undefined);
+		await context.settings.set(LEFTOVERS_TIDIED, true);
+	}
 	if (!context.cloud && !context.settings.get<boolean>(BACKFILLED)) {
 		await fileRunChats(context).catch(() => undefined);
 	}
@@ -298,8 +304,10 @@ async function localRecords(
 	records: Local[];
 	complete: Set<Kind>;
 	unreadable: Set<string>;
+	standIns: Set<string>;
 }> {
 	const unreadable = new Set<string>();
+	const standIns = new Set<string>();
 	const out: Local[] = [];
 	const complete = new Set<Kind>([
 		"project",
@@ -315,14 +323,18 @@ async function localRecords(
 	const places = await cityPlaces(context, true);
 	for (const city of places) {
 		const project = projectOf(city, aliases);
-		out.push({
-			kind: "project",
-			id: project.key,
-			body: {
-				name: project.name,
-				...(project.remote ? { remote: project.remote } : {}),
-			} satisfies ProjectBody,
-		});
+		// A folder standing in for another place's project (a clone, or a
+		// folder of its name) never rewrites that place's record of it.
+		if (city.primary && aliases[city.primary]) standIns.add(project.key);
+		else
+			out.push({
+				kind: "project",
+				id: project.key,
+				body: {
+					name: project.name,
+					...(project.remote ? { remote: project.remote } : {}),
+				} satisfies ProjectBody,
+			});
 		const layout = city.primary
 			? readChatFolders(city.primary)
 			: {
@@ -404,7 +416,7 @@ async function localRecords(
 		if (value !== undefined)
 			out.push({ kind: "setting", id: name, body: { value } });
 	}
-	return { records: out, complete, unreadable };
+	return { records: out, complete, unreadable, standIns };
 }
 
 async function sendAll(
@@ -413,11 +425,12 @@ async function sendAll(
 	by: string,
 	log?: (message: string) => void,
 ): Promise<number> {
-	const { records, complete, unreadable } = await localRecords(
+	const { records, complete, unreadable, standIns } = await localRecords(
 		context,
 		state.aliases,
 	);
 	const here = new Set(records.map((record) => keyOf(record.kind, record.id)));
+	for (const key of standIns) here.add(keyOf("project", key));
 	const unsendable: Record<string, string> = {};
 	let unreadableCount = 0;
 	let firstProblem = "";
@@ -946,6 +959,48 @@ async function dropOldLinks(context: HostContext): Promise<void> {
 		await client?.deleteSession({ sessionId: id }).catch(() => undefined);
 	}
 	await context.settings.set("chatSync.links", {});
+}
+
+/**
+ * Cloud: a computer folder that copies before 2.0.36 made under the
+ * folder's own name ("atlas" for the project "Atlas"), emptied when its
+ * copies went: no longer listed, so a project shows once. One with a chat
+ * or a sidebar folder, or standing in for a project, stays.
+ */
+async function dropEmptyLeftovers(
+	context: HostContext,
+	state: State,
+): Promise<void> {
+	const home = (await context.folders()).find((folder) => folder.home)?.path;
+	if (!home) return;
+	const under = join(home, COMPUTER_FOLDERS);
+	const added = context.settings.get<string[]>(ADDED) ?? [];
+	const drop = new Set<string>();
+	for (const dir of added) {
+		if (!dir.startsWith(`${under}/`) || state.aliases[dir]) continue;
+		if (readChatFolders(dir).folders.length) continue;
+		const client = await context.client(dir).catch(() => undefined);
+		const page = await client
+			?.listSessionSummaries({ limit: 1, offset: 0 })
+			.catch(() => undefined);
+		if (page && page.length === 0) drop.add(dir);
+	}
+	if (!drop.size) return;
+	await context.settings.set(
+		ADDED,
+		added.filter((dir) => !drop.has(dir)),
+	);
+	forgetCities();
+	context.forgetFolders?.();
+}
+
+/** Cloud: the project a folder stands in for (a clone, or a folder of its
+ * name), so the map names its repository rather than "Local folder". */
+export function projectStoodFor(
+	context: HostContext,
+	root: string | undefined,
+): string | undefined {
+	return root ? context.settings.get<State>(STATE)?.aliases?.[root] : undefined;
 }
 
 /** Sub-agent runs another place made for this chat (kept when it came). */

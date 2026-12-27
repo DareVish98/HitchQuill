@@ -73,6 +73,7 @@ import {
 	worldBridges,
 } from "./headquarters-world.js";
 import { scheduledService } from "./scheduled.js";
+import { projectStoodFor } from "./store-sync.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
 /* ---------- settings: the shell's own keys ---------- */
@@ -1004,7 +1005,7 @@ export async function worldView(
 			purpose: city.look.purpose,
 			palette: city.look.palette,
 			traits: personal ? (learned?.traits ?? []) : city.traits,
-			label: cityLabel(city.key),
+			label: cityLabel(projectStoodFor(context, city.roots[0]) ?? city.key),
 			worktrees: Math.max(0, city.roots.length - 1),
 			...counted[index],
 			floors: stats[city.key]?.floors ?? 1,

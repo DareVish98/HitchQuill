@@ -1,9 +1,11 @@
+import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
+import { moveChatSession } from "@shell/chatFolders";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 // Cloud workspaces, end to end (docs/design/cloud-workspace.md): the real
@@ -279,6 +281,18 @@ describe("cloud workspaces, end to end", () => {
 				resolve(mac, ".hitchquill", "MEMORY.md"),
 				"- Release notes go in CHANGELOG.md\n",
 			);
+			// A repository on the Mac too, cloned from a Git host.
+			const repo = resolve(mac, "code", "atlas");
+			await mkdir(repo, { recursive: true });
+			execFileSync("git", ["init", "-q", repo]);
+			execFileSync("git", [
+				"-C",
+				repo,
+				"remote",
+				"add",
+				"origin",
+				"https://git.example.test/team/misc/Atlas.git",
+			]);
 			const logged: string[] = [];
 			const computer = await startHeadless({
 				env: {
@@ -292,7 +306,7 @@ describe("cloud workspaces, end to end", () => {
 					HITCHQUILL_SKIP_DEFAULT_CONFIG: "1",
 					PATH: process.env.PATH,
 				},
-				argv: ["--name", "Studio Mac"],
+				argv: ["--name", "Studio Mac", "--folder", repo],
 				daemonEntry,
 				log: (message) => {
 					logged.push(message);
@@ -516,6 +530,81 @@ describe("cloud workspaces, end to end", () => {
 			});
 			expect(JSON.stringify(back.messages)).toContain("From the browser");
 			expect(JSON.stringify(back.messages)).toContain("Write down the plan");
+
+			// A chat in the repository, filed in its own sidebar folder: the
+			// browser has it in that project, in that folder, once only.
+			const inRepo = await hosts.request({
+				kind: "chat.create",
+				host: macRow.computerId,
+				folder: repo,
+				title: "Fix the build",
+			});
+			await hosts.request({
+				kind: "chat.send",
+				folder: repo,
+				sessionId: inRepo.id,
+				prompt: "Why does CI fail?",
+			});
+			const macCities = (
+				await macLine.request({ kind: "workspace.list", fresh: true })
+			).cities;
+			const repoCity = macCities.find((city: any) =>
+				String(city.key).startsWith("git:"),
+			);
+			expect(repoCity?.name).toBe("Atlas");
+			const reviews = await macLine.request({
+				kind: "workspace.createFolder",
+				city: repoCity.key,
+				name: "MR Reviews",
+			});
+			// Filed there (the Mac's list reads this layout; moveChats needs the
+			// folder's daemon listed live, which a headless Mac doesn't track).
+			moveChatSession(repo, inRepo.id, reviews.folder.id);
+			await macLine.request({ kind: "chatCopies.syncNow" });
+			await cloudLine.request({ kind: "chatCopies.syncNow" });
+			await cloudLine.request({ kind: "chatCopies.syncNow" });
+			const cloudAll = await cloudLine.request({
+				kind: "workspace.list",
+				fresh: true,
+			});
+			const repoChat = cloudAll.chats.find(
+				(chat: any) => chat.id === inRepo.id,
+			);
+			expect(repoChat).toMatchObject({ title: "Fix the build" });
+			expect(
+				cloudAll.folders.find((folder: any) => folder.id === repoChat.folderId)
+					?.name,
+			).toBe("MR Reviews");
+			// The Mac's record of its project stands, Git remote and all.
+			const projectRecord = (await api("/v1/sync")).records.find(
+				(record: any) =>
+					record.kind === "project" &&
+					record.id === "git:git.example.test/team/misc/Atlas",
+			);
+			expect(projectRecord).toMatchObject({
+				by: macRow.computerId,
+				deleted: false,
+				body: { remote: "https://git.example.test/team/misc/Atlas" },
+			});
+			const atlases = cloudAll.cities.filter(
+				(city: any) => city.name === "Atlas",
+			);
+			expect(atlases).toHaveLength(1);
+			expect(atlases[0].key).toBe(repoChat.city ?? atlases[0].key);
+			// The map names its repository, though no clone is made yet.
+			const { world } = await cloudLine.request({
+				kind: "headquarters.world",
+				fresh: true,
+			});
+			expect(
+				world.cities.find((city: any) => city.key === atlases[0].key)?.label,
+			).toBe("team/misc/Atlas");
+			const repoSeen = await cloudLine.request({
+				kind: "chat.open",
+				folder: repoChat.folder,
+				sessionId: repoChat.id,
+			});
+			expect(JSON.stringify(repoSeen.messages)).toContain("Why does CI fail?");
 
 			// Stopping the workspace ends its token: the pod can do nothing more.
 			await api("/v1/web/workspace", { method: "DELETE" });

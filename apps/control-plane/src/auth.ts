@@ -118,6 +118,15 @@ export function clientScopeAllows(
 			(path === "/v1/library-items" && (method === "GET" || method === "PUT")))
 	)
 		return true;
+	// The person's one store (docs/design/one-store.md; "mine" only).
+	if (
+		scopes.includes("tasks") &&
+		((path === "/v1/sync" && (method === "GET" || method === "PUT")) ||
+			(path === "/v1/sync/record" && method === "GET") ||
+			(path === "/v1/sync/blob" &&
+				(method === "GET" || method === "PUT" || method === "DELETE")))
+	)
+		return true;
 	// HitchQuill in the person's Slack (slack-hub.ts): their own link and
 	// settings, their places' messages to them, and Slack's requests for them.
 	if (scopes.includes("tasks") && slackPathAllows(method, path)) return true;

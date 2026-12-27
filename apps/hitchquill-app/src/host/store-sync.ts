@@ -1,0 +1,945 @@
+/**
+ * The app's side of the one store (docs/design/one-store.md).
+ *
+ * Only with a team server: without one nothing here starts, and HitchQuill
+ * keeps everything on the computer as before.
+ *
+ * Every place (the app on a computer, the cloud workspace behind the browser)
+ * runs this engine:
+ * - **send**: what changed here (a chat's history after a turn, its title,
+ *   folder or pin, sidebar folders, scheduled tasks and runs, settings) goes
+ *   to the store in the background, never in the way of a turn;
+ * - **bring in**: what another place changed is applied here under the same
+ *   ids: a chat's history through the daemon, folders into the project's
+ *   chat-folders.json, a chat's folder and pin.
+ *
+ * A chat's id is the same everywhere. Projects are matched by repository
+ * (`git:<host>/<path>`), a plain folder by its name (`folder:<name>`), and
+ * Personal is `personal`.
+ */
+import { createHash } from "node:crypto";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+	type ChatFolder,
+	moveChatSession,
+	readChatFolders,
+	writeChatFolders,
+} from "@shell/chatFolders";
+import { ensureTaskFolder } from "@shell/scheduledFiling";
+import { copiesEnabled, ownServer, registeredComputer } from "./chat-copies.js";
+import type { HostContext } from "./types.js";
+import { type CityPlace, cityPlaces, forgetCities } from "./workspace.js";
+
+/** Where the engine is: the last sequence brought in, and what each record
+ * here was when last sent or brought in. */
+const STATE = "store.state";
+/** Done once per computer: every chat sent, and run chats filed by task. */
+const BACKFILLED = "store.backfilled";
+/** Cloud: a computer folder's chats, in a plain folder of the same name. */
+const COMPUTER_FOLDERS = "Computer folders";
+/** The settings list of folders a host works in. */
+const ADDED = "folders";
+/** Settings that are the person's, not the machine's. */
+const SHARED_SETTINGS = [
+	"chat.defaults",
+	"theme",
+	"themeColours",
+	"automation",
+	"notifications",
+	"chat.grantMinutes",
+	"orchestrationTemplates",
+];
+/** Sub-agent runs another place made, kept beside the chat. */
+export const SYNCED_SUBAGENTS = join(".hitchquill", "synced-subagents");
+/** Big tool results' files: brought with the chat, up to this many chars. */
+const MAX_RESULT_FILES_CHARS = 2 * 1024 * 1024;
+const MAX_BLOB_CHARS = 12 * 1024 * 1024;
+const PAGE = 200;
+
+type Kind = "project" | "chat" | "folder" | "task" | "task-run" | "setting";
+
+type Known = {
+	seq: number;
+	hash: string;
+	at?: string;
+	/** A chat: its project, so a project that can't be read now never has
+	 * its chats taken for deleted. */
+	p?: string;
+};
+type State = {
+	cursor: number;
+	known: Record<string, Known>;
+	/** Records to ask for again (not brought in on an earlier pass). */
+	retry: string[];
+	/** Cloud: a folder made for another place's project, and that project. */
+	aliases: Record<string, string>;
+};
+
+type RecordView = {
+	kind: Kind;
+	id: string;
+	body: unknown;
+	deleted: boolean;
+	seq: number;
+	by: string;
+	updatedAt: string;
+};
+
+export type ChatBody = {
+	title: string;
+	project: string;
+	projectName: string;
+	createdAt: string;
+	updatedAt: string;
+	parentSessionId?: string;
+	sideChat?: boolean;
+	folderId?: string;
+	pinned?: boolean;
+	blob: string;
+	hash: string;
+};
+
+type FolderBody = {
+	project: string;
+	name: string;
+	parentId?: string;
+	kind?: "orchestration";
+	objective?: string;
+	parentSessionId?: string;
+	createdAt?: number;
+};
+
+type ProjectBody = { name: string; remote?: string };
+
+type Blob = {
+	session: string;
+	subagents?: unknown[];
+	files?: Record<string, string>;
+};
+
+const keyOf = (kind: Kind, id: string) => `${kind}/${id}`;
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+/** JSON with keys in order, so the same record hashes the same anywhere. */
+const stable = (value: unknown): string =>
+	JSON.stringify(value, (_key, item) =>
+		item && typeof item === "object" && !Array.isArray(item)
+			? Object.fromEntries(
+					Object.entries(item as Record<string, unknown>).sort(([a], [b]) =>
+						a < b ? -1 : a > b ? 1 : 0,
+					),
+				)
+			: item,
+	);
+
+function stateOf(context: HostContext): State {
+	const saved = context.settings.get<State>(STATE);
+	return {
+		cursor: saved?.cursor ?? 0,
+		known: { ...(saved?.known ?? {}) },
+		retry: [...(saved?.retry ?? [])],
+		aliases: { ...(saved?.aliases ?? {}) },
+	};
+}
+
+/** Who writes from here: this computer's id, or "cloud". */
+async function placeOf(context: HostContext): Promise<string> {
+	return context.cloud ? "cloud" : registeredComputer(context);
+}
+
+/** A project's key and name, the same in every place. */
+export function projectOf(
+	city: Pick<CityPlace, "key" | "name" | "personal" | "primary">,
+	aliases: Record<string, string> = {},
+): {
+	key: string;
+	name: string;
+	remote?: string;
+} {
+	if (city.personal) return { key: "personal", name: "Personal" };
+	const alias = aliases[city.primary];
+	if (alias) return { key: alias, name: city.name };
+	if (city.key.startsWith("git:")) {
+		const path = city.key.slice(4);
+		return { key: city.key, name: city.name, remote: `https://${path}` };
+	}
+	return { key: folderKey(city.name), name: city.name };
+}
+
+const folderKey = (name: string) =>
+	`folder:${name.replace(/[^A-Za-z0-9._ -]+/g, "-").slice(0, 200)}`;
+
+/** The spilled tool results' folder for a chat (tool-result-spill.ts). */
+const resultsDir = (root: string, sessionId: string) =>
+	join(
+		root,
+		".hitchquill",
+		"tool-results",
+		sessionId.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80) || "session",
+	);
+
+async function readResultFiles(
+	root: string,
+	sessionId: string,
+): Promise<Record<string, string> | undefined> {
+	const dir = resultsDir(root, sessionId);
+	const names = await readdir(dir).catch(() => [] as string[]);
+	const files: Record<string, string> = {};
+	let total = 0;
+	for (const name of names.sort()) {
+		if (!/^[A-Za-z0-9._-]{1,120}$/.test(name)) continue;
+		const text = await readFile(join(dir, name), "utf8").catch(() => undefined);
+		if (text === undefined || total + text.length > MAX_RESULT_FILES_CHARS)
+			continue;
+		total += text.length;
+		files[name] = text;
+	}
+	return Object.keys(files).length ? files : undefined;
+}
+
+type Engine = {
+	busy: boolean;
+	timer?: ReturnType<typeof setTimeout>;
+	stop?: () => void;
+};
+const engines = new WeakMap<HostContext, Engine>();
+
+/**
+ * Starts sending and bringing in, every `everyMs` and when nudged. Returns
+ * the stop. Does nothing until the app has a team server.
+ */
+export function startStoreSync(
+	context: HostContext,
+	options: { everyMs?: number; log?: (message: string) => void } = {},
+): () => void {
+	const engine: Engine = { busy: false };
+	engines.set(context, engine);
+	const tick = () => {
+		if (engine.busy) return;
+		engine.busy = true;
+		void syncOnce(context, options.log)
+			.catch((error) => options.log?.(`[store] ${String(error)}`))
+			.finally(() => {
+				engine.busy = false;
+			});
+	};
+	const first = setTimeout(tick, 3_000);
+	const every = setInterval(tick, options.everyMs ?? 15_000);
+	(first as { unref?: () => void }).unref?.();
+	(every as { unref?: () => void }).unref?.();
+	engine.stop = () => {
+		clearTimeout(first);
+		clearInterval(every);
+		if (engine.timer) clearTimeout(engine.timer);
+	};
+	return engine.stop;
+}
+
+/** Something changed here (a turn ended, a chat was filed): sent shortly. */
+export function nudgeStoreSync(
+	context: HostContext,
+	log?: (message: string) => void,
+): void {
+	const engine = engines.get(context);
+	if (!engine) return;
+	if (engine.timer) clearTimeout(engine.timer);
+	engine.timer = setTimeout(() => {
+		engine.timer = undefined;
+		if (engine.busy) return;
+		engine.busy = true;
+		void syncOnce(context, log)
+			.catch((error) => log?.(`[store] ${String(error)}`))
+			.finally(() => {
+				engine.busy = false;
+			});
+	}, 1_000);
+	(engine.timer as { unref?: () => void }).unref?.();
+}
+
+/** One pass: bring in what changed elsewhere, then send what changed here. */
+export async function syncOnce(
+	context: HostContext,
+	log?: (message: string) => void,
+): Promise<{ sent: number; brought: number }> {
+	if (!(await copiesEnabled(context))) return { sent: 0, brought: 0 };
+	const by = await placeOf(context);
+	if (context.cloud) await dropOldLinks(context);
+	const state = stateOf(context);
+	const brought = await bringInAll(context, state, by, log);
+	if (!context.cloud && !context.settings.get<boolean>(BACKFILLED)) {
+		await fileRunChats(context).catch(() => undefined);
+	}
+	const sent = await sendAll(context, state, by, log);
+	await context.settings.set(STATE, state);
+	if (!context.cloud && !context.settings.get<boolean>(BACKFILLED) && sent >= 0)
+		await context.settings.set(BACKFILLED, true);
+	return { sent, brought };
+}
+
+// ---------------------------------------------------------------- send
+
+type Local = {
+	kind: Kind;
+	id: string;
+	body: unknown;
+	/** A chat: its history, read only when it changed. */
+	chat?: { root: string; updatedAt: string };
+};
+
+/** Everything here as records (cheap: no chat history is read). */
+async function localRecords(
+	context: HostContext,
+	aliases: Record<string, string>,
+): Promise<{
+	records: Local[];
+	complete: Set<Kind>;
+	unreadable: Set<string>;
+}> {
+	const unreadable = new Set<string>();
+	const out: Local[] = [];
+	const complete = new Set<Kind>([
+		"project",
+		"chat",
+		"folder",
+		"task",
+		"task-run",
+		"setting",
+	]);
+	const pinned = new Set(
+		context.settings.get<string[]>("workspace.pinned") ?? [],
+	);
+	const places = await cityPlaces(context, true);
+	for (const city of places) {
+		const project = projectOf(city, aliases);
+		out.push({
+			kind: "project",
+			id: project.key,
+			body: {
+				name: project.name,
+				...(project.remote ? { remote: project.remote } : {}),
+			} satisfies ProjectBody,
+		});
+		const layout = city.primary
+			? readChatFolders(city.primary)
+			: {
+					folders: [] as ChatFolder[],
+					membership: {} as Record<string, string>,
+				};
+		for (const folder of layout.folders)
+			out.push({
+				kind: "folder",
+				id: folder.id,
+				body: {
+					project: project.key,
+					name: folder.name,
+					...(folder.parentId ? { parentId: folder.parentId } : {}),
+					...(folder.kind ? { kind: folder.kind } : {}),
+					...(folder.objective ? { objective: folder.objective } : {}),
+					...(folder.parentSessionId
+						? { parentSessionId: folder.parentSessionId }
+						: {}),
+					...(folder.createdAt ? { createdAt: folder.createdAt } : {}),
+				} satisfies FolderBody,
+			});
+		for (const root of city.roots) {
+			const client = await context.client(root).catch(() => undefined);
+			if (!client) {
+				unreadable.add(project.key);
+				continue;
+			}
+			for (let offset = 0; ; offset += PAGE) {
+				const page = await client
+					.listSessionSummaries({ limit: PAGE, offset })
+					.catch(() => undefined);
+				if (!page) {
+					// A folder whose chats can't be read now: none of its
+					// project's chats is taken for deleted.
+					unreadable.add(project.key);
+					break;
+				}
+				for (const chat of page) {
+					if (chat.id.includes(":")) continue;
+					out.push({
+						kind: "chat",
+						id: chat.id,
+						body: {
+							title: chat.title,
+							project: project.key,
+							projectName: project.name,
+							createdAt: chat.createdAt,
+							updatedAt: chat.updatedAt,
+							...(chat.parentSessionId
+								? { parentSessionId: chat.parentSessionId }
+								: {}),
+							...(chat.sideChat ? { sideChat: true } : {}),
+							...(layout.membership[chat.id]
+								? { folderId: layout.membership[chat.id] }
+								: {}),
+							...(pinned.has(chat.id) ? { pinned: true } : {}),
+						},
+						chat: { root, updatedAt: chat.updatedAt },
+					});
+				}
+				if (page.length < PAGE) break;
+			}
+		}
+	}
+	try {
+		const { scheduledService } = await import("./scheduled.js");
+		const { tasks, runs } = await scheduledService(context).everyTask();
+		for (const task of tasks)
+			out.push({ kind: "task", id: task.id, body: task });
+		for (const run of runs)
+			out.push({ kind: "task-run", id: run.id, body: run });
+	} catch {
+		complete.delete("task");
+		complete.delete("task-run");
+	}
+	for (const name of SHARED_SETTINGS) {
+		const value = context.settings.get<unknown>(name);
+		if (value !== undefined)
+			out.push({ kind: "setting", id: name, body: { value } });
+	}
+	return { records: out, complete, unreadable };
+}
+
+async function sendAll(
+	context: HostContext,
+	state: State,
+	by: string,
+	log?: (message: string) => void,
+): Promise<number> {
+	const { records, complete, unreadable } = await localRecords(
+		context,
+		state.aliases,
+	);
+	const here = new Set(records.map((record) => keyOf(record.kind, record.id)));
+	const batch: Array<{
+		kind: Kind;
+		id: string;
+		body?: unknown;
+		deleted?: boolean;
+		ifSeq?: number;
+		hash: string;
+		at?: string;
+		p?: string;
+	}> = [];
+	for (const record of records) {
+		const key = keyOf(record.kind, record.id);
+		const known = state.known[key];
+		let body = record.body;
+		let hash = sha(stable(body));
+		if (record.chat) {
+			const chatBody = body as Omit<ChatBody, "blob" | "hash">;
+			const blob = `chat/${record.id}`;
+			// The history goes only when the chat was used since.
+			if (known?.at === record.chat.updatedAt && known.hash) {
+				const sentBody = { ...chatBody, blob, hash: known.hash.split(":")[1] };
+				hash = `${sha(stable(sentBody))}:${known.hash.split(":")[1]}`;
+				if (known.hash === hash) continue;
+				body = sentBody;
+			} else {
+				const made = await sendChatBlob(
+					context,
+					record.chat.root,
+					record.id,
+					by,
+				).catch((error) => {
+					log?.(`[store] ${record.id} not sent: ${String(error)}`);
+					return undefined;
+				});
+				if (!made) continue;
+				const sentBody = { ...chatBody, blob, hash: made };
+				body = sentBody;
+				hash = `${sha(stable(sentBody))}:${made}`;
+				if (known?.hash === hash) {
+					state.known[key] = { ...known, at: record.chat.updatedAt };
+					continue;
+				}
+			}
+		} else if (known?.hash === hash) continue;
+		batch.push({
+			kind: record.kind,
+			id: record.id,
+			body,
+			...(known ? { ifSeq: known.seq } : {}),
+			hash,
+			...(record.chat
+				? {
+						at: record.chat.updatedAt,
+						p: (record.body as { project: string }).project,
+					}
+				: {}),
+		});
+	}
+	// Gone from here since it was last sent or brought in: deleted.
+	for (const [key, known] of Object.entries(state.known)) {
+		// Never brought in here (or not yet): not here to be deleted.
+		if (here.has(key) || known.hash === "deleted" || !known.hash) continue;
+		const [kind, ...rest] = key.split("/");
+		if (!complete.has(kind as Kind)) continue;
+		if (kind === "chat" && (!known.p || unreadable.has(known.p))) continue;
+		batch.push({
+			kind: kind as Kind,
+			id: rest.join("/"),
+			deleted: true,
+			ifSeq: known.seq,
+			hash: "deleted",
+		});
+	}
+	let sent = 0;
+	for (let start = 0; start < batch.length; start += 200) {
+		const part = batch.slice(start, start + 200);
+		const { results } = await ownServer<{
+			results: Array<{
+				kind: Kind;
+				id: string;
+				seq?: number;
+				stale?: RecordView;
+				error?: string;
+			}>;
+		}>(context, "/v1/sync", {
+			method: "PUT",
+			body: {
+				by,
+				records: part.map(
+					({ hash: _hash, at: _at, p: _p, ...record }) => record,
+				),
+			},
+			timeoutMs: 60_000,
+		});
+		for (const [index, result] of results.entries()) {
+			const item = part[index];
+			if (!item) continue;
+			const key = keyOf(item.kind, item.id);
+			if (result.seq !== undefined) {
+				state.known[key] = {
+					seq: result.seq,
+					hash: item.hash,
+					...(item.at ? { at: item.at } : {}),
+					...(item.p ? { p: item.p } : {}),
+				};
+				sent += 1;
+			} else if (result.stale) {
+				// Written elsewhere since: brought in on the next pass.
+				state.known[key] = {
+					seq: result.stale.seq,
+					hash: "",
+				};
+			}
+		}
+	}
+	return sent;
+}
+
+/** Sends a chat's whole history, its sub-agent runs and its big tool
+ * results' files; returns their hash. */
+async function sendChatBlob(
+	context: HostContext,
+	root: string,
+	sessionId: string,
+	by: string,
+): Promise<string | undefined> {
+	const client = await context.client(root);
+	const exported = await client.exportSession({
+		sessionId,
+		format: "json",
+		shareSafe: false,
+	});
+	const subagents = (await client.listSubagents().catch(() => []))
+		.filter((run) => run.sessionId === sessionId)
+		.slice(0, 200);
+	const files = await readResultFiles(root, sessionId);
+	const blob: Blob = {
+		session: exported.content,
+		...(subagents.length ? { subagents } : {}),
+		...(files ? { files } : {}),
+	};
+	const content = JSON.stringify(blob);
+	if (content.length > MAX_BLOB_CHARS) {
+		// Too long to keep with its extras: its history alone.
+		const bare = JSON.stringify({ session: exported.content });
+		if (bare.length > MAX_BLOB_CHARS) return undefined;
+		return putBlob(context, `chat/${sessionId}`, bare, by);
+	}
+	return putBlob(context, `chat/${sessionId}`, content, by);
+}
+
+async function putBlob(
+	context: HostContext,
+	name: string,
+	content: string,
+	by: string,
+): Promise<string> {
+	await ownServer(context, `/v1/sync/blob?${new URLSearchParams({ name })}`, {
+		method: "PUT",
+		body: { by, content },
+		timeoutMs: 120_000,
+	});
+	return sha(content);
+}
+
+// ---------------------------------------------------------------- bring in
+
+async function bringInAll(
+	context: HostContext,
+	state: State,
+	by: string,
+	log?: (message: string) => void,
+): Promise<number> {
+	let brought = 0;
+	const projects = new Map<string, ProjectBody>();
+	const later: RecordView[] = [];
+	// What could not be brought in before, asked for again.
+	const retry = state.retry.splice(0);
+	for (const key of retry) {
+		const [kind, ...rest] = key.split("/");
+		const record = await ownServer<RecordView>(
+			context,
+			`/v1/sync/record?${new URLSearchParams({ kind: kind ?? "", id: rest.join("/") })}`,
+		).catch(() => undefined);
+		if (record) later.push(record);
+	}
+	for (;;) {
+		const page = await ownServer<{
+			records: RecordView[];
+			next: number;
+			more: boolean;
+		}>(context, `/v1/sync?since=${state.cursor}&limit=500`, {
+			timeoutMs: 30_000,
+		});
+		for (const record of page.records) {
+			const key = keyOf(record.kind, record.id);
+			if (record.by === by) {
+				// Our own write coming back: just its sequence.
+				const known = state.known[key];
+				if (known && known.seq < record.seq) known.seq = record.seq;
+				continue;
+			}
+			later.push(record);
+		}
+		state.cursor = page.next;
+		if (!page.more) break;
+	}
+	for (const record of later)
+		if (record.kind === "project" && !record.deleted)
+			projects.set(record.id, record.body as ProjectBody);
+	// Folders before chats, so a chat is filed in a folder that is here.
+	const order: Kind[] = [
+		"project",
+		"folder",
+		"chat",
+		"task",
+		"task-run",
+		"setting",
+	];
+	later.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+	for (const record of later) {
+		try {
+			if (await apply(context, record, projects, state)) brought += 1;
+		} catch (error) {
+			log?.(
+				`[store] ${record.kind} ${record.id} not brought in: ${String(error)}`,
+			);
+			// Asked again on a later pass.
+			const key = keyOf(record.kind, record.id);
+			if (!state.retry.includes(key) && state.retry.length < 500)
+				state.retry.push(key);
+		}
+	}
+	if (brought) context.send("hosts", {});
+	return brought;
+}
+
+/** The folder here a project's chats live in (made in the cloud). */
+async function folderHere(
+	context: HostContext,
+	project: string,
+	projects: Map<string, ProjectBody>,
+	state: State,
+	name?: string,
+): Promise<{ root: string; layoutRoot: string } | undefined> {
+	const places = await cityPlaces(context);
+	const found = places.find(
+		(city) => projectOf(city, state.aliases).key === project,
+	);
+	if (found?.primary) return { root: found.primary, layoutRoot: found.primary };
+	if (!context.cloud) return undefined;
+	const body =
+		projects.get(project) ??
+		((
+			await ownServer<RecordView>(
+				context,
+				`/v1/sync/record?${new URLSearchParams({ kind: "project", id: project })}`,
+			).catch(() => undefined)
+		)?.body as ProjectBody | undefined);
+	if (body?.remote) {
+		try {
+			const { addRepository } = await import("./cloud-workspace.js");
+			const added = await addRepository(context, body.remote);
+			state.aliases[added.folder] = project;
+			return { root: added.folder, layoutRoot: added.folder };
+		} catch {
+			// No Git sign-in yet, say: in a folder of its name instead.
+		}
+	}
+	const label = (body?.name ?? name ?? project.replace(/^[a-z]+:/, ""))
+		.replace(/[^A-Za-z0-9._ -]+/g, "-")
+		.replace(/^\.+/, "")
+		.slice(0, 80);
+	const home = (await context.folders()).find((folder) => folder.home)?.path;
+	if (!home || !label) return undefined;
+	const dir = join(home, COMPUTER_FOLDERS, label);
+	await mkdir(dir, { recursive: true });
+	state.aliases[dir] = project;
+	const added = context.settings.get<string[]>(ADDED) ?? [];
+	if (!added.includes(dir)) {
+		await context.settings.set(ADDED, [...added, dir]);
+		forgetCities();
+		context.forgetFolders?.();
+	}
+	return { root: dir, layoutRoot: dir };
+}
+
+async function apply(
+	context: HostContext,
+	record: RecordView,
+	projects: Map<string, ProjectBody>,
+	state: State,
+): Promise<boolean> {
+	const key = keyOf(record.kind, record.id);
+	const known = state.known[key];
+	const remember = (hash: string, at?: string, p?: string) => {
+		state.known[key] = {
+			seq: record.seq,
+			hash,
+			...(at ? { at } : {}),
+			...(p ? { p } : {}),
+		};
+	};
+	if (record.kind === "folder") {
+		const body = record.body as FolderBody | null;
+		const place = body
+			? await folderHere(context, body.project, projects, state)
+			: undefined;
+		if (record.deleted || !body) {
+			remember("deleted");
+			return false;
+		}
+		if (!place) return false;
+		const layout = readChatFolders(place.layoutRoot);
+		const folder: ChatFolder = {
+			id: record.id,
+			name: body.name,
+			...(body.parentId ? { parentId: body.parentId } : {}),
+			...(body.kind ? { kind: body.kind } : {}),
+			...(body.objective ? { objective: body.objective } : {}),
+			...(body.parentSessionId
+				? { parentSessionId: body.parentSessionId }
+				: {}),
+			...(body.createdAt ? { createdAt: body.createdAt } : {}),
+		};
+		const at = layout.folders.findIndex((item) => item.id === record.id);
+		if (at >= 0) layout.folders[at] = folder;
+		else layout.folders.push(folder);
+		writeChatFolders(place.layoutRoot, layout);
+		remember(sha(stable(body)));
+		return true;
+	}
+	if (record.kind === "chat") {
+		const body = record.body as ChatBody | null;
+		if (record.deleted || !body) {
+			// Deleted elsewhere: it goes here too.
+			for (const city of await cityPlaces(context))
+				for (const root of city.roots) {
+					const client = await context.client(root).catch(() => undefined);
+					await client
+						?.deleteSession({ sessionId: record.id })
+						.catch(() => undefined);
+				}
+			remember("deleted");
+			return true;
+		}
+		const place = await folderHere(
+			context,
+			body.project,
+			projects,
+			state,
+			body.projectName,
+		);
+		if (!place) return false;
+		const client = await context.client(place.root);
+		const blobHash = body.hash;
+		// Its history here is this one already (sent from here, or brought).
+		const haveIt = known?.hash.split(":")[1] === blobHash;
+		if (!haveIt) {
+			const { content } = await ownServer<{ content: string }>(
+				context,
+				`/v1/sync/blob?${new URLSearchParams({ name: body.blob })}`,
+				{ timeoutMs: 120_000 },
+			);
+			const blob = JSON.parse(content) as Blob;
+			await client.syncSession({
+				sessionId: record.id,
+				session: blob.session,
+				create: true,
+			});
+			if (blob.subagents?.length) {
+				const dir = join(place.root, SYNCED_SUBAGENTS);
+				await mkdir(dir, { recursive: true });
+				await writeFile(
+					join(dir, `${record.id}.json`),
+					JSON.stringify(blob.subagents),
+				);
+			}
+			if (blob.files) {
+				const dir = resultsDir(place.root, record.id);
+				await mkdir(dir, { recursive: true });
+				for (const [name, text] of Object.entries(blob.files))
+					if (/^[A-Za-z0-9._-]{1,120}$/.test(name))
+						await writeFile(join(dir, name), text);
+			}
+			context.send("chat.synced", { folder: place.root, sessionId: record.id });
+		}
+		const layout = readChatFolders(place.layoutRoot);
+		if (
+			body.folderId &&
+			layout.folders.some((item) => item.id === body.folderId)
+		)
+			moveChatSession(place.layoutRoot, record.id, body.folderId);
+		else if (!body.folderId && layout.membership[record.id])
+			moveChatSession(place.layoutRoot, record.id, undefined);
+		const pinned = context.settings.get<string[]>("workspace.pinned") ?? [];
+		const isPinned = pinned.includes(record.id);
+		if (body.pinned && !isPinned)
+			await context.settings.set("workspace.pinned", [...pinned, record.id]);
+		if (!body.pinned && isPinned)
+			await context.settings.set(
+				"workspace.pinned",
+				pinned.filter((id) => id !== record.id),
+			);
+		// What it is here now, so the next send leaves it be.
+		const { blob: _blob, hash: _hash, ...rest } = body;
+		const sentBody = { ...rest, blob: body.blob, hash: blobHash };
+		remember(
+			`${sha(stable(sentBody))}:${blobHash}`,
+			body.updatedAt,
+			body.project,
+		);
+		return true;
+	}
+	if (record.kind === "project") {
+		remember(sha(stable(record.body)));
+		return false;
+	}
+	// Tasks, their runs and settings are kept in the store; the app shows and
+	// applies them from 2.2 (docs/design/one-store.md, step 3).
+	remember(sha(stable(record.body)));
+	return false;
+}
+
+// ---------------------------------------------------------------- backfill
+
+/**
+ * Run chats left unfiled ("Scheduled: <task>"): filed under Scheduled tasks
+ * / <task> in their project, as runs are filed now, so every place shows
+ * them under their task. Once per computer.
+ */
+async function fileRunChats(context: HostContext): Promise<number> {
+	let filed = 0;
+	for (const city of await cityPlaces(context, true)) {
+		if (!city.primary) continue;
+		const layout = readChatFolders(city.primary);
+		for (const root of city.roots) {
+			const client = await context.client(root).catch(() => undefined);
+			if (!client) continue;
+			for (let offset = 0; ; offset += PAGE) {
+				const page = await client
+					.listSessionSummaries({ limit: PAGE, offset })
+					.catch(() => undefined);
+				if (!page) break;
+				for (const chat of page) {
+					const name = /^Scheduled: (.+?)(?: · .*| \(\d+ runs\))?$/.exec(
+						chat.title,
+					)?.[1];
+					if (!name || layout.membership[chat.id] || chat.parentSessionId)
+						continue;
+					try {
+						const folderId = ensureTaskFolder(city.primary, name.trim());
+						moveChatSession(city.primary, chat.id, folderId);
+						layout.membership[chat.id] = folderId;
+						filed += 1;
+					} catch {
+						// A layout that can't be written leaves it where it is.
+					}
+				}
+				if (page.length < PAGE) break;
+			}
+		}
+	}
+	return filed;
+}
+
+/**
+ * Before a turn: this chat's newer history from another place, brought in
+ * now (one small request when there is none). True when it changed.
+ */
+export async function pullChat(
+	context: HostContext,
+	sessionId: string,
+	options: { timeoutMs?: number } = {},
+): Promise<boolean> {
+	if (!(await copiesEnabled(context))) return false;
+	const by = await placeOf(context);
+	const record = await ownServer<RecordView>(
+		context,
+		`/v1/sync/record?${new URLSearchParams({ kind: "chat", id: sessionId })}`,
+		{ timeoutMs: options.timeoutMs ?? 3_000 },
+	).catch(() => undefined);
+	if (!record || record.by === by || record.deleted) return false;
+	const state = stateOf(context);
+	const key = keyOf("chat", sessionId);
+	const known = state.known[key];
+	const body = record.body as ChatBody;
+	if (known && known.seq >= record.seq) return false;
+	if (known?.hash.split(":")[1] === body.hash) return false;
+	await apply(context, record, new Map(), state);
+	// Only this chat's note: the engine keeps the rest.
+	const fresh = stateOf(context);
+	const now = state.known[key];
+	if (now) fresh.known[key] = now;
+	fresh.aliases = { ...fresh.aliases, ...state.aliases };
+	await context.settings.set(STATE, fresh);
+	return true;
+}
+
+/** Cloud: chats made from copies before 2.0.36, under ids of their own.
+ * The store brings each in again under its own id. */
+async function dropOldLinks(context: HostContext): Promise<void> {
+	const links =
+		context.settings.get<Record<string, { here?: string }>>("chatSync.links") ??
+		{};
+	const ids = Object.keys(links);
+	if (!ids.length) return;
+	for (const id of ids) {
+		const client = await context.client(links[id]?.here).catch(() => undefined);
+		await client?.deleteSession({ sessionId: id }).catch(() => undefined);
+	}
+	await context.settings.set("chatSync.links", {});
+}
+
+/** Sub-agent runs another place made for this chat (kept when it came). */
+export async function syncedSubagents(
+	root: string | undefined,
+	sessionId: string,
+): Promise<Array<Record<string, unknown>>> {
+	if (!root) return [];
+	try {
+		const runs = JSON.parse(
+			await readFile(join(root, SYNCED_SUBAGENTS, `${sessionId}.json`), "utf8"),
+		);
+		return Array.isArray(runs) ? runs : [];
+	} catch {
+		return [];
+	}
+}

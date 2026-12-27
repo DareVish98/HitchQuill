@@ -4983,7 +4983,9 @@ export class AgentServer {
 					}
 					this.respond(
 						request.id,
-						await this.sessions.syncSession(params.sessionId, exported),
+						await this.sessions.syncSession(params.sessionId, exported, {
+							create: params.create === true,
+						}),
 					);
 					break;
 				}

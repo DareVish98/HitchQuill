@@ -1153,6 +1153,8 @@ export const SessionSyncParams = z.object({
 		.string()
 		.min(2)
 		.max(12 * 1024 * 1024),
+	/** Made here under this id when there is none (docs/design/one-store.md). */
+	create: z.boolean().optional(),
 });
 /** Truncate a conversation in place to just before `toMessageId`. The
  * dropped tail is archived in the session file (Session.rewinds). With

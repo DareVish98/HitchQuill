@@ -494,9 +494,15 @@ type Copy = {
 
 export const chatCopyHandlers: Handlers = {
 	/** Brings in turns taken elsewhere now, instead of at the next tick. */
+	/** Brings in what changed elsewhere and sends what changed here, now
+	 * (the one store, store-sync.ts). */
 	"chatCopies.syncNow": handler(
 		() => ({}),
-		async (_params, context) => ({ changed: await syncAll(context) }),
+		async (_params, context) => {
+			const { syncOnce } = await import("./store-sync.js");
+			const done = await syncOnce(context);
+			return { changed: done.brought, sent: done.sent };
+		},
 	),
 	"chatCopies.status": handler(
 		() => ({}),

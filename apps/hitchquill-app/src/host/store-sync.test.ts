@@ -1,0 +1,258 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readChatFolders } from "@shell/chatFolders";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { setChatCopiesDeps } from "./chat-copies.js";
+import { syncOnce } from "./store-sync.js";
+import type { HostContext } from "./types.js";
+import { forgetCities } from "./workspace.js";
+
+type Stored = {
+	kind: string;
+	id: string;
+	body: unknown;
+	deleted: boolean;
+	seq: number;
+	by: string;
+	updatedAt: string;
+};
+
+/** The team server's store, as far as the engine uses it. */
+function fakeStore() {
+	let seq = 0;
+	const records = new Map<string, Stored>();
+	const blobs = new Map<string, string>();
+	const requests: string[] = [];
+	const fetch = (async (url: string, init: RequestInit = {}) => {
+		const { pathname, searchParams } = new URL(url);
+		const method = init.method ?? "GET";
+		requests.push(`${method} ${pathname}`);
+		const body = init.body ? JSON.parse(String(init.body)) : undefined;
+		const json = (value: unknown, status = 200) =>
+			new Response(JSON.stringify(value), { status });
+		if (pathname === "/v1/relay/device-ticket") return json({ ticket: "t" });
+		if (pathname === "/v1/sync" && method === "GET") {
+			const since = Number(searchParams.get("since") ?? 0);
+			const list = [...records.values()]
+				.filter((record) => record.seq > since)
+				.sort((a, b) => a.seq - b.seq);
+			return json({
+				records: list,
+				next: list.at(-1)?.seq ?? since,
+				more: false,
+			});
+		}
+		if (pathname === "/v1/sync" && method === "PUT")
+			return json({
+				results: body.records.map((record: any) => {
+					seq += 1;
+					records.set(`${record.kind}/${record.id}`, {
+						kind: record.kind,
+						id: record.id,
+						body: record.body ?? null,
+						deleted: record.deleted === true,
+						seq,
+						by: body.by,
+						updatedAt: new Date().toISOString(),
+					});
+					return { kind: record.kind, id: record.id, seq };
+				}),
+			});
+		if (pathname === "/v1/sync/record") {
+			const found = records.get(
+				`${searchParams.get("kind")}/${searchParams.get("id")}`,
+			);
+			return found ? json(found) : json({ error: "not found" }, 404);
+		}
+		if (pathname === "/v1/sync/blob" && method === "PUT") {
+			blobs.set(searchParams.get("name") ?? "", body.content);
+			return json({ ok: true });
+		}
+		if (pathname === "/v1/sync/blob") {
+			const found = blobs.get(searchParams.get("name") ?? "");
+			return found === undefined
+				? json({ error: "not found" }, 404)
+				: json({ content: found });
+		}
+		return json({ error: "not here" }, 404);
+	}) as typeof globalThis.fetch;
+	/** Another place's write. */
+	const write = (record: Omit<Stored, "seq" | "updatedAt">) => {
+		seq += 1;
+		records.set(`${record.kind}/${record.id}`, {
+			...record,
+			seq,
+			updatedAt: new Date().toISOString(),
+		});
+	};
+	return { fetch, records, blobs, requests, write };
+}
+
+type Chat = {
+	id: string;
+	title: string;
+	createdAt: string;
+	updatedAt: string;
+	isRunning: boolean;
+	parentSessionId?: string;
+};
+
+function contextFor(home: string, chats: Chat[]) {
+	const values = new Map<string, unknown>();
+	const synced: string[] = [];
+	const deleted: string[] = [];
+	let failSync = false;
+	const client = {
+		async listSessionSummaries({ offset = 0 }: { offset?: number }) {
+			// A chat brought in is listed like the rest, as a daemon does.
+			return offset
+				? []
+				: [
+						...chats,
+						...synced.map((id) => ({
+							...chat(id, "Brought in"),
+							updatedAt: "2026-12-22T10:00:00.000Z",
+						})),
+					];
+		},
+		async exportSession({ sessionId }: { sessionId: string }) {
+			return {
+				content: JSON.stringify({ id: sessionId, messages: [], runs: [] }),
+			};
+		},
+		async listSubagents() {
+			return [];
+		},
+		async syncSession({ sessionId }: { sessionId: string }) {
+			if (failSync) throw new Error("not now");
+			synced.push(sessionId);
+			return {};
+		},
+		async deleteSession({ sessionId }: { sessionId: string }) {
+			deleted.push(sessionId);
+			return {};
+		},
+	};
+	const context = {
+		client: async () => client as never,
+		folders: async () => [{ path: home, name: "Personal", home: true }],
+		send: () => undefined,
+		settings: {
+			get: <T>(key: string) => values.get(key) as T | undefined,
+			set: async (key: string, value: unknown) => {
+				values.set(key, value);
+			},
+		},
+		openExternal: async () => undefined,
+		appVersion: "9.9.9",
+		environment: { kind: "computer", name: "Studio Mac" },
+	} as unknown as HostContext;
+	return {
+		context,
+		values,
+		synced,
+		deleted,
+		failSyncs: (fail: boolean) => {
+			failSync = fail;
+		},
+	};
+}
+
+const chat = (id: string, title: string): Chat => ({
+	id,
+	title,
+	createdAt: "2026-12-20T10:00:00.000Z",
+	updatedAt: "2026-12-21T10:00:00.000Z",
+	isRunning: false,
+});
+
+describe("the one store, from a computer", () => {
+	let home: string;
+	beforeEach(async () => {
+		home = await mkdtemp(join(tmpdir(), "hq-store-"));
+		forgetCities();
+	});
+	afterEach(async () => {
+		setChatCopiesDeps({});
+		forgetCities();
+		await rm(home, { recursive: true, force: true });
+	});
+
+	it("does nothing at all without a team server", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({ fetch: store.fetch, server: async () => undefined });
+		const { context } = contextFor(home, [chat("a", "Plan")]);
+		expect(await syncOnce(context)).toEqual({ sent: 0, brought: 0 });
+		expect(store.requests).toEqual([]);
+	});
+
+	it("sends every chat once, filing a task's unfiled runs under the task", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const { context } = contextFor(home, [
+			chat("r1", "Scheduled: Review sweep · Dec 3, 9:00 AM"),
+			chat("r2", "Scheduled: Review sweep (3 runs)"),
+			chat("p1", "Plan the release"),
+		]);
+		await syncOnce(context);
+		const layout = readChatFolders(home);
+		const folder = (id: string) =>
+			layout.folders.find((item) => item.id === layout.membership[id]);
+		expect(folder("r1")?.name).toBe("Review sweep");
+		expect(folder("r2")?.id).toBe(folder("r1")?.id);
+		expect(
+			layout.folders.find((item) => item.id === folder("r1")?.parentId)?.name,
+		).toBe("Scheduled tasks");
+		expect(layout.membership.p1).toBeUndefined();
+		const record = store.records.get("chat/r1");
+		expect(record?.body).toMatchObject({
+			project: "personal",
+			folderId: folder("r1")?.id,
+			blob: "chat/r1",
+		});
+		expect(store.blobs.has("chat/p1")).toBe(true);
+		// Nothing changed: the next pass sends nothing.
+		expect((await syncOnce(context)).sent).toBe(0);
+	});
+
+	it("brings in another place's chat under its id, and retries one that failed", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const here = contextFor(home, []);
+		store.blobs.set(
+			"chat/cloud-1",
+			JSON.stringify({ session: JSON.stringify({ id: "x", messages: [] }) }),
+		);
+		store.write({
+			kind: "chat",
+			id: "cloud-1",
+			body: {
+				title: "From the browser",
+				project: "personal",
+				projectName: "Personal",
+				createdAt: "2026-12-22T10:00:00.000Z",
+				updatedAt: "2026-12-22T10:00:00.000Z",
+				blob: "chat/cloud-1",
+				hash: "h1",
+			},
+			deleted: false,
+			by: "cloud",
+		});
+		here.failSyncs(true);
+		await syncOnce(here.context);
+		expect(here.synced).toEqual([]);
+		// Not here yet: never taken for deleted.
+		expect(store.records.get("chat/cloud-1")?.deleted).toBe(false);
+		here.failSyncs(false);
+		await syncOnce(here.context);
+		expect(here.synced).toEqual(["cloud-1"]);
+		expect(store.records.get("chat/cloud-1")?.deleted).toBe(false);
+	});
+});

@@ -225,6 +225,9 @@ async function cities(
 	return list;
 }
 
+/** Every project here, with its folders (store-sync.ts). */
+export const cityPlaces = cities;
+
 async function cityByKey(context: HostContext, key: string) {
 	const city = (await cities(context)).find((item) => item.key === key);
 	if (!city) throw new RequestError("That project is not one of the app's");

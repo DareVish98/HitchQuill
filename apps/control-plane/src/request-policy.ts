@@ -71,6 +71,9 @@ const USER_MUTATION_ROUTES = new Set([
 	"/v1/chat-copies/:computerId/:sessionId",
 	"/v1/chat-copies/:computerId/:sessionId/moved",
 	"/v1/library-items",
+	// The person's one store (docs/design/one-store.md; "mine" only).
+	"/v1/sync",
+	"/v1/sync/blob",
 	"/v1/usage/preflight",
 	"/v1/usage/reservations/settle",
 	"/v1/usage/events",

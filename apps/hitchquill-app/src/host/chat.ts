@@ -19,8 +19,6 @@
 import type { HitchQuillClient, RunHandle } from "@hitchquill/client";
 import { PromptParams, type Session } from "@hitchquill/protocol";
 import { accountService } from "./account.js";
-import { copyDeleted, turnEnded } from "./chat-copies.js";
-import { pullNewer } from "./chat-sync.js";
 import {
 	count,
 	flag,
@@ -36,6 +34,7 @@ import {
 } from "./check.js";
 import { refuseIfMoved } from "./moved-chats.js";
 import { detached } from "./remote.js";
+import { nudgeStoreSync, pullChat, syncedSubagents } from "./store-sync.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
 /** The runs this window streams, by run id. */
@@ -423,8 +422,8 @@ async function stream(
 		});
 	} finally {
 		runs.delete(runId);
-		// The server's copy of the chat follows the turn (chat-copies.ts).
-		turnEnded(context, folder, sessionId);
+		// The store has the turn a moment later (store-sync.ts).
+		nudgeStoreSync(context);
 	}
 }
 
@@ -517,14 +516,22 @@ export const chatHandlers: Handlers = {
 	"chat.open": handler(where, async ({ folder, sessionId }, context) => {
 		// A turn taken elsewhere since: brought in behind the open, and the
 		// page told (`chat.synced`) so it shows it.
-		void pullNewer(context, folder, sessionId, { timeoutMs: 10_000 }).catch(
-			() => false,
-		);
+		void pullChat(context, sessionId, { timeoutMs: 10_000 }).catch(() => false);
 		const client = await clientFor(context, folder);
 		const session = await client.getSession(sessionId);
 		if (!session) return null;
 		const [subagents, pending, approvals] = await Promise.all([
-			client.listSubagents().catch(() => []),
+			// With the ones another place ran for it (store-sync.ts).
+			Promise.all([
+				client.listSubagents().catch(() => []),
+				syncedSubagents(
+					folder ?? (await context.folders()).find((item) => item.home)?.path,
+					sessionId,
+				),
+			]).then(([own, synced]) => {
+				const ids = new Set(own.map((run) => run.id));
+				return [...own, ...synced.filter((run) => !ids.has(run.id))];
+			}),
 			client.pendingInputs(sessionId).catch(() => ({ items: [] })),
 			client.listApprovals().catch(() => ({ items: [] })),
 		]);
@@ -575,9 +582,7 @@ export const chatHandlers: Handlers = {
 		// The turn starts from the newest copy of the chat: one quick look,
 		// and a newer one brought in first. Not while it runs here.
 		if (!runningHere(params.sessionId))
-			await pullNewer(context, params.folder, params.sessionId).catch(
-				() => false,
-			);
+			await pullChat(context, params.sessionId).catch(() => false);
 		const handle = await client.prompt(promptParams(params));
 		await savePreferences(context, params.sessionId, {
 			permissionMode: params.permissionMode,
@@ -744,7 +749,7 @@ export const chatHandlers: Handlers = {
 			sessionId,
 			includeChildren: false,
 		});
-		void copyDeleted(context, sessionId);
+		nudgeStoreSync(context);
 		return result;
 	}),
 	"chat.compact": handler(where, async ({ folder, sessionId }, context) =>

@@ -1416,6 +1416,8 @@ export class SessionStore {
 	async syncSession(
 		sessionId: string,
 		exported: unknown,
+		/** Made here with this id when there is none (another place's chat). */
+		options: { create?: boolean } = {},
 	): Promise<SessionRecord> {
 		const source =
 			exported && typeof exported === "object" && !Array.isArray(exported)
@@ -1423,6 +1425,8 @@ export class SessionStore {
 				: undefined;
 		if (!source || !Array.isArray(source.messages))
 			throw new Error("That is not an exported chat");
+		if (options.create && !(await this.get(sessionId)))
+			return this.createSynced(sessionId, source);
 		return this.writeExisting(
 			sessionId,
 			(session) => {
@@ -1472,6 +1476,68 @@ export class SessionStore {
 				return structuredClone(session);
 			},
 			{ keepUpdatedAt: true },
+		);
+	}
+
+	/** Another place's chat, made here under the same id (one store,
+	 * docs/design/one-store.md): its whole history, its parent and kind, and
+	 * its times; where it runs and its queue are this place's own. */
+	private async createSynced(
+		id: string,
+		source: Record<string, unknown>,
+	): Promise<SessionRecord> {
+		await this.ensureMigrated();
+		const now = new Date().toISOString();
+		const at = (value: unknown) =>
+			typeof value === "string" && !Number.isNaN(Date.parse(value))
+				? value
+				: undefined;
+		const metadata =
+			source.contextMetadata && typeof source.contextMetadata === "object"
+				? (source.contextMetadata as Record<string, unknown>)
+				: {};
+		const text = (value: unknown) =>
+			typeof value === "string" && value.trim() ? value : undefined;
+		const candidate = {
+			...structuredClone(source),
+			id,
+			workLocation: undefined,
+			contextMetadata: Object.fromEntries(
+				Object.entries(metadata).filter(
+					([key]) => key !== "workspaceRoot" && key !== "worktreeBaseCommit",
+				),
+			),
+			title: text(source.title)?.trim() || "Chat",
+			createdAt: at(source.createdAt) ?? now,
+			updatedAt: at(source.updatedAt) ?? now,
+			parentSessionId: text(source.parentSessionId),
+			rootSessionId: text(source.rootSessionId) ?? id,
+			sideChat: source.sideChat === true,
+			historySegments: [],
+			compactionSegments: [],
+			runs: (Array.isArray(source.runs) ? source.runs : []).map((run) => {
+				const record = { ...(run as Record<string, unknown>) };
+				if (
+					typeof record.status === "string" &&
+					["queued", "running", "waiting_approval", "waiting_input"].includes(
+						record.status,
+					)
+				)
+					record.status = "interrupted";
+				return record;
+			}),
+			steeringQueue: [],
+		};
+		const parsed = SessionSchema.safeParse(candidate);
+		if (!parsed.success)
+			throw new Error("That copy of the chat could not be read here");
+		const session = parsed.data as Session;
+		return this.track(
+			this.withFileLock(this.sessionFilePath(id), async () => {
+				await this.saveSessionFileUnsafe(session);
+				await this.updateManifestEntry(session);
+				return structuredClone(session);
+			}),
 		);
 	}
 

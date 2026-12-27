@@ -1446,6 +1446,12 @@ test("records and reconciles one request audit, retaining it after source sessio
 
 test("usage groups prompts under their chat with aggregate cost and token totals", async () => {
 	const root = await mkdtemp(join(tmpdir(), "hitchquill-usage-tree-"));
+	// The 15th of last month: always inside the 90 days the tree keeps.
+	const now = new Date();
+	const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15))
+		.toISOString()
+		.slice(0, 10);
+	const ym = day.slice(0, 7);
 	try {
 		const run = (id, prompt, startedAt, tokens) => ({
 			id,
@@ -1468,8 +1474,8 @@ test("usage groups prompts under their chat with aggregate cost and token totals
 					{ role: "user", runId: "a-2", content: "Follow-up question" },
 				],
 				runs: [
-					run("a-1", "First question", "2026-09-28T10:00:00Z", 100_000),
-					run("a-2", "Follow-up question", "2026-09-28T11:00:00Z", 200_000),
+					run("a-1", "First question", `${day}T10:00:00Z`, 100_000),
+					run("a-2", "Follow-up question", `${day}T11:00:00Z`, 200_000),
 				],
 			},
 			{
@@ -1477,7 +1483,7 @@ test("usage groups prompts under their chat with aggregate cost and token totals
 				title: "Review MR",
 				activeModel: "team_gpt-5_6-sol",
 				messages: [{ role: "user", runId: "b-1", content: "Review this" }],
-				runs: [run("b-1", "Review this", "2026-09-28T12:00:00Z", 50_000)],
+				runs: [run("b-1", "Review this", `${day}T12:00:00Z`, 50_000)],
 			},
 		];
 		const tree = new UsageTree(
@@ -1487,11 +1493,11 @@ test("usage groups prompts under their chat with aggregate cost and token totals
 		await tree.refresh();
 		const month = tree
 			.getChildren()
-			.find((node) => node.id === "month:2026-09");
+			.find((node) => node.id === `month:${ym}`);
 		assert.ok(month);
 		const chats = tree.getChildren(tree.getChildren(month)[0]);
 		assert.equal(chats.length, 2);
-		const first = chats.find((node) => node.id === "chat:2026-09:chat-a");
+		const first = chats.find((node) => node.id === `chat:${ym}:chat-a`);
 		assert.ok(first);
 		assert.match(first.description, /estimated.*tokens/);
 		const prompts = tree.getChildren(first);
@@ -1509,7 +1515,7 @@ test("usage groups prompts under their chat with aggregate cost and token totals
 		assert.equal(month.metrics.tokens, 350_000 + 300);
 		const snapshot = tree.snapshot();
 		assert.equal(
-			snapshot.nodes.find((node) => node.id === "month:2026-09").metrics.tokens,
+			snapshot.nodes.find((node) => node.id === `month:${ym}`).metrics.tokens,
 			350_300,
 		);
 		// Aggregate-only runs cannot be split by type: their cost is "Other".

@@ -1448,7 +1448,9 @@ test("usage groups prompts under their chat with aggregate cost and token totals
 	const root = await mkdtemp(join(tmpdir(), "hitchquill-usage-tree-"));
 	// The 15th of last month: always inside the 90 days the tree keeps.
 	const now = new Date();
-	const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15))
+	const day = new Date(
+		Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15),
+	)
 		.toISOString()
 		.slice(0, 10);
 	const ym = day.slice(0, 7);
@@ -1491,9 +1493,7 @@ test("usage groups prompts under their chat with aggregate cost and token totals
 			root,
 		);
 		await tree.refresh();
-		const month = tree
-			.getChildren()
-			.find((node) => node.id === `month:${ym}`);
+		const month = tree.getChildren().find((node) => node.id === `month:${ym}`);
 		assert.ok(month);
 		const chats = tree.getChildren(tree.getChildren(month)[0]);
 		assert.equal(chats.length, 2);

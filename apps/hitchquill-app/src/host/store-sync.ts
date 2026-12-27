@@ -74,6 +74,9 @@ type State = {
 	retry: string[];
 	/** Cloud: a folder made for another place's project, and that project. */
 	aliases: Record<string, string>;
+	/** Chats whose history can't be read here (a lost history key, say),
+	 * by the updatedAt that failed: tried again only once they change. */
+	unsendable?: Record<string, string>;
 };
 
 type RecordView = {
@@ -139,6 +142,7 @@ function stateOf(context: HostContext): State {
 		known: { ...(saved?.known ?? {}) },
 		retry: [...(saved?.retry ?? [])],
 		aliases: { ...(saved?.aliases ?? {}) },
+		unsendable: { ...(saved?.unsendable ?? {}) },
 	};
 }
 
@@ -414,6 +418,9 @@ async function sendAll(
 		state.aliases,
 	);
 	const here = new Set(records.map((record) => keyOf(record.kind, record.id)));
+	const unsendable: Record<string, string> = {};
+	let unreadableCount = 0;
+	let firstProblem = "";
 	const batch: Array<{
 		kind: Kind;
 		id: string;
@@ -439,13 +446,20 @@ async function sendAll(
 				if (known.hash === hash) continue;
 				body = sentBody;
 			} else {
+				const updatedAt = record.chat.updatedAt;
+				if (state.unsendable?.[record.id] === updatedAt) {
+					unsendable[record.id] = updatedAt;
+					continue;
+				}
 				const made = await sendChatBlob(
 					context,
 					record.chat.root,
 					record.id,
 					by,
 				).catch((error) => {
-					log?.(`[store] ${record.id} not sent: ${String(error)}`);
+					unsendable[record.id] = updatedAt;
+					unreadableCount += 1;
+					firstProblem ||= `${record.id}: ${String(error)}`;
 					return undefined;
 				});
 				if (!made) continue;
@@ -472,6 +486,12 @@ async function sendAll(
 				: {}),
 		});
 	}
+	// Kept only for chats still here, so the list never grows past them.
+	state.unsendable = unsendable;
+	if (unreadableCount)
+		log?.(
+			`[store] ${unreadableCount} chat(s) not sent, tried again once they change; first: ${firstProblem}`,
+		);
 	// Gone from here since it was last sent or brought in: deleted.
 	for (const [key, known] of Object.entries(state.known)) {
 		// Never brought in here (or not yet): not here to be deleted.

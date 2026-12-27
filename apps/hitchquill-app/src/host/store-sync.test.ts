@@ -103,6 +103,8 @@ function contextFor(home: string, chats: Chat[]) {
 	const synced: string[] = [];
 	const deleted: string[] = [];
 	let failSync = false;
+	const unreadable = new Set<string>();
+	const exported: string[] = [];
 	const client = {
 		async listSessionSummaries({ offset = 0 }: { offset?: number }) {
 			// A chat brought in is listed like the rest, as a daemon does.
@@ -117,6 +119,9 @@ function contextFor(home: string, chats: Chat[]) {
 					];
 		},
 		async exportSession({ sessionId }: { sessionId: string }) {
+			exported.push(sessionId);
+			if (unreadable.has(sessionId))
+				throw new Error("SESSION_STORE_KEY_MISSING");
 			return {
 				content: JSON.stringify({ id: sessionId, messages: [], runs: [] }),
 			};
@@ -153,6 +158,8 @@ function contextFor(home: string, chats: Chat[]) {
 		values,
 		synced,
 		deleted,
+		unreadable,
+		exported,
 		failSyncs: (fail: boolean) => {
 			failSync = fail;
 		},
@@ -217,6 +224,34 @@ describe("the one store, from a computer", () => {
 		expect(store.blobs.has("chat/p1")).toBe(true);
 		// Nothing changed: the next pass sends nothing.
 		expect((await syncOnce(context)).sent).toBe(0);
+	});
+
+	it("tries a chat whose history can't be read once, and again only once it changes", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const old = chat("old", "Lost key");
+		const lines: string[] = [];
+		const { context, unreadable, exported } = contextFor(home, [
+			old,
+			chat("ok", "Fine"),
+		]);
+		unreadable.add("old");
+		await syncOnce(context, (line) => lines.push(line));
+		expect(store.records.has("chat/ok")).toBe(true);
+		expect(store.records.has("chat/old")).toBe(false);
+		expect(lines.filter((line) => line.includes("not sent"))).toHaveLength(1);
+		exported.length = 0;
+		await syncOnce(context, (line) => lines.push(line));
+		expect(exported).toEqual([]);
+		// Used again (its key is back): tried, and sent.
+		unreadable.delete("old");
+		old.updatedAt = "2026-12-23T10:00:00.000Z";
+		await syncOnce(context);
+		expect(exported).toEqual(["old"]);
+		expect(store.records.has("chat/old")).toBe(true);
 	});
 
 	it("brings in another place's chat under its id, and retries one that failed", async () => {

@@ -397,6 +397,24 @@ describe("cloud workspaces, end to end", () => {
 				folder: mac,
 				title: "Offline notes",
 			});
+			// Filed in a sidebar folder on the Mac: the browser files it too.
+			const filing = await macLine.request({
+				kind: "workspace.createFolder",
+				city: "personal",
+				name: "Scheduled tasks",
+			});
+			const nightly = await macLine.request({
+				kind: "workspace.createFolder",
+				city: "personal",
+				name: "Nightly",
+				parentId: filing.folder.id,
+			});
+			await macLine.request({
+				kind: "workspace.moveChats",
+				city: "personal",
+				sessionIds: [kept.id],
+				folderId: nightly.folder.id,
+			});
 			await hosts.request({
 				kind: "chat.send",
 				folder: mac,
@@ -443,9 +461,21 @@ describe("cloud workspaces, end to end", () => {
 
 			// The browser has the chat from the cloud, without the Mac.
 			await cloudLine.request({ kind: "chatCopies.syncNow" });
-			const linked = (
-				await cloudLine.request({ kind: "workspace.list", fresh: true })
-			).chats.find((chat: any) => chat.origin?.sessionId === kept.id);
+			const cloudList = await cloudLine.request({
+				kind: "workspace.list",
+				fresh: true,
+			});
+			const linked = cloudList.chats.find(
+				(chat: any) => chat.origin?.sessionId === kept.id,
+			);
+			const filedIn = cloudList.folders.find(
+				(folder: any) => folder.id === linked.folderId,
+			);
+			expect(filedIn?.name).toBe("Nightly");
+			expect(
+				cloudList.folders.find((folder: any) => folder.id === filedIn.parentId)
+					?.name,
+			).toBe("Scheduled tasks");
 			// It keeps the time it was last used on the Mac.
 			expect(linked.updatedAt).toBe((await copyOf()).summary.updatedAt);
 			expect(linked).toMatchObject({

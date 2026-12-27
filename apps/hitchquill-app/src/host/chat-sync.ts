@@ -17,6 +17,13 @@
  *   before the next one, with a short timeout, never during one.
  */
 
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import {
+	createChatFolder,
+	moveChatSession,
+	readChatFolders,
+} from "@shell/chatFolders";
 import {
 	type CopySummary,
 	ownServer,
@@ -24,6 +31,7 @@ import {
 } from "./chat-copies.js";
 import { checkBundle, importBundle } from "./handoff.js";
 import type { HostContext } from "./types.js";
+import { forgetCities } from "./workspace.js";
 
 /** Cloud workspace: its linked chats, by their id here. */
 const LINKS = "chatSync.links";
@@ -31,6 +39,12 @@ const LINKS = "chatSync.links";
 const KNOWN = "chatSync.revisions";
 /** Linked chats the cloud makes from copies, newest first. */
 const RECENT = 150;
+/** Cloud: a computer's folders, one plain folder each, under its home. */
+const COMPUTER_FOLDERS = "Computer folders";
+/** Cloud: links made before chats had a folder of their own (2.0.35). */
+const LINK_VERSION = 3;
+/** The settings list of folders a host works in (workspace.ts ADDED). */
+const ADDED = "folders";
 
 export type Origin = {
 	computerId: string;
@@ -40,8 +54,11 @@ export type Origin = {
 	folderName?: string;
 	/** Cloud: the folder the linked chat is in here. */
 	here?: string;
-	/** Cloud: 2 once the chat holds its copy's times (2.0.34). */
+	/** Cloud: LINK_VERSION once the chat holds its copy's times and sits
+	 * in the computer's folder (2.0.35). */
 	v?: number;
+	/** The sidebar folders it is filed in on the computer, outermost first. */
+	sidebar?: string[];
 };
 
 type Listed = {
@@ -129,8 +146,94 @@ async function bringIn(
 		sessionId,
 		session: bundle.session,
 	});
+	if (context.cloud) {
+		fileInSidebar(folder, sessionId, bundle.from.chatFolders ?? []);
+		const all = links(context);
+		const link = all[sessionId];
+		if (link && !sameNames(link.sidebar, bundle.from.chatFolders)) {
+			all[sessionId] = { ...link, sidebar: bundle.from.chatFolders ?? [] };
+			await context.settings.set(LINKS, { ...all });
+		}
+	}
 	await setKnown(context, sessionId, revision);
 	context.send("chat.synced", { folder, sessionId });
+}
+
+const sameNames = (a: string[] | undefined, b: string[] | undefined) =>
+	(a ?? []).join("\u0000") === (b ?? []).join("\u0000");
+
+/** The sidebar folders a chat is filed in, outermost first (none when it is
+ * unfiled or belongs to an orchestration). */
+export function sidebarPath(root: string, sessionId: string): string[] {
+	try {
+		const layout = readChatFolders(root);
+		const names: string[] = [];
+		const seen = new Set<string>();
+		let at = layout.folders.find(
+			(folder) => folder.id === layout.membership[sessionId],
+		);
+		while (at && !seen.has(at.id)) {
+			if (at.kind === "orchestration") return [];
+			seen.add(at.id);
+			names.unshift(at.name);
+			const parent = at.parentId;
+			at = layout.folders.find((folder) => folder.id === parent);
+		}
+		return names.slice(0, 8);
+	} catch {
+		return [];
+	}
+}
+
+/** Files a chat in the sidebar folders of that path here, made as needed. */
+export function fileInSidebar(
+	root: string | undefined,
+	sessionId: string,
+	names: readonly string[],
+): void {
+	if (!root || !names.length) return;
+	try {
+		let parentId: string | undefined;
+		for (const name of names) {
+			const there = readChatFolders(root, true).folders.find(
+				(folder) =>
+					folder.kind !== "orchestration" &&
+					folder.parentId === parentId &&
+					folder.name.trim().toLowerCase() === name.trim().toLowerCase(),
+			);
+			parentId = (there ?? createChatFolder(root, name, parentId)).id;
+		}
+		moveChatSession(root, sessionId, parentId);
+	} catch {
+		// A layout that can't be written leaves the chat unfiled.
+	}
+}
+
+/** Cloud: the folder here a computer folder's chats go in (made and added
+ * once), so the browser shows them under that folder, as the computer
+ * does; undefined for the computer's Personal. */
+async function folderFor(
+	context: HostContext,
+	summary: CopySummary,
+): Promise<string | undefined> {
+	const name = summary.folderName?.trim();
+	if (!name || name === "Personal") return undefined;
+	const home = (await context.folders()).find((folder) => folder.home)?.path;
+	if (!home) return undefined;
+	const safe =
+		name
+			.replace(/[^A-Za-z0-9._ -]+/g, "-")
+			.replace(/^\.+/, "")
+			.slice(0, 80) || "Folder";
+	const dir = join(home, COMPUTER_FOLDERS, safe);
+	await mkdir(dir, { recursive: true });
+	const added = context.settings.get<string[]>(ADDED) ?? [];
+	if (!added.includes(dir)) {
+		await context.settings.set(ADDED, [...added, dir]);
+		forgetCities();
+		context.forgetFolders?.();
+	}
+	return dir;
 }
 
 /**
@@ -215,11 +318,22 @@ export async function syncAll(context: HostContext): Promise<number> {
 		const revision = copy.summary.revision ?? 0;
 		const local = byOrigin.get(key);
 		try {
-			if (local) {
-				const link = all[local];
-				if (!link) continue;
-				// Linked before chats kept their copy's times: brought in once.
-				const stale = link.v !== 2;
+			let link = local ? all[local] : undefined;
+			if (local && link && (link.v ?? 0) < LINK_VERSION) {
+				const into = await folderFor(context, copy.summary);
+				if (into && link.here !== into) {
+					// Made in Personal before a computer folder had its own
+					// folder here: made again in it, from the copy.
+					await (await context.client(link.here))
+						.deleteSession({ sessionId: local })
+						.catch(() => undefined);
+					delete all[local];
+					await context.settings.set(LINKS, { ...all });
+					link = undefined;
+				}
+			}
+			if (local && link) {
+				const stale = (link.v ?? 0) < LINK_VERSION;
 				if (
 					!stale &&
 					(copy.summary.by === "cloud" ||
@@ -227,8 +341,11 @@ export async function syncAll(context: HostContext): Promise<number> {
 				)
 					continue;
 				await bringIn(context, link.here, local, link, revision);
-				if (stale) {
-					all[local] = { ...link, v: 2 };
+				// bringIn may have noted the chat's sidebar folders.
+				Object.assign(all, links(context));
+				const current = all[local];
+				if (stale && current) {
+					all[local] = { ...current, v: LINK_VERSION };
 					await context.settings.set(LINKS, { ...all });
 				}
 			} else {
@@ -238,25 +355,31 @@ export async function syncAll(context: HostContext): Promise<number> {
 					{ timeoutMs: 60_000 },
 				);
 				const bundle = checkBundle(full.bundle);
+				const into = await folderFor(context, copy.summary);
 				// A repository the workspace can't clone (no Git sign-in yet,
-				// say): the chat still comes, in Personal.
-				const made = await importBundle(context, bundle).catch((error) => {
-					if (!bundle.repo) throw error;
-					const { repo: _repo, ...rest } = bundle;
-					return importBundle(context, rest);
-				});
+				// say): the chat still comes, in the computer folder's folder.
+				const made = await importBundle(context, bundle, into).catch(
+					(error) => {
+						if (!bundle.repo) throw error;
+						const { repo: _repo, ...rest } = bundle;
+						return importBundle(context, rest, into);
+					},
+				);
 				// Import leaves out the steps' runs: the sync brings them too.
 				await (await context.client(made.folder)).syncSession({
 					sessionId: made.sessionId,
 					session: bundle.session,
 				});
+				const sidebar = bundle.from.chatFolders ?? [];
+				fileInSidebar(made.folder, made.sessionId, sidebar);
 				all[made.sessionId] = {
 					computerId: copy.computerId,
 					sessionId: copy.sessionId,
 					folder: copy.summary.folder,
 					folderName: copy.summary.folderName,
 					here: made.folder,
-					v: 2,
+					v: LINK_VERSION,
+					...(sidebar.length ? { sidebar } : {}),
 				};
 				await context.settings.set(LINKS, { ...all });
 				await setKnown(context, made.sessionId, revision);

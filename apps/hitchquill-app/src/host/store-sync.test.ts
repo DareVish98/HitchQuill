@@ -1,7 +1,11 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createChatFolder, readChatFolders } from "@shell/chatFolders";
+import {
+	createChatFolder,
+	readChatFolders,
+	writeChatFolders,
+} from "@shell/chatFolders";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setChatCopiesDeps } from "./chat-copies.js";
 import { startStoreSync, syncOnce } from "./store-sync.js";
@@ -350,6 +354,39 @@ describe("the one store, from a computer", () => {
 			await syncOnce(cloud.context);
 		}
 		expect(seqNow()).toBe(deletedAt);
+		await rm(cloudHome, { recursive: true, force: true });
+	});
+
+	it("a sidebar folder deleted in one place goes in the other, and stays gone", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const mac = contextFor(home, []);
+		const cloudHome = await mkdtemp(join(tmpdir(), "hq-store-cloud-"));
+		const cloud = contextFor(cloudHome, []);
+		(cloud.context as { cloud?: boolean }).cloud = true;
+		const folder = createChatFolder(home, "Old runs");
+		await syncOnce(mac.context);
+		await syncOnce(cloud.context);
+		expect(
+			readChatFolders(cloudHome).folders.some((item) => item.id === folder.id),
+		).toBe(true);
+		const layout = readChatFolders(home);
+		layout.folders = layout.folders.filter((item) => item.id !== folder.id);
+		writeChatFolders(home, layout);
+		for (let round = 0; round < 3; round++) {
+			await syncOnce(mac.context);
+			await syncOnce(cloud.context);
+		}
+		expect(
+			readChatFolders(cloudHome).folders.some((item) => item.id === folder.id),
+		).toBe(false);
+		expect(
+			readChatFolders(home).folders.some((item) => item.id === folder.id),
+		).toBe(false);
+		expect(store.records.get(`folder/${folder.id}`)?.deleted).toBe(true);
 		await rm(cloudHome, { recursive: true, force: true });
 	});
 

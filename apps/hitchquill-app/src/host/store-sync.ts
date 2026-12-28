@@ -84,6 +84,10 @@ type Known = {
 	 * this place last sent, so it sends only its own changes, never because
 	 * another place's copy differs (the two would rewrite it forever). */
 	mine?: string;
+	/** A chat: its history as last sent or brought in, its time left out,
+	 * so a copy that differs only in when it was written is not sent again
+	 * (two places would pass it to and fro, each newer than the other). */
+	c?: string;
 };
 
 /** Kept in the store, not yet applied where they arrive (one-store.md, step 3). */
@@ -162,6 +166,34 @@ const stable = (value: unknown): string =>
 				)
 			: item,
 	);
+
+/** A chat's history without its time (Known.c). */
+function contentOf(session: string): string | undefined {
+	try {
+		const parsed = JSON.parse(session) as Record<string, unknown>;
+		const { updatedAt: _updatedAt, ...rest } = parsed;
+		return sha(stable(rest));
+	} catch {
+		return undefined;
+	}
+}
+
+/** The state to save: this pass's, with any note saved since it began
+ * (a chat brought in as it opened, pullChat) kept when it is newer. */
+function mergedState(context: HostContext, state: State): State {
+	const saved = context.settings.get<State>(STATE);
+	if (!saved?.known) return state;
+	const known = { ...state.known };
+	for (const [key, entry] of Object.entries(saved.known)) {
+		const ours = known[key];
+		if (!ours || entry.seq > ours.seq) known[key] = entry;
+	}
+	return {
+		...state,
+		known,
+		aliases: { ...(saved.aliases ?? {}), ...state.aliases },
+	};
+}
 
 function stateOf(context: HostContext): State {
 	const saved = context.settings.get<State>(STATE);
@@ -331,7 +363,7 @@ export async function syncOnce(
 		await fileRunChats(context).catch(() => undefined);
 	}
 	const sent = await sendAll(context, state, by, log);
-	await context.settings.set(STATE, state);
+	await context.settings.set(STATE, mergedState(context, state));
 	if (!context.cloud && !context.settings.get<boolean>(BACKFILLED) && sent >= 0)
 		await context.settings.set(BACKFILLED, true);
 	return { sent, brought };
@@ -509,12 +541,14 @@ async function sendAll(
 		hash: string;
 		at?: string;
 		p?: string;
+		c?: string;
 	}> = [];
 	for (const record of records) {
 		const key = keyOf(record.kind, record.id);
 		const known = state.known[key];
 		let body = record.body;
 		let hash = sha(stable(body));
+		let content: string | undefined;
 		if (record.chat) {
 			const chatBody = body as Omit<ChatBody, "blob" | "hash">;
 			const blob = `chat/${record.id}`;
@@ -537,18 +571,27 @@ async function sendAll(
 					continue;
 				}
 				tried.add(record.id);
-				const made = await sendChatBlob(
+				const sent = await sendChatBlob(
 					context,
 					record.chat.root,
 					record.id,
 					by,
+					known?.c,
 				).catch((error) => {
 					unsendable[record.id] = updatedAt;
 					unreadableCount += 1;
 					firstProblem ||= `${record.id}: ${String(error)}`;
 					return undefined;
 				});
+				if (!sent) continue;
+				// Only its time moved since it was last sent or brought in.
+				if (sent.same && known) {
+					state.known[key] = { ...known, at: record.chat.updatedAt };
+					continue;
+				}
+				const made = sent.made;
 				if (!made) continue;
+				content = sent.c;
 				const sentBody = { ...chatBody, blob, hash: made };
 				body = sentBody;
 				hash = `${sha(stable(sentBody))}:${made}`;
@@ -569,6 +612,7 @@ async function sendAll(
 			kind: record.kind,
 			id: record.id,
 			body,
+			...(content ? { c: content } : {}),
 			// Not applied elsewhere: the last change wins, so a copy written
 			// elsewhere since is never a reason to send it again and again.
 			...(known && !OWN_CHANGES_ONLY.has(record.kind)
@@ -625,7 +669,7 @@ async function sendAll(
 			body: {
 				by,
 				records: part.map(
-					({ hash: _hash, at: _at, p: _p, ...record }) => record,
+					({ hash: _hash, at: _at, p: _p, c: _c, ...record }) => record,
 				),
 			},
 			timeoutMs: 60_000,
@@ -640,6 +684,7 @@ async function sendAll(
 					hash: item.hash,
 					...(item.at ? { at: item.at } : {}),
 					...(item.p ? { p: item.p } : {}),
+					...(item.c ? { c: item.c } : {}),
 					...((OWN_CHANGES_ONLY.has(item.kind) || item.kind === "project") &&
 					item.hash !== "deleted"
 						? { mine: item.hash }
@@ -665,13 +710,31 @@ async function sendChatBlob(
 	root: string,
 	sessionId: string,
 	by: string,
-): Promise<string | undefined> {
+	/** Its history as last sent or brought in (Known.c): not sent again. */
+	last?: string,
+): Promise<{ made?: string; c?: string; same?: boolean }> {
 	const client = await context.client(root);
 	const exported = await client.exportSession({
 		sessionId,
 		format: "json",
 		shareSafe: false,
 	});
+	const c = contentOf(exported.content);
+	if (c && c === last) return { c, same: true };
+	return {
+		made: await uploadChatBlob(context, root, sessionId, by, exported),
+		c,
+	};
+}
+
+async function uploadChatBlob(
+	context: HostContext,
+	root: string,
+	sessionId: string,
+	by: string,
+	exported: { content: string },
+): Promise<string | undefined> {
+	const client = await context.client(root);
 	const subagents = (await client.listSubagents().catch(() => []))
 		.filter((run) => run.sessionId === sessionId)
 		.slice(0, 200);
@@ -835,13 +898,14 @@ async function apply(
 ): Promise<boolean> {
 	const key = keyOf(record.kind, record.id);
 	const known = state.known[key];
-	const remember = (hash: string, at?: string, p?: string) => {
+	const remember = (hash: string, at?: string, p?: string, c?: string) => {
 		state.known[key] = {
 			seq: record.seq,
 			hash,
 			...(at ? { at } : {}),
 			...(p ? { p } : {}),
 			...(known?.mine ? { mine: known.mine } : {}),
+			...((c ?? known?.c) ? { c: c ?? known?.c } : {}),
 		};
 	};
 	if (record.kind === "folder") {
@@ -899,6 +963,7 @@ async function apply(
 		const blobHash = body.hash;
 		// Its history here is this one already (sent from here, or brought).
 		const haveIt = known?.hash.split(":")[1] === blobHash;
+		let brought: string | undefined;
 		if (!haveIt) {
 			const { content } = await ownServer<{ content: string }>(
 				context,
@@ -906,6 +971,7 @@ async function apply(
 				{ timeoutMs: 120_000 },
 			);
 			const blob = JSON.parse(content) as Blob;
+			brought = contentOf(blob.session);
 			await client.syncSession({
 				sessionId: record.id,
 				session: blob.session,
@@ -952,6 +1018,7 @@ async function apply(
 			`${sha(stable(sentBody))}:${blobHash}`,
 			body.updatedAt,
 			body.project,
+			brought,
 		);
 		return true;
 	}

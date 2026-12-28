@@ -1185,6 +1185,14 @@ export const chatHandlers = {
 			description: "Quick answers",
 			efforts: [],
 		},
+		// One model under several endpoints: the picker shows one row.
+		...[
+			"databricks-claude-opus-5-5",
+			"general_use_claude-opus-5-5",
+			"team_dev_claude-opus-5-5",
+			"databricks-claude-haiku-4-5",
+			"general_use_claude-haiku-4-5",
+		].map((id) => ({ id, label: id, description: "", efforts: [] })),
 	],
 	"chat.skills": () => ({
 		skills: [
@@ -1313,7 +1321,8 @@ export const chatHandlers = {
 	// What the provider says each model takes, asked when it's picked.
 	"chat.modelEfforts": (/** @type {any} */ input) => ({
 		efforts:
-			input.model === "deterministic-fake"
+			input.model === "deterministic-fake" ||
+			String(input.model).startsWith("databricks-claude")
 				? ["low", "medium", "high", "xhigh", "max"]
 				: [],
 	}),

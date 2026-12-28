@@ -1010,6 +1010,8 @@ describe("provider runtime", () => {
 				id: "code-endpoint",
 				source: "databricks-endpoint",
 				state: "READY",
+				// No task: a custom model, not one to chat with.
+				supportsChat: false,
 			},
 		]);
 	});

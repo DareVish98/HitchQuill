@@ -297,8 +297,7 @@ export function registerModelProxy(
 				const own = await deps.personUpstream(context).catch(() => undefined);
 				if (!own)
 					return reply.code(401).send({
-						error:
-							"Sign in to Databricks to use models here: Library, Sign-ins, Databricks.",
+						error: "Sign in to Databricks to use models here.",
 						code: "model_sign_in_needed",
 					});
 				upstreamFor = {

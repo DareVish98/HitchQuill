@@ -134,6 +134,7 @@ export async function startAccount(screenContext) {
 	});
 	void pollConnection();
 	setInterval(pollConnection, 15_000);
+	if (inBrowserTab()) void browserDatabricksSignIn();
 	// As HitchQuill Code's login gate: anyone with a sign-in has signed in
 	// before, so a later sign-out asks them back rather than welcoming them.
 	if (status?.signedIn) localStorage.setItem("hq.signedInBefore", "1");
@@ -238,41 +239,92 @@ let askedServerModels = false;
 function serverModelsNeeded(host) {
 	if (askedServerModels) return;
 	askedServerModels = true;
-	const tab = inBrowserTab();
+	if (inBrowserTab()) {
+		void browserDatabricksSignIn(true);
+		return;
+	}
 	addNotice(
-		tab
-			? "Sign in to Databricks to use models here. Open HitchQuill on your computer: it asks you to, or go to Library, Sign-ins, Databricks."
-			: "Use your Databricks models in the browser too: sign in to Databricks once for the team server.",
+		"Use your Databricks models in the browser too: sign in to Databricks once for the team server.",
 		{
 			tone: "warning",
 			source: "Databricks",
 			popup: true,
 			sticky: true,
-			actions: tab
-				? []
-				: [
-						{
-							label: "Sign in",
-							run: async () => {
-								tell("Finish signing in to Databricks in your browser.", {
-									source: "Databricks",
-								});
-								const answer = await context()
-									.request("account.serverModelsSignIn", { host: host ?? "" })
-									.catch((error) => ({ error: error.message }));
-								if (answer?.error) {
-									askedServerModels = false;
-									tell(`Databricks sign-in did not finish. ${answer.error}`, {
-										tone: "warning",
-										source: "Databricks",
-									});
-								} else
-									tell("The browser can use your models now.", {
-										source: "Databricks",
-									});
-							},
-						},
-					],
+			actions: [
+				{
+					label: "Sign in",
+					run: async () => {
+						tell("Finish signing in to Databricks in your browser.", {
+							source: "Databricks",
+						});
+						const answer = await context()
+							.request("account.serverModelsSignIn", { host: host ?? "" })
+							.catch((error) => ({ error: error.message }));
+						if (answer?.error) {
+							askedServerModels = false;
+							tell(`Databricks sign-in did not finish. ${answer.error}`, {
+								tone: "warning",
+								source: "Databricks",
+							});
+						} else
+							tell("The browser can use your models now.", {
+								source: "Databricks",
+							});
+					},
+				},
+			],
+		},
+	);
+}
+
+/** In the browser the server signs in to Databricks itself: this tab goes
+ * to Databricks and comes back. It never needs the app on a computer.
+ * Asked on load (only when the server has no sign-in) and when a model
+ * call says one is needed (`needed`). */
+async function browserDatabricksSignIn(needed = false) {
+	/** @type {{ available?: boolean, signedIn?: boolean }} */
+	let info = {};
+	try {
+		const response = await fetch("/api/v1/web/oauth/databricks", {
+			credentials: "same-origin",
+			headers: {
+				accept: "application/json",
+				"x-requested-with": "XMLHttpRequest",
+			},
+		});
+		if (response.ok) info = await response.json();
+	} catch {
+		// Answered as "not set up" below.
+	}
+	if (info.signedIn && !needed) return;
+	askedServerModels = true;
+	if (!info.available) {
+		addNotice(
+			"Models need a Databricks sign-in, and this server can't offer one yet. Ask whoever runs it to turn on Databricks sign-in.",
+			{ tone: "warning", source: "Databricks", popup: true, sticky: true },
+		);
+		return;
+	}
+	const back = `${location.pathname}${location.search}${location.hash}`;
+	addNotice(
+		needed && info.signedIn
+			? "Your Databricks sign-in stopped working. Sign in again to use models here."
+			: "Sign in to Databricks to use models here.",
+		{
+			tone: "warning",
+			source: "Databricks",
+			popup: true,
+			sticky: true,
+			actions: [
+				{
+					label: "Sign in to Databricks",
+					run: () => {
+						location.assign(
+							`/api/v1/web/oauth/databricks/start?returnTo=${encodeURIComponent(back)}`,
+						);
+					},
+				},
+			],
 		},
 	);
 }
@@ -286,19 +338,22 @@ function databricksNeeded(reason) {
 			: reason === "cli"
 				? "The Databricks command-line profile did not work. Sign in with Databricks instead."
 				: "Sign in to Databricks to use your models.";
-	// A browser tab cannot sign the computer in: say where it happens.
-	const tab = inBrowserTab();
-	addNotice(tab ? `${text} Sign in in HitchQuill on the computer.` : text, {
+	// A browser tab signs in on the server itself, never through a computer.
+	if (inBrowserTab()) {
+		if (askedServerModels) return;
+		askedServerModels = true;
+		void browserDatabricksSignIn(true);
+		return;
+	}
+	addNotice(text, {
 		tone: "warning",
 		source: "Databricks",
 		popup: true,
 		sticky: true,
-		actions: tab
-			? []
-			: [
-					{ label: "Sign in with Databricks", run: () => signInToDatabricks() },
-					{ label: "Model provider", run: () => runAccountCommand("provider") },
-				],
+		actions: [
+			{ label: "Sign in with Databricks", run: () => signInToDatabricks() },
+			{ label: "Model provider", run: () => runAccountCommand("provider") },
+		],
 	});
 }
 

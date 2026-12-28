@@ -3,7 +3,7 @@
  * models through the team server with a Databricks sign-in the server keeps
  * for the person (Library, Sign-ins). Without one nothing there can think,
  * so each place asks: the app signs one in (in the browser, one click), and
- * the browser says where that happens.
+ * a browser tab signs in on the server itself, with no computer involved.
  */
 import { accountService } from "./account.js";
 import { copiesEnabled } from "./chat-copies.js";

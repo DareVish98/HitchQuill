@@ -1093,6 +1093,8 @@ export function createApp(
 			| "renewGraceMs"
 			| "tickets"
 		>;
+		/** Databricks token requests of the browser's sign-in (tests). */
+		databricksOauthFetch?: typeof fetch;
 		/** The Databricks credential remote-task pods use through the model
 		 * proxy. Defaults to HITCHQUILL_MODEL_PROXY_DATABRICKS_*. */
 		modelUpstream?: ModelUpstream;
@@ -3954,6 +3956,175 @@ export function createApp(
 				clientId: oauth.clientId,
 				refreshToken,
 			});
+		} catch (error) {
+			if (error instanceof ConnectionError)
+				return reply.code(error.status).send({ error: error.message });
+			throw error;
+		}
+		return reply.redirect(state.returnTo, 302);
+	});
+	// Databricks sign-in on the server, in the browser: the browser's models
+	// (and cloud tasks) use it, with no app on a computer involved. A public
+	// OAuth app of the workspace's account, with PKCE: its client id and this
+	// server's callback are all it needs.
+	const databricksOauth = () => {
+		const clientId = process.env.HITCHQUILL_DATABRICKS_OAUTH_CLIENT_ID;
+		const host = (process.env.HITCHQUILL_DATABRICKS_OAUTH_HOST ?? "").replace(
+			/\/+$/,
+			"",
+		);
+		const redirectUri =
+			process.env.HITCHQUILL_DATABRICKS_OAUTH_REDIRECT_URI ??
+			(publicOrigin
+				? `${publicOrigin}/api/v1/web/oauth/databricks/callback`
+				: undefined);
+		return clientId && host.startsWith("https://") && redirectUri
+			? { clientId, host, redirectUri }
+			: undefined;
+	};
+	app.get("/v1/web/oauth/databricks", async (request) => {
+		const context = requiredAuth(requestAuth, request);
+		const oauth = databricksOauth();
+		const signedIn = cloudConnections
+			? (await cloudConnections.list(context.tenantId, context.userId)).some(
+					(row) => row.kind === "databricks" && row.status === "active",
+				)
+			: false;
+		return {
+			available: Boolean(oauth && cloudConnections),
+			signedIn,
+			...(oauth ? { host: oauth.host } : {}),
+		};
+	});
+	app.get("/v1/web/oauth/databricks/start", async (request, reply) => {
+		const context = requiredAuth(requestAuth, request);
+		if (context.scopes !== undefined)
+			return reply
+				.code(403)
+				.send({ error: "sign in to Databricks in the browser" });
+		const oauth = databricksOauth();
+		if (!oauth || !cloudConnections)
+			return reply.code(503).send({
+				error: "Databricks sign-in is not set up on this server",
+				code: "databricks_oauth_off",
+			});
+		const { returnTo } = z
+			.object({ returnTo: z.string().max(500).optional() })
+			.parse(request.query);
+		const verifier = randomBytes(32).toString("base64url");
+		const state: GitlabState = {
+			tenantId: context.tenantId,
+			userId: context.userId,
+			verifier,
+			returnTo: safeReturnTo(returnTo ?? "/app/"),
+			expiresAt: now().getTime() + 10 * 60_000,
+		};
+		const url = new URL(`${oauth.host}/oidc/v1/authorize`);
+		url.searchParams.set("client_id", oauth.clientId);
+		url.searchParams.set("redirect_uri", oauth.redirectUri);
+		url.searchParams.set("response_type", "code");
+		url.searchParams.set("scope", "all-apis offline_access");
+		url.searchParams.set(
+			"state",
+			auth.sealValue(state, "databricks-oauth-state"),
+		);
+		url.searchParams.set(
+			"code_challenge",
+			createHash("sha256").update(verifier).digest("base64url"),
+		);
+		url.searchParams.set("code_challenge_method", "S256");
+		return reply.redirect(url.toString(), 302);
+	});
+	app.get("/v1/web/oauth/databricks/callback", async (request, reply) => {
+		const context = requiredAuth(requestAuth, request);
+		if (context.scopes !== undefined)
+			return reply
+				.code(403)
+				.send({ error: "sign in to Databricks in the browser" });
+		const oauth = databricksOauth();
+		if (!oauth || !cloudConnections)
+			return reply.code(503).send({
+				error: "Databricks sign-in is not set up on this server",
+				code: "databricks_oauth_off",
+			});
+		const query = z
+			.object({
+				code: z.string().min(1).max(4096).optional(),
+				state: z.string().min(1).max(4096),
+				error: z.string().max(200).optional(),
+			})
+			.parse(request.query);
+		let state: GitlabState;
+		try {
+			state = auth.openValue<GitlabState>(
+				query.state,
+				"databricks-oauth-state",
+			);
+		} catch {
+			return reply.code(400).send({ error: "this sign-in link is not valid" });
+		}
+		if (state.expiresAt <= now().getTime())
+			return reply
+				.code(400)
+				.send({ error: "this sign-in took too long; start it again" });
+		if (state.tenantId !== context.tenantId || state.userId !== context.userId)
+			return reply
+				.code(403)
+				.send({ error: "this sign-in was started by someone else" });
+		if (query.error || !query.code)
+			return reply.code(400).send({ error: "Databricks did not sign you in" });
+		let refreshToken: string | undefined;
+		try {
+			const response = await (options.databricksOauthFetch ?? fetch)(
+				`${oauth.host}/oidc/v1/token`,
+				{
+					method: "POST",
+					headers: { "content-type": "application/x-www-form-urlencoded" },
+					body: new URLSearchParams({
+						grant_type: "authorization_code",
+						code: query.code,
+						client_id: oauth.clientId,
+						redirect_uri: oauth.redirectUri,
+						code_verifier: state.verifier,
+					}),
+					signal: AbortSignal.timeout(30_000),
+				},
+			);
+			const json = (await response.json().catch(() => ({}))) as {
+				refresh_token?: unknown;
+			};
+			if (response.ok && typeof json.refresh_token === "string")
+				refreshToken = json.refresh_token;
+		} catch {
+			// Answered below.
+		}
+		if (!refreshToken)
+			return reply
+				.code(502)
+				.send({ error: "Databricks did not finish the sign-in; try again" });
+		try {
+			// One sign-in per workspace: a second one renews the first.
+			const existing = (
+				await cloudConnections.list(context.tenantId, context.userId)
+			).find(
+				(row) =>
+					row.kind === "databricks" &&
+					row.host.replace(/\/+$/, "") === oauth.host,
+			);
+			if (existing)
+				await cloudConnections.signInAgain(
+					context.tenantId,
+					context.userId,
+					existing.id,
+					refreshToken,
+				);
+			else
+				await cloudConnections.create(context.tenantId, context.userId, {
+					name: "Databricks",
+					host: oauth.host,
+					clientId: oauth.clientId,
+					refreshToken,
+				});
 		} catch (error) {
 			if (error instanceof ConnectionError)
 				return reply.code(error.status).send({ error: error.message });

@@ -180,6 +180,7 @@ async function server(
 		config?: Partial<WorkspaceConfig>;
 		kube?: KubeApi;
 		gitlabFetch?: typeof fetch;
+		databricksOauthFetch?: typeof fetch;
 		connections?: ConnectionService;
 		upstream?: typeof fetch;
 	} = {},
@@ -199,6 +200,9 @@ async function server(
 		},
 		...(options.connections ? { cloudConnections: options.connections } : {}),
 		...(options.gitlabFetch ? { gitlabFetch: options.gitlabFetch } : {}),
+		...(options.databricksOauthFetch
+			? { databricksOauthFetch: options.databricksOauthFetch }
+			: {}),
 		...(options.upstream
 			? {
 					modelUpstream: {
@@ -870,5 +874,116 @@ describe("workspace routes", () => {
 			headers: signed("alice"),
 		});
 		expect(expired.statusCode).toBe(400);
+	});
+	it("sign in to Databricks in the browser, with no app involved", async () => {
+		const DBX = "https://dbc-test.cloud.databricks.com";
+		const { app: off } = await server({ connections: connectionsFor() });
+		const offInfo = await off.inject({
+			method: "GET",
+			url: "/v1/web/oauth/databricks",
+			headers: signed("alice"),
+		});
+		expect(offInfo.json()).toEqual({ available: false, signedIn: false });
+		process.env.HITCHQUILL_DATABRICKS_OAUTH_CLIENT_ID = "dbx-app";
+		process.env.HITCHQUILL_DATABRICKS_OAUTH_HOST = `${DBX}/`;
+		try {
+			const exchanged: string[] = [];
+			const connections = new ConnectionService({
+				rows: new InMemoryConnectionRows(),
+				box: new SecretBox(
+					parseSecretKeys(`k1:${Buffer.alloc(32, 3).toString("base64")}`),
+				),
+				refresher: async (_host, _client, token) => ({
+					ok: true,
+					grant: { accessToken: `access-for-${token}`, expiresIn: 3600 },
+				}),
+				now,
+			});
+			const { app } = await server({
+				connections,
+				databricksOauthFetch: (async (
+					input: string | URL | Request,
+					init?: RequestInit,
+				) => {
+					exchanged.push(`${String(input)} ${String(init?.body)}`);
+					return new Response(
+						JSON.stringify({ access_token: "a", refresh_token: "r-1" }),
+					);
+				}) as typeof fetch,
+			});
+			const info = await app.inject({
+				method: "GET",
+				url: "/v1/web/oauth/databricks",
+				headers: signed("alice"),
+			});
+			expect(info.json()).toEqual({
+				available: true,
+				signedIn: false,
+				host: DBX,
+			});
+			const start = await app.inject({
+				method: "GET",
+				url: "/v1/web/oauth/databricks/start?returnTo=/app/",
+				headers: signed("alice"),
+			});
+			expect(start.statusCode).toBe(302);
+			const location = new URL(String(start.headers.location));
+			expect(`${location.origin}${location.pathname}`).toBe(
+				`${DBX}/oidc/v1/authorize`,
+			);
+			expect(location.searchParams.get("client_id")).toBe("dbx-app");
+			expect(location.searchParams.get("redirect_uri")).toBe(
+				"https://hitchquill.example.test/api/v1/web/oauth/databricks/callback",
+			);
+			expect(location.searchParams.get("scope")).toBe(
+				"all-apis offline_access",
+			);
+			expect(location.searchParams.get("code_challenge_method")).toBe("S256");
+			const state = location.searchParams.get("state") as string;
+			const tampered = await app.inject({
+				method: "GET",
+				url: `/v1/web/oauth/databricks/callback?code=c&state=${encodeURIComponent(`${state.slice(0, -2)}xx`)}`,
+				headers: signed("alice"),
+			});
+			expect(tampered.statusCode).toBe(400);
+			const someoneElse = await app.inject({
+				method: "GET",
+				url: `/v1/web/oauth/databricks/callback?code=c&state=${encodeURIComponent(state)}`,
+				headers: signed("bob"),
+			});
+			expect(someoneElse.statusCode).toBe(403);
+			expect(exchanged).toHaveLength(0);
+			for (let round = 0; round < 2; round += 1) {
+				const done = await app.inject({
+					method: "GET",
+					url: `/v1/web/oauth/databricks/callback?code=c&state=${encodeURIComponent(state)}`,
+					headers: signed("alice"),
+				});
+				expect(done.statusCode).toBe(302);
+				expect(done.headers.location).toBe("/app/");
+			}
+			expect(exchanged[0]).toContain(`${DBX}/oidc/v1/token`);
+			expect(exchanged[0]).toContain("code_verifier=");
+			// A second sign-in renews the first instead of adding another.
+			expect(await connections.list("tenant-1", "alice")).toEqual([
+				expect.objectContaining({ kind: "databricks", host: DBX }),
+			]);
+			const after = await app.inject({
+				method: "GET",
+				url: "/v1/web/oauth/databricks",
+				headers: signed("alice"),
+			});
+			expect(after.json()).toMatchObject({ signedIn: true });
+			clock += 11 * 60_000;
+			const expired = await app.inject({
+				method: "GET",
+				url: `/v1/web/oauth/databricks/callback?code=c&state=${encodeURIComponent(state)}`,
+				headers: signed("alice"),
+			});
+			expect(expired.statusCode).toBe(400);
+		} finally {
+			delete process.env.HITCHQUILL_DATABRICKS_OAUTH_CLIENT_ID;
+			delete process.env.HITCHQUILL_DATABRICKS_OAUTH_HOST;
+		}
 	});
 });

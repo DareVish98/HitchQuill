@@ -840,6 +840,36 @@ async function bringInAll(
 	return brought;
 }
 
+/** A sidebar folder deleted elsewhere, taken out wherever it is here. Its
+ * chats are no longer filed in it and its folders move up a level. */
+async function removeFolderHere(
+	context: HostContext,
+	folderId: string,
+): Promise<boolean> {
+	let removed = false;
+	const seen = new Set<string>();
+	for (const city of await cityPlaces(context)) {
+		const root = city.primary;
+		if (!root || seen.has(root)) continue;
+		seen.add(root);
+		const layout = readChatFolders(root);
+		const folder = layout.folders.find((item) => item.id === folderId);
+		if (!folder) continue;
+		layout.folders = layout.folders
+			.filter((item) => item.id !== folderId)
+			.map((item) => {
+				if (item.parentId !== folderId) return item;
+				const { parentId: _parentId, ...rest } = item;
+				return folder.parentId ? { ...rest, parentId: folder.parentId } : rest;
+			});
+		for (const [sessionId, id] of Object.entries(layout.membership))
+			if (id === folderId) delete layout.membership[sessionId];
+		writeChatFolders(root, layout);
+		removed = true;
+	}
+	return removed;
+}
+
 /** The folder here a project's chats live in (made in the cloud). */
 async function folderHere(
 	context: HostContext,
@@ -914,8 +944,10 @@ async function apply(
 			? await folderHere(context, body.project, projects, state)
 			: undefined;
 		if (record.deleted || !body) {
+			// Gone here too: kept, it would be sent back as this place's own.
+			const removed = await removeFolderHere(context, record.id);
 			remember("deleted");
-			return false;
+			return removed;
 		}
 		if (!place) return false;
 		const layout = readChatFolders(place.layoutRoot);

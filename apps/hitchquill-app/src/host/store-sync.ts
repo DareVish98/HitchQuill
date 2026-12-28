@@ -28,6 +28,7 @@ import {
 } from "@shell/chatFolders";
 import { ensureTaskFolder } from "@shell/scheduledFiling";
 import { copiesEnabled, ownServer, registeredComputer } from "./chat-copies.js";
+import { readProjectLook, rememberProjectLook } from "./project-looks.js";
 import type { HostContext } from "./types.js";
 import { type CityPlace, cityPlaces, forgetCities } from "./workspace.js";
 
@@ -42,6 +43,9 @@ const COMPUTER_FOLDERS = "Computer folders";
 const LEFTOVERS_TIDIED = "store.leftoversTidied";
 /** The settings list of folders a host works in. */
 const ADDED = "folders";
+/** Work across cities, remembered (headquarters.ts): each place adds the
+ * runs it saw, so the two are merged rather than one replacing the other. */
+const COLLABORATIONS = "hitchquill.headquarters.collaborations";
 /** Settings that are the person's, not the machine's. */
 const SHARED_SETTINGS = [
 	"chat.defaults",
@@ -51,6 +55,14 @@ const SHARED_SETTINGS = [
 	"notifications",
 	"chat.grantMinutes",
 	"orchestrationTemplates",
+	// Headquarters: how the world looks, the same in every place.
+	"hitchquill.headquarters.cityLooks",
+	"hitchquill.headquarters.islands",
+	"hitchquill.headquarters.islandsLayout",
+	"hitchquill.headquarters.look",
+	"hitchquill.headquarters.personas",
+	"hitchquill.headquarters.hideRoutes",
+	COLLABORATIONS,
 ];
 /** Sub-agent runs another place made, kept beside the chat. */
 export const SYNCED_SUBAGENTS = join(".hitchquill", "synced-subagents");
@@ -122,7 +134,14 @@ type FolderBody = {
 	createdAt?: number;
 };
 
-type ProjectBody = { name: string; remote?: string };
+type ProjectBody = {
+	name: string;
+	remote?: string;
+	/** Its look and what it is, worked out from its files where it is
+	 * cloned, for places that have no clone (project-looks.ts). */
+	look?: unknown;
+	summary?: string;
+};
 
 type Blob = {
 	session: string;
@@ -340,6 +359,10 @@ async function localRecords(
 				body: {
 					name: project.name,
 					...(project.remote ? { remote: project.remote } : {}),
+					...(!city.personal && city.look ? { look: city.look } : {}),
+					...(!city.personal && city.summary
+						? { summary: city.summary.slice(0, 500) }
+						: {}),
 				} satisfies ProjectBody,
 			});
 		const layout = city.primary
@@ -887,12 +910,126 @@ async function apply(
 	}
 	if (record.kind === "project") {
 		remember(sha(stable(record.body)));
-		return false;
+		if (record.deleted) return false;
+		const before = JSON.stringify(
+			context.settings.get<Record<string, unknown>>("store.projectLooks")?.[
+				record.id
+			] ?? null,
+		);
+		await rememberProjectLook(context, record.id, readProjectLook(record.body));
+		const after = JSON.stringify(
+			context.settings.get<Record<string, unknown>>("store.projectLooks")?.[
+				record.id
+			] ?? null,
+		);
+		if (before === after) return false;
+		forgetCities();
+		return true;
 	}
-	// Tasks, their runs and settings are kept in the store; the app shows and
-	// applies them from 2.2 (docs/design/one-store.md, step 3).
+	if (record.kind === "setting") return applySetting(context, record, state);
+	// Tasks and their runs are kept in the store; the app shows and applies
+	// them later (docs/design/one-store.md, step 3).
 	remember(sha(stable(record.body)));
 	return false;
+}
+
+/**
+ * A shared setting another place changed, here too. The latest change wins,
+ * except the first time a setting meets its copy from elsewhere: a computer
+ * keeps its own (and sends it), the cloud takes the computer's, so a world
+ * arranged on the computer is what both show. Work across cities is merged.
+ */
+async function applySetting(
+	context: HostContext,
+	record: RecordView,
+	state: State,
+): Promise<boolean> {
+	const key = keyOf(record.kind, record.id);
+	const known = state.known[key];
+	if (!SHARED_SETTINGS.includes(record.id)) return false;
+	if (known && known.seq >= record.seq) return false;
+	const remember = (hash: string, mine?: string) => {
+		state.known[key] = {
+			seq: record.seq,
+			hash,
+			...(mine ? { mine } : {}),
+		};
+	};
+	const theirs = sha(stable(record.body));
+	const local = context.settings.get<unknown>(record.id);
+	if (record.deleted) {
+		remember("deleted");
+		return false;
+	}
+	const value = (record.body as { value?: unknown } | null)?.value;
+	if (value === undefined) return false;
+	if (!known && local !== undefined && !context.cloud) {
+		// First meeting on a computer: ours stays and is sent.
+		remember(theirs);
+		return false;
+	}
+	if (record.id === COLLABORATIONS) {
+		const merged = mergeCollaborations(local, value);
+		const mergedHash = sha(stable({ value: merged }));
+		await context.settings.set(record.id, merged);
+		// Ours too when nothing here was missing from theirs; otherwise the
+		// merge is sent back.
+		remember(theirs, mergedHash === theirs ? theirs : undefined);
+		return true;
+	}
+	if (stable(local) === stable(value)) {
+		remember(theirs, theirs);
+		return false;
+	}
+	await context.settings.set(record.id, value);
+	remember(theirs, theirs);
+	return true;
+}
+
+type Collaboration = {
+	count: number;
+	lastAt: number;
+	chats: Array<{ threadId: string; title?: string; at: number }>;
+};
+
+/** Two places' work across, as one: the higher count and later time of
+ * each pair, and every chat either saw (the latest few). */
+export function mergeCollaborations(
+	ours: unknown,
+	theirs: unknown,
+): Record<string, Collaboration> {
+	const read = (value: unknown) =>
+		value && typeof value === "object"
+			? (value as Record<string, Partial<Collaboration>>)
+			: {};
+	const a = read(ours);
+	const b = read(theirs);
+	const out: Record<string, Collaboration> = {};
+	for (const pair of [
+		...new Set([...Object.keys(a), ...Object.keys(b)]),
+	].sort()) {
+		const left = a[pair] ?? {};
+		const right = b[pair] ?? {};
+		const chats = new Map<string, Collaboration["chats"][number]>();
+		for (const chat of [...(left.chats ?? []), ...(right.chats ?? [])]) {
+			if (!chat || typeof chat.threadId !== "string") continue;
+			const seen = chats.get(chat.threadId);
+			if (!seen || Number(chat.at) > Number(seen.at))
+				chats.set(chat.threadId, chat);
+		}
+		const kept = [...chats.values()]
+			.sort(
+				(x, y) =>
+					Number(y.at) - Number(x.at) || x.threadId.localeCompare(y.threadId),
+			)
+			.slice(0, 6);
+		out[pair] = {
+			count: Math.max(Number(left.count) || 0, Number(right.count) || 0),
+			lastAt: Math.max(Number(left.lastAt) || 0, Number(right.lastAt) || 0),
+			chats: kept,
+		};
+	}
+	return out;
 }
 
 // ---------------------------------------------------------------- backfill

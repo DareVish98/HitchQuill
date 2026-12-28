@@ -20,11 +20,12 @@ import {
 	readChatFolders,
 	renameChatFolder,
 } from "@shell/chatFolders";
-import { cityLook, PERSONAL_CITY } from "@shell/cityIdentity";
+import { type CityLook, cityLook, PERSONAL_CITY } from "@shell/cityIdentity";
 import { listCities, type RepoCity } from "@shell/repoCities";
 import { linkOf } from "./chat-sync.js";
 import { flag, id, list, optionalId, RequestError, text } from "./check.js";
 import { movedChats } from "./moved-chats.js";
+import { withProjectLook } from "./project-looks.js";
 import { refuseOnComputer } from "./remote.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
@@ -107,6 +108,10 @@ export type CityPlace = {
 	primary: string;
 	roots: string[];
 	live: string[];
+	/** Its look and what it is, worked out from its files (or sent from a
+	 * place that has them: project-looks.ts). */
+	look?: CityLook;
+	summary?: string;
 };
 
 /** A summary as a daemon or a session file gives it. */
@@ -190,6 +195,8 @@ export function placeCities(
 			primary: roots.includes(city.primary) ? city.primary : roots[0],
 			roots,
 			live: city.live.filter((root) => roots.includes(root)),
+			look: city.look,
+			...(city.summary ? { summary: city.summary } : {}),
 		});
 	}
 	// A folder the cities did not cover (added a moment ago) is a city of its own.
@@ -220,7 +227,10 @@ async function cities(
 	const repo = await listCities({
 		roots: folders.map((folder) => folder.path),
 	}).catch(() => [] as RepoCity[]);
-	const list = placeCities(folders, repo);
+	const list = placeCities(
+		folders,
+		repo.map((city) => withProjectLook(context, city)),
+	);
 	cachedCities.set(context, { at: Date.now(), list });
 	return list;
 }

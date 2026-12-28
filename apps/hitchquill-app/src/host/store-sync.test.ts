@@ -122,8 +122,14 @@ function contextFor(home: string, chats: Chat[]) {
 			exported.push(sessionId);
 			if (unreadable.has(sessionId))
 				throw new Error("SESSION_STORE_KEY_MISSING");
+			const found = chats.find((item) => item.id === sessionId);
 			return {
-				content: JSON.stringify({ id: sessionId, messages: [], runs: [] }),
+				content: JSON.stringify({
+					id: sessionId,
+					messages: [],
+					runs: [],
+					...(found ? { updatedAt: found.updatedAt } : {}),
+				}),
 			};
 		},
 		async listSubagents() {
@@ -345,6 +351,59 @@ describe("the one store, from a computer", () => {
 		}
 		expect(seqNow()).toBe(deletedAt);
 		await rm(cloudHome, { recursive: true, force: true });
+	});
+
+	it("a chat whose time moved but not its history is not sent again", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const plan = chat("a", "Plan");
+		const { context } = contextFor(home, [plan]);
+		await syncOnce(context);
+		const seq = store.records.get("chat/a")?.seq;
+		const uploads = () =>
+			store.requests.filter((line) => line === "PUT /v1/sync/blob").length;
+		const before = uploads();
+		// Stamped again with nothing new in it (as bringing it in can).
+		plan.updatedAt = "2026-12-24T10:00:00.000Z";
+		await syncOnce(context);
+		plan.updatedAt = "2026-12-25T10:00:00.000Z";
+		await syncOnce(context);
+		expect(store.records.get("chat/a")?.seq).toBe(seq);
+		expect(uploads()).toBe(before);
+	});
+
+	it("keeps a note saved while a pass ran (a chat brought in as it opened)", async () => {
+		const store = fakeStore();
+		let injected = false;
+		const { context, values } = contextFor(home, [chat("a", "Plan")]);
+		setChatCopiesDeps({
+			fetch: (async (url: string, init?: RequestInit) => {
+				if (!injected && init?.method === "PUT" && url.endsWith("/v1/sync")) {
+					injected = true;
+					const saved = (values.get("store.state") ?? {}) as {
+						known?: Record<string, unknown>;
+					};
+					values.set("store.state", {
+						...saved,
+						known: {
+							...(saved.known ?? {}),
+							"chat/opened": { seq: 999, hash: "h:x", at: "t" },
+						},
+					});
+				}
+				return store.fetch(url, init);
+			}) as typeof globalThis.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		await syncOnce(context);
+		const state = values.get("store.state") as {
+			known: Record<string, { seq: number }>;
+		};
+		expect(state.known["chat/opened"]?.seq).toBe(999);
+		expect(state.known["chat/a"]).toBeDefined();
 	});
 
 	it("two places that see a setting differently settle, not rewrite it forever", async () => {

@@ -79,6 +79,8 @@ export class Composer {
 		this.permissionChip = $("permission-chip");
 		this.effort = /** @type {HTMLSelectElement} */ ($("effort"));
 		this.effortRow = $("effort-row");
+		/** Whether someone picked the effort, rather than it being the default. */
+		this.effortChosen = false;
 		this.effortChoices = $("effort-choices");
 		this.makeDefault = /** @type {HTMLButtonElement} */ (
 			$("model-make-default")
@@ -759,7 +761,13 @@ export class Composer {
 		const names = Object.fromEntries(
 			[...this.effort.options].map((option) => [option.value, option.text]),
 		);
-		if (!levels.includes(this.effort.value) && levels.length)
+		// Until someone picks a level (here, or saved for the chat or as the
+		// default), a model starts at Medium where it takes it: the select's
+		// first option, None, is no choice of theirs.
+		if (
+			levels.length &&
+			(!this.effortChosen || !levels.includes(this.effort.value))
+		)
 			this.effort.value = levels.includes("medium")
 				? "medium"
 				: (levels[levels.length - 1] ?? this.effort.value);
@@ -777,6 +785,7 @@ export class Composer {
 						String(level === this.effort.value),
 					);
 					button.addEventListener("click", () => {
+						this.effortChosen = true;
 						this.effort.value = level;
 						for (const other of this.effortChoices.children)
 							other.setAttribute("aria-checked", String(other === button));
@@ -861,6 +870,7 @@ export class Composer {
 		const effort =
 			preferences.effort ||
 			(model === defaults.model ? defaults.effort : undefined);
+		this.effortChosen = Boolean(effort);
 		if (effort) this.effort.value = effort;
 		this.setModel(model);
 		this.setPermission(

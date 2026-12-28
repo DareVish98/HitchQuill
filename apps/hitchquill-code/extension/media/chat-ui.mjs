@@ -2239,8 +2239,49 @@ export function compareModels(a, b) {
 	return String(a.id).localeCompare(String(b.id));
 }
 
-/** Items split into vendor groups, sorted; "auto" stays outside any group. */
-export function groupModels(items = []) {
+/** How much one endpoint of a model is preferred over another serving the
+ * same model: Databricks' own endpoint, then one whose effort levels are
+ * known, then the shortest name. Higher wins. */
+function endpointRank(item) {
+	const id = String(item.id ?? "");
+	return (
+		(/^databricks[-_]/i.test(id) ? 4 : 0) +
+		(Array.isArray(item.efforts) && item.efforts.length ? 2 : 0) +
+		1 / (1 + id.length)
+	);
+}
+
+/**
+ * One row a model. A workspace often serves one model under several
+ * endpoints (its own, and a team's: "databricks-claude-opus-5-5",
+ * "general_use_claude-opus-5-5"), which all read "Opus 5.5". The preferred
+ * endpoint stays, with the others in `aliases`; `current` (the chat's
+ * model) keeps its own endpoint so a chat never changes model by itself.
+ */
+export function uniqueModels(items = [], current = "") {
+	const byName = new Map();
+	for (const item of items) {
+		const name = item.id === "auto" ? "auto" : modelDisplayName(item.id);
+		const key = name && name !== item.id ? name.toLowerCase() : item.id;
+		const list = byName.get(key) ?? [];
+		list.push(item);
+		byName.set(key, list);
+	}
+	const kept = [];
+	for (const list of byName.values()) {
+		const best =
+			list.find((item) => item.id === current) ??
+			[...list].sort((a, b) => endpointRank(b) - endpointRank(a))[0];
+		const aliases = list.filter((item) => item !== best).map((item) => item.id);
+		kept.push(aliases.length ? { ...best, aliases } : best);
+	}
+	return kept;
+}
+
+/** Items split into vendor groups, sorted, one row a model (`uniqueModels`);
+ * "auto" stays outside any group. */
+export function groupModels(items = [], current = "") {
+	items = uniqueModels(items, current);
 	const top = items.filter((item) => item.id === "auto");
 	const grouped = new Map();
 	for (const item of items) {

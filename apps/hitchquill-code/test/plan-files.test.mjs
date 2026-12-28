@@ -13,6 +13,7 @@ import {
 	planSummary,
 	renderMarkdown,
 	setMarkdownImages,
+	uniqueModels,
 } from "../extension/media/chat-ui.mjs";
 
 const root = path.resolve(
@@ -207,6 +208,42 @@ test("models are grouped by vendor and sorted by name, newest version first", ()
 		],
 	);
 	assert.equal(compareModels({ id: "a-1" }, { id: "a-1" }), 0);
+});
+
+test("one row a model when several endpoints serve it", () => {
+	const items = [
+		{ id: "auto" },
+		{ id: "team_dev_claude-opus-5-5" },
+		{ id: "general_use_claude-opus-5-5", efforts: ["low", "high"] },
+		{ id: "databricks-claude-opus-5-5" },
+		{ id: "general_use_claude-haiku-4-5" },
+		{ id: "general_use_claude-haiku-4-5-x", efforts: ["low"] },
+		{ id: "my-custom-endpoint" },
+	];
+	const kept = uniqueModels(items);
+	assert.deepEqual(
+		kept.map((item) => item.id),
+		[
+			"auto",
+			"databricks-claude-opus-5-5",
+			"general_use_claude-haiku-4-5-x",
+			"my-custom-endpoint",
+		],
+	);
+	const opus = kept.find((item) => item.id === "databricks-claude-opus-5-5");
+	assert.deepEqual(opus.aliases.sort(), [
+		"general_use_claude-opus-5-5",
+		"team_dev_claude-opus-5-5",
+	]);
+	// A chat on a team's endpoint keeps it.
+	const { groups } = groupModels(items, "team_dev_claude-opus-5-5");
+	assert.ok(
+		groups[0].items.some((item) => item.id === "team_dev_claude-opus-5-5"),
+	);
+	assert.equal(
+		groups[0].items.filter((item) => /opus/.test(item.id)).length,
+		1,
+	);
 });
 
 test("a plan's local pictures are found, web and inline ones are not", () => {

@@ -11956,7 +11956,10 @@ function modelGroupIsOpen(group, currentGroup) {
 
 /** The models on screen, in order: ungrouped first, then each open group. */
 function visibleModelItems() {
-	const { top, groups } = groupModels(cachedModels ? modelListItems() : []);
+	const { top, groups } = groupModels(
+		cachedModels ? modelListItems() : [],
+		currentModelId,
+	);
 	const currentGroup = groups.find((entry) =>
 		entry.items.some((item) => item.id === currentModelId),
 	)?.group;

@@ -695,7 +695,7 @@ export class Composer {
 			});
 			return node;
 		};
-		const { top, groups } = groupModels(matches);
+		const { top, groups } = groupModels(matches, this.model);
 		const children = top.map(option);
 		for (const entry of groups) {
 			const section = /** @type {HTMLDetailsElement} */ (

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createChatFolder, readChatFolders } from "@shell/chatFolders";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setChatCopiesDeps } from "./chat-copies.js";
-import { syncOnce } from "./store-sync.js";
+import { startStoreSync, syncOnce } from "./store-sync.js";
 import type { HostContext } from "./types.js";
 import { forgetCities } from "./workspace.js";
 
@@ -184,6 +184,37 @@ describe("the one store, from a computer", () => {
 		setChatCopiesDeps({});
 		forgetCities();
 		await rm(home, { recursive: true, force: true });
+	});
+
+	it("a pass that never ends is let go, and syncing carries on", async () => {
+		const store = fakeStore();
+		let calls = 0;
+		const lines: string[] = [];
+		setChatCopiesDeps({
+			// The first read of changes never answers, as a stuck call would.
+			fetch: ((url: string, init?: RequestInit) => {
+				if (url.includes("/v1/sync?")) calls += 1;
+				return calls === 1 && url.includes("/v1/sync?")
+					? new Promise<Response>(() => undefined)
+					: store.fetch(url, init);
+			}) as typeof globalThis.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const { context } = contextFor(home, [chat("a", "Plan")]);
+		const stop = startStoreSync(context, {
+			everyMs: 20,
+			firstMs: 0,
+			limitMs: 100,
+			log: (line) => lines.push(line),
+		});
+		try {
+			await expect
+				.poll(() => store.records.has("chat/a"), { timeout: 4_000 })
+				.toBe(true);
+		} finally {
+			stop();
+		}
+		expect(lines.some((line) => line.includes("ran over"))).toBe(true);
 	});
 
 	it("does nothing at all without a team server", async () => {

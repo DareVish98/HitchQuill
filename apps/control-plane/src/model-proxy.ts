@@ -217,6 +217,12 @@ export function modelUpstreamFromEnvironment(
 
 export type ModelProxyDeps = {
 	upstream: ModelUpstream | undefined;
+	/** A workspace's model calls without a deployment credential: the
+	 * person's own Databricks sign-in (Library, Sign-ins), current now.
+	 * Undefined when they have none that works. */
+	personUpstream?(
+		context: AuthContext,
+	): Promise<{ baseUrl: string; authorization: string } | undefined>;
 	context(request: FastifyRequest): AuthContext;
 	getRun(tenantId: string, runId: string): Promise<RunRecord>;
 	/** Adds to the run's running total of model tokens. */
@@ -263,10 +269,6 @@ export function registerModelProxy(
 				return reply
 					.code(403)
 					.send({ error: "the model proxy is for remote task pods" });
-			if (!deps.upstream)
-				return reply
-					.code(503)
-					.send({ error: "model access for remote tasks is not configured" });
 			const rest = `/${(request.params as { "*": string })["*"] ?? ""}`;
 			const target = classifyModelRequest(request.method, rest);
 			if (!target)
@@ -288,6 +290,27 @@ export function registerModelProxy(
 				if (!run || !["running", "waiting-approval"].includes(run.status))
 					return reply.code(409).send({ error: "the task is not running" });
 			}
+			// The deployment's own credential, else (a workspace) the person's
+			// Databricks sign-in, as their app uses their own.
+			let upstreamFor = deps.upstream;
+			if (!upstreamFor && workspace && deps.personUpstream) {
+				const own = await deps.personUpstream(context).catch(() => undefined);
+				if (!own)
+					return reply.code(401).send({
+						error:
+							"Sign in to Databricks to use models here: Library, Sign-ins, Databricks.",
+						code: "model_sign_in_needed",
+					});
+				upstreamFor = {
+					baseUrl: own.baseUrl,
+					authorization: async () => own.authorization,
+				};
+			}
+			if (!upstreamFor)
+				return reply
+					.code(503)
+					.send({ error: "model access for remote tasks is not configured" });
+			const upstreamUse = upstreamFor;
 			if (deps.modelControls && target.kind !== "list") {
 				const model =
 					target.kind === "describe"
@@ -324,12 +347,12 @@ export function registerModelProxy(
 			const started = Date.now();
 			let upstream: Response;
 			try {
-				upstream = await (deps.upstream.fetch ?? globalThis.fetch)(
-					`${deps.upstream.baseUrl}${rest}${search}`,
+				upstream = await (upstreamUse.fetch ?? globalThis.fetch)(
+					`${upstreamUse.baseUrl}${rest}${search}`,
 					{
 						method: request.method,
 						headers: {
-							authorization: await deps.upstream.authorization(),
+							authorization: await upstreamUse.authorization(),
 							"content-type": String(
 								request.headers["content-type"] ?? "application/json",
 							),

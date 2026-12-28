@@ -104,12 +104,15 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Starts the workspace if it is stopped and waits for its line. */
 async function startCloud() {
-	card("Starting your workspace…", [
-		"Your chats run on the team server, so they keep going when your computer is off.",
-	]);
+	// Running already (most reloads): only connecting, so it says no more.
+	card("Connecting…", []);
 	const began = Date.now();
 	try {
 		let { cloud } = await cloudComputer();
+		if (!cloud?.online)
+			card("Starting your workspace…", [
+				"Your chats run on the team server, so they keep going when your computer is off.",
+			]);
 		if (!cloud?.online && cloud?.workspace?.state !== "starting")
 			await api("/v1/web/workspace/start", { method: "POST" });
 		while (!cloud?.online) {

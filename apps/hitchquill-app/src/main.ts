@@ -29,6 +29,7 @@ import {
 } from "./host/resume-after-update.js";
 import { startScheduled, useScheduledCloud } from "./host/scheduled.js";
 import { appScheduledCloud } from "./host/scheduled-cloud.js";
+import { watchServerModels } from "./host/server-models.js";
 import { SlackBridge } from "./host/slack-bridge.js";
 import { startStoreSync } from "./host/store-sync.js";
 import type { HostContext } from "./host/types.js";
@@ -352,6 +353,7 @@ app.whenReady().then(async () => {
 	// The one store, only with a team server (docs/design/one-store.md), and
 	// the Library kept the same in every place.
 	startStoreSync(context, { log: (message) => console.log(message) });
+	watchServerModels(context);
 	startLibrarySync(context, { log: (message) => console.log(message) });
 	// Scheduled tasks run from launch, not from when the screen first opens.
 	void startScheduled(context).catch((error) =>

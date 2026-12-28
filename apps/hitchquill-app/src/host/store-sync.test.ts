@@ -144,6 +144,12 @@ function contextFor(home: string, chats: Chat[]) {
 			synced.push(sessionId);
 			return {};
 		},
+		async getSession(sessionId: string) {
+			return synced.includes(sessionId) ||
+				chats.some((item) => item.id === sessionId)
+				? { id: sessionId }
+				: undefined;
+		},
 		async deleteSession({ sessionId }: { sessionId: string }) {
 			deleted.push(sessionId);
 			return {};
@@ -570,6 +576,50 @@ describe("the one store, from a computer", () => {
 		await syncOnce(context);
 		expect(values.get("folders")).toEqual([kept]);
 		expect(values.get("store.leftoversTidied")).toBe(true);
+	});
+
+	it("a chat moved to another project elsewhere moves here too, and leaves its old place", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const cloud = contextFor(home, []);
+		(cloud.context as { cloud?: boolean }).cloud = true;
+		store.blobs.set(
+			"chat/run-1",
+			JSON.stringify({ session: JSON.stringify({ id: "x", messages: [] }) }),
+		);
+		const body = {
+			title: "Scheduled: Review sweep · Dec 21",
+			project: "personal",
+			projectName: "Personal",
+			createdAt: "2026-12-21T10:00:00.000Z",
+			updatedAt: "2026-12-21T10:00:00.000Z",
+			blob: "chat/run-1",
+			hash: "h1",
+		};
+		store.write({ kind: "chat", id: "run-1", body, deleted: false, by: "mac" });
+		await syncOnce(cloud.context);
+		expect(cloud.synced).toEqual(["run-1"]);
+		// Filed under its task's project on the computer; its history unchanged.
+		store.write({
+			kind: "project",
+			id: "folder:Atlas",
+			body: { name: "Atlas" },
+			deleted: false,
+			by: "mac",
+		});
+		store.write({
+			kind: "chat",
+			id: "run-1",
+			body: { ...body, project: "folder:Atlas", projectName: "Atlas" },
+			deleted: false,
+			by: "mac",
+		});
+		await syncOnce(cloud.context);
+		expect(cloud.synced).toEqual(["run-1", "run-1"]);
+		expect(cloud.deleted).toContain("run-1");
 	});
 
 	it("brings in another place's chat under its id, and retries one that failed", async () => {

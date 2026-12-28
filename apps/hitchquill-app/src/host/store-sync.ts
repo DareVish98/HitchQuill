@@ -840,6 +840,31 @@ async function bringInAll(
 	return brought;
 }
 
+/** A chat brought in under another project: its old copy here, in any
+ * other folder, deleted (it is listed once, where it now belongs). */
+async function removeChatElsewhere(
+	context: HostContext,
+	sessionId: string,
+	keep: string,
+): Promise<void> {
+	const seen = new Set<string>([keep]);
+	for (const city of await cityPlaces(context))
+		for (const root of city.roots) {
+			if (seen.has(root)) continue;
+			seen.add(root);
+			const client = await context.client(root).catch(() => undefined);
+			if (!client) continue;
+			const here = await client.getSession(sessionId).catch(() => undefined);
+			if (!here) continue;
+			await client.deleteSession({ sessionId }).catch(() => undefined);
+			const layout = readChatFolders(city.primary || root);
+			if (layout.membership[sessionId]) {
+				delete layout.membership[sessionId];
+				writeChatFolders(city.primary || root, layout);
+			}
+		}
+}
+
 /** A sidebar folder deleted elsewhere, taken out wherever it is here. Its
  * chats are no longer filed in it and its folders move up a level. */
 async function removeFolderHere(
@@ -994,7 +1019,13 @@ async function apply(
 		const client = await context.client(place.root);
 		const blobHash = body.hash;
 		// Its history here is this one already (sent from here, or brought).
-		const haveIt = known?.hash.split(":")[1] === blobHash;
+		// Moved to another project elsewhere: brought in where that project's
+		// chats live here, and taken out of where it was.
+		const movedFrom =
+			known?.p && known.p !== body.project && known.hash !== "deleted"
+				? known.p
+				: undefined;
+		const haveIt = !movedFrom && known?.hash.split(":")[1] === blobHash;
 		let brought: string | undefined;
 		if (!haveIt) {
 			const { content } = await ownServer<{ content: string }>(
@@ -1024,6 +1055,7 @@ async function apply(
 					if (/^[A-Za-z0-9._-]{1,120}$/.test(name))
 						await writeFile(join(dir, name), text);
 			}
+			if (movedFrom) await removeChatElsewhere(context, record.id, place.root);
 			context.send("chat.synced", { folder: place.root, sessionId: record.id });
 		}
 		const layout = readChatFolders(place.layoutRoot);

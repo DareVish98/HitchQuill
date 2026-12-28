@@ -123,7 +123,10 @@ export async function startAccount(screenContext) {
 				sessionId: message.open.sessionId,
 				...(message.open.folder ? { folder: message.open.folder } : {}),
 			});
-		if (message.databricksNeeded) databricksNeeded(message.databricksNeeded);
+		if (message.serverModelsNeeded)
+			serverModelsNeeded(message.serverModelsNeeded.host);
+		else if (message.databricksNeeded)
+			databricksNeeded(message.databricksNeeded);
 	});
 	followRuns(ctx, {
 		settings: () => status?.notifications,
@@ -228,6 +231,52 @@ function showPairing(screenContext) {
 }
 
 let askedDatabricks = false;
+let askedServerModels = false;
+/** The team server has no Databricks sign-in of this person's: the browser
+ * (and cloud tasks) cannot use models. The app signs one in for it; a
+ * browser tab says where that happens. */
+function serverModelsNeeded(host) {
+	if (askedServerModels) return;
+	askedServerModels = true;
+	const tab = inBrowserTab();
+	addNotice(
+		tab
+			? "Sign in to Databricks to use models here. Open HitchQuill on your computer: it asks you to, or go to Library, Sign-ins, Databricks."
+			: "Use your Databricks models in the browser too: sign in to Databricks once for the team server.",
+		{
+			tone: "warning",
+			source: "Databricks",
+			popup: true,
+			sticky: true,
+			actions: tab
+				? []
+				: [
+						{
+							label: "Sign in",
+							run: async () => {
+								tell("Finish signing in to Databricks in your browser.", {
+									source: "Databricks",
+								});
+								const answer = await context()
+									.request("account.serverModelsSignIn", { host: host ?? "" })
+									.catch((error) => ({ error: error.message }));
+								if (answer?.error) {
+									askedServerModels = false;
+									tell(`Databricks sign-in did not finish. ${answer.error}`, {
+										tone: "warning",
+										source: "Databricks",
+									});
+								} else
+									tell("The browser can use your models now.", {
+										source: "Databricks",
+									});
+							},
+						},
+					],
+		},
+	);
+}
+
 function databricksNeeded(reason) {
 	if (askedDatabricks) return;
 	askedDatabricks = true;

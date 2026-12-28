@@ -36,6 +36,7 @@ import { signInHandlers, signInsData } from "./library-signins.js";
 import { skillHandlers, skillsData } from "./library-skills.js";
 import { slackHandlers } from "./library-slack.js";
 import { usageData, usageHandlers } from "./library-usage.js";
+import { serverModelHandlers } from "./server-models.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
 /** What the shell shows when Sign-ins cannot be used here. */
@@ -249,6 +250,7 @@ const own: Handlers = {
 
 export const libraryHandlers: Handlers = {
 	...signInHandlers,
+	...serverModelHandlers,
 	...historyHandlers,
 	...skillHandlers,
 	...connectorHandlers,

@@ -68,7 +68,14 @@ type Known = {
 	/** A chat: its project, so a project that can't be read now never has
 	 * its chats taken for deleted. */
 	p?: string;
+	/** A kind not applied from elsewhere yet (task, task-run, setting): what
+	 * this place last sent, so it sends only its own changes, never because
+	 * another place's copy differs (the two would rewrite it forever). */
+	mine?: string;
 };
+
+/** Kept in the store, not yet applied where they arrive (one-store.md, step 3). */
+const OWN_CHANGES_ONLY = new Set<Kind>(["task", "task-run", "setting"]);
 type State = {
 	cursor: number;
 	known: Record<string, Known>;
@@ -484,12 +491,23 @@ async function sendAll(
 					continue;
 				}
 			}
+		} else if (OWN_CHANGES_ONLY.has(record.kind)) {
+			if (known?.mine === hash) continue;
+			// Brought in as it is here (first pass after this rule): ours too.
+			if (known && known.mine === undefined && known.hash === hash) {
+				known.mine = hash;
+				continue;
+			}
 		} else if (known?.hash === hash) continue;
 		batch.push({
 			kind: record.kind,
 			id: record.id,
 			body,
-			...(known ? { ifSeq: known.seq } : {}),
+			// Not applied elsewhere: the last change wins, so a copy written
+			// elsewhere since is never a reason to send it again and again.
+			...(known && !OWN_CHANGES_ONLY.has(record.kind)
+				? { ifSeq: known.seq }
+				: {}),
 			hash,
 			...(record.chat
 				? {
@@ -512,6 +530,8 @@ async function sendAll(
 		const [kind, ...rest] = key.split("/");
 		if (!complete.has(kind as Kind)) continue;
 		if (kind === "chat" && (!known.p || unreadable.has(known.p))) continue;
+		// Only what this place sent: another place's task is not ours to delete.
+		if (OWN_CHANGES_ONLY.has(kind as Kind) && !known.mine) continue;
 		batch.push({
 			kind: kind as Kind,
 			id: rest.join("/"),
@@ -551,6 +571,9 @@ async function sendAll(
 					hash: item.hash,
 					...(item.at ? { at: item.at } : {}),
 					...(item.p ? { p: item.p } : {}),
+					...(OWN_CHANGES_ONLY.has(item.kind) && item.hash !== "deleted"
+						? { mine: item.hash }
+						: {}),
 				};
 				sent += 1;
 			} else if (result.stale) {
@@ -748,6 +771,7 @@ async function apply(
 			hash,
 			...(at ? { at } : {}),
 			...(p ? { p } : {}),
+			...(known?.mine ? { mine: known.mine } : {}),
 		};
 	};
 	if (record.kind === "folder") {

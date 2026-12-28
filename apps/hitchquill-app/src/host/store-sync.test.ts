@@ -254,6 +254,38 @@ describe("the one store, from a computer", () => {
 		expect(store.records.has("chat/old")).toBe(true);
 	});
 
+	it("two places that see a setting differently settle, not rewrite it forever", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const mac = contextFor(home, []);
+		const cloudHome = await mkdtemp(join(tmpdir(), "hq-store-cloud-"));
+		const cloud = contextFor(cloudHome, []);
+		(cloud.context as { cloud?: boolean }).cloud = true;
+		mac.values.set("automation", { level: "ask" });
+		cloud.values.set("automation", { level: "auto" });
+		const seqNow = () => store.records.get("setting/automation")?.seq;
+		for (let round = 0; round < 2; round++) {
+			await syncOnce(mac.context);
+			await syncOnce(cloud.context);
+		}
+		const settled = seqNow();
+		for (let round = 0; round < 3; round++) {
+			await syncOnce(mac.context);
+			await syncOnce(cloud.context);
+		}
+		expect(seqNow()).toBe(settled);
+		// A change of its own still goes.
+		mac.values.set("automation", { level: "never" });
+		await syncOnce(mac.context);
+		expect(store.records.get("setting/automation")?.body).toEqual({
+			value: { level: "never" },
+		});
+		await rm(cloudHome, { recursive: true, force: true });
+	});
+
 	it("in the cloud, drops the empty folders the old copies left, once", async () => {
 		const store = fakeStore();
 		setChatCopiesDeps({

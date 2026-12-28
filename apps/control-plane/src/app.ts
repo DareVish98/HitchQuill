@@ -5430,6 +5430,31 @@ export function createApp(
 
 	registerModelProxy(app, {
 		upstream: modelUpstream,
+		personUpstream: async (context) => {
+			if (!cloudConnections) return undefined;
+			const own = (
+				await cloudConnections.list(context.tenantId, context.userId)
+			)
+				.filter((row) => row.kind === "databricks" && row.status === "active")
+				.sort((a, b) =>
+					String(b.lastUsedAt ?? b.createdAt).localeCompare(
+						String(a.lastUsedAt ?? a.createdAt),
+					),
+				);
+			for (const row of own) {
+				const token = await cloudConnections.accessToken(
+					context.tenantId,
+					row.id,
+					{ actor: context.userId, purpose: "workspace" },
+				);
+				if (token.ok && token.host.startsWith("https://"))
+					return {
+						baseUrl: token.host.replace(/\/+$/, ""),
+						authorization: `Bearer ${token.token}`,
+					};
+			}
+			return undefined;
+		},
 		context: (request) => requiredAuth(requestAuth, request),
 		workspaceRunning: (context) => workspaces.tokenValid(context),
 		getRun: (tenantId, runId) => operationalStore.getRun(tenantId, runId),

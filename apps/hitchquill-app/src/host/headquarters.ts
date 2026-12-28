@@ -72,6 +72,7 @@ import {
 	groupsOf,
 	worldBridges,
 } from "./headquarters-world.js";
+import { withProjectLook } from "./project-looks.js";
 import { scheduledService } from "./scheduled.js";
 import { projectStoodFor } from "./store-sync.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
@@ -224,12 +225,15 @@ async function cities(context: HostContext, fresh = false): Promise<City[]> {
 		const folders = await context.folders();
 		const home = folders.find((folder) => folder.home)?.path;
 		const allowed = new Set(folders.map((folder) => folder.path));
-		const found = await sources.listCities({
-			roots: folders.map((folder) => folder.path),
-			looks:
-				context.settings.get<Record<string, unknown>>(CITY_LOOKS_KEY) ?? {},
-			clean: cleanCityLook,
-		});
+		const looks =
+			context.settings.get<Record<string, unknown>>(CITY_LOOKS_KEY) ?? {};
+		const found = (
+			await sources.listCities({
+				roots: folders.map((folder) => folder.path),
+				looks,
+				clean: cleanCityLook,
+			})
+		).map((city) => withProjectLook(context, city, Boolean(looks[city.key])));
 		// The Personal folder is Personal, not a second city of its own: a
 		// plain folder (no repository) that only holds it is left out.
 		const list = found.filter(
@@ -966,7 +970,15 @@ export async function worldView(
 			),
 		],
 	});
-	save(context, ISLANDS_KEY, plots);
+	// Cities another place has and this one does not keep their plots: the
+	// islands are shared (store-sync.ts), and dropping them here would move
+	// them there.
+	const kept = currentLayout
+		? (context.settings.get<Record<string, IslandPlot>>(ISLANDS_KEY) ?? {})
+		: {};
+	const islands = { ...kept, ...plots };
+	if (JSON.stringify(islands) !== JSON.stringify(kept))
+		save(context, ISLANDS_KEY, islands);
 	if (!currentLayout) save(context, LAYOUT_KEY, LAYOUT_VERSION);
 	const counted = await Promise.all(
 		list.map(async (city) => {

@@ -286,6 +286,84 @@ describe("the one store, from a computer", () => {
 		await rm(cloudHome, { recursive: true, force: true });
 	});
 
+	it("a setting changed in one place is there in the other; the computer's own wins the first time", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const mac = contextFor(home, []);
+		const cloudHome = await mkdtemp(join(tmpdir(), "hq-store-cloud-"));
+		const cloud = contextFor(cloudHome, []);
+		(cloud.context as { cloud?: boolean }).cloud = true;
+		const islands = "hitchquill.headquarters.islands";
+		cloud.values.set(islands, { personal: { x: 0, y: 0 } });
+		await syncOnce(cloud.context);
+		mac.values.set(islands, { personal: { x: 2, y: 3 } });
+		for (let round = 0; round < 2; round++) {
+			await syncOnce(mac.context);
+			await syncOnce(cloud.context);
+		}
+		expect(mac.values.get(islands)).toEqual({ personal: { x: 2, y: 3 } });
+		expect(cloud.values.get(islands)).toEqual({ personal: { x: 2, y: 3 } });
+		// Then the latest change wins, either way.
+		cloud.values.set(islands, { personal: { x: 5, y: 5 } });
+		await syncOnce(cloud.context);
+		await syncOnce(mac.context);
+		expect(mac.values.get(islands)).toEqual({ personal: { x: 5, y: 5 } });
+		const settled = store.records.get(`setting/${islands}`)?.seq;
+		for (let round = 0; round < 3; round++) {
+			await syncOnce(mac.context);
+			await syncOnce(cloud.context);
+		}
+		expect(store.records.get(`setting/${islands}`)?.seq).toBe(settled);
+		await rm(cloudHome, { recursive: true, force: true });
+	});
+
+	it("work across cities from two places is merged, and settles", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const mac = contextFor(home, []);
+		const cloudHome = await mkdtemp(join(tmpdir(), "hq-store-cloud-"));
+		const cloud = contextFor(cloudHome, []);
+		(cloud.context as { cloud?: boolean }).cloud = true;
+		const log = "hitchquill.headquarters.collaborations";
+		mac.values.set(log, {
+			"a>b": { count: 3, lastAt: 30, chats: [{ threadId: "t1", at: 30 }] },
+		});
+		cloud.values.set(log, {
+			"a>b": { count: 1, lastAt: 40, chats: [{ threadId: "t2", at: 40 }] },
+			"b>c": { count: 2, lastAt: 10, chats: [] },
+		});
+		for (let round = 0; round < 3; round++) {
+			await syncOnce(cloud.context);
+			await syncOnce(mac.context);
+		}
+		const want = {
+			"a>b": {
+				count: 3,
+				lastAt: 40,
+				chats: [
+					{ threadId: "t2", at: 40 },
+					{ threadId: "t1", at: 30 },
+				],
+			},
+			"b>c": { count: 2, lastAt: 10, chats: [] },
+		};
+		expect(mac.values.get(log)).toEqual(want);
+		expect(cloud.values.get(log)).toEqual(want);
+		const settled = store.records.get(`setting/${log}`)?.seq;
+		for (let round = 0; round < 3; round++) {
+			await syncOnce(mac.context);
+			await syncOnce(cloud.context);
+		}
+		expect(store.records.get(`setting/${log}`)?.seq).toBe(settled);
+		await rm(cloudHome, { recursive: true, force: true });
+	});
+
 	it("in the cloud, drops the empty folders the old copies left, once", async () => {
 		const store = fakeStore();
 		setChatCopiesDeps({

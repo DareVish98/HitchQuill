@@ -3357,9 +3357,14 @@ function parseModels(
 					: typeof config.served_entities === "object"
 						? { state: "configured" }
 						: {}),
+				// Databricks gives every chat endpoint a task. One without (a
+				// custom model: an agent, embeddings, speech) is not a chat model.
 				...(typeof item.task === "string"
 					? { supportsChat: item.task === "llm/v1/chat" }
-					: {}),
+					: profile.kind === "databricks" &&
+							profile.apiMode === "serving-endpoints"
+						? { supportsChat: false }
+						: {}),
 				...knownModelLimits(id),
 				...(discoveredContext || discoveredOutput
 					? {

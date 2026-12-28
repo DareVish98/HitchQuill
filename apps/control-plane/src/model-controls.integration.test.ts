@@ -115,6 +115,13 @@ suite("PostgreSQL model controls", () => {
 		await store.ingest(used, event("a", "databricks-claude-opus-5-5"));
 		await store.ingest(used, event("b", "databricks-claude-opus-5-5"));
 		await store.ingest(used, event("c", "team_gpt-5_6-sol"));
+		// A tool call is not a model call, and "unknown" is no model.
+		await store.ingest(used, {
+			...event("d", "databricks-claude-opus-5-5"),
+			toolId: "readFile",
+			featureKind: "tool",
+		});
+		await store.ingest(used, event("e", "unknown"));
 		const catalog = await controls.catalog(used);
 		expect(catalog.map((item) => item.group)).toEqual(["anthropic", "openai"]);
 		expect(catalog[0]).toMatchObject({ calls: 2 });

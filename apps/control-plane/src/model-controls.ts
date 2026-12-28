@@ -190,7 +190,8 @@ export class PostgresModelControls implements ModelControlsRepository {
 			        count(*)::int AS calls, max(occurred_at) AS last_used
 			 FROM usage_events
 			 WHERE tenant_id=$1 AND occurred_at > now() - interval '90 days'
-			   AND model_id IS NOT NULL AND model_id <> ''
+			   AND feature_kind IS NULL
+			   AND model_id IS NOT NULL AND model_id NOT IN ('', 'unknown')
 			 GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 500`,
 			[tenantId],
 		);

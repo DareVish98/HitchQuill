@@ -8659,6 +8659,14 @@ export class AgentServer {
 				}
 				if (event.type === "reasoning") reasoningText += event.text;
 				if (event.type === "text") {
+					// Text, then thinking, then more text: the first text is a
+					// message of its own, so the reply after the thinking is shown
+					// after it (appended to the first, it sat before the thinking
+					// and was folded into the steps once the chat was reopened).
+					if (assistantText && reasoningText.trim().length >= 40) {
+						await writeAssistant({ content: assistantText });
+						assistantText = "";
+					}
 					await persistReasoning();
 					assistantText += event.text;
 					draft.update(assistantText);

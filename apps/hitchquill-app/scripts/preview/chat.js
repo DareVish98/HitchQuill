@@ -1321,10 +1321,11 @@ export const chatHandlers = {
 	// What the provider says each model takes, asked when it's picked.
 	"chat.modelEfforts": (/** @type {any} */ input) => ({
 		efforts:
-			input.model === "deterministic-fake" ||
-			String(input.model).startsWith("databricks-claude")
+			input.model === "deterministic-fake"
 				? ["low", "medium", "high", "xhigh", "max"]
-				: [],
+				: String(input.model).startsWith("databricks-claude")
+					? ["none", "low", "medium", "high", "xhigh", "max"]
+					: [],
 	}),
 	"chat.setDefaults": (/** @type {any} */ input) => {
 		chatDefaults = {

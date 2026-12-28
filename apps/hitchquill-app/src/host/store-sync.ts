@@ -236,26 +236,57 @@ type Engine = {
 };
 const engines = new WeakMap<HostContext, Engine>();
 
+/** Longest a pass may hold the engine. A pass that never ends (a call
+ * here that never answers) would otherwise stop every pass after it, so
+ * nothing is sent or brought in again until the app restarts. */
+export const PASS_LIMIT_MS = 10 * 60_000;
+
+/** Runs one pass unless one is running. Past PASS_LIMIT_MS the engine is
+ * let go, so the next pass can start. */
+function runPass(
+	context: HostContext,
+	engine: Engine,
+	log?: (message: string) => void,
+	limitMs = PASS_LIMIT_MS,
+): void {
+	if (engine.busy) return;
+	engine.busy = true;
+	let done = false;
+	const release = () => {
+		if (done) return;
+		done = true;
+		clearTimeout(limit);
+		engine.busy = false;
+	};
+	const limit = setTimeout(() => {
+		log?.(
+			`[store] a pass ran over ${Math.round(limitMs / 1000)}s; starting afresh`,
+		);
+		release();
+	}, limitMs);
+	(limit as { unref?: () => void }).unref?.();
+	void syncOnce(context, log)
+		.catch((error) => log?.(`[store] ${String(error)}`))
+		.finally(release);
+}
+
 /**
  * Starts sending and bringing in, every `everyMs` and when nudged. Returns
  * the stop. Does nothing until the app has a team server.
  */
 export function startStoreSync(
 	context: HostContext,
-	options: { everyMs?: number; log?: (message: string) => void } = {},
+	options: {
+		everyMs?: number;
+		firstMs?: number;
+		limitMs?: number;
+		log?: (message: string) => void;
+	} = {},
 ): () => void {
 	const engine: Engine = { busy: false };
 	engines.set(context, engine);
-	const tick = () => {
-		if (engine.busy) return;
-		engine.busy = true;
-		void syncOnce(context, options.log)
-			.catch((error) => options.log?.(`[store] ${String(error)}`))
-			.finally(() => {
-				engine.busy = false;
-			});
-	};
-	const first = setTimeout(tick, 3_000);
+	const tick = () => runPass(context, engine, options.log, options.limitMs);
+	const first = setTimeout(tick, options.firstMs ?? 3_000);
 	const every = setInterval(tick, options.everyMs ?? 15_000);
 	(first as { unref?: () => void }).unref?.();
 	(every as { unref?: () => void }).unref?.();
@@ -277,13 +308,7 @@ export function nudgeStoreSync(
 	if (engine.timer) clearTimeout(engine.timer);
 	engine.timer = setTimeout(() => {
 		engine.timer = undefined;
-		if (engine.busy) return;
-		engine.busy = true;
-		void syncOnce(context, log)
-			.catch((error) => log?.(`[store] ${String(error)}`))
-			.finally(() => {
-				engine.busy = false;
-			});
+		runPass(context, engine, log);
 	}, 1_000);
 	(engine.timer as { unref?: () => void }).unref?.();
 }

@@ -474,6 +474,17 @@ async function localRecords(
 	return { records: out, complete, unreadable, standIns };
 }
 
+/** Chats this run has tried to send, per host. */
+const tried = new WeakMap<HostContext, Set<string>>();
+function triedThisRun(context: HostContext): Set<string> {
+	let set = tried.get(context);
+	if (!set) {
+		set = new Set();
+		tried.set(context, set);
+	}
+	return set;
+}
+
 async function sendAll(
 	context: HostContext,
 	state: State,
@@ -515,10 +526,17 @@ async function sendAll(
 				body = sentBody;
 			} else {
 				const updatedAt = record.chat.updatedAt;
-				if (state.unsendable?.[record.id] === updatedAt) {
+				// Tried again once it changes, and once each run: what stopped
+				// it (a history key that was missing) may be fixed since.
+				const tried = triedThisRun(context);
+				if (
+					state.unsendable?.[record.id] === updatedAt &&
+					tried.has(record.id)
+				) {
 					unsendable[record.id] = updatedAt;
 					continue;
 				}
+				tried.add(record.id);
 				const made = await sendChatBlob(
 					context,
 					record.chat.root,
@@ -580,6 +598,9 @@ async function sendAll(
 		if (kind === "chat" && (!known.p || unreadable.has(known.p))) continue;
 		// Only what this place sent: another place's task is not ours to delete.
 		if (OWN_CHANGES_ONLY.has(kind as Kind) && !known.mine) continue;
+		// A project another place sent is not this place's to delete because
+		// it has no folder of it: that place would only send it back.
+		if (kind === "project" && !known.mine) continue;
 		batch.push({
 			kind: kind as Kind,
 			id: rest.join("/"),
@@ -619,7 +640,8 @@ async function sendAll(
 					hash: item.hash,
 					...(item.at ? { at: item.at } : {}),
 					...(item.p ? { p: item.p } : {}),
-					...(OWN_CHANGES_ONLY.has(item.kind) && item.hash !== "deleted"
+					...((OWN_CHANGES_ONLY.has(item.kind) || item.kind === "project") &&
+					item.hash !== "deleted"
 						? { mine: item.hash }
 						: {}),
 				};
@@ -933,9 +955,15 @@ async function apply(
 		);
 		return true;
 	}
+	// A deletion is remembered as one: otherwise this place takes the record
+	// for gone since it was brought in and sends the deletion back, and two
+	// places pass it to and fro for ever.
+	if (record.deleted) {
+		remember("deleted");
+		return false;
+	}
 	if (record.kind === "project") {
 		remember(sha(stable(record.body)));
-		if (record.deleted) return false;
 		const before = JSON.stringify(
 			context.settings.get<Record<string, unknown>>("store.projectLooks")?.[
 				record.id

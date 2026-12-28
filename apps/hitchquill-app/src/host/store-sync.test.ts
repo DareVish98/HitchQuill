@@ -213,6 +213,8 @@ describe("the one store, from a computer", () => {
 				.toBe(true);
 		} finally {
 			stop();
+			// A pass under way finishes before the next test changes the server.
+			await new Promise((resolve) => setTimeout(resolve, 300));
 		}
 		expect(lines.some((line) => line.includes("ran over"))).toBe(true);
 	});
@@ -283,6 +285,66 @@ describe("the one store, from a computer", () => {
 		await syncOnce(context);
 		expect(exported).toEqual(["old"]);
 		expect(store.records.has("chat/old")).toBe(true);
+	});
+
+	it("tries a chat that could not be read again after a restart, its key back", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const old = chat("old", "Lost key");
+		const before = contextFor(home, [old]);
+		before.unreadable.add("old");
+		await syncOnce(before.context);
+		expect(store.records.has("chat/old")).toBe(false);
+		// The app starts again with the key back; the chat itself is unchanged.
+		const after = contextFor(home, [old]);
+		for (const [key, value] of before.values) after.values.set(key, value);
+		await syncOnce(after.context);
+		expect(after.exported).toEqual(["old"]);
+		expect(store.records.has("chat/old")).toBe(true);
+	});
+
+	it("a project deleted elsewhere is not passed to and fro", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const mac = contextFor(home, []);
+		const cloudHome = await mkdtemp(join(tmpdir(), "hq-store-cloud-"));
+		const cloud = contextFor(cloudHome, []);
+		(cloud.context as { cloud?: boolean }).cloud = true;
+		// A third place's project, which neither of these has a folder of.
+		store.write({
+			kind: "project",
+			id: "folder:Atlas",
+			body: { name: "Atlas" },
+			deleted: false,
+			by: "studio",
+		});
+		const seqNow = () => store.records.get("project/folder:Atlas")?.seq;
+		for (let round = 0; round < 2; round++) {
+			await syncOnce(mac.context);
+			await syncOnce(cloud.context);
+		}
+		// Not theirs to delete.
+		expect(store.records.get("project/folder:Atlas")?.deleted).toBe(false);
+		store.write({
+			kind: "project",
+			id: "folder:Atlas",
+			body: null,
+			deleted: true,
+			by: "studio",
+		});
+		const deletedAt = seqNow();
+		for (let round = 0; round < 3; round++) {
+			await syncOnce(mac.context);
+			await syncOnce(cloud.context);
+		}
+		expect(seqNow()).toBe(deletedAt);
+		await rm(cloudHome, { recursive: true, force: true });
 	});
 
 	it("two places that see a setting differently settle, not rewrite it forever", async () => {

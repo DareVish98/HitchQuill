@@ -71,7 +71,9 @@ export function vimKey(
 	text: string | undefined,
 	key: { name?: string; ctrl?: boolean; meta?: boolean },
 ): VimResult {
-	if (key.ctrl || key.meta) return "pass";
+	// Node's readline reports a lone Esc with meta set, so only a meta key
+	// other than Esc (Alt-x) is left alone.
+	if (key.ctrl || (key.meta && key.name !== "escape")) return "pass";
 	if (state.mode === "insert") {
 		if (key.name !== "escape") return "pass";
 		state.mode = "normal";

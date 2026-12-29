@@ -59,6 +59,15 @@ describe("vim mode", () => {
 		expect(editor.value).toBe(" bug");
 	});
 
+	it("takes Esc as readline reports it, with meta set", () => {
+		const { editor, state } = setup("hello");
+		expect(
+			vimKey(editor, state, "\u001b", { name: "escape", meta: true }),
+		).toBe("handled");
+		expect(state.mode).toBe("normal");
+		expect(vimKey(editor, state, "x", { name: "x", meta: true })).toBe("pass");
+	});
+
 	it("passes Enter through in normal mode so it still sends", () => {
 		const { editor, state, esc } = setup("go");
 		esc();

@@ -123,6 +123,7 @@ export async function startAccount(screenContext) {
 				sessionId: message.open.sessionId,
 				...(message.open.folder ? { folder: message.open.folder } : {}),
 			});
+		if (message.databricksSignedIn) databricksSignedIn();
 		if (message.serverModelsNeeded)
 			serverModelsNeeded(message.serverModelsNeeded.host);
 		else if (message.databricksNeeded)
@@ -232,6 +233,25 @@ function showPairing(screenContext) {
 }
 
 let askedDatabricks = false;
+/** The "sign in to Databricks" notice on screen, taken away once signed in. */
+/** @type {number | undefined} */
+let databricksNotice;
+/** A Databricks sign-in under way: a model call that fails meanwhile (still
+ * with the old sign-in) asks for nothing new. */
+let signingInToDatabricks = false;
+/** When it last signed in: a call that was already under way can still fail
+ * with the old sign-in for a moment, and that is not asked about again. */
+let databricksSignedInAt = 0;
+const SIGNED_IN_GRACE_MS = 60_000;
+
+/** Signed in to Databricks (from here, the Library, anywhere): the notice
+ * asking for it goes, and a later expiry asks again. */
+function databricksSignedIn() {
+	removeNotice(databricksNotice);
+	databricksNotice = undefined;
+	askedDatabricks = false;
+	databricksSignedInAt = Date.now();
+}
 let askedServerModels = false;
 /** The team server has no Databricks sign-in of this person's: the browser
  * (and cloud tasks) cannot use models. The app signs one in for it; a
@@ -330,7 +350,12 @@ async function browserDatabricksSignIn(needed = false) {
 }
 
 function databricksNeeded(reason) {
-	if (askedDatabricks) return;
+	if (
+		askedDatabricks ||
+		signingInToDatabricks ||
+		Date.now() - databricksSignedInAt < SIGNED_IN_GRACE_MS
+	)
+		return;
 	askedDatabricks = true;
 	const text =
 		reason === "expired"
@@ -345,7 +370,8 @@ function databricksNeeded(reason) {
 		void browserDatabricksSignIn(true);
 		return;
 	}
-	addNotice(text, {
+	removeNotice(databricksNotice);
+	databricksNotice = addNotice(text, {
 		tone: "warning",
 		source: "Databricks",
 		popup: true,
@@ -358,19 +384,26 @@ function databricksNeeded(reason) {
 }
 
 export async function signInToDatabricks() {
-	askedDatabricks = false;
+	if (signingInToDatabricks) return;
+	signingInToDatabricks = true;
+	removeNotice(databricksNotice);
+	databricksNotice = undefined;
 	tell("Finish signing in to Databricks in your browser.", {
 		source: "Databricks",
 	});
 	try {
 		await context().request("account.databricksSignIn");
+		databricksSignedIn();
 		tell("Signed in to Databricks.", { source: "Databricks" });
 	} catch (error) {
+		askedDatabricks = false;
 		tell(`Databricks sign-in did not finish. ${error.message}`, {
 			tone: "warning",
 			source: "Databricks",
 			actions: [{ label: "Try again", run: () => signInToDatabricks() }],
 		});
+	} finally {
+		signingInToDatabricks = false;
 	}
 }
 

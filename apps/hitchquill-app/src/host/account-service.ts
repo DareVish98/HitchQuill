@@ -468,6 +468,8 @@ export class AccountService {
 				databricksAuth: "oauth-user",
 			});
 		await this.restartDaemons();
+		// Wherever it was started from, a notice asking for it can go now.
+		this.context.send("account", { databricksSignedIn: true });
 		this.context.send("account", { change: "status" });
 	}
 

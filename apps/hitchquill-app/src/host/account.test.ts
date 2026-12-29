@@ -441,7 +441,7 @@ describe("account requests", () => {
 	});
 
 	it("signs in to Databricks and hands the sign-in to the daemons", async () => {
-		const { call, client, store, values } = setup();
+		const { call, client, store, values, sent } = setup();
 		await expect(call("account.databricksSignIn")).rejects.toThrow(
 			"workspace URL",
 		);
@@ -459,6 +459,9 @@ describe("account requests", () => {
 			databricksAuth: "oauth-user",
 		});
 		expect(client.calls).toContainEqual(["databricks", "db-refresh"]);
+		// The page takes down its "sign in again" notice, wherever the
+		// sign-in was started from.
+		expect(sent).toContainEqual({ topic: "account", databricksSignedIn: true });
 	});
 
 	it("copies support details and sends feedback only when signed in", async () => {

@@ -19,7 +19,15 @@ import {
 	liveRows,
 	parseToolLine,
 } from "./tui/view.js";
-import { flatEntry, LineEditor, toolLine, toolTarget } from "./tui.js";
+import {
+	flatEntry,
+	LineEditor,
+	shellArg,
+	shellLine,
+	summarizeToolResult,
+	toolLine,
+	toolTarget,
+} from "./tui.js";
 
 const plain = palette(false);
 const colour = palette(true);
@@ -414,5 +422,50 @@ describe("the screen", () => {
 			writes[1]?.startsWith("\u001b[?2026h\u001b[?25l\r\u001b[1A\u001b[J"),
 		).toBe(true);
 		expect(screen.height).toBe(1);
+	});
+
+	it("rewrites only the rows that changed, and nothing when none did", () => {
+		const writes: string[] = [];
+		const screen = new LiveScreen({ write: (text) => writes.push(text) });
+		screen.draw([], ["spin 1", "box", "prompt"], { row: 2, column: 2 });
+		screen.draw([], ["spin 2", "box", "prompt"], { row: 2, column: 2 });
+		// Up two rows to the spinner, rewrite it, back down to the prompt.
+		expect(writes[1]).toContain("\u001b[2A\r\u001b[2Kspin 2");
+		expect(writes[1]).not.toContain("box");
+		expect(writes[1]).toContain("\u001b[2B\r\u001b[2C");
+		screen.draw([], ["spin 2", "box", "prompt"], { row: 2, column: 2 });
+		expect(writes).toHaveLength(2);
+	});
+});
+
+describe("tool results and commands", () => {
+	it("says what an edit saved instead of its change record", () => {
+		const record = JSON.stringify({
+			id: "f42598fd",
+			checkpointId: "d9f1e98e-c68a-4c34",
+			files: [{ path: "calc.py", before: "a", after: "b", beforeHash: "x" }],
+		});
+		expect(summarizeToolResult(record)).toBe(
+			"Saved calc.py · checkpoint d9f1e98e, /undo reverts it",
+		);
+		expect(
+			summarizeToolResult(
+				JSON.stringify({ files: [{ path: "/work/repo/src/a.ts" }] }),
+				"/work/repo",
+			),
+		).toBe("Saved src/a.ts");
+		expect(summarizeToolResult("plain output")).toBe("plain output");
+		expect(summarizeToolResult('{"ok":true}')).toBe('{"ok":true}');
+	});
+
+	it("keeps the quotes a command needs", () => {
+		expect(
+			shellLine("python3", ["-c", "from calc import add; print(add(2, 3))"]),
+		).toBe("python3 -c 'from calc import add; print(add(2, 3))'");
+		expect(shellLine("git", ["log", "--oneline", "-3"])).toBe(
+			"git log --oneline -3",
+		);
+		expect(shellArg("it's")).toBe("'it'\\''s'");
+		expect(shellArg("")).toBe("''");
 	});
 });

@@ -24,6 +24,7 @@ import {
 	HitchQuillApiError,
 	isLiveStatus,
 } from "@hitchquill/sdk";
+import { bundledApp, versionLine } from "./bundle.js";
 import {
 	CLOUD_NEEDS_PROJECT,
 	chooseCloudMcpServers,
@@ -168,6 +169,7 @@ export function applyClaudeStyleArguments(
 export function updateReport(
 	entryUrl: string,
 	version: string,
+	read?: (path: string) => string,
 ): {
 	supported: false;
 	version: string;
@@ -175,15 +177,19 @@ export function updateReport(
 	reason: string;
 	message: string;
 } {
-	const bundledWithApp = /\/extensions\/hitchquill\/cli\/[^/]+$/.test(
-		entryUrl.replace(/\\/g, "/"),
-	);
-	const reason = bundledWithApp
-		? "This hitchquill is bundled with HitchQuill Code and updates with the app"
-		: "This hitchquill is not the copy bundled with HitchQuill Code, so it does not follow app updates";
-	const message = bundledWithApp
-		? `hitchquill ${version} is bundled with HitchQuill Code and updates with the app.\nTo update, use "HitchQuill: Check for Updates" in HitchQuill Code; nothing to update here.`
-		: `hqai ${version} is a separate install, not the copy bundled with HitchQuill Code, so it does not follow app updates.\nTo use the bundled one, run "HitchQuill: Install 'hqai' Command in PATH" in HitchQuill Code (and remove this install, for example npm uninstall -g @hitchquill/cli).`;
+	const app = bundledApp(entryUrl, read);
+	const bundledWithApp = Boolean(app);
+	const name = app?.name ?? "HitchQuill";
+	const updater =
+		name === "HitchQuill Code"
+			? '"HitchQuill: Check for Updates" in HitchQuill Code'
+			: "HitchQuill > Check for Updates in the HitchQuill app";
+	const reason = app
+		? `This hitchquill is bundled with ${name} and updates with the app`
+		: "This hitchquill is not a copy bundled with a HitchQuill app, so it does not follow app updates";
+	const message = app
+		? `hitchquill ${version} is bundled with ${name}${app.version ? ` ${app.version}` : ""} and updates with the app.\nTo update, use ${updater}; nothing to update here.`
+		: `hqai ${version} is a separate install, not the copy bundled with a HitchQuill app, so it does not follow app updates.\nTo use the bundled one, choose "Install 'hqai' Command" in the HitchQuill app's HitchQuill menu, or run "HitchQuill: Install 'hqai' Command in PATH" in HitchQuill Code (and remove this install, for example npm uninstall -g @hitchquill/cli).`;
 	return { supported: false, version, bundledWithApp, reason, message };
 }
 
@@ -195,13 +201,21 @@ export async function main(
 	jsonRecords = [];
 	const parsed = parseArguments(argv);
 	if (parsed.flags.version || parsed.command === "version") {
+		// Like `claude --version`: one line for a person, saying which app this
+		// copy came with. --json keeps the CLI's own version where scripts read it.
+		const app = bundledApp(import.meta.url);
 		write(
-			{
-				version: CLI_VERSION,
-				protocolVersion: "0.1",
-				cliSchemaVersion: "1.0",
-				exitCodes: ExitCode,
-			},
+			parsed.flags.json || parsed.flags.jsonl
+				? {
+						version: CLI_VERSION,
+						...(app
+							? { app: { name: app.name, version: app.version ?? null } }
+							: {}),
+						protocolVersion: "0.1",
+						cliSchemaVersion: "1.0",
+						exitCodes: ExitCode,
+					}
+				: versionLine(CLI_VERSION, app),
 			parsed.flags,
 		);
 		flushJson(parsed.flags);

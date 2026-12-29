@@ -2630,7 +2630,12 @@ export class ProviderRuntime {
 						? profile.kind === "databricks"
 							? "Check the Databricks endpoint prefix, task, tag, and readiness filters, then retry discovery."
 							: "Start or load a model in the provider, then retry discovery."
-						: `The selected model ${selectedModel} is not available from this provider.`;
+						: selectedModel
+							? `The selected model "${selectedModel}" is not available from this provider (it lists ${models
+									.slice(0, 3)
+									.map((item) => item.id)
+									.join(", ")}${models.length > 3 ? ", …" : ""}).`
+							: "No model is selected. Choose one with /model.";
 				const result: ProviderCapabilitiesResult = {
 					protocolVersion: "1.0",
 					profileId: profile.id,

@@ -1592,6 +1592,77 @@ describe("durable session store", () => {
 		);
 	});
 
+	it("settles a large chat: a later daemon start or background usage record changes nothing", async () => {
+		const { root, path } = await temporaryStore("hitchquill-settles-");
+		const writer = new SessionStore(path, {
+			activeSessionTargetBytes: 10_000_000,
+		});
+		await writer.beginRun("atlas", "run-1", "Plan the Atlas launch");
+		await writer.rename("atlas", "Atlas launch");
+		for (let index = 0; index < 80; index++) {
+			await writer.addMessage("atlas", {
+				role: index % 2 ? "assistant" : "user",
+				content: `step ${index} ${"x".repeat(900)}`,
+				runId: "run-1",
+			});
+		}
+		await writer.updateRun("atlas", "run-1", "completed");
+		const usage = (index: number) => ({
+			inputTokens: 2_000 + index,
+			outputTokens: 500,
+			modelCalls: 1,
+			model: "small-model",
+			calls: [{ inputTokens: 2_000 + index, outputTokens: 500 }],
+		});
+		// Small enough that the chat is too big for the startup sweep and is
+		// archived the first time it is read, as a real oversized chat is.
+		const options = {
+			activeSessionTargetBytes: 40_000,
+			startupRecoveryMaxSessionBytes: 20_000,
+		};
+		const activePath = join(root, "sessions", "atlas.json");
+		const historyDir = join(root, "sessions", "atlas.history");
+		const snapshot = async () => ({
+			file: await readFile(activePath, "utf8"),
+			segments: (await readdir(historyDir).catch(() => [])).sort(),
+		});
+
+		// First start: the chat is deferred, then archived when it is opened.
+		const first = new SessionStore(path, options);
+		await first.recoverInterrupted();
+		expect(first.deferredRecoverySessionIds()).toEqual(["atlas"]);
+		const opened = await first.get("atlas");
+		expect(opened?.historySegments?.length).toBeGreaterThan(0);
+		const settled = await snapshot();
+
+		// Second start: nothing is left to do, so nothing is written.
+		const second = new SessionStore(path, options);
+		await second.recoverInterrupted();
+		await second.get("atlas");
+		expect(await snapshot()).toEqual(settled);
+
+		// Background helpers (the memory learner) record their usage without
+		// making the chat look changed, and the chat, now just under its limit,
+		// is not archived again a message at a time.
+		const before = await second.get("atlas");
+		for (let index = 0; index < 10; index++)
+			await second.recordAuxiliaryRunUsage(
+				"atlas",
+				"run-1",
+				"memory-learn",
+				usage(index),
+				{ background: true },
+			);
+		const after = await new SessionStore(path, options).get("atlas");
+		expect(after?.updatedAt).toBe(before?.updatedAt);
+		expect(after?.runs[0]?.updatedAt).toBe(before?.runs[0]?.updatedAt);
+		expect(after?.runs[0]?.auxiliaryUsages).toHaveLength(10);
+		expect(after?.historySegments).toEqual(before?.historySegments);
+		expect(after?.historySummary).toEqual(before?.historySummary);
+		expect(after?.messages).toHaveLength(before?.messages.length ?? -1);
+		expect((await snapshot()).segments).toEqual(settled.segments);
+	});
+
 	it("streams an encrypted oversized chat into resumable checkpoints", async () => {
 		const { root, path } = await temporaryStore("hitchquill-stream-migration-");
 		const common = { encryptionKey: "stream-migration-test-key" };

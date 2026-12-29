@@ -88,6 +88,10 @@ type Known = {
 	 * so a copy that differs only in when it was written is not sent again
 	 * (two places would pass it to and fro, each newer than the other). */
 	c?: string;
+	/** A chat brought in from elsewhere: the project it was brought in under.
+	 * A chat never changes project here, so a copy here under another one
+	 * is out of date (left by an older version), never a change to send. */
+	from?: { project: string; name: string };
 };
 
 /** Kept in the store, not yet applied where they arrive (one-store.md, step 3). */
@@ -545,6 +549,7 @@ async function sendAll(
 		at?: string;
 		p?: string;
 		c?: string;
+		from?: Known["from"];
 	}> = [];
 	for (const record of records) {
 		const key = keyOf(record.kind, record.id);
@@ -553,7 +558,19 @@ async function sendAll(
 		let hash = sha(stable(body));
 		let content: string | undefined;
 		if (record.chat) {
-			const chatBody = body as Omit<ChatBody, "blob" | "hash">;
+			let chatBody = body as Omit<ChatBody, "blob" | "hash">;
+			const from = known?.from;
+			if (from && from.project !== chatBody.project) {
+				// Out of date here: it keeps the project it was brought in
+				// under, and is looked at again so it moves there here too.
+				chatBody = {
+					...chatBody,
+					project: from.project,
+					projectName: from.name,
+				};
+				body = chatBody;
+				if (!state.retry.includes(key)) state.retry.push(key);
+			}
 			const blob = `chat/${record.id}`;
 			// The history goes only when the chat was used since.
 			if (known?.at === record.chat.updatedAt && known.hash) {
@@ -622,10 +639,11 @@ async function sendAll(
 				? { ifSeq: known.seq }
 				: {}),
 			hash,
+			...(known?.from ? { from: known.from } : {}),
 			...(record.chat
 				? {
 						at: record.chat.updatedAt,
-						p: (record.body as { project: string }).project,
+						p: (body as { project: string }).project,
 					}
 				: {}),
 		});
@@ -672,7 +690,8 @@ async function sendAll(
 			body: {
 				by,
 				records: part.map(
-					({ hash: _hash, at: _at, p: _p, c: _c, ...record }) => record,
+					({ hash: _hash, at: _at, p: _p, c: _c, from: _from, ...record }) =>
+						record,
 				),
 			},
 			timeoutMs: 60_000,
@@ -688,6 +707,7 @@ async function sendAll(
 					...(item.at ? { at: item.at } : {}),
 					...(item.p ? { p: item.p } : {}),
 					...(item.c ? { c: item.c } : {}),
+					...(item.from ? { from: item.from } : {}),
 					...((OWN_CHANGES_ONLY.has(item.kind) || item.kind === "project") &&
 					item.hash !== "deleted"
 						? { mine: item.hash }
@@ -969,7 +989,13 @@ async function apply(
 ): Promise<boolean> {
 	const key = keyOf(record.kind, record.id);
 	const known = state.known[key];
-	const remember = (hash: string, at?: string, p?: string, c?: string) => {
+	const remember = (
+		hash: string,
+		at?: string,
+		p?: string,
+		c?: string,
+		from?: Known["from"],
+	) => {
 		state.known[key] = {
 			seq: record.seq,
 			hash,
@@ -977,6 +1003,7 @@ async function apply(
 			...(p ? { p } : {}),
 			...(known?.mine ? { mine: known.mine } : {}),
 			...((c ?? known?.c) ? { c: c ?? known?.c } : {}),
+			...(from ? { from } : {}),
 		};
 	};
 	if (record.kind === "folder") {
@@ -1106,6 +1133,7 @@ async function apply(
 			body.updatedAt,
 			body.project,
 			brought,
+			{ project: body.project, name: body.projectName },
 		);
 		return true;
 	}

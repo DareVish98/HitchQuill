@@ -418,6 +418,56 @@ describe("the one store, from a computer", () => {
 		expect(uploads()).toBe(before);
 	});
 
+	it("a chat brought in under one project, listed here under another, never sends the old one", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const run = chat("run-3", "Scheduled: Review sweep");
+		const { context, values } = contextFor(home, [run]);
+		await syncOnce(context);
+		expect(
+			(
+				store.records.get("chat/run-3")?.body as
+					| { project?: string }
+					| undefined
+			)?.project,
+		).toBe("personal");
+		// Brought in under Atlas, while the copy here was left under Personal
+		// (an older version did not move it).
+		const state = values.get("store.state") as {
+			known: Record<string, Record<string, unknown>>;
+			retry: string[];
+		};
+		state.known["chat/run-3"] = {
+			...state.known["chat/run-3"],
+			from: { project: "folder:Atlas", name: "Atlas" },
+		};
+		await syncOnce(context);
+		const body = store.records.get("chat/run-3")?.body as {
+			project: string;
+			projectName: string;
+		};
+		expect(body.project).toBe("folder:Atlas");
+		expect(body.projectName).toBe("Atlas");
+		// Looked at again, so it moves where it belongs here too.
+		expect((values.get("store.state") as { retry: string[] }).retry).toContain(
+			"chat/run-3",
+		);
+		// Used again here: still sent under the project it belongs to.
+		run.updatedAt = "2026-12-26T10:00:00.000Z";
+		await syncOnce(context);
+		await syncOnce(context);
+		expect(
+			(
+				store.records.get("chat/run-3")?.body as
+					| { project?: string }
+					| undefined
+			)?.project,
+		).toBe("folder:Atlas");
+	});
+
 	it("keeps a note saved while a pass ran (a chat brought in as it opened)", async () => {
 		const store = fakeStore();
 		let injected = false;

@@ -48,6 +48,8 @@ type Kind = "done" | "error" | "approval" | "input" | "plan";
 
 const PLACE_KEY = "slackPlaceId";
 const CHECK_MS = 3 * 60_000;
+/** How long one inbox request waits for something to do. */
+const INBOX_WAIT_SECONDS = 10;
 /** Less than this for an empty inbox means the server did not wait. */
 const MIN_WAIT_MS = 5_000;
 const RETRY_MS = 30_000;
@@ -243,7 +245,9 @@ export class SlackBridge {
 					"/v1/slack/inbox",
 					{
 						method: "POST",
-						body: { ...this.place(), waitSeconds: 20 },
+						// Under the 15 s the gateway in front of a server may allow
+						// a request: a longer wait comes back as a 504.
+						body: { ...this.place(), waitSeconds: INBOX_WAIT_SECONDS },
 						timeoutMs: 30_000,
 					},
 				);

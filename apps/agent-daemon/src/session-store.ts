@@ -2383,7 +2383,10 @@ export class SessionStore {
 					}) => void;
 			  } = 16_000,
 	): Promise<Message[]> {
-		return this.writeExisting(sessionId, async (session) => {
+		// Reading a chat back (its context meter, a turn about to start, a
+		// compaction made on the way) is not something happening in it: its
+		// time stays, and a turn's own messages and run move it.
+		return this.readBack(sessionId, async (session) => {
 			undoEmptyCompactions(session);
 			if (!session.taskHandoff && session.historySegments?.length) {
 				let user: Message | undefined;
@@ -3255,6 +3258,14 @@ export class SessionStore {
 				}),
 			);
 		})();
+	}
+
+	/** `writeExisting()` that leaves the chat's time as it was. */
+	private readBack<T>(
+		sessionId: string,
+		change: (session: SessionRecord) => T | Promise<T>,
+	): Promise<T> {
+		return this.writeExisting(sessionId, change, { keepUpdatedAt: true });
 	}
 
 	/** Reads another session's file from *inside* an already-held lock on a

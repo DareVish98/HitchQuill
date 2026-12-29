@@ -14,6 +14,7 @@ import {
 	learnFromIdleSessions,
 	type MemoryLearnerDeps,
 } from "../src/memory-learner.js";
+import { SessionStore } from "../src/session-store.js";
 
 const NOW = Date.parse("2026-12-02T12:00:00Z");
 const OLD = "2026-12-02T10:00:00Z";
@@ -112,6 +113,61 @@ describe("memory learner", () => {
 		});
 		await learnFromIdleSessions(again);
 		expect(again.calls).toHaveLength(1);
+	});
+
+	it("does not read a chat again because it recorded what reading it cost", async () => {
+		const paths = await setup(true);
+		const root = await mkdtemp(join(tmpdir(), "learner-store-"));
+		const store = new SessionStore(join(root, "sessions.json"));
+		await store.beginRun("atlas", "run-1", "please keep MR descriptions short");
+		await store.addMessage("atlas", {
+			role: "user",
+			content: "and no progress updates on the Atlas tickets",
+			runId: "run-1",
+		});
+		await store.updateRun("atlas", "run-1", "completed");
+		const idle = Date.parse((await store.get("atlas"))?.updatedAt ?? "");
+		let now = idle + 20 * 60_000;
+		const d = deps(paths, {
+			now: () => now,
+			list: async () => await store.list({ rootOnly: true }),
+			load: async (id) => {
+				const session = await store.get(id);
+				return session
+					? { messages: session.messages, lastRunId: session.runs.at(-1)?.id }
+					: undefined;
+			},
+			generate: async (instruction, prompt) => {
+				if (instruction === CONDENSE_INSTRUCTION) return undefined;
+				d.calls.push(prompt);
+				return {
+					text: '{"rules":[]}',
+					usage: { inputTokens: 2_000, outputTokens: 500, modelCalls: 1 },
+				};
+			},
+			// What the daemon does with the usage of a learner call.
+			recordUsage: async (sessionId, runId, usage) => {
+				await store.recordAuxiliaryRunUsage(
+					sessionId,
+					runId,
+					"memory-learn",
+					usage as Parameters<SessionStore["recordAuxiliaryRunUsage"]>[3],
+					{ background: true },
+				);
+			},
+		});
+		await learnFromIdleSessions(d);
+		expect(d.calls).toHaveLength(1);
+		// Recording the usage used to make the chat look changed, so every later
+		// sweep (one every few minutes) read it again and recorded more.
+		for (let sweep = 0; sweep < 3; sweep++) {
+			now += 20 * 60_000;
+			await learnFromIdleSessions(d);
+		}
+		expect(d.calls).toHaveLength(1);
+		const session = await store.get("atlas");
+		expect(Date.parse(session?.updatedAt ?? "")).toBe(idle);
+		expect(session?.runs[0]?.auxiliaryUsages).toHaveLength(1);
 	});
 
 	it("skips running, recent, sub-agent, side and stale chats", async () => {

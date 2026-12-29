@@ -7752,6 +7752,9 @@ export class AgentServer {
 					runId,
 					"memory-learn",
 					usage as Parameters<SessionStore["recordAuxiliaryRunUsage"]>[3],
+					// Reading an idle chat must not make it look changed, or the
+					// next sweep reads it again, for ever.
+					{ background: true },
 				),
 		});
 	}
@@ -15891,12 +15894,14 @@ export class AgentServer {
 		runId: string,
 		purpose: string,
 		usage: Parameters<SessionStore["recordAuxiliaryRunUsage"]>[3],
+		options: { background?: boolean } = {},
 	): Promise<void> {
 		const position = await this.sessions.recordAuxiliaryRunUsage(
 			sessionId,
 			runId,
 			purpose,
 			usage,
+			options,
 		);
 		if ((usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) <= 0) return;
 		this.usageReporter.run({

@@ -2289,21 +2289,30 @@ export class SessionStore {
 		runId: string,
 		purpose: string,
 		usage: RunUsage,
+		options: { background?: boolean } = {},
 	): Promise<number> {
 		// Every helper call is billed, so each is kept: two compactions or two
 		// follow-up answers in one run are two calls, not one. Returns where it
 		// sits, which is part of the key the usage report sends it under.
+		// A background helper (the memory learner reading an idle chat) is not
+		// the chat changing: it keeps the chat's and the run's times, so the chat
+		// does not jump up the list, look new to the next sweep and be read
+		// again, or be uploaded again by store sync.
 		let position = -1;
-		await this.mutate(sessionId, (session, now) => {
-			const run = session.runs.find((candidate) => candidate.id === runId);
-			if (!run) throw new Error(`unknown run: ${runId}`);
-			const items = run.auxiliaryUsages ?? [];
-			position = items.length;
-			items.push({ purpose, usage: structuredClone(usage) });
-			run.auxiliaryUsages = items;
-			run.usage = combinedRunUsage(run);
-			run.updatedAt = now;
-		});
+		await this.mutate(
+			sessionId,
+			(session, now) => {
+				const run = session.runs.find((candidate) => candidate.id === runId);
+				if (!run) throw new Error(`unknown run: ${runId}`);
+				const items = run.auxiliaryUsages ?? [];
+				position = items.length;
+				items.push({ purpose, usage: structuredClone(usage) });
+				run.auxiliaryUsages = items;
+				run.usage = combinedRunUsage(run);
+				if (!options.background) run.updatedAt = now;
+			},
+			{ touch: !options.background },
+		);
 		return position;
 	}
 
@@ -3755,10 +3764,22 @@ export class SessionStore {
 		while (messagesOverBudget() && session.messages.length > 1) {
 			let count = 0;
 			let chunkBytes = 0;
-			// Archive the oldest messages only until the rest fit the budget.
+			// Archive the oldest messages until the rest fit the budget with room
+			// to spare. Archiving only the overshoot left a chat sitting at the
+			// limit, so every later save (a usage record, a title) archived
+			// another message or two and rewrote the summary: the chat never
+			// settled. The headroom makes that one pass, not one per save. It never
+			// cuts into the half of the target that is always kept; at that floor
+			// the budget no longer shrinks as the rest grows, so none is needed.
+			const budget = messageBudget();
+			const headroom = Math.min(
+				Math.floor(this.activeSessionTargetBytes / 8),
+				Math.max(0, budget - Math.floor(this.activeSessionTargetBytes / 2)),
+			);
 			const excess =
 				Buffer.byteLength(JSON.stringify(session.messages), "utf8") -
-				messageBudget();
+				budget +
+				headroom;
 			for (const message of session.messages) {
 				if (count >= session.messages.length - 1) break;
 				chunkBytes += Buffer.byteLength(JSON.stringify(message), "utf8");

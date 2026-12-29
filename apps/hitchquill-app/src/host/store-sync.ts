@@ -477,7 +477,9 @@ async function localRecords(
 						kind: "chat",
 						id: chat.id,
 						body: {
-							title: chat.title,
+							// Kept trimmed, as a chat brought in elsewhere is: a title
+							// that differs by a space would be sent to and fro.
+							title: chat.title.trim(),
 							project: project.key,
 							projectName: project.name,
 							createdAt: chat.createdAt,
@@ -608,20 +610,46 @@ async function sendAll(
 					return undefined;
 				});
 				if (!sent) continue;
-				// Only its time moved since it was last sent or brought in.
+				// Only its time moved since it was last sent or brought in: its
+				// details as they are here are noted too, or the next pass would
+				// take the new time for a change and send it.
 				if (sent.same && known) {
-					state.known[key] = { ...known, at: record.chat.updatedAt };
-					continue;
-				}
-				const made = sent.made;
-				if (!made) continue;
-				content = sent.c;
-				const sentBody = { ...chatBody, blob, hash: made };
-				body = sentBody;
-				hash = `${sha(stable(sentBody))}:${made}`;
-				if (known?.hash === hash) {
-					state.known[key] = { ...known, at: record.chat.updatedAt };
-					continue;
+					const blobHash = known.hash.split(":")[1] ?? "";
+					if (!blobHash) {
+						state.known[key] = { ...known, at: record.chat.updatedAt };
+						continue;
+					}
+					const was = {
+						...chatBody,
+						updatedAt: known.at,
+						blob,
+						hash: blobHash,
+					};
+					const now = { ...chatBody, blob, hash: blobHash };
+					if (`${sha(stable(was))}:${blobHash}` === known.hash) {
+						state.known[key] = {
+							...known,
+							at: record.chat.updatedAt,
+							hash: `${sha(stable(now))}:${blobHash}`,
+						};
+						continue;
+					}
+					// Its details changed as well (a title, a folder): they go,
+					// with the history already sent.
+					body = now;
+					hash = `${sha(stable(now))}:${blobHash}`;
+					if (known.hash === hash) continue;
+				} else {
+					const made = sent.made;
+					if (!made) continue;
+					content = sent.c;
+					const sentBody = { ...chatBody, blob, hash: made };
+					body = sentBody;
+					hash = `${sha(stable(sentBody))}:${made}`;
+					if (known?.hash === hash) {
+						state.known[key] = { ...known, at: record.chat.updatedAt };
+						continue;
+					}
 				}
 			}
 		} else if (OWN_CHANGES_ONLY.has(record.kind)) {
@@ -1176,6 +1204,19 @@ async function apply(
 				session: blob.session,
 				create: true,
 			});
+			// Its history as kept here, which can differ from what came (a
+			// field this place does not keep): noted as it came, the next pass
+			// would take the difference for a change and send it back, and the
+			// two places would pass it to and fro.
+			const kept = await within(
+				4 * FOLDER_WAIT_MS,
+				client.exportSession({
+					sessionId: record.id,
+					format: "json",
+					shareSafe: false,
+				}),
+			);
+			if (kept) brought = contentOf(kept.content) ?? brought;
 			if (blob.subagents?.length) {
 				const dir = join(place.root, SYNCED_SUBAGENTS);
 				await mkdir(dir, { recursive: true });

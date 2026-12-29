@@ -785,6 +785,65 @@ describe("the one store, from a computer", () => {
 		await rm(stuck, { recursive: true, force: true });
 	}, 10_000);
 
+	it("a chat brought in is not sent back for what this place does not keep of it", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const here = contextFor(home, []);
+		// The other place keeps a summary this one does not (its copy, as
+		// exported here, has none).
+		store.blobs.set(
+			"chat/kept-1",
+			JSON.stringify({
+				session: JSON.stringify({
+					id: "kept-1",
+					messages: [],
+					runs: [],
+					chatSummary: { text: "Goal: test" },
+				}),
+			}),
+		);
+		store.write({
+			kind: "chat",
+			id: "kept-1",
+			body: {
+				title: "Brought in",
+				project: "personal",
+				projectName: "Personal",
+				createdAt: "2026-12-20T10:00:00.000Z",
+				// Stamped anew where it is brought in (its copy here says 22 Dec).
+				updatedAt: "2026-12-23T10:00:00.000Z",
+				blob: "chat/kept-1",
+				hash: "h1",
+			},
+			deleted: false,
+			by: "cloud",
+		});
+		await syncOnce(here.context);
+		expect(here.synced).toEqual(["kept-1"]);
+		const seq = store.records.get("chat/kept-1")?.seq;
+		await syncOnce(here.context);
+		await syncOnce(here.context);
+		expect(store.records.get("chat/kept-1")?.seq).toBe(seq);
+		expect(store.records.get("chat/kept-1")?.by).toBe("cloud");
+	});
+
+	it("a title with a space at its end is sent as the other place keeps it", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const { context } = contextFor(home, [chat("t-1", "Why is this failing ")]);
+		await syncOnce(context);
+		expect(
+			(store.records.get("chat/t-1")?.body as { title?: string } | undefined)
+				?.title,
+		).toBe("Why is this failing");
+	});
+
 	it("brings in another place's chat under its id, and retries one that failed", async () => {
 		const store = fakeStore();
 		setChatCopiesDeps({

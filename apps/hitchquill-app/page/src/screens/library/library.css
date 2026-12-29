@@ -48,6 +48,19 @@
 	width: auto;
 }
 
+/* A row's dropdown is as wide as its longest choice: the shared
+ * `.lib-input` fills its column, and the actions column only takes what
+ * its content asks for, so the choice was cut off. */
+.hq-library .lib-auto-select {
+	width: auto;
+	max-width: 100%;
+}
+
+.hq-library .lib-input:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+
 .hq-library .hq-slack-examples {
 	margin: 6px 0 10px;
 	padding-left: 1.2em;

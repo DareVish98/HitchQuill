@@ -7,6 +7,7 @@
 
 import { icon } from "@media/icons.mjs";
 import { policyFor, reasonFor } from "../../here.js";
+import { whereNote } from "./slack-where.js";
 
 /** @typedef {import("../../context.js").ScreenContext} ScreenContext */
 
@@ -663,14 +664,14 @@ export class SlackSection {
 			policy.startChats
 				? this.row(
 						"New chats run on",
-						undefined,
+						whereNote(prefs, this.refused()),
 						h(
 							"select",
 							{
 								class: "lib-input lib-auto-select",
 								"aria-label": "New chats run on",
 								"data-key": "slack-where",
-								disabled: !prefs.remoteControl || Boolean(this.refused()),
+								disabled: Boolean(whereNote(prefs, this.refused())),
 								onchange: (event) => {
 									const value = event.target.value;
 									void this.save((p) => (p.startWhere = value));

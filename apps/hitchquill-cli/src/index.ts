@@ -4,7 +4,7 @@ import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import {
@@ -13,6 +13,11 @@ import {
 	type RunHandle,
 	StdioDaemonTransport,
 } from "@hitchquill/client";
+import {
+	installShim,
+	pathAdvice,
+	removeOldNpmCli,
+} from "@hitchquill/core/shell-command";
 import type {
 	AgentEvent,
 	ContextLimits,
@@ -183,7 +188,7 @@ export function updateReport(
 	const updater =
 		name === "HitchQuill Code"
 			? '"HitchQuill: Check for Updates" in HitchQuill Code'
-			: "HitchQuill > Check for Updates in the HitchQuill app";
+			: "Check for updates in the HitchQuill app's profile menu";
 	const reason = app
 		? `This hitchquill is bundled with ${name} and updates with the app`
 		: "This hitchquill is not a copy bundled with a HitchQuill app, so it does not follow app updates";
@@ -422,6 +427,37 @@ async function localCommand(
 			context.flags,
 		);
 		return ExitCode.success;
+	}
+	if (command === "install-command") {
+		// What the apps' installer scripts run, and what someone can run to
+		// repair the command: the same shim the apps keep, which runs the
+		// HitchQuill app's copy first, then HitchQuill Code's.
+		const app = bundledApp(import.meta.url);
+		if (!app) {
+			write(
+				"Only the copy of hqai bundled with a HitchQuill app can install the hqai command.",
+				context.flags,
+			);
+			return ExitCode.unavailable;
+		}
+		const npm = await removeOldNpmCli();
+		for (const root of npm.removed)
+			write(`Removed the old npm install of hqai (${root}).`, context.flags);
+		const result = await installShim({
+			cli: join(dirname(fileURLToPath(import.meta.url)), "hqai"),
+		});
+		const advice = pathAdvice(result);
+		write(
+			context.json || context.jsonl
+				? { ...result, advice: advice ?? null }
+				: result.status === "foreign" || result.status === "error"
+					? `Couldn't install the hqai command: ${result.detail ?? result.path}`
+					: `The hqai command is ${result.status === "current" ? "already set up" : "installed"} in ${dirname(result.path)} (also: hitchquill, hitchq, hquill).${advice ? `\n${advice}` : ""}`,
+			context.flags,
+		);
+		return result.status === "foreign" || result.status === "error"
+			? ExitCode.unavailable
+			: ExitCode.success;
 	}
 	if (command === "update") {
 		const report = updateReport(import.meta.url, CLI_VERSION);
@@ -2825,6 +2861,7 @@ export const COMMANDS = [
 	"config",
 	"doctor",
 	"update",
+	"install-command",
 	// Money
 	"budget",
 	"usage",
@@ -2888,8 +2925,10 @@ Setup
   skills list|enable|disable NAME [--trust]; connectors list|enable|disable|sign-in [NAME]; mcp
   effort [none|low|medium|high|xhigh|max|default]   default reasoning effort; --effort LEVEL for one run
   context; config; doctor
-  update                     says which hitchquill this is; the one bundled with HitchQuill Code
+  update                     says which hitchquill this is; the one bundled with an app
                              updates with the app (exits 4: nothing is updated here)
+  install-command            puts hqai on the PATH (~/.local/bin), running the HitchQuill
+                             app's copy first, then HitchQuill Code's
 
 Money
   budget list; budget request --amount-micros N --scope-type user --scope-id ID --reason TEXT

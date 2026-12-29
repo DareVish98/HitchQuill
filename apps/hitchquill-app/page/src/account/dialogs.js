@@ -572,6 +572,21 @@ export async function copySupportDetails(context) {
 	}
 }
 
+/** "Install 'hqai' command": puts the terminal command on the PATH. */
+export async function installShellCommand(context) {
+	try {
+		const reply = await context.request("account.installShellCommand");
+		tell(reply?.message ?? "Installed. Open a new terminal tab and run: hqai", {
+			source: "hqai command",
+			...(reply?.tone === "warning" ? { tone: "warning" } : {}),
+		});
+	} catch (error) {
+		tell(`Couldn't install the hqai command. ${error.message}`, {
+			tone: "error",
+		});
+	}
+}
+
 /** "Check for updates": what the update source says for this build. */
 export async function checkForUpdates(context) {
 	context.toast("Checking for updates…");

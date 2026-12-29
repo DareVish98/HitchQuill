@@ -6,6 +6,7 @@
 // It does not sign: scripts/release-mac-app.sh signs what this makes.
 import { execFileSync } from "node:child_process";
 import {
+	chmodSync,
 	cpSync,
 	existsSync,
 	mkdirSync,
@@ -80,6 +81,9 @@ function renameHelpers(frameworks) {
 function appFiles(target, version) {
 	mkdirSync(target, { recursive: true });
 	cpSync(resolve(root, "dist"), join(target, "dist"), { recursive: true });
+	// The hqai launcher runs from a terminal, so it must stay executable.
+	if (existsSync(join(target, "dist/cli/hqai")))
+		chmodSync(join(target, "dist/cli/hqai"), 0o755);
 	const own = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
 	writeFileSync(
 		join(target, "package.json"),

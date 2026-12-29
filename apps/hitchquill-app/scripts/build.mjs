@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { bundleCli } from "../../../scripts/bundle-cli.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repo = resolve(root, "../..");
@@ -263,6 +264,10 @@ async function buildAll() {
 			outfile: resolve(out, "hitchquill-agent.js"),
 			logLevel: "warning",
 		}),
+		// The hqai command (dist/cli/hqai): the same CLI HitchQuill Code
+		// bundles, run by this app's own Electron, so installing the app is
+		// enough to have it (packages/core/src/shell-command.ts).
+		bundleCli(resolve(out, "cli")),
 		buildPage(),
 		// The same page for a browser (docs/web-app.md), beside the app's.
 		buildPage(resolve(out, "web"), [], { web: true }),

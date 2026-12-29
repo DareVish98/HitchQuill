@@ -244,6 +244,12 @@ export function accountItems(options: {
 			section: "help",
 		},
 		{
+			id: "hqai",
+			label: "Install 'hqai' command",
+			command: "hitchquill.installShellCommand",
+			section: "help",
+		},
+		{
 			id: "updates",
 			label: "Check for updates",
 			command: "hitchquill.checkForUpdates",
@@ -409,6 +415,12 @@ const SEARCH_SETTINGS: readonly Command[] = [
 		"hitchquill.reconcileUsage",
 	],
 	["support", "Copy details for support", "hitchquill.copySupportDetails"],
+	[
+		"hqai",
+		"Install 'hqai' command",
+		"hitchquill.installShellCommand",
+		"Run HitchQuill in a terminal",
+	],
 	["welcome", "Getting started", "hitchquill.showWelcome"],
 	["folder", "Open folder…", "workbench.action.files.openFolder"],
 	["recent", "Open recent…", "hitchquill.shell.openRecent"],

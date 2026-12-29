@@ -1,11 +1,16 @@
-// Keeps a `hqai` command (and its other names: hitchquill, hitchq, hquill) on the PATH that runs the CLI bundled in this app,
-// so the terminal command is always the version that ships with the installed
-// app, including after an in-app update or when the app is moved.
+// Keeps a `hqai` command (and its other names: hitchquill, hitchq, hquill) on
+// the PATH that runs the CLI bundled in a HitchQuill app, so the terminal
+// command is always the version that ships with an installed app, including
+// after an in-app update or when the app is moved.
 //
-// The command is a small shell script in ~/.local/bin (no sudo, nothing in
-// /usr/local/bin) that execs the bundled launcher at the app's current path.
-// The extension rewrites it when its content is stale (the app lives somewhere
-// else now) and never touches a `hqai` that HitchQuill Code did not write.
+// Both apps ship the CLI: the HitchQuill app (<app>/Contents/Resources/app/
+// dist/cli/hqai) and HitchQuill Code (<app>/Contents/Resources/app/extensions/
+// hitchquill/cli/hqai). Each writes the same small shell script in
+// ~/.local/bin (no sudo, nothing in /usr/local/bin): it runs the first of
+// them that is installed, the HitchQuill app first. Because both write the
+// same script, the two apps never take the command from each other; each only
+// adds itself when it lives somewhere unusual. A `hqai` that neither wrote is
+// never touched.
 import { execFile } from "node:child_process";
 import {
 	accessSync,
@@ -30,11 +35,16 @@ import { delimiter, dirname, join, resolve } from "node:path";
 
 /** Written on the second line of every shim; marks it as ours. */
 const SHIM_MARKER = "# hitchquill-shim-version:";
-const SHIM_VERSION = 1;
+const SHIM_VERSION = 2;
 /** The command is `hqai`; these names run the same CLI. */
 export const SHIM_ALIASES = ["hitchquill", "hitchq", "hquill"] as const;
-/** Where the app puts its launcher, which the installer script also links. */
-const BUNDLED_LAUNCHER = /[\\/]extensions[\\/]hitchquill[\\/]cli[\\/]hqai$/;
+/** Where each app puts its launcher (older installer scripts linked it). */
+const BUNDLED_LAUNCHER =
+	/[\\/](?:extensions[\\/]hitchquill[\\/]cli|dist[\\/]cli)[\\/]hqai$/;
+/** The launcher inside each app, from the .app folder. */
+export const APP_LAUNCHER = "Contents/Resources/app/dist/cli/hqai";
+export const CODE_LAUNCHER =
+	"Contents/Resources/app/extensions/hitchquill/cli/hqai";
 
 export type ShimStatus =
 	/** Written for the first time. */
@@ -43,7 +53,7 @@ export type ShimStatus =
 	| "updated"
 	/** Already right; nothing was written. */
 	| "current"
-	/** A `hqai` that HitchQuill Code did not write is there; left alone. */
+	/** A `hqai` that no HitchQuill app wrote is there; left alone. */
 	| "foreign"
 	/** This build has no bundled CLI, or the platform has no shim. */
 	| "unavailable"
@@ -61,30 +71,100 @@ export interface ShimResult {
 }
 
 export interface ShimOptions {
-	/** The bundled launcher, `<app>/.../extensions/hitchquill/cli/hqai`. */
+	/** This app's bundled launcher (APP_LAUNCHER or CODE_LAUNCHER in its .app). */
 	cli: string;
 	/** Defaults to ~/.local/bin. */
 	binDir?: string;
 	env?: NodeJS.ProcessEnv;
 	platform?: NodeJS.Platform;
 	home?: string;
+	/** The system's Applications folder; defaults to /Applications. */
+	applications?: string;
 }
 
-/** The script text for a shim that runs `cli`. */
-export function shimContent(cli: string): string {
-	const quoted = `'${cli.replace(/'/g, `'\\''`)}'`;
+/** Where the apps are normally installed: the HitchQuill app first, then
+ * HitchQuill Code, each in /Applications and then ~/Applications. */
+export function standardLaunchers(
+	home = homedir(),
+	applications = "/Applications",
+): string[] {
+	return [
+		join(applications, "HitchQuill.app", APP_LAUNCHER),
+		join(home, "Applications/HitchQuill.app", APP_LAUNCHER),
+		join(applications, "HitchQuill Code.app", CODE_LAUNCHER),
+		join(home, "Applications/HitchQuill Code.app", CODE_LAUNCHER),
+	];
+}
+
+/** The HitchQuill app's launcher before HitchQuill Code's. */
+const rank = (launcher: string) =>
+	/[\\/]dist[\\/]cli[\\/]hqai$/.test(launcher) ? 0 : 1;
+
+/**
+ * The launchers a shim tries, in order: the standard places, and any other
+ * place an app was found (`cli`, and those an existing shim names that are
+ * still there). Both apps compute the same list, so they write the same shim.
+ */
+export function shimLaunchers(
+	cli: string,
+	options: {
+		home?: string;
+		applications?: string;
+		existing?: readonly string[];
+		exists?: (path: string) => boolean;
+	} = {},
+): string[] {
+	const standard = standardLaunchers(options.home, options.applications);
+	const exists =
+		options.exists ??
+		((path: string) => {
+			try {
+				return statSync(path).isFile();
+			} catch {
+				return false;
+			}
+		});
+	const extras = [
+		...new Set(
+			[...(options.existing ?? []).filter(exists), cli].filter(
+				(path) => !standard.includes(path),
+			),
+		),
+	].sort();
+	return [...standard, ...extras]
+		.map((path, index) => ({ path, index }))
+		.sort((a, b) => rank(a.path) - rank(b.path) || a.index - b.index)
+		.map((item) => item.path);
+}
+
+const quote = (path: string) => `'${path.replace(/'/g, `'\\''`)}'`;
+
+/** The script text for a shim that runs the first of `launchers` installed. */
+export function shimContent(launchers: string | readonly string[]): string {
+	const list = typeof launchers === "string" ? [launchers] : launchers;
 	return `#!/bin/sh
 ${SHIM_MARKER} ${SHIM_VERSION}
-# Written by HitchQuill Code: runs the hqai CLI bundled with the installed app, so
-# it always matches the app. HitchQuill Code rewrites it when the app moves; delete
-# it to remove the command.
-CLI=${quoted}
-if [ ! -x "$CLI" ]; then
-  echo "hqai: HitchQuill Code was not found at $CLI. Open HitchQuill Code once to repair this command." >&2
-  exit 127
-fi
-exec "$CLI" "$@"
+# Written by HitchQuill: runs the hqai CLI bundled with the HitchQuill app, or
+# with HitchQuill Code when the app is not installed, so it always matches the
+# app. Either app rewrites it when it moves; delete it to remove the command.
+for CLI in \\
+${list.map((path) => `\t${quote(path)}`).join(" \\\n")}
+do
+  if [ -x "$CLI" ]; then exec "$CLI" "$@"; fi
+done
+echo "hqai: no HitchQuill app was found. Install the HitchQuill app (or HitchQuill Code), or open it once to repair this command." >&2
+exit 127
 `;
+}
+
+/** The launchers a shim we wrote tries (none for an older shim). */
+export function shimTargets(text: string): string[] {
+	const found: string[] = [];
+	const single = /^CLI='((?:[^']|'\\'')*)'$/m.exec(text);
+	if (single?.[1]) found.push(single[1].replace(/'\\''/g, "'"));
+	for (const match of text.matchAll(/^\t'((?:[^']|'\\'')*)'(?: \\)?$/gm))
+		if (match[1]) found.push(match[1].replace(/'\\''/g, "'"));
+	return found;
 }
 
 function isShim(text: string): boolean {
@@ -152,7 +232,10 @@ export async function installShim(options: ShimOptions): Promise<ShimResult> {
 	const shadowedBy =
 		seen &&
 		resolve(seen) !== resolve(path) &&
-		realOrSelf(seen) !== realOrSelf(options.cli)
+		realOrSelf(seen) !== realOrSelf(options.cli) &&
+		// A link an older installer made to an app's own launcher still runs a
+		// bundled copy, which follows that app's updates.
+		!BUNDLED_LAUNCHER.test(realOrSelf(seen))
 			? seen
 			: undefined;
 	const result = (status: ShimStatus, detail?: string): ShimResult => ({
@@ -161,7 +244,8 @@ export async function installShim(options: ShimOptions): Promise<ShimResult> {
 		...(shadowedBy ? { shadowedBy } : {}),
 		...(detail ? { detail } : {}),
 	});
-	const main = await writeShim(path, options.cli);
+	const where = { home, applications: options.applications };
+	const main = await writeShim(path, options.cli, where);
 	if (
 		main.status === "installed" ||
 		main.status === "updated" ||
@@ -170,7 +254,7 @@ export async function installShim(options: ShimOptions): Promise<ShimResult> {
 		// The other names (hitchquill, hitchq, hquill) get the same launcher.
 		// A name something else already uses is left alone, quietly.
 		for (const alias of SHIM_ALIASES)
-			await writeShim(join(binDir, alias), options.cli);
+			await writeShim(join(binDir, alias), options.cli, where);
 	}
 	return result(main.status, main.detail);
 }
@@ -179,28 +263,32 @@ export async function installShim(options: ShimOptions): Promise<ShimResult> {
 async function writeShim(
 	path: string,
 	cli: string,
+	where: { home: string; applications?: string },
 ): Promise<{ status: ShimStatus; detail?: string }> {
 	const result = (status: ShimStatus, detail?: string) => ({
 		status,
 		...(detail ? { detail } : {}),
 	});
 	const binDir = dirname(path);
-	const wanted = shimContent(cli);
+	let wanted = shimContent(shimLaunchers(cli, where));
 	let existed = false;
 	try {
 		const info = await lstat(path);
 		existed = true;
 		if (info.isSymbolicLink()) {
-			// The installer script links the bundled launcher itself. That one is
-			// ours (a link to some other hqai, such as an npm install, is not).
+			// Older installer scripts linked a bundled launcher. That one is ours
+			// (a link to some other hqai, such as an npm install, is not), and
+			// becomes the shim that tries both apps.
 			const target = await readlink(path);
 			if (!BUNDLED_LAUNCHER.test(target))
 				return result("foreign", `${path} is a link to ${target}.`);
-			if (resolve(dirname(path), target) === resolve(cli))
-				return result("current");
 		} else if (info.isFile() && info.size < 8_192) {
 			const text = await readFile(path, "utf8");
 			if (!isShim(text)) return result("foreign", `${path} already exists.`);
+			// The other app may have added itself: keep it.
+			wanted = shimContent(
+				shimLaunchers(cli, { ...where, existing: shimTargets(text) }),
+			);
 			if (text === wanted) return result("current");
 		} else {
 			return result("foreign", `${path} already exists.`);
@@ -361,6 +449,6 @@ export function pathAdvice(
 				: ""
 		}`;
 	if (result.shadowedBy)
-		return `Typing hqai in a terminal runs ${result.shadowedBy}, not the CLI bundled with HitchQuill Code, so it will not follow app updates. Remove it (for an npm install: npm uninstall -g @hitchquill/cli) or put ${dir} earlier in your PATH: ${pathLine(dir, home)}`;
+		return `Typing hqai in a terminal runs ${result.shadowedBy}, not the CLI bundled with HitchQuill, so it will not follow app updates. Remove it (for an npm install: npm uninstall -g @hitchquill/cli) or put ${dir} earlier in your PATH: ${pathLine(dir, home)}`;
 	return undefined;
 }

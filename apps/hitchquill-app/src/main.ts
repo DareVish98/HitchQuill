@@ -30,6 +30,7 @@ import {
 import { startScheduled, useScheduledCloud } from "./host/scheduled.js";
 import { appScheduledCloud } from "./host/scheduled-cloud.js";
 import { watchServerModels } from "./host/server-models.js";
+import { keepCommandCurrent } from "./host/shell-command.js";
 import { SlackBridge } from "./host/slack-bridge.js";
 import { startStoreSync } from "./host/store-sync.js";
 import type { HostContext } from "./host/types.js";
@@ -355,6 +356,13 @@ app.whenReady().then(async () => {
 	startStoreSync(context, { log: (message) => console.log(message) });
 	watchServerModels(context);
 	startLibrarySync(context, { log: (message) => console.log(message) });
+	// The hqai command runs the CLI bundled in this app (or HitchQuill Code's
+	// when this app is gone): repaired at every start, as HitchQuill Code does.
+	void keepCommandCurrent({
+		appPath: app.getAppPath(),
+		packaged: app.isPackaged,
+		log: (message) => console.log(message),
+	});
 	// Scheduled tasks run from launch, not from when the screen first opens.
 	void startScheduled(context).catch((error) =>
 		console.log(`[scheduled] not started: ${String(error)}`),

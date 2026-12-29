@@ -75,32 +75,61 @@ function Popover({
 	);
 }
 
+/** What the Install button offers: the app first, then the editor. Each
+ * line installs or updates one of them, which then updates itself; both put
+ * the `hqai` command on the PATH. */
+const INSTALLS = [
+	{
+		path: "/install-app",
+		title: "HitchQuill",
+		detail: "The app: chats, projects and runs, without an editor.",
+	},
+	{
+		path: "/install",
+		title: "HitchQuill Code",
+		detail: "The editor, with HitchQuill built in.",
+	},
+] as const;
+
 /** One line in Terminal installs or updates HitchQuill; it then updates itself. */
 function Install() {
-	const command = `curl -fsSL ${window.location.origin}/install | bash`;
 	const [copied, setCopied] = useState("");
 	return (
 		<Popover label="Install" icon="export" className="winstall">
 			<h3>Install HitchQuill on your Mac</h3>
 			<p>
-				Paste this line into Terminal and press Return. It puts HitchQuill in
-				Applications and opens it; after that it keeps itself up to date.
+				Paste a line into Terminal and press Return. It puts the app in
+				Applications and opens it; after that it keeps itself up to date. Either
+				one also gives you the hqai command for your terminal.
 			</p>
-			<code>{command}</code>
-			<div className="wrow wpop-actions">
-				<button
-					type="button"
-					onClick={() =>
-						void navigator.clipboard.writeText(command).then(
-							() => setCopied("Copied"),
-							() => setCopied("Select the command above"),
-						)
-					}
-				>
-					<Icon name="copy" />
-					{copied || "Copy command"}
-				</button>
-			</div>
+			{INSTALLS.map((install) => {
+				const command = `curl -fsSL ${window.location.origin}${install.path} | bash`;
+				return (
+					<section key={install.path} className="winstall-option">
+						<h4>{install.title}</h4>
+						<p>{install.detail}</p>
+						<code>{command}</code>
+						<div className="wrow wpop-actions">
+							<button
+								type="button"
+								onClick={() =>
+									void navigator.clipboard.writeText(command).then(
+										() => setCopied(install.path),
+										() => setCopied(`${install.path}:failed`),
+									)
+								}
+							>
+								<Icon name="copy" />
+								{copied === install.path
+									? "Copied"
+									: copied === `${install.path}:failed`
+										? "Select the command above"
+										: `Copy ${install.title} command`}
+							</button>
+						</div>
+					</section>
+				);
+			})}
 		</Popover>
 	);
 }

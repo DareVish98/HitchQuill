@@ -250,6 +250,17 @@ export const accountHandlers: Handlers = {
 			return done;
 		},
 	),
+	// "Install 'hqai' command": the terminal command, in ~/.local/bin, that runs
+	// the CLI bundled with this app (src/host/shell-command.ts).
+	"account.installShellCommand": handler(
+		() => ({}),
+		async () => {
+			const { app } = await import("electron");
+			const { installCommand } = await import("./shell-command.js");
+			const report = await installCommand(app.getAppPath());
+			return { message: report.message, tone: report.tone };
+		},
+	),
 	"account.updates.check": handler(
 		() => ({}),
 		async (_params, context) => (await service(context)).checkForUpdates(),

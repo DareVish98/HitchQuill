@@ -10,6 +10,9 @@
 			],
 			"@hitchquill/core/pricing": ["../../../packages/core/src/pricing.ts"],
 			"@hitchquill/core/schedule": ["../../../packages/core/src/schedule.ts"],
+			"@hitchquill/core/shell-command": [
+				"../../../packages/core/src/shell-command.ts"
+			],
 			"@hitchquill/core/support": ["../../../packages/core/src/support.ts"],
 			"@hitchquill/core/task-bundle": [
 				"../../../packages/core/src/task-bundle.ts"

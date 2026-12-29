@@ -237,6 +237,19 @@ html[data-in-app="on"] .web {
 	margin-top: 6px;
 }
 
+/* The Install button's two choices, the app first. */
+.web .winstall-option {
+	display: grid;
+	gap: 6px;
+	padding-top: 12px;
+	border-top: 1px solid var(--wline);
+}
+
+.web .winstall-option h4 {
+	margin: 0;
+	font-size: 14px;
+}
+
 /* ---------- page ---------- */
 
 .wmain {

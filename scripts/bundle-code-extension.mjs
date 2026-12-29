@@ -70,6 +70,13 @@ await build({
 			"src",
 			"usage-audit.ts",
 		),
+		"@hitchquill/core/shell-command": path.join(
+			root,
+			"packages",
+			"core",
+			"src",
+			"shell-command.ts",
+		),
 		"@hitchquill/core/support": path.join(
 			root,
 			"packages",

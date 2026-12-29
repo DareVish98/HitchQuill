@@ -262,6 +262,40 @@ describe("saved chats", () => {
 		);
 		expect(await readSavedChats(root)).toBe("encrypted");
 	});
+
+	it("reads the chat index over an older version's session file", async () => {
+		const root = mkdtempSync(join(tmpdir(), "hq-ws-"));
+		mkdirSync(join(root, ".hitchquill", "sessions"), { recursive: true });
+		// What an older version left: two chats, long ago.
+		writeFileSync(
+			join(root, ".hitchquill", "sessions.json"),
+			JSON.stringify({
+				version: 2,
+				sessions: { old: { id: "old", title: "From October" } },
+			}),
+		);
+		writeFileSync(
+			join(root, ".hitchquill", "sessions", "index.json"),
+			JSON.stringify({
+				version: 1,
+				entries: {
+					old: { id: "old", title: "From October", rootSessionId: "old" },
+					now: {
+						id: "now",
+						title: "Today",
+						updatedAt: "2026-12-28T10:00:00Z",
+						rootSessionId: "now",
+						sideChat: false,
+					},
+					"subagent:x": { id: "subagent:x", title: "A worker" },
+				},
+			}),
+		);
+		expect(await readSavedChats(root)).toEqual([
+			{ id: "old", title: "From October" },
+			{ id: "now", title: "Today", updatedAt: "2026-12-28T10:00:00Z" },
+		]);
+	});
 });
 
 /** A made-up host: a home folder and one project, each with a fake daemon. */

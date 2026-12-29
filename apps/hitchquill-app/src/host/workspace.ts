@@ -261,10 +261,52 @@ export async function allSummaries<T>(client: {
 	return out;
 }
 
+/** Chats as a session index lists them, in the list's shape. */
+function savedSummaries(values: unknown[]): SummaryLike[] {
+	return values
+		.filter(
+			(value): value is Record<string, unknown> =>
+				!!value &&
+				typeof value === "object" &&
+				typeof (value as { id?: unknown }).id === "string" &&
+				// Sub-agent runs and compactions are not chats of their own.
+				!/^(subagent|compaction):/.test(String((value as { id: string }).id)),
+		)
+		.map((value) => ({
+			id: String(value.id),
+			...(typeof value.title === "string" ? { title: value.title } : {}),
+			...(typeof value.createdAt === "string"
+				? { createdAt: value.createdAt }
+				: {}),
+			...(typeof value.updatedAt === "string"
+				? { updatedAt: value.updatedAt }
+				: {}),
+			...(typeof value.parentSessionId === "string"
+				? { parentSessionId: value.parentSessionId }
+				: {}),
+			...(value.sideChat === true ? { sideChat: true } : {}),
+		}));
+}
+
 /** The chats a folder's session file holds, when its daemon is not running. */
 export async function readSavedChats(
 	root: string,
 ): Promise<SummaryLike[] | "encrypted" | undefined> {
+	// The store today: one file per chat and an index of them all, readable
+	// even when the chats themselves are encrypted. A sessions.json beside it
+	// is what an older version left, and lists only the chats it had then.
+	try {
+		const index = JSON.parse(
+			await readFile(
+				join(root, ".hitchquill", "sessions", "index.json"),
+				"utf8",
+			),
+		) as { entries?: unknown };
+		if (index?.entries && typeof index.entries === "object")
+			return savedSummaries(Object.values(index.entries));
+	} catch {
+		// No index: an older store, read below.
+	}
 	try {
 		const parsed = JSON.parse(
 			await readFile(join(root, ".hitchquill", "sessions.json"), "utf8"),
@@ -281,27 +323,7 @@ export async function readSavedChats(
 			parsed.sessions && typeof parsed.sessions === "object"
 				? (parsed.sessions as Record<string, unknown>)
 				: parsed;
-		return Object.values(sessions)
-			.filter(
-				(value): value is Record<string, unknown> =>
-					!!value &&
-					typeof value === "object" &&
-					typeof (value as { id?: unknown }).id === "string",
-			)
-			.map((value) => ({
-				id: String(value.id),
-				...(typeof value.title === "string" ? { title: value.title } : {}),
-				...(typeof value.createdAt === "string"
-					? { createdAt: value.createdAt }
-					: {}),
-				...(typeof value.updatedAt === "string"
-					? { updatedAt: value.updatedAt }
-					: {}),
-				...(typeof value.parentSessionId === "string"
-					? { parentSessionId: value.parentSessionId }
-					: {}),
-				...(value.sideChat === true ? { sideChat: true } : {}),
-			}));
+		return savedSummaries(Object.values(sessions));
 	} catch {
 		return undefined;
 	}

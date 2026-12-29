@@ -88,6 +88,10 @@ type Known = {
 	 * so a copy that differs only in when it was written is not sent again
 	 * (two places would pass it to and fro, each newer than the other). */
 	c?: string;
+	/** A chat brought in from elsewhere: the project it was brought in under.
+	 * A chat never changes project here, so a copy here under another one
+	 * is out of date (left by an older version), never a change to send. */
+	from?: { project: string; name: string };
 };
 
 /** Kept in the store, not yet applied where they arrive (one-store.md, step 3). */
@@ -102,6 +106,8 @@ type State = {
 	/** Chats whose history can't be read here (a lost history key, say),
 	 * by the updatedAt that failed: tried again only once they change. */
 	unsendable?: Record<string, string>;
+	/** Cloud: chats brought in were checked to be in their project's place. */
+	placesChecked?: number;
 };
 
 type RecordView = {
@@ -203,6 +209,7 @@ function stateOf(context: HostContext): State {
 		retry: [...(saved?.retry ?? [])],
 		aliases: { ...(saved?.aliases ?? {}) },
 		unsendable: { ...(saved?.unsendable ?? {}) },
+		placesChecked: saved?.placesChecked,
 	};
 }
 
@@ -445,15 +452,19 @@ async function localRecords(
 				} satisfies FolderBody,
 			});
 		for (const root of city.roots) {
-			const client = await context.client(root).catch(() => undefined);
+			// No chats in its index: nothing to list, and its HitchQuill is
+			// not started only to say so.
+			if ((await indexSize(root)) === 0) continue;
+			const client = await within(FOLDER_WAIT_MS, context.client(root));
 			if (!client) {
 				unreadable.add(project.key);
 				continue;
 			}
 			for (let offset = 0; ; offset += PAGE) {
-				const page = await client
-					.listSessionSummaries({ limit: PAGE, offset })
-					.catch(() => undefined);
+				const page = await within(
+					FOLDER_WAIT_MS,
+					client.listSessionSummaries({ limit: PAGE, offset }),
+				);
 				if (!page) {
 					// A folder whose chats can't be read now: none of its
 					// project's chats is taken for deleted.
@@ -542,6 +553,7 @@ async function sendAll(
 		at?: string;
 		p?: string;
 		c?: string;
+		from?: Known["from"];
 	}> = [];
 	for (const record of records) {
 		const key = keyOf(record.kind, record.id);
@@ -550,7 +562,19 @@ async function sendAll(
 		let hash = sha(stable(body));
 		let content: string | undefined;
 		if (record.chat) {
-			const chatBody = body as Omit<ChatBody, "blob" | "hash">;
+			let chatBody = body as Omit<ChatBody, "blob" | "hash">;
+			const from = known?.from;
+			if (from && from.project !== chatBody.project) {
+				// Out of date here: it keeps the project it was brought in
+				// under, and is looked at again so it moves there here too.
+				chatBody = {
+					...chatBody,
+					project: from.project,
+					projectName: from.name,
+				};
+				body = chatBody;
+				if (!state.retry.includes(key)) state.retry.push(key);
+			}
 			const blob = `chat/${record.id}`;
 			// The history goes only when the chat was used since.
 			if (known?.at === record.chat.updatedAt && known.hash) {
@@ -619,10 +643,11 @@ async function sendAll(
 				? { ifSeq: known.seq }
 				: {}),
 			hash,
+			...(known?.from ? { from: known.from } : {}),
 			...(record.chat
 				? {
 						at: record.chat.updatedAt,
-						p: (record.body as { project: string }).project,
+						p: (body as { project: string }).project,
 					}
 				: {}),
 		});
@@ -669,7 +694,8 @@ async function sendAll(
 			body: {
 				by,
 				records: part.map(
-					({ hash: _hash, at: _at, p: _p, c: _c, ...record }) => record,
+					({ hash: _hash, at: _at, p: _p, c: _c, from: _from, ...record }) =>
+						record,
 				),
 			},
 			timeoutMs: 60_000,
@@ -685,6 +711,7 @@ async function sendAll(
 					...(item.at ? { at: item.at } : {}),
 					...(item.p ? { p: item.p } : {}),
 					...(item.c ? { c: item.c } : {}),
+					...(item.from ? { from: item.from } : {}),
 					...((OWN_CHANGES_ONLY.has(item.kind) || item.kind === "project") &&
 					item.hash !== "deleted"
 						? { mine: item.hash }
@@ -714,11 +741,12 @@ async function sendChatBlob(
 	last?: string,
 ): Promise<{ made?: string; c?: string; same?: boolean }> {
 	const client = await context.client(root);
-	const exported = await client.exportSession({
-		sessionId,
-		format: "json",
-		shareSafe: false,
-	});
+	// A big history takes a while; one that never comes stops nothing else.
+	const exported = await within(
+		4 * FOLDER_WAIT_MS,
+		client.exportSession({ sessionId, format: "json", shareSafe: false }),
+	);
+	if (!exported) throw new Error("its folder's HitchQuill did not answer");
 	const c = contentOf(exported.content);
 	if (c && c === last) return { c, same: true };
 	return {
@@ -779,6 +807,19 @@ async function bringInAll(
 	let brought = 0;
 	const projects = new Map<string, ProjectBody>();
 	const later: RecordView[] = [];
+	// Once: every chat brought in from elsewhere is looked at again, so one
+	// an older version left in its old project goes where it belongs now.
+	if (context.cloud && (state.placesChecked ?? 0) < 1) {
+		for (const [key, entry] of Object.entries(state.known))
+			if (
+				key.startsWith("chat/") &&
+				entry.p &&
+				entry.hash !== "deleted" &&
+				!state.retry.includes(key)
+			)
+				state.retry.push(key);
+		state.placesChecked = 1;
+	}
 	// What could not be brought in before, asked for again.
 	const retry = state.retry.splice(0);
 	for (const key of retry) {
@@ -840,6 +881,85 @@ async function bringInAll(
 	return brought;
 }
 
+/** How long a folder's HitchQuill is waited on in a pass (one whose history
+ * key is missing can wait on the keychain while the screen is locked). */
+const FOLDER_WAIT_MS = 30_000;
+
+/** What a promise gives within ms, or undefined (and its failure ignored). */
+async function within<T>(
+	ms: number,
+	promise: Promise<T>,
+): Promise<T | undefined> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			promise.catch(() => undefined),
+			new Promise<undefined>((resolve) => {
+				timer = setTimeout(() => resolve(undefined), ms);
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** Whether a folder's chat index lists a chat, read from its file so no
+ * folder's HitchQuill is started (or waited on) only to look. Undefined
+ * when there is no index to read (an older store). */
+async function indexHas(
+	root: string,
+	sessionId: string,
+): Promise<boolean | undefined> {
+	try {
+		const index = JSON.parse(
+			await readFile(
+				join(root, ".hitchquill", "sessions", "index.json"),
+				"utf8",
+			),
+		) as { entries?: Record<string, unknown> };
+		if (!index?.entries || typeof index.entries !== "object") return undefined;
+		return Object.hasOwn(index.entries, sessionId);
+	} catch {
+		return undefined;
+	}
+}
+
+/** How many chats a folder's index lists; undefined with no index. */
+async function indexSize(root: string): Promise<number | undefined> {
+	try {
+		const index = JSON.parse(
+			await readFile(
+				join(root, ".hitchquill", "sessions", "index.json"),
+				"utf8",
+			),
+		) as { entries?: Record<string, unknown> };
+		return index?.entries && typeof index.entries === "object"
+			? Object.keys(index.entries).length
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** A chat taken out of a folder here, if that folder holds it. */
+async function deleteChatIn(
+	context: HostContext,
+	root: string,
+	sessionId: string,
+): Promise<boolean> {
+	const listed = await indexHas(root, sessionId);
+	if (listed === false) return false;
+	const client = await within(FOLDER_WAIT_MS, context.client(root));
+	if (!client) return false;
+	if (
+		listed === undefined &&
+		!(await within(FOLDER_WAIT_MS, client.getSession(sessionId)))
+	)
+		return false;
+	await within(FOLDER_WAIT_MS, client.deleteSession({ sessionId }));
+	return true;
+}
+
 /** A chat brought in under another project: its old copy here, in any
  * other folder, deleted (it is listed once, where it now belongs). */
 async function removeChatElsewhere(
@@ -852,11 +972,7 @@ async function removeChatElsewhere(
 		for (const root of city.roots) {
 			if (seen.has(root)) continue;
 			seen.add(root);
-			const client = await context.client(root).catch(() => undefined);
-			if (!client) continue;
-			const here = await client.getSession(sessionId).catch(() => undefined);
-			if (!here) continue;
-			await client.deleteSession({ sessionId }).catch(() => undefined);
+			if (!(await deleteChatIn(context, root, sessionId))) continue;
 			const layout = readChatFolders(city.primary || root);
 			if (layout.membership[sessionId]) {
 				delete layout.membership[sessionId];
@@ -953,7 +1069,13 @@ async function apply(
 ): Promise<boolean> {
 	const key = keyOf(record.kind, record.id);
 	const known = state.known[key];
-	const remember = (hash: string, at?: string, p?: string, c?: string) => {
+	const remember = (
+		hash: string,
+		at?: string,
+		p?: string,
+		c?: string,
+		from?: Known["from"],
+	) => {
 		state.known[key] = {
 			seq: record.seq,
 			hash,
@@ -961,6 +1083,7 @@ async function apply(
 			...(p ? { p } : {}),
 			...(known?.mine ? { mine: known.mine } : {}),
 			...((c ?? known?.c) ? { c: c ?? known?.c } : {}),
+			...(from ? { from } : {}),
 		};
 	};
 	if (record.kind === "folder") {
@@ -999,12 +1122,8 @@ async function apply(
 		if (record.deleted || !body) {
 			// Deleted elsewhere: it goes here too.
 			for (const city of await cityPlaces(context))
-				for (const root of city.roots) {
-					const client = await context.client(root).catch(() => undefined);
-					await client
-						?.deleteSession({ sessionId: record.id })
-						.catch(() => undefined);
-				}
+				for (const root of city.roots)
+					await deleteChatIn(context, root, record.id);
 			remember("deleted");
 			return true;
 		}
@@ -1016,7 +1135,9 @@ async function apply(
 			body.projectName,
 		);
 		if (!place) return false;
-		const client = await context.client(place.root);
+		// Its folder's HitchQuill only when needed: started for nothing, one
+		// whose history key is missing can hold up the whole pass.
+		const clientHere = () => context.client(place.root);
 		const blobHash = body.hash;
 		// Its history here is this one already (sent from here, or brought).
 		// Moved to another project elsewhere: brought in where that project's
@@ -1025,7 +1146,21 @@ async function apply(
 			known?.p && known.p !== body.project && known.hash !== "deleted"
 				? known.p
 				: undefined;
-		const haveIt = !movedFrom && known?.hash.split(":")[1] === blobHash;
+		const sameHistory = !movedFrom && known?.hash.split(":")[1] === blobHash;
+		// Known, but not where its project's chats live here (moved while an
+		// older version ran, which kept it where it was): brought in there.
+		const listed = sameHistory
+			? await indexHas(place.root, record.id)
+			: undefined;
+		const misplaced =
+			sameHistory &&
+			(listed === undefined
+				? !(await within(
+						FOLDER_WAIT_MS,
+						clientHere().then((client) => client.getSession(record.id)),
+					))
+				: !listed);
+		const haveIt = sameHistory && !misplaced;
 		let brought: string | undefined;
 		if (!haveIt) {
 			const { content } = await ownServer<{ content: string }>(
@@ -1035,6 +1170,7 @@ async function apply(
 			);
 			const blob = JSON.parse(content) as Blob;
 			brought = contentOf(blob.session);
+			const client = await clientHere();
 			await client.syncSession({
 				sessionId: record.id,
 				session: blob.session,
@@ -1055,7 +1191,8 @@ async function apply(
 					if (/^[A-Za-z0-9._-]{1,120}$/.test(name))
 						await writeFile(join(dir, name), text);
 			}
-			if (movedFrom) await removeChatElsewhere(context, record.id, place.root);
+			if (movedFrom || misplaced)
+				await removeChatElsewhere(context, record.id, place.root);
 			context.send("chat.synced", { folder: place.root, sessionId: record.id });
 		}
 		const layout = readChatFolders(place.layoutRoot);
@@ -1083,6 +1220,7 @@ async function apply(
 			body.updatedAt,
 			body.project,
 			brought,
+			{ project: body.project, name: body.projectName },
 		);
 		return true;
 	}
@@ -1229,13 +1367,7 @@ async function fileRunChats(context: HostContext): Promise<number> {
 		if (!city.primary) continue;
 		const layout = readChatFolders(city.primary);
 		for (const root of city.roots) {
-			const client = await context.client(root).catch(() => undefined);
-			if (!client) continue;
-			for (let offset = 0; ; offset += PAGE) {
-				const page = await client
-					.listSessionSummaries({ limit: PAGE, offset })
-					.catch(() => undefined);
-				if (!page) break;
+			for await (const page of chatPages(context, root)) {
 				for (const chat of page) {
 					const name = /^Scheduled: (.+?)(?: · .*| \(\d+ runs\))?$/.exec(
 						chat.title,
@@ -1251,11 +1383,52 @@ async function fileRunChats(context: HostContext): Promise<number> {
 						// A layout that can't be written leaves it where it is.
 					}
 				}
-				if (page.length < PAGE) break;
 			}
 		}
 	}
 	return filed;
+}
+
+/** A folder's chats a page at a time: from its index when it has one (its
+ * HitchQuill is not started or waited on), otherwise from its HitchQuill. */
+async function* chatPages(
+	context: HostContext,
+	root: string,
+): AsyncGenerator<
+	Array<{ id: string; title: string; parentSessionId?: string }>
+> {
+	try {
+		const index = JSON.parse(
+			await readFile(
+				join(root, ".hitchquill", "sessions", "index.json"),
+				"utf8",
+			),
+		) as { entries?: Record<string, unknown> };
+		if (index?.entries && typeof index.entries === "object") {
+			yield Object.values(index.entries).filter(
+				(
+					entry,
+				): entry is { id: string; title: string; parentSessionId?: string } =>
+					!!entry &&
+					typeof (entry as { id?: unknown }).id === "string" &&
+					typeof (entry as { title?: unknown }).title === "string",
+			);
+			return;
+		}
+	} catch {
+		// No index: asked of its HitchQuill below.
+	}
+	const client = await within(FOLDER_WAIT_MS, context.client(root));
+	if (!client) return;
+	for (let offset = 0; ; offset += PAGE) {
+		const page = await within(
+			FOLDER_WAIT_MS,
+			client.listSessionSummaries({ limit: PAGE, offset }),
+		);
+		if (!page) return;
+		yield page;
+		if (page.length < PAGE) return;
+	}
 }
 
 /**

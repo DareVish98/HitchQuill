@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -418,6 +418,56 @@ describe("the one store, from a computer", () => {
 		expect(uploads()).toBe(before);
 	});
 
+	it("a chat brought in under one project, listed here under another, never sends the old one", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const run = chat("run-3", "Scheduled: Review sweep");
+		const { context, values } = contextFor(home, [run]);
+		await syncOnce(context);
+		expect(
+			(
+				store.records.get("chat/run-3")?.body as
+					| { project?: string }
+					| undefined
+			)?.project,
+		).toBe("personal");
+		// Brought in under Atlas, while the copy here was left under Personal
+		// (an older version did not move it).
+		const state = values.get("store.state") as {
+			known: Record<string, Record<string, unknown>>;
+			retry: string[];
+		};
+		state.known["chat/run-3"] = {
+			...state.known["chat/run-3"],
+			from: { project: "folder:Atlas", name: "Atlas" },
+		};
+		await syncOnce(context);
+		const body = store.records.get("chat/run-3")?.body as {
+			project: string;
+			projectName: string;
+		};
+		expect(body.project).toBe("folder:Atlas");
+		expect(body.projectName).toBe("Atlas");
+		// Looked at again, so it moves where it belongs here too.
+		expect((values.get("store.state") as { retry: string[] }).retry).toContain(
+			"chat/run-3",
+		);
+		// Used again here: still sent under the project it belongs to.
+		run.updatedAt = "2026-12-26T10:00:00.000Z";
+		await syncOnce(context);
+		await syncOnce(context);
+		expect(
+			(
+				store.records.get("chat/run-3")?.body as
+					| { project?: string }
+					| undefined
+			)?.project,
+		).toBe("folder:Atlas");
+	});
+
 	it("keeps a note saved while a pass ran (a chat brought in as it opened)", async () => {
 		const store = fakeStore();
 		let injected = false;
@@ -621,6 +671,119 @@ describe("the one store, from a computer", () => {
 		expect(cloud.synced).toEqual(["run-1", "run-1"]);
 		expect(cloud.deleted).toContain("run-1");
 	});
+
+	it("a chat an older version left in its old project is put where it belongs, once", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const cloud = contextFor(home, []);
+		(cloud.context as { cloud?: boolean }).cloud = true;
+		store.blobs.set(
+			"chat/run-2",
+			JSON.stringify({ session: JSON.stringify({ id: "x", messages: [] }) }),
+		);
+		store.write({
+			kind: "chat",
+			id: "run-2",
+			body: {
+				title: "Scheduled: Review sweep · Dec 22",
+				project: "personal",
+				projectName: "Personal",
+				createdAt: "2026-12-22T10:00:00.000Z",
+				updatedAt: "2026-12-22T10:00:00.000Z",
+				blob: "chat/run-2",
+				hash: "h2",
+			},
+			deleted: false,
+			by: "mac",
+		});
+		await syncOnce(cloud.context);
+		expect(cloud.synced).toEqual(["run-2"]);
+		// Its copy is not where it is noted to be (an older version kept it
+		// in its old project), and the check has not run yet.
+		cloud.synced.splice(0);
+		const state = cloud.values.get("store.state") as {
+			placesChecked?: number;
+		};
+		delete state.placesChecked;
+		await syncOnce(cloud.context);
+		expect(cloud.synced).toEqual(["run-2"]);
+		expect(cloud.deleted).toEqual([]);
+		// Checked once: not asked for again.
+		const asked = store.requests.length;
+		await syncOnce(cloud.context);
+		expect(cloud.synced).toEqual(["run-2"]);
+		expect(
+			store.requests
+				.slice(asked)
+				.filter((url) => url.includes("/v1/sync/record")),
+		).toEqual([]);
+	});
+
+	it("a folder whose HitchQuill never answers holds up nothing it does not hold", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const here = contextFor(home, []);
+		// Another folder: no chats in its index, and its HitchQuill never
+		// answers (a history key it waits on, say).
+		const stuck = await mkdtemp(join(tmpdir(), "hq-stuck-"));
+		await mkdir(join(stuck, ".hitchquill", "sessions"), { recursive: true });
+		await writeFile(
+			join(stuck, ".hitchquill", "sessions", "index.json"),
+			JSON.stringify({ version: 1, entries: {} }),
+		);
+		const homeClient = await here.context.client(home);
+		const asked: string[] = [];
+		Object.assign(here.context, {
+			folders: async () => [
+				{ path: home, name: "Personal", home: true },
+				{ path: stuck, name: "Stuck", home: false },
+			],
+			client: async (root: string) => {
+				asked.push(root);
+				return root === stuck ? new Promise(() => undefined) : homeClient;
+			},
+		});
+		store.blobs.set(
+			"chat/gone-1",
+			JSON.stringify({ session: JSON.stringify({ id: "x", messages: [] }) }),
+		);
+		const body = {
+			title: "From the browser",
+			project: "personal",
+			projectName: "Personal",
+			createdAt: "2026-12-22T10:00:00.000Z",
+			updatedAt: "2026-12-22T10:00:00.000Z",
+			blob: "chat/gone-1",
+			hash: "h1",
+		};
+		store.write({
+			kind: "chat",
+			id: "gone-1",
+			body,
+			deleted: false,
+			by: "cloud",
+		});
+		await syncOnce(here.context);
+		expect(here.synced).toEqual(["gone-1"]);
+		// Deleted in the browser: it goes here, without waiting on that folder.
+		store.write({
+			kind: "chat",
+			id: "gone-1",
+			body: null,
+			deleted: true,
+			by: "cloud",
+		});
+		await syncOnce(here.context);
+		expect(here.deleted).toContain("gone-1");
+		expect(asked).not.toContain(stuck);
+		await rm(stuck, { recursive: true, force: true });
+	}, 10_000);
 
 	it("brings in another place's chat under its id, and retries one that failed", async () => {
 		const store = fakeStore();

@@ -494,7 +494,7 @@ export class SlackSection {
 	}
 
 	linked() {
-		const { linked, policy = {}, prefs, tasks = [] } = this.state;
+		const { linked, policy = {}, prefs } = this.state;
 		const sections = [
 			this.section(
 				"Slack",
@@ -532,7 +532,6 @@ export class SlackSection {
 				),
 			);
 		if (policy.remoteControl) sections.push(this.remote(policy, prefs));
-		if (policy.asks) sections.push(this.asks(tasks));
 		return sections;
 	}
 
@@ -639,6 +638,7 @@ export class SlackSection {
 			"“what's running?”",
 			"“stop the flaky test chat”",
 			"reply in a chat's thread to message it",
+			"tag the app in any thread and ask for anything, like “re-review this MR”: it works as you, and asks you before it posts or approves",
 			...(policy.startChats
 				? ["“start a chat in <folder>: <what to do>”"]
 				: []),
@@ -687,31 +687,6 @@ export class SlackSection {
 						),
 					)
 				: null,
-		);
-	}
-
-	asks(tasks) {
-		const open = () => this.bridge.context?.navigate("scheduled");
-		return this.section(
-			"Asks from Slack",
-			[],
-			tasks.length
-				? tasks.map((task) => this.row(task.name, task.description))
-				: [
-						h("p", {
-							class: "lib-row-sub",
-							text: "None of your tasks can be asked for in Slack yet. Turn on 'Only when asked' in a scheduled task.",
-						}),
-						h(
-							"div",
-							{ class: "hq-slack-actions" },
-							h(
-								"button",
-								{ type: "button", class: "t-btn t-ghost", onclick: open },
-								h("span", { text: "Open Scheduled" }),
-							),
-						),
-					],
 		);
 	}
 }

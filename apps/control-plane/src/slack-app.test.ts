@@ -736,8 +736,6 @@ describe("Slack over Socket Mode", () => {
 			payload: "{}",
 		});
 		expect(off.statusCode).toBe(404);
-		const task = await h.createTask();
-		h.state.model = `{"action":"run","taskId":"${task.id}","mr":"${MR}"}`;
 		const socket = h.sockets[0] as FakeSocket;
 		socket.deliver({ type: "hello" });
 		const envelope = {
@@ -753,12 +751,14 @@ describe("Slack over Socket Mode", () => {
 		socket.deliver(envelope);
 		expect(socket.sent).toEqual(['{"envelope_id":"env-1"}']);
 		await h.app.slackIdle();
-		expect(h.jobs).toHaveLength(1);
-		expect(String(h.posts().at(-1)?.body.text)).toContain("On it — *Review*");
+		// Nobody linked Slack yet: it says how, once.
+		const asked = () =>
+			h.posts().filter((call) => String(call.body.text).includes("connect"));
+		expect(asked()).toHaveLength(1);
 		// Slack sends it again when an ack is late: it is worked once.
 		socket.deliver({ ...envelope, envelope_id: "env-2" });
 		await h.app.slackIdle();
-		expect(h.jobs).toHaveLength(1);
+		expect(asked()).toHaveLength(1);
 		expect(socket.sent).toHaveLength(2);
 	});
 
@@ -852,145 +852,6 @@ describe("the Slack routes", () => {
 			},
 		});
 		expect(refused.statusCode).toBe(400);
-	});
-
-	it("starts a run for a mention, once per event, and answers when it ends", async () => {
-		const h = harness();
-		const task = await h.createTask();
-		h.state.model = `{"action":"run","taskId":"${task.id}","mr":"${MR}","focus":"tests"}`;
-		const first = await h.event(
-			"Ev1",
-			mention(`can you review this MR again ${MR}`),
-		);
-		expect(first.statusCode).toBe(200);
-		expect(h.jobs).toHaveLength(1);
-		expect(h.slackCalls.some((call) => call.method === "reactions.add")).toBe(
-			true,
-		);
-		expect(String(h.posts().at(-1)?.body.text)).toContain("On it — *Review*");
-		// The objective has the merge request in it and the Slack notes.
-		const runs = (
-			await h.app.inject({
-				method: "GET",
-				url: `/v1/scheduled-tasks/${task.id}/runs`,
-				headers: bearer("alice"),
-			})
-		).json().runs as Array<Record<string, unknown>>;
-		expect(runs[0]).toMatchObject({
-			trigger: "slack",
-			status: "started",
-			mergeRequest: MR,
-			askedBy: "Pat",
-		});
-		const runId = String(runs[0]?.runId);
-		// The objective goes to the pod in the run's Secret.
-		const objective = JSON.stringify(h.secrets.at(-1));
-		expect(objective).toContain(`Review ${MR} carefully.`);
-		expect(objective).toContain("Do not post comments");
-		expect(objective).toContain("tests");
-		// Slack delivers the same event again: nothing new starts.
-		await h.event("Ev1", mention(`can you review this MR again ${MR}`));
-		expect(h.jobs).toHaveLength(1);
-		// Someone asks again while it runs.
-		await h.event("Ev2", mention(`review ${MR} please`));
-		expect(h.jobs).toHaveLength(1);
-		expect(String(h.posts().at(-1)?.body.text)).toContain("Already on it");
-		// The run ends; its closing words go back to the thread.
-		await h.runLogs.append({
-			tenantId: "tenant-1",
-			runId,
-			owner: "alice",
-			commandId: "log-1",
-			text: "▶ read file\n◀ done\nLooks good: no problems found.\n",
-			retentionDays: 7,
-		});
-		await h.ops.appendRunEvent(
-			"tenant-1",
-			runId,
-			"claim",
-			"claimed",
-			{ workerId: "w" },
-			"w",
-		);
-		await h.ops.appendRunEvent("tenant-1", runId, "end", "completed", {}, "w");
-		await h.app.dispatchScheduledTasks();
-		const result = h.posts().at(-1);
-		expect(String(result?.body.text)).toContain("*Review* for");
-		expect(String(result?.body.text)).toContain(
-			"Looks good: no problems found.",
-		);
-		expect(result?.body.channel).toBe("C1");
-		await h.app.dispatchScheduledTasks();
-		expect(
-			h.posts().filter((call) => String(call.body.text).includes("Looks good")),
-		).toHaveLength(1);
-	});
-
-	it("asks with buttons when unsure, and starts the run on a click", async () => {
-		const h = harness();
-		const review = await h.createTask();
-		await h.createTask({ name: "Security check" });
-		h.state.model = new Error("model down");
-		h.state.thread = [{ ts: "100.1", text: `New MR <${MR}>` }];
-		await h.event(
-			"Ev3",
-			mention("rerun the check on this one", { thread_ts: "100.1" }),
-		);
-		expect(h.jobs).toHaveLength(0);
-		const question = h.posts().at(-1);
-		const blocks = question?.body.blocks as Array<{
-			type: string;
-			elements?: Array<{ action_id: string; value: string }>;
-		}>;
-		const buttons =
-			blocks.find((block) => block.type === "actions")?.elements ?? [];
-		expect(buttons).toHaveLength(2);
-		expect(question?.body.thread_ts).toBe("100.1");
-		const chosen = buttons.find(
-			(button) => JSON.parse(button.value).t === review.id,
-		);
-		await h.action({
-			type: "block_actions",
-			user: { id: "U2" },
-			channel: { id: "C1" },
-			message: { ts: "900.1", thread_ts: "100.1" },
-			actions: [{ action_id: chosen?.action_id, value: chosen?.value }],
-		});
-		expect(h.jobs).toHaveLength(1);
-		expect(h.slackCalls.some((call) => call.method === "chat.update")).toBe(
-			true,
-		);
-		expect(String(h.posts().at(-1)?.body.text)).toContain("On it");
-	});
-
-	it("says what it can do, keeps to its channels and limits each person", async () => {
-		const h = harness();
-		await h.createTask({
-			slackAsk: {
-				enabled: true,
-				description: "Reviews",
-				mayComment: false,
-				channels: ["C9"],
-			},
-		});
-		await h.event("Ev4", mention(`review ${MR}`));
-		expect(String(h.posts().at(-1)?.body.text)).toContain(
-			"no tasks I can run here",
-		);
-		await h.createTask();
-		h.state.model = '{"action":"none"}';
-		await h.event("Ev5", mention("hello"));
-		expect(String(h.posts().at(-1)?.body.text)).toContain(
-			"Here is what I can do",
-		);
-		for (let index = 0; index < 4; index++)
-			await h.event(`Ev-limit-${index}`, mention("hello"));
-		expect(String(h.posts().at(-1)?.body.text)).toContain("in the last hour");
-		// Its own messages and edits are ignored.
-		const before = h.posts().length;
-		await h.event("Ev6", { ...mention("hi"), user: "UBOT" });
-		await h.event("Ev7", { ...mention("hi"), subtype: "message_changed" });
-		expect(h.posts()).toHaveLength(before);
 	});
 });
 
@@ -1260,6 +1121,75 @@ describe("HitchQuill in a person's Slack", () => {
 		expect(String(h.posts().at(-1)?.body.text)).toContain(
 			"Turn on approvals from Slack",
 		);
+	});
+
+	it("does what a linked person asks in a channel, as their own HitchQuill", async () => {
+		const h = harness();
+		await link(h);
+		await inbox(h); // the computer is there
+		h.state.thread = [{ ts: "100.1", text: `New MR <${MR}>` }];
+		await h.event(
+			"Ev-ch1",
+			mention("re-review this please", { thread_ts: "100.1" }),
+		);
+		const [start] = await inbox(h);
+		expect(start).toMatchObject({
+			kind: "start",
+			input: { folder: "p", orHome: true, asked: true },
+		});
+		const prompt = String(start?.input.prompt);
+		expect(prompt).toContain("re-review this please");
+		expect(prompt).toContain("review skill");
+		expect(prompt).toContain("Ask before anything that posts");
+		expect(prompt).toContain(MR);
+		await answer(h, String(start?.id), {
+			ok: true,
+			result: { sessionId: "s7", title: "Re-review", folder: "p" },
+		});
+		const onIt = h.posts().at(-1);
+		expect(onIt?.body.channel).toBe("C1");
+		expect(onIt?.body.thread_ts).toBe("100.1");
+		expect(String(onIt?.body.text)).toContain("On it, <@U1>");
+		// It finishes: the answer goes in the channel's thread, not a DM.
+		await notify(h, {
+			sessionId: "s7",
+			title: "Re-review",
+			answer: "Two issues: the retry never ends.",
+		});
+		const done = h.posts().at(-1);
+		expect(done?.body.channel).toBe("C1");
+		expect(done?.body.thread_ts).toBe("100.1");
+		expect(String(done?.body.text)).toContain("the retry never ends");
+		// An approval for it still goes to the person alone.
+		await notify(h, {
+			sessionId: "s7",
+			kind: "approval",
+			text: "needs your approval.",
+			approval: { requestId: "q", runId: "r", summary: "approve the MR" },
+		});
+		expect(h.posts().at(-1)?.body.channel).toBe("U1");
+		// Tagging it again in the thread adds to that chat.
+		await h.event(
+			"Ev-ch2",
+			mention("also check the tests", { thread_ts: "100.1" }),
+		);
+		const [say] = await inbox(h);
+		expect(say).toMatchObject({
+			kind: "say",
+			input: {
+				sessionId: "s7",
+				text: expect.stringContaining("also check the tests"),
+			},
+		});
+	});
+
+	it("asks someone who hasn't linked Slack to link it first", async () => {
+		const h = harness();
+		await link(h);
+		await inbox(h);
+		await h.event("Ev-ch3", mention("make a jira for this", { user: "U2" }));
+		expect(await inbox(h)).toEqual([]);
+		expect(String(h.posts().at(-1)?.body.text)).toContain("connect");
 	});
 
 	it("stays quiet when an admin turned it off", async () => {

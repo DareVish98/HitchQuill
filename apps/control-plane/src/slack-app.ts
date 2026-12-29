@@ -665,21 +665,45 @@ export function registerSlackRoutes(
 				botUser && mention.startsWith(`<@${botUser}`) ? "" : mention,
 			)
 			.trim();
-		// A DM may be for the person's own HitchQuill rather than a task.
-		if (
-			isDirect &&
-			deps.hub &&
-			(await deps.hub.onDirect({
+		// The asker's own HitchQuill does what they ask (slack-hub.ts): a DM
+		// command (what's running, stop, approve) first, else a chat of theirs
+		// that answers in this thread.
+		if (deps.hub) {
+			if (
+				isDirect &&
+				(await deps.hub.onDirect({
+					user,
+					channel,
+					ts,
+					...(typeof event.thread_ts === "string" && event.thread_ts
+						? { threadTs: event.thread_ts }
+						: {}),
+					text,
+				}))
+			)
+				return;
+			const [asker, thread] = await Promise.all([
+				client.user(user).catch((): SlackUser => ({ id: user, name: user })),
+				threadTs !== ts
+					? client.thread(channel, threadTs).catch((): SlackMessage[] => [])
+					: Promise.resolve([] as SlackMessage[]),
+			]);
+			await deps.hub.onMention({
 				user,
 				channel,
 				ts,
-				...(typeof event.thread_ts === "string" && event.thread_ts
-					? { threadTs: event.thread_ts }
-					: {}),
+				...(threadTs !== ts ? { threadTs } : {}),
 				text,
-			}))
-		)
+				earlier: thread
+					.filter((message) => message.ts !== ts)
+					.slice(-THREAD_MESSAGES)
+					.map((message) => message.text)
+					.filter(Boolean),
+				...(asker.name ? { name: asker.name } : {}),
+			});
 			return;
+		}
+		// Without the hub (no store for it): the tasks the team opened to Slack.
 		if (deps.asksAllowed && !(await deps.asksAllowed()))
 			return say(
 				channel,

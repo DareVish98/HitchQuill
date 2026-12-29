@@ -13,6 +13,7 @@
  * whether they have.
  */
 import { randomUUID } from "node:crypto";
+import { chatDefaults } from "./chat.js";
 import { serverFetch, signedIn } from "./library-server.js";
 import { dispatchRemote } from "./remote.js";
 import type { Handlers, HostContext } from "./types.js";
@@ -320,6 +321,45 @@ export class SlackBridge {
 		);
 	}
 
+	/** The model a chat started from Slack runs on: the person's default, or
+	 * the provider's first model. Without one the daemon asks for a model
+	 * called "default", which no provider has. */
+	private async startModel(): Promise<string | undefined> {
+		const saved = chatDefaults(this.context).model;
+		if (saved) return saved;
+		const models = (await this.request("chat.models", {}).catch(
+			() => [],
+		)) as Array<{ id?: string }>;
+		return models.find((model) => model.id && model.id !== "auto")?.id;
+	}
+
+	/** A finished chat's last answer, for a thread it was asked for in. */
+	private async answerOf(
+		folder: string | undefined,
+		sessionId: string,
+	): Promise<string | undefined> {
+		const client = await this.context.client(folder).catch(() => undefined);
+		const session = (await client
+			?.getSession(sessionId)
+			.catch(() => undefined)) as
+			| { messages?: Array<Record<string, unknown>> }
+			| undefined;
+		const last = [...(session?.messages ?? [])]
+			.reverse()
+			.find(
+				(message) =>
+					message.role === "assistant" &&
+					!message.toolRequest &&
+					typeof message.content === "string" &&
+					message.content.trim() &&
+					!(message.metadata as Record<string, unknown> | undefined)
+						?.reasoning &&
+					!(message.metadata as Record<string, unknown> | undefined)?.partial,
+			);
+		const text = typeof last?.content === "string" ? last.content.trim() : "";
+		return text ? text.slice(0, 3500) : undefined;
+	}
+
 	private async folderNamed(words: string) {
 		const folders = (await this.context.folders()) ?? [];
 		const want = words.trim().toLowerCase();
@@ -433,24 +473,33 @@ export class SlackBridge {
 				};
 			}
 			case "start": {
-				const folder = await this.folderNamed(text("folder"));
+				// Asked in a channel, the project an MR's link names is only a
+				// guess: without one of that name the chat starts in Personal.
+				const folder =
+					(await this.folderNamed(text("folder"))) ??
+					(command.input.orHome === true
+						? await this.folderNamed("personal")
+						: undefined);
 				if (!folder)
 					throw new Error(`No project here is called “${text("folder")}”`);
 				const at = folder.home ? {} : { folder: folder.path };
 				const prompt = text("prompt");
+				const title = (text("title") || prompt).slice(0, 80);
 				const session = (await this.request("chat.create", {
 					...at,
-					title: prompt.slice(0, 80),
+					title,
 				})) as { id?: string };
 				if (!session?.id) throw new Error("The chat couldn't be made");
+				const model = await this.startModel();
 				await this.request("chat.send", {
 					...at,
 					sessionId: session.id,
 					prompt,
+					...(model ? { model } : {}),
 				});
 				return {
 					sessionId: session.id,
-					title: prompt.slice(0, 80),
+					title,
 					folder: folder.home ? "Personal" : folder.name,
 				};
 			}
@@ -539,6 +588,11 @@ export class SlackBridge {
 				...(chat.runId ? { runId: chat.runId } : {}),
 				title: (await this.titleOf(chat.folder, chat.sessionId)).slice(0, 300),
 				text: notice.text,
+				...(notice.kind === "done"
+					? await this.answerOf(chat.folder, chat.sessionId).then((answer) =>
+							answer ? { answer } : {},
+						)
+					: {}),
 				...(notice.approval && chat.runId
 					? { approval: { ...notice.approval, runId: chat.runId } }
 					: {}),

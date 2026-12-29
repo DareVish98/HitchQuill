@@ -14,6 +14,24 @@ function setup(me: Record<string, unknown> = {}) {
 			},
 		},
 		environment: { kind: "computer", name: "Mac" },
+		client: async () => ({
+			getSession: async () => ({
+				messages: [
+					{ role: "user", content: "review it" },
+					{
+						role: "assistant",
+						content: "Looking.",
+						toolRequest: { tool: "x" },
+					},
+					{ role: "assistant", content: "Two issues: the retry never ends." },
+					{
+						role: "assistant",
+						content: "thinking",
+						metadata: { reasoning: true },
+					},
+				],
+			}),
+		}),
 		folders: async () => [
 			{ path: "/home", name: "Personal", home: true },
 			{ path: "/work/web-app", name: "web-app", home: false },
@@ -38,6 +56,7 @@ function setup(me: Record<string, unknown> = {}) {
 		"chat.decide": record("chat.decide")(),
 		"chat.send": record("chat.send", { runId: "r9" })(),
 		"chat.create": record("chat.create", { id: "s9" })(),
+		...(me.models ? { "chat.models": record("chat.models", me.models)() } : {}),
 	};
 	const bridge = new SlackBridge({
 		context,
@@ -216,6 +235,46 @@ describe("HitchQuill in Slack, on this computer", () => {
 				requestId: "q1",
 				decision: "approve",
 			},
+		});
+	});
+
+	it("starts what someone asked in a channel in Personal, on a real model, and posts the answer", async () => {
+		const { bridge, calls, done } = setup({
+			models: [{ id: "auto" }, { id: "big-model" }],
+		});
+		await bridge.work({
+			id: "c1",
+			kind: "start",
+			input: {
+				folder: "group/some-repo",
+				orHome: true,
+				asked: true,
+				prompt: "re-review this MR",
+				title: "Re-review the MR",
+			},
+		});
+		expect(calls.at(-1)?.body).toMatchObject({
+			ok: true,
+			result: { sessionId: "s9", title: "Re-review the MR" },
+		});
+		expect(
+			done.filter((call) => call.kind === "chat.send").at(-1)?.params,
+		).toEqual({
+			sessionId: "s9",
+			prompt: "re-review this MR",
+			model: "big-model",
+		});
+		bridge.onRun({
+			sessionId: "s9",
+			runId: "r1",
+			event: { type: "done" },
+		});
+		await flush();
+		expect(
+			calls.filter((call) => call.path === "/v1/slack/notify").at(-1)?.body,
+		).toMatchObject({
+			kind: "done",
+			answer: "Two issues: the retry never ends.",
 		});
 	});
 

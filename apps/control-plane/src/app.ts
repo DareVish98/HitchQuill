@@ -5440,6 +5440,14 @@ export function createApp(
 		...(slackConfig ? { intentModel: slackConfig.intentModel } : {}),
 		allow: (key, max, windowMs) =>
 			limiter.take(key, max, windowMs, now().getTime()).allowed,
+		// Asked in Slack while their workspace is stopped: it is started, as
+		// opening HitchQuill in the browser would.
+		startWorkspace: async (who) => {
+			const context = ownerContext(who.tenantId, who.userId, []);
+			if (!workspaces.enabledFor(context)) return false;
+			const outcome = await workspaces.start(context);
+			return outcome.ok;
+		},
 		now,
 		log: app.log,
 	});

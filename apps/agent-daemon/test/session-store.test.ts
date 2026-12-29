@@ -866,6 +866,29 @@ describe("durable session store", () => {
 		expect(session?.compactions[0]?.status).toBe("rolled-back");
 	});
 
+	it("leaves a chat's time alone when it is only read back", async () => {
+		// Opening a chat asks for its context meter, which prepares the replay
+		// (and may compact it on the way): the chat list must not call that
+		// activity and show the chat as changed "now".
+		const { store } = await temporaryStore("hitchquill-replay-time-");
+		for (let index = 0; index < 12; index++) {
+			await store.addMessage("opened", {
+				role: index % 2 ? "assistant" : "user",
+				content: `turn ${index} ${"detail ".repeat(40)}`,
+			});
+		}
+		const before = (await store.get("opened"))?.updatedAt;
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		await store.prepareReplay("opened", 100_000);
+		await store.prepareReplay("opened", 80);
+		const after = await store.get("opened");
+		expect(after?.activeCompactionId).toBeDefined();
+		expect(after?.updatedAt).toBe(before);
+		expect(
+			(await store.list()).find((entry) => entry.id === "opened")?.updatedAt,
+		).toBe(before);
+	});
+
 	it("keeps the latest work in a bounded deterministic compaction", async () => {
 		const { store } = await temporaryStore("hitchquill-compaction-handoff-");
 		for (let index = 0; index < 14; index++) {

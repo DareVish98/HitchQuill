@@ -102,6 +102,8 @@ type State = {
 	/** Chats whose history can't be read here (a lost history key, say),
 	 * by the updatedAt that failed: tried again only once they change. */
 	unsendable?: Record<string, string>;
+	/** Cloud: chats brought in were checked to be in their project's place. */
+	placesChecked?: number;
 };
 
 type RecordView = {
@@ -203,6 +205,7 @@ function stateOf(context: HostContext): State {
 		retry: [...(saved?.retry ?? [])],
 		aliases: { ...(saved?.aliases ?? {}) },
 		unsendable: { ...(saved?.unsendable ?? {}) },
+		placesChecked: saved?.placesChecked,
 	};
 }
 
@@ -779,6 +782,19 @@ async function bringInAll(
 	let brought = 0;
 	const projects = new Map<string, ProjectBody>();
 	const later: RecordView[] = [];
+	// Once: every chat brought in from elsewhere is looked at again, so one
+	// an older version left in its old project goes where it belongs now.
+	if (context.cloud && (state.placesChecked ?? 0) < 1) {
+		for (const [key, entry] of Object.entries(state.known))
+			if (
+				key.startsWith("chat/") &&
+				entry.p &&
+				entry.hash !== "deleted" &&
+				!state.retry.includes(key)
+			)
+				state.retry.push(key);
+		state.placesChecked = 1;
+	}
 	// What could not be brought in before, asked for again.
 	const retry = state.retry.splice(0);
 	for (const key of retry) {
@@ -1025,7 +1041,13 @@ async function apply(
 			known?.p && known.p !== body.project && known.hash !== "deleted"
 				? known.p
 				: undefined;
-		const haveIt = !movedFrom && known?.hash.split(":")[1] === blobHash;
+		const sameHistory = !movedFrom && known?.hash.split(":")[1] === blobHash;
+		// Known, but not where its project's chats live here (moved while an
+		// older version ran, which kept it where it was): brought in there.
+		const misplaced =
+			sameHistory &&
+			!(await client.getSession(record.id).catch(() => undefined));
+		const haveIt = sameHistory && !misplaced;
 		let brought: string | undefined;
 		if (!haveIt) {
 			const { content } = await ownServer<{ content: string }>(
@@ -1055,7 +1077,8 @@ async function apply(
 					if (/^[A-Za-z0-9._-]{1,120}$/.test(name))
 						await writeFile(join(dir, name), text);
 			}
-			if (movedFrom) await removeChatElsewhere(context, record.id, place.root);
+			if (movedFrom || misplaced)
+				await removeChatElsewhere(context, record.id, place.root);
 			context.send("chat.synced", { folder: place.root, sessionId: record.id });
 		}
 		const layout = readChatFolders(place.layoutRoot);

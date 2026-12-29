@@ -622,6 +622,56 @@ describe("the one store, from a computer", () => {
 		expect(cloud.deleted).toContain("run-1");
 	});
 
+	it("a chat an older version left in its old project is put where it belongs, once", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const cloud = contextFor(home, []);
+		(cloud.context as { cloud?: boolean }).cloud = true;
+		store.blobs.set(
+			"chat/run-2",
+			JSON.stringify({ session: JSON.stringify({ id: "x", messages: [] }) }),
+		);
+		store.write({
+			kind: "chat",
+			id: "run-2",
+			body: {
+				title: "Scheduled: Review sweep · Dec 22",
+				project: "personal",
+				projectName: "Personal",
+				createdAt: "2026-12-22T10:00:00.000Z",
+				updatedAt: "2026-12-22T10:00:00.000Z",
+				blob: "chat/run-2",
+				hash: "h2",
+			},
+			deleted: false,
+			by: "mac",
+		});
+		await syncOnce(cloud.context);
+		expect(cloud.synced).toEqual(["run-2"]);
+		// Its copy is not where it is noted to be (an older version kept it
+		// in its old project), and the check has not run yet.
+		cloud.synced.splice(0);
+		const state = cloud.values.get("store.state") as {
+			placesChecked?: number;
+		};
+		delete state.placesChecked;
+		await syncOnce(cloud.context);
+		expect(cloud.synced).toEqual(["run-2"]);
+		expect(cloud.deleted).toEqual([]);
+		// Checked once: not asked for again.
+		const asked = store.requests.length;
+		await syncOnce(cloud.context);
+		expect(cloud.synced).toEqual(["run-2"]);
+		expect(
+			store.requests
+				.slice(asked)
+				.filter((url) => url.includes("/v1/sync/record")),
+		).toEqual([]);
+	});
+
 	it("brings in another place's chat under its id, and retries one that failed", async () => {
 		const store = fakeStore();
 		setChatCopiesDeps({

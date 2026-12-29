@@ -868,8 +868,11 @@ export function registerSlackHub(
 		if (!body.success) return refuse(reply, 400, "not an inbox request");
 		const place = body.data;
 		const deadline = Date.now() + place.waitSeconds * 1000;
+		// The reply's close, not the request's: a request is "closed" as soon as
+		// its body has been read, which ended every wait at once and had each
+		// place ask again many times a second.
 		let closed = false;
-		request.raw.on("close", () => {
+		reply.raw.on("close", () => {
 			closed = true;
 		});
 		for (;;) {

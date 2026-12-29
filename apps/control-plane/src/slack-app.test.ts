@@ -1192,6 +1192,20 @@ describe("HitchQuill in a person's Slack", () => {
 		expect(String(h.posts().at(-1)?.body.text)).toContain("connect");
 	});
 
+	it("waits for something to do over a real connection, not answering at once", async () => {
+		const h = harness();
+		await link(h);
+		const address = await h.app.listen({ port: 0, host: "127.0.0.1" });
+		const started = Date.now();
+		const response = await fetch(`${address}/v1/slack/inbox`, {
+			method: "POST",
+			headers: { ...bearer("alice"), "content-type": "application/json" },
+			body: JSON.stringify({ ...PLACE, waitSeconds: 2 }),
+		});
+		expect(await response.json()).toEqual({ commands: [] });
+		expect(Date.now() - started).toBeGreaterThanOrEqual(1_900);
+	});
+
 	it("stays quiet when an admin turned it off", async () => {
 		const h = harness();
 		await link(h);

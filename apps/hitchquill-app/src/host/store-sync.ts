@@ -94,6 +94,13 @@ type Known = {
 	from?: { project: string; name: string };
 };
 
+/** At most this many records asked for again in one pass. */
+const RETRY_PER_PASS = 20;
+/** A record that failed is asked for again after this, then twice as long
+ * each time, up to RETRY_MAX_MS. */
+const RETRY_FIRST_MS = 60_000;
+const RETRY_MAX_MS = 6 * 3_600_000;
+
 /** Kept in the store, not yet applied where they arrive (one-store.md, step 3). */
 const OWN_CHANGES_ONLY = new Set<Kind>(["task", "task-run", "setting"]);
 type State = {
@@ -101,6 +108,9 @@ type State = {
 	known: Record<string, Known>;
 	/** Records to ask for again (not brought in on an earlier pass). */
 	retry: string[];
+	/** For each record that keeps failing: how often, and when it is due
+	 * again (ms), so it is asked for less and less often. */
+	retryAt?: Record<string, { n: number; at: number }>;
 	/** Cloud: a folder made for another place's project, and that project. */
 	aliases: Record<string, string>;
 	/** Chats whose history can't be read here (a lost history key, say),
@@ -207,6 +217,7 @@ function stateOf(context: HostContext): State {
 		cursor: saved?.cursor ?? 0,
 		known: { ...(saved?.known ?? {}) },
 		retry: [...(saved?.retry ?? [])],
+		retryAt: { ...(saved?.retryAt ?? {}) },
 		aliases: { ...(saved?.aliases ?? {}) },
 		unsendable: { ...(saved?.unsendable ?? {}) },
 		placesChecked: saved?.placesChecked,
@@ -848,9 +859,17 @@ async function bringInAll(
 				state.retry.push(key);
 		state.placesChecked = 1;
 	}
-	// What could not be brought in before, asked for again.
-	const retry = state.retry.splice(0);
-	for (const key of retry) {
+	// What could not be brought in before, asked for again: a few a pass, and
+	// one that keeps failing less and less often. Each is a request, and
+	// hundreds every pass used up the person's request limit.
+	const now = Date.now();
+	state.retryAt ??= {};
+	const retryAt = state.retryAt;
+	const due = state.retry
+		.filter((key) => (retryAt[key]?.at ?? 0) <= now)
+		.slice(0, RETRY_PER_PASS);
+	state.retry = state.retry.filter((key) => !due.includes(key));
+	for (const key of due) {
 		const [kind, ...rest] = key.split("/");
 		const record = await ownServer<RecordView>(
 			context,
@@ -895,14 +914,22 @@ async function bringInAll(
 	for (const record of later) {
 		try {
 			if (await apply(context, record, projects, state)) brought += 1;
+			delete retryAt[keyOf(record.kind, record.id)];
 		} catch (error) {
 			log?.(
 				`[store] ${record.kind} ${record.id} not brought in: ${String(error)}`,
 			);
-			// Asked again on a later pass.
+			// Asked again on a later pass, after a wait that doubles each time.
 			const key = keyOf(record.kind, record.id);
-			if (!state.retry.includes(key) && state.retry.length < 500)
+			if (!state.retry.includes(key) && state.retry.length < 500) {
 				state.retry.push(key);
+				const n = (retryAt[key]?.n ?? 0) + 1;
+				retryAt[key] = {
+					n,
+					at:
+						Date.now() + Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** (n - 1)),
+				};
+			}
 		}
 	}
 	if (brought) context.send("hosts", {});

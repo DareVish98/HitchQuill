@@ -6,7 +6,7 @@ import {
 	readChatFolders,
 	writeChatFolders,
 } from "@shell/chatFolders";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setChatCopiesDeps } from "./chat-copies.js";
 import { startStoreSync, syncOnce } from "./store-sync.js";
 import type { HostContext } from "./types.js";
@@ -876,8 +876,73 @@ describe("the one store, from a computer", () => {
 		// Not here yet: never taken for deleted.
 		expect(store.records.get("chat/cloud-1")?.deleted).toBe(false);
 		here.failSyncs(false);
+		// Not asked for again straight away: a minute later.
 		await syncOnce(here.context);
+		expect(here.synced).toEqual([]);
+		const later = Date.now() + 61_000;
+		const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+		try {
+			await syncOnce(here.context);
+		} finally {
+			clock.mockRestore();
+		}
 		expect(here.synced).toEqual(["cloud-1"]);
 		expect(store.records.get("chat/cloud-1")?.deleted).toBe(false);
+	});
+
+	it("asks for failed records a few at a time, less often each time", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const here = contextFor(home, []);
+		for (let index = 0; index < 30; index++) {
+			store.blobs.set(
+				`chat/cloud-${index}`,
+				JSON.stringify({ session: JSON.stringify({ id: "x", messages: [] }) }),
+			);
+			store.write({
+				kind: "chat",
+				id: `cloud-${index}`,
+				body: {
+					title: `From the browser ${index}`,
+					project: "personal",
+					projectName: "Personal",
+					createdAt: "2026-12-22T10:00:00.000Z",
+					updatedAt: "2026-12-22T10:00:00.000Z",
+					blob: `chat/cloud-${index}`,
+					hash: `h${index}`,
+				},
+				deleted: false,
+				by: "cloud",
+			});
+		}
+		here.failSyncs(true);
+		await syncOnce(here.context);
+		const reads = (from: number) =>
+			store.requests
+				.slice(from)
+				.filter((url) => url.includes("/v1/sync/record")).length;
+		// Straight away: none asked for again.
+		let from = store.requests.length;
+		await syncOnce(here.context);
+		expect(reads(from)).toBe(0);
+		// A minute on: 20 of the 30 this pass, the other 10 the next.
+		const start = Date.now();
+		let clock = vi.spyOn(Date, "now").mockReturnValue(start + 61_000);
+		from = store.requests.length;
+		await syncOnce(here.context);
+		expect(reads(from)).toBe(20);
+		from = store.requests.length;
+		await syncOnce(here.context);
+		expect(reads(from)).toBe(10);
+		clock.mockRestore();
+		// They failed again: now two minutes, not one.
+		clock = vi.spyOn(Date, "now").mockReturnValue(start + 125_000);
+		from = store.requests.length;
+		await syncOnce(here.context);
+		expect(reads(from)).toBe(0);
+		clock.mockRestore();
 	});
 });

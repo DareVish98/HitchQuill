@@ -48,6 +48,8 @@ type Kind = "done" | "error" | "approval" | "input" | "plan";
 
 const PLACE_KEY = "slackPlaceId";
 const CHECK_MS = 3 * 60_000;
+/** Less than this for an empty inbox means the server did not wait. */
+const MIN_WAIT_MS = 5_000;
 const RETRY_MS = 30_000;
 
 /** What a chat event says in Slack, or nothing for events it doesn't tell. */
@@ -235,6 +237,7 @@ export class SlackBridge {
 				await this.sleep(CHECK_MS);
 				continue;
 			}
+			const asked = Date.now();
 			try {
 				const { commands } = await this.call<{ commands: SlackCommand[] }>(
 					"/v1/slack/inbox",
@@ -245,6 +248,10 @@ export class SlackBridge {
 					},
 				);
 				for (const command of commands ?? []) await this.work(command);
+				// The server waits for something to do; one that answers an empty
+				// inbox at once must not be asked again straight away.
+				if (!commands?.length && Date.now() - asked < MIN_WAIT_MS)
+					await this.sleep(MIN_WAIT_MS);
 			} catch (error) {
 				this.options.log?.(`slack inbox: ${(error as Error).message}`);
 				await this.sleep(RETRY_MS);

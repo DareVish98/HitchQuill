@@ -1135,7 +1135,12 @@ describe("HitchQuill in a person's Slack", () => {
 		const [start] = await inbox(h);
 		expect(start).toMatchObject({
 			kind: "start",
-			input: { folder: "p", orHome: true, asked: true },
+			input: {
+				folder: "p",
+				repository: "https://gitlab.example/g/p",
+				orHome: true,
+				asked: true,
+			},
 		});
 		const prompt = String(start?.input.prompt);
 		expect(prompt).toContain("re-review this please");
@@ -1146,16 +1151,18 @@ describe("HitchQuill in a person's Slack", () => {
 			ok: true,
 			result: { sessionId: "s7", title: "Re-review", folder: "p" },
 		});
-		const onIt = h.posts().at(-1);
-		expect(onIt?.body.channel).toBe("C1");
-		expect(onIt?.body.thread_ts).toBe("100.1");
-		expect(String(onIt?.body.text)).toContain("On it, <@U1>");
+		// No canned reply: the 👀 says it started, the answer is the reply.
+		const before = h.posts().length;
+		expect(h.slackCalls.some((call) => call.method === "reactions.add")).toBe(
+			true,
+		);
 		// It finishes: the answer goes in the channel's thread, not a DM.
 		await notify(h, {
 			sessionId: "s7",
 			title: "Re-review",
 			answer: "Two issues: the retry never ends.",
 		});
+		expect(h.posts()).toHaveLength(before + 1);
 		const done = h.posts().at(-1);
 		expect(done?.body.channel).toBe("C1");
 		expect(done?.body.thread_ts).toBe("100.1");
@@ -1167,7 +1174,12 @@ describe("HitchQuill in a person's Slack", () => {
 			text: "needs your approval.",
 			approval: { requestId: "q", runId: "r", summary: "approve the MR" },
 		});
-		expect(h.posts().at(-1)?.body.channel).toBe("U1");
+		const approval = h.posts().at(-1);
+		expect(approval?.body.channel).toBe("U1");
+		// What it wants to do is in the message's text, so it stays once answered.
+		expect(String(approval?.body.text)).toContain(
+			"wants your approval to:\n> approve the MR",
+		);
 		// Tagging it again in the thread adds to that chat.
 		await h.event(
 			"Ev-ch2",
@@ -1181,6 +1193,30 @@ describe("HitchQuill in a person's Slack", () => {
 				text: expect.stringContaining("also check the tests"),
 			},
 		});
+	});
+
+	it("starts where the person chose new chats run", async () => {
+		const h = harness();
+		const me = await link(h);
+		await inbox(h); // the computer is there
+		await h.app.inject({
+			method: "PUT",
+			url: "/v1/slack/prefs",
+			headers: bearer("alice"),
+			payload: { prefs: { ...me.prefs, startWhere: "cloud" } },
+		});
+		await h.event("Ev-w1", mention("summarise this thread"));
+		expect(await inbox(h)).toEqual([]);
+		expect(String(h.posts().at(-1)?.body.text)).toContain("open HitchQuill");
+		await h.app.inject({
+			method: "PUT",
+			url: "/v1/slack/prefs",
+			headers: bearer("alice"),
+			payload: { prefs: { ...me.prefs, startWhere: "computer" } },
+		});
+		await h.event("Ev-w2", mention("summarise this thread"));
+		const [start] = await inbox(h);
+		expect(start).toMatchObject({ kind: "start", input: { asked: true } });
 	});
 
 	it("asks someone who hasn't linked Slack to link it first", async () => {

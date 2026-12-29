@@ -16,11 +16,11 @@ const run = promisify(execFile);
  *  - the hosts glab itself has a sign-in for (its config file),
  *  - the hosts the folder's git remotes point at,
  *  - GITLAB_HOST / GITLAB_URI, and any hosts listed in HITCHQUILL_GITLAB_HOSTS
- *    (comma separated),
- *  - gitlab.com.
+ *    or HITCHQUILL_WORKSPACE_GIT_HOSTS (a cloud workspace's; comma separated),
+ *  - gitlab.com, only when none of these names a host.
  */
 export async function knownGitLabHosts(cwd?: string): Promise<Set<string>> {
-	const hosts = new Set<string>(["gitlab.com"]);
+	const hosts = new Set<string>();
 	const add = (value: string | undefined) => {
 		const host = value
 			?.trim()
@@ -33,6 +33,7 @@ export async function knownGitLabHosts(cwd?: string): Promise<Set<string>> {
 	add(process.env.GITLAB_URI);
 	for (const entry of (process.env.HITCHQUILL_GITLAB_HOSTS ?? "").split(","))
 		add(entry);
+	for (const entry of workspaceGitHosts()) add(entry);
 	try {
 		const configDir =
 			process.env.GLAB_CONFIG_DIR ??
@@ -65,7 +66,38 @@ export async function knownGitLabHosts(cwd?: string): Promise<Set<string>> {
 	} catch {
 		// Not a repository.
 	}
+	if (!hosts.size) hosts.add("gitlab.com");
 	return hosts;
+}
+
+/** The Git hosts a cloud workspace signs in to through its server. */
+export function workspaceGitHosts(): string[] {
+	return (process.env.HITCHQUILL_WORKSPACE_GIT_HOSTS ?? "")
+		.split(",")
+		.map((entry) => entry.trim().toLowerCase())
+		.filter(Boolean);
+}
+
+/** In a cloud workspace, glab has no sign-in of its own: it gets the token
+ * git's credential helper (the server, as the person) gives for the host. */
+export async function workspaceGlabEnv(
+	host: string | undefined,
+): Promise<Record<string, string>> {
+	const hosts = workspaceGitHosts();
+	const target = (host ?? hosts[0] ?? "").toLowerCase().replace(/:\d+$/, "");
+	if (!target || !hosts.includes(target) || process.env.GITLAB_TOKEN) return {};
+	const helper = new Promise<string>((resolve, reject) => {
+		const child = execFile(
+			"git",
+			["credential", "fill"],
+			{ timeout: 15_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },
+			(error, stdout) => (error ? reject(error) : resolve(stdout)),
+		);
+		child.stdin?.end(`protocol=https\nhost=${target}\n\n`);
+	});
+	const answer = await helper.catch(() => "");
+	const token = /^password=(.+)$/m.exec(answer)?.[1]?.trim();
+	return token ? { GITLAB_TOKEN: token, GITLAB_HOST: target } : {};
 }
 
 /** Throws unless `host` (with or without a port) is one the user works with. */

@@ -11,7 +11,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	boundForDisplay,
 	expandedSize,
@@ -27,7 +27,7 @@ import {
 	readMergeRequestChanges,
 	runGlab,
 } from "../src/gitlab-mr.js";
-import { assertKnownGitLabHost } from "../src/glab-hosts.js";
+import { assertKnownGitLabHost, workspaceGlabEnv } from "../src/glab-hosts.js";
 import { splitCommandLine } from "../src/provider.js";
 import {
 	assertFetchableUrl,
@@ -389,6 +389,16 @@ describe("glab is only asked to sign in to hosts the user works with", () => {
 		).rejects.toThrow(/not a GitLab host this workspace uses/);
 	});
 
+	// No glab sign-ins of the machine running the tests.
+	const glabConfig = process.env.GLAB_CONFIG_DIR;
+	beforeEach(async () => {
+		process.env.GLAB_CONFIG_DIR = await mkdtemp(join(tmpdir(), "glab-cfg-"));
+	});
+	afterEach(() => {
+		if (glabConfig === undefined) delete process.env.GLAB_CONFIG_DIR;
+		else process.env.GLAB_CONFIG_DIR = glabConfig;
+	});
+
 	it("accepts gitlab.com, hosts named in the environment, and a folder's remotes", async () => {
 		await expect(
 			assertKnownGitLabHost("gitlab.com", tmpdir()),
@@ -415,6 +425,55 @@ describe("glab is only asked to sign in to hosts the user works with", () => {
 		await expect(
 			assertKnownGitLabHost("gitlab.internal.example", tmpdir()),
 		).rejects.toThrow();
+	});
+
+	it("takes a cloud workspace's Git hosts, and leaves gitlab.com out once any host is set up", async () => {
+		const before = process.env.HITCHQUILL_WORKSPACE_GIT_HOSTS;
+		process.env.HITCHQUILL_WORKSPACE_GIT_HOSTS = "gitlab.corp.example";
+		try {
+			await assertKnownGitLabHost("gitlab.corp.example", tmpdir());
+			await expect(
+				assertKnownGitLabHost("gitlab.com", tmpdir()),
+			).rejects.toThrow(/Hosts that are: gitlab.corp.example\./);
+		} finally {
+			if (before === undefined)
+				delete process.env.HITCHQUILL_WORKSPACE_GIT_HOSTS;
+			else process.env.HITCHQUILL_WORKSPACE_GIT_HOSTS = before;
+		}
+	});
+
+	it("signs glab in, in a cloud workspace, with what git's helper gives for the host", async () => {
+		const saved = {
+			hosts: process.env.HITCHQUILL_WORKSPACE_GIT_HOSTS,
+			config: process.env.GIT_CONFIG_GLOBAL,
+			token: process.env.GITLAB_TOKEN,
+		};
+		const dir = await mkdtemp(join(tmpdir(), "glab-cred-"));
+		const config = join(dir, "gitconfig");
+		await writeFile(
+			config,
+			'[credential "https://gitlab.corp.example"]\n\thelper = "!f() { echo username=oauth2; echo password=tok-1; }; f"\n',
+		);
+		process.env.HITCHQUILL_WORKSPACE_GIT_HOSTS = "gitlab.corp.example";
+		process.env.GIT_CONFIG_GLOBAL = config;
+		delete process.env.GITLAB_TOKEN;
+		try {
+			expect(await workspaceGlabEnv(undefined)).toEqual({
+				GITLAB_TOKEN: "tok-1",
+				GITLAB_HOST: "gitlab.corp.example",
+			});
+			expect(await workspaceGlabEnv("elsewhere.example")).toEqual({});
+		} finally {
+			for (const [key, name] of [
+				["hosts", "HITCHQUILL_WORKSPACE_GIT_HOSTS"],
+				["config", "GIT_CONFIG_GLOBAL"],
+				["token", "GITLAB_TOKEN"],
+			] as const) {
+				const value = saved[key];
+				if (value === undefined) delete process.env[name];
+				else process.env[name] = value;
+			}
+		}
 	});
 });
 

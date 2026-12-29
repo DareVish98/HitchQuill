@@ -14,6 +14,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { chatDefaults } from "./chat.js";
+import { addRepository } from "./cloud-workspace.js";
 import { serverFetch, signedIn } from "./library-server.js";
 import { dispatchRemote } from "./remote.js";
 import type { Handlers, HostContext } from "./types.js";
@@ -486,7 +487,26 @@ export class SlackBridge {
 			case "start": {
 				// Asked in a channel, the project an MR's link names is only a
 				// guess: without one of that name the chat starts in Personal.
+				// In a cloud workspace, the repository of a merge request in the
+				// thread is cloned when it isn't there yet, so the chat has its
+				// code and its skills.
+				const cloned =
+					this.context.cloud && text("repository")
+						? await addRepository(this.context, text("repository")).catch(
+								(error: unknown) => {
+									this.options.log?.(
+										`slack: couldn't clone ${text("repository")}: ${String(error)}`,
+									);
+									return undefined;
+								},
+							)
+						: undefined;
 				const folder =
+					(cloned
+						? (await this.context.folders()).find(
+								(item) => item.path === cloned.folder,
+							)
+						: undefined) ??
 					(await this.folderNamed(text("folder"))) ??
 					(command.input.orHome === true
 						? await this.folderNamed("personal")

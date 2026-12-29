@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { assertKnownGitLabHost } from "./glab-hosts.js";
+import { assertKnownGitLabHost, workspaceGlabEnv } from "./glab-hosts.js";
 
 const run = promisify(execFile);
 
@@ -108,7 +108,12 @@ export const runGlab: GlabRunner = async (endpoint, options) => {
 			cwd: options.cwd,
 			timeout: 30_000,
 			maxBuffer: 16 * 1024 * 1024,
-			env: { ...process.env, GLAB_NO_PROMPT: "1", NO_COLOR: "1" },
+			env: {
+				...process.env,
+				...(await workspaceGlabEnv(options.host)),
+				GLAB_NO_PROMPT: "1",
+				NO_COLOR: "1",
+			},
 		});
 		return stdout;
 	} catch (error) {

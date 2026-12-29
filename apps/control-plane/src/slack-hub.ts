@@ -485,6 +485,26 @@ export function repositoryOf(texts: string[]): string | undefined {
 	return undefined;
 }
 
+/** The address of the repository a merge request link in the thread is in
+ * (GitLab's part before "/-/"), for a workspace to clone. */
+export function repositoryUrlOf(texts: string[]): string | undefined {
+	for (const text of texts) {
+		for (const match of text.matchAll(/https?:\/\/[^\s<>|]+/g)) {
+			let url: URL;
+			try {
+				url = new URL(match[0]);
+			} catch {
+				continue;
+			}
+			const parts = url.pathname.split("/").filter(Boolean);
+			const dash = parts.indexOf("-");
+			if (dash > 1)
+				return `https://${url.host}/${parts.slice(0, dash).join("/")}`;
+		}
+	}
+	return undefined;
+}
+
 /** What the asker's new chat is told: their words, the thread as data, and
  * that its last message goes back to the thread. */
 export function askedPrompt(input: {
@@ -776,8 +796,15 @@ export function registerSlackHub(
 		)
 			return { sent: false, reason: "too many" };
 		const title = input.title.trim();
-		const head = `*${slackEscape(title || "A chat")}* · ${slackEscape(input.placeName)}`;
-		const text = `${head}\n${slackEscape(input.text)}`;
+		const placeName =
+			input.placeKind === "cloud" ? "your cloud workspace" : input.placeName;
+		const head = `*${slackEscape(title || "A chat")}* · ${slackEscape(placeName)}`;
+		const asking = input.kind === "approval" && input.approval?.summary.trim();
+		// What it wants to do is in the text too, so it stays on the message
+		// once it is answered.
+		const text = asking
+			? `${head}\nwants your approval to:\n> ${slackEscape(asking).slice(0, 1200)}`
+			: `${head}\n${slackEscape(input.text)}`;
 		let blocks: unknown[] | undefined;
 		if (
 			input.kind === "approval" &&
@@ -797,13 +824,12 @@ export function registerSlackHub(
 					d: decision,
 				});
 			if (value("approve").length <= 1900) {
-				const summary = input.approval.summary.trim();
 				blocks = [
 					{
 						type: "section",
 						text: {
 							type: "mrkdwn",
-							text: `${text}${summary ? `\n> ${slackEscape(summary).slice(0, 1200)}` : ""}`,
+							text,
 						},
 					},
 					{
@@ -1026,13 +1052,8 @@ export function registerSlackHub(
 						channel: command.reply.channel,
 						threadTs: command.reply.threadTs,
 					});
-				if (command.input.asked === true) {
-					const link = await store.link(command);
-					return post(
-						command.reply,
-						`On it${link?.slackUserId ? `, <@${link.slackUserId}>` : ""}: working on this${typeof value.folder === "string" ? ` in ${slackEscape(value.folder)}` : ""} on ${slackEscape(where)}. I'll post the answer here; tag me in this thread to add to it.`,
-					);
-				}
+				// Asked in a thread: its answer is the reply; the 👀 says it started.
+				if (command.input.asked === true) return;
 				return post(
 					command.reply,
 					`Started ${quoteTitle(title)}${typeof value.folder === "string" ? ` in ${slackEscape(value.folder)}` : ""} on ${slackEscape(where)}. Its messages come to this thread; reply here to talk to it.`,
@@ -1336,32 +1357,41 @@ export function registerSlackHub(
 			await say("That's a lot of requests. Try again in a while.");
 			return;
 		}
-		// The asker's cloud workspace, started when it is not running; else a
-		// computer of theirs that is open.
+		// Where the person chose new chats run (Library → Slack): an open
+		// computer of theirs, or their cloud workspace, started if it is not
+		// running; by default the computer, then the cloud.
 		const now = deps.now().getTime();
 		const places = await store.places(link);
 		const fresh = (place: SlackPlaceRow) =>
 			now - Date.parse(place.seenAt) < PLACE_ONLINE_MS;
+		const where = readSlackPrefs(link.prefs).startWhere;
 		const cloud = places.find((place) => place.kind === "cloud");
-		let place = cloud && fresh(cloud) ? cloud : undefined;
+		let place: SlackPlaceRow | undefined =
+			where === "cloud"
+				? undefined
+				: places.find((item) => item.kind === "computer" && fresh(item));
 		let seconds = SLACK_COMMAND_SECONDS;
-		if (
-			!place &&
-			cloud &&
-			(await deps.startWorkspace?.(link).catch(() => false))
-		) {
-			place = cloud;
-			seconds = WORKSPACE_START_SECONDS;
+		if (!place && where !== "computer") {
+			if (cloud && fresh(cloud)) place = cloud;
+			else if (
+				cloud &&
+				(await deps.startWorkspace?.(link).catch(() => false))
+			) {
+				place = cloud;
+				seconds = WORKSPACE_START_SECONDS;
+			}
 		}
-		place ??= places.find((item) => item.kind === "computer" && fresh(item));
 		if (!place) {
 			await say(
-				cloud
-					? `<@${message.user}> your cloud workspace couldn't be started. Open HitchQuill and try again.`
-					: `<@${message.user}> open HitchQuill once (in the browser or the app), then ask again.`,
+				where === "computer"
+					? `<@${message.user}> your computer isn't open, and new chats from Slack run only there (Library → Slack).`
+					: cloud
+						? `<@${message.user}> your cloud workspace couldn't be started. Open HitchQuill and try again.`
+						: `<@${message.user}> open HitchQuill once (in the browser or the app), then ask again.`,
 			);
 			return;
 		}
+		const repository = repositoryUrlOf([message.text, ...message.earlier]);
 		await client
 			.react(message.channel, message.ts, "eyes")
 			.catch(() => undefined);
@@ -1371,6 +1401,7 @@ export function registerSlackHub(
 			"start",
 			{
 				folder: repositoryOf([message.text, ...message.earlier]) ?? "personal",
+				...(repository ? { repository } : {}),
 				orHome: true,
 				asked: true,
 				prompt: askedPrompt(message),
@@ -1424,9 +1455,10 @@ export function registerSlackHub(
 			const link = await store.bySlackUser(user.id);
 			// Only the person the message was for can answer it.
 			if (!link || link.tenantId !== value.t || link.userId !== value.o) return;
+			// The message as it was (what it asked for), above the answer.
 			const label =
 				typeof message.text === "string"
-					? message.text.split("\n")[0]?.slice(0, 300)
+					? message.text.slice(0, 1500)
 					: undefined;
 			const target: SlackReplyTarget = {
 				channel,

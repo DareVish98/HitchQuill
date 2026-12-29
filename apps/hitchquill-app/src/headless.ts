@@ -36,6 +36,8 @@ import { allHandlers } from "./host/index.js";
 import { defaultRoots, startLibrarySync } from "./host/library-sync.js";
 import { remoteOpen } from "./host/remote.js";
 import { computerName, remoteControlService } from "./host/remote-service.js";
+import { useScheduledCloud } from "./host/scheduled.js";
+import { appScheduledCloud } from "./host/scheduled-cloud.js";
 import { watchServerModels } from "./host/server-models.js";
 import { SlackBridge } from "./host/slack-bridge.js";
 import { startStoreSync } from "./host/store-sync.js";
@@ -331,6 +333,9 @@ export async function startHeadless(options: HeadlessOptions) {
 	// The one store (docs/design/one-store.md), and the Library kept the same
 	// in every place.
 	const stopCopies = startStoreSync(context, { log });
+	// Cloud tasks show in Scheduled here as in the app: they run on the server,
+	// so this host only reads and changes them (it runs no schedule itself).
+	useScheduledCloud(appScheduledCloud(context));
 	if (workspace) watchServerModels(context);
 	const stopLibrary = startLibrarySync(context, {
 		roots: defaultRoots(context, env),

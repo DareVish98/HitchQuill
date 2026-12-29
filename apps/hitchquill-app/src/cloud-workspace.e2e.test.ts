@@ -445,6 +445,14 @@ describe("cloud workspaces, end to end", () => {
 				),
 			);
 
+			// The person's cloud tasks show in Scheduled in the browser too, as
+			// they do in the app: the server is asked for them (this test server
+			// runs none, and says so), not left out as if there were no server.
+			const scheduled = await cloudLine.request({ kind: "scheduled.snapshot" });
+			expect(scheduled.cloudUnavailable).toBe(
+				"This HitchQuill server does not run cloud tasks.",
+			);
+
 			// The workspace takes the Mac's memory from the server...
 			const cloudMemory = resolve(disk, "home", ".hitchquill", "MEMORY.md");
 			expect(

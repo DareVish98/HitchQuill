@@ -36,6 +36,23 @@ Chat commands inside the session include `/changes`, `/undo`, `/worktree`,
 `/rename`, `/search`, `/rewind [N [--code]]`, `/fork`, `/compact`, `/mode`,
 `/perm`, `/attach FILE` and `/skill NAME`.
 
+Like Claude Code, the session also has:
+
+- `/config` (or `/settings`): vim mode, notifications, reduced motion, the
+  status line and the model, saved in `~/.hitchquill/cli-settings.json`.
+- `/vim`: vim keys in the prompt. Esc goes to normal mode (`h l w b e 0 $ x
+  dd dw cw D C i a I A o O`); Enter sends from either mode.
+- `/statusline COMMAND` (or `off`): a line under the prompt from a command
+  you choose. It reads the session as JSON on stdin (`model.display_name`,
+  `workspace.current_dir`, `cost.total_cost_usd`, `mode`, …) and its first
+  line is shown, colours kept. It runs again after each turn.
+- `/hooks`: the hooks in `.hitchquill/hooks` and any that do not parse.
+- `/plugins` lists installed plugins; `/plugins enable|disable ID` turns one
+  on or off.
+- `/init`: asks the chat to write (or improve) `AGENTS.md` for the repo.
+- `/review [quick|deep|security] [uncommitted|staged|branch] [--base REF]`:
+  a read-only review of your changes, using the repo's review rules.
+
 ## One-shot and scripted use
 
 ```sh

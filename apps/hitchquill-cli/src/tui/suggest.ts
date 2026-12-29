@@ -23,6 +23,31 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
 		description: "Copy this chat and continue in the copy",
 	},
 	{ name: "/compact", description: "Shrink the chat's context now" },
+	{
+		name: "/config",
+		description: "Settings: vim mode, notifications, status line, model",
+	},
+	{
+		name: "/init",
+		description: "Write AGENTS.md: how to build, test and work in this repo",
+	},
+	{
+		name: "/review",
+		args: "[quick|deep|security] [uncommitted|staged|branch]",
+		description: "Review changes for bugs (read-only)",
+	},
+	{ name: "/vim", description: "Turn vim mode on or off" },
+	{
+		name: "/statusline",
+		args: "[COMMAND|off]",
+		description: "Show a command's output under the prompt",
+	},
+	{ name: "/hooks", description: "The hooks that run in this project" },
+	{
+		name: "/plugins",
+		args: "[enable|disable ID]",
+		description: "Installed plugins; turn one on or off",
+	},
 	{ name: "/context", description: "How full the context window is" },
 	{ name: "/cost", description: "What this chat has spent" },
 	{ name: "/status", description: "Session, model, mode and permissions" },

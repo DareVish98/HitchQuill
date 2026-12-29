@@ -452,15 +452,19 @@ async function localRecords(
 				} satisfies FolderBody,
 			});
 		for (const root of city.roots) {
-			const client = await context.client(root).catch(() => undefined);
+			// No chats in its index: nothing to list, and its HitchQuill is
+			// not started only to say so.
+			if ((await indexSize(root)) === 0) continue;
+			const client = await within(FOLDER_WAIT_MS, context.client(root));
 			if (!client) {
 				unreadable.add(project.key);
 				continue;
 			}
 			for (let offset = 0; ; offset += PAGE) {
-				const page = await client
-					.listSessionSummaries({ limit: PAGE, offset })
-					.catch(() => undefined);
+				const page = await within(
+					FOLDER_WAIT_MS,
+					client.listSessionSummaries({ limit: PAGE, offset }),
+				);
 				if (!page) {
 					// A folder whose chats can't be read now: none of its
 					// project's chats is taken for deleted.
@@ -737,11 +741,12 @@ async function sendChatBlob(
 	last?: string,
 ): Promise<{ made?: string; c?: string; same?: boolean }> {
 	const client = await context.client(root);
-	const exported = await client.exportSession({
-		sessionId,
-		format: "json",
-		shareSafe: false,
-	});
+	// A big history takes a while; one that never comes stops nothing else.
+	const exported = await within(
+		4 * FOLDER_WAIT_MS,
+		client.exportSession({ sessionId, format: "json", shareSafe: false }),
+	);
+	if (!exported) throw new Error("its folder's HitchQuill did not answer");
 	const c = contentOf(exported.content);
 	if (c && c === last) return { c, same: true };
 	return {
@@ -876,6 +881,85 @@ async function bringInAll(
 	return brought;
 }
 
+/** How long a folder's HitchQuill is waited on in a pass (one whose history
+ * key is missing can wait on the keychain while the screen is locked). */
+const FOLDER_WAIT_MS = 30_000;
+
+/** What a promise gives within ms, or undefined (and its failure ignored). */
+async function within<T>(
+	ms: number,
+	promise: Promise<T>,
+): Promise<T | undefined> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			promise.catch(() => undefined),
+			new Promise<undefined>((resolve) => {
+				timer = setTimeout(() => resolve(undefined), ms);
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** Whether a folder's chat index lists a chat, read from its file so no
+ * folder's HitchQuill is started (or waited on) only to look. Undefined
+ * when there is no index to read (an older store). */
+async function indexHas(
+	root: string,
+	sessionId: string,
+): Promise<boolean | undefined> {
+	try {
+		const index = JSON.parse(
+			await readFile(
+				join(root, ".hitchquill", "sessions", "index.json"),
+				"utf8",
+			),
+		) as { entries?: Record<string, unknown> };
+		if (!index?.entries || typeof index.entries !== "object") return undefined;
+		return Object.hasOwn(index.entries, sessionId);
+	} catch {
+		return undefined;
+	}
+}
+
+/** How many chats a folder's index lists; undefined with no index. */
+async function indexSize(root: string): Promise<number | undefined> {
+	try {
+		const index = JSON.parse(
+			await readFile(
+				join(root, ".hitchquill", "sessions", "index.json"),
+				"utf8",
+			),
+		) as { entries?: Record<string, unknown> };
+		return index?.entries && typeof index.entries === "object"
+			? Object.keys(index.entries).length
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** A chat taken out of a folder here, if that folder holds it. */
+async function deleteChatIn(
+	context: HostContext,
+	root: string,
+	sessionId: string,
+): Promise<boolean> {
+	const listed = await indexHas(root, sessionId);
+	if (listed === false) return false;
+	const client = await within(FOLDER_WAIT_MS, context.client(root));
+	if (!client) return false;
+	if (
+		listed === undefined &&
+		!(await within(FOLDER_WAIT_MS, client.getSession(sessionId)))
+	)
+		return false;
+	await within(FOLDER_WAIT_MS, client.deleteSession({ sessionId }));
+	return true;
+}
+
 /** A chat brought in under another project: its old copy here, in any
  * other folder, deleted (it is listed once, where it now belongs). */
 async function removeChatElsewhere(
@@ -888,11 +972,7 @@ async function removeChatElsewhere(
 		for (const root of city.roots) {
 			if (seen.has(root)) continue;
 			seen.add(root);
-			const client = await context.client(root).catch(() => undefined);
-			if (!client) continue;
-			const here = await client.getSession(sessionId).catch(() => undefined);
-			if (!here) continue;
-			await client.deleteSession({ sessionId }).catch(() => undefined);
+			if (!(await deleteChatIn(context, root, sessionId))) continue;
 			const layout = readChatFolders(city.primary || root);
 			if (layout.membership[sessionId]) {
 				delete layout.membership[sessionId];
@@ -1042,12 +1122,8 @@ async function apply(
 		if (record.deleted || !body) {
 			// Deleted elsewhere: it goes here too.
 			for (const city of await cityPlaces(context))
-				for (const root of city.roots) {
-					const client = await context.client(root).catch(() => undefined);
-					await client
-						?.deleteSession({ sessionId: record.id })
-						.catch(() => undefined);
-				}
+				for (const root of city.roots)
+					await deleteChatIn(context, root, record.id);
 			remember("deleted");
 			return true;
 		}
@@ -1059,7 +1135,9 @@ async function apply(
 			body.projectName,
 		);
 		if (!place) return false;
-		const client = await context.client(place.root);
+		// Its folder's HitchQuill only when needed: started for nothing, one
+		// whose history key is missing can hold up the whole pass.
+		const clientHere = () => context.client(place.root);
 		const blobHash = body.hash;
 		// Its history here is this one already (sent from here, or brought).
 		// Moved to another project elsewhere: brought in where that project's
@@ -1071,9 +1149,17 @@ async function apply(
 		const sameHistory = !movedFrom && known?.hash.split(":")[1] === blobHash;
 		// Known, but not where its project's chats live here (moved while an
 		// older version ran, which kept it where it was): brought in there.
+		const listed = sameHistory
+			? await indexHas(place.root, record.id)
+			: undefined;
 		const misplaced =
 			sameHistory &&
-			!(await client.getSession(record.id).catch(() => undefined));
+			(listed === undefined
+				? !(await within(
+						FOLDER_WAIT_MS,
+						clientHere().then((client) => client.getSession(record.id)),
+					))
+				: !listed);
 		const haveIt = sameHistory && !misplaced;
 		let brought: string | undefined;
 		if (!haveIt) {
@@ -1084,6 +1170,7 @@ async function apply(
 			);
 			const blob = JSON.parse(content) as Blob;
 			brought = contentOf(blob.session);
+			const client = await clientHere();
 			await client.syncSession({
 				sessionId: record.id,
 				session: blob.session,
@@ -1280,13 +1367,7 @@ async function fileRunChats(context: HostContext): Promise<number> {
 		if (!city.primary) continue;
 		const layout = readChatFolders(city.primary);
 		for (const root of city.roots) {
-			const client = await context.client(root).catch(() => undefined);
-			if (!client) continue;
-			for (let offset = 0; ; offset += PAGE) {
-				const page = await client
-					.listSessionSummaries({ limit: PAGE, offset })
-					.catch(() => undefined);
-				if (!page) break;
+			for await (const page of chatPages(context, root)) {
 				for (const chat of page) {
 					const name = /^Scheduled: (.+?)(?: · .*| \(\d+ runs\))?$/.exec(
 						chat.title,
@@ -1302,11 +1383,52 @@ async function fileRunChats(context: HostContext): Promise<number> {
 						// A layout that can't be written leaves it where it is.
 					}
 				}
-				if (page.length < PAGE) break;
 			}
 		}
 	}
 	return filed;
+}
+
+/** A folder's chats a page at a time: from its index when it has one (its
+ * HitchQuill is not started or waited on), otherwise from its HitchQuill. */
+async function* chatPages(
+	context: HostContext,
+	root: string,
+): AsyncGenerator<
+	Array<{ id: string; title: string; parentSessionId?: string }>
+> {
+	try {
+		const index = JSON.parse(
+			await readFile(
+				join(root, ".hitchquill", "sessions", "index.json"),
+				"utf8",
+			),
+		) as { entries?: Record<string, unknown> };
+		if (index?.entries && typeof index.entries === "object") {
+			yield Object.values(index.entries).filter(
+				(
+					entry,
+				): entry is { id: string; title: string; parentSessionId?: string } =>
+					!!entry &&
+					typeof (entry as { id?: unknown }).id === "string" &&
+					typeof (entry as { title?: unknown }).title === "string",
+			);
+			return;
+		}
+	} catch {
+		// No index: asked of its HitchQuill below.
+	}
+	const client = await within(FOLDER_WAIT_MS, context.client(root));
+	if (!client) return;
+	for (let offset = 0; ; offset += PAGE) {
+		const page = await within(
+			FOLDER_WAIT_MS,
+			client.listSessionSummaries({ limit: PAGE, offset }),
+		);
+		if (!page) return;
+		yield page;
+		if (page.length < PAGE) return;
+	}
 }
 
 /**

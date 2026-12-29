@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -721,6 +721,69 @@ describe("the one store, from a computer", () => {
 				.filter((url) => url.includes("/v1/sync/record")),
 		).toEqual([]);
 	});
+
+	it("a folder whose HitchQuill never answers holds up nothing it does not hold", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const here = contextFor(home, []);
+		// Another folder: no chats in its index, and its HitchQuill never
+		// answers (a history key it waits on, say).
+		const stuck = await mkdtemp(join(tmpdir(), "hq-stuck-"));
+		await mkdir(join(stuck, ".hitchquill", "sessions"), { recursive: true });
+		await writeFile(
+			join(stuck, ".hitchquill", "sessions", "index.json"),
+			JSON.stringify({ version: 1, entries: {} }),
+		);
+		const homeClient = await here.context.client(home);
+		const asked: string[] = [];
+		Object.assign(here.context, {
+			folders: async () => [
+				{ path: home, name: "Personal", home: true },
+				{ path: stuck, name: "Stuck", home: false },
+			],
+			client: async (root: string) => {
+				asked.push(root);
+				return root === stuck ? new Promise(() => undefined) : homeClient;
+			},
+		});
+		store.blobs.set(
+			"chat/gone-1",
+			JSON.stringify({ session: JSON.stringify({ id: "x", messages: [] }) }),
+		);
+		const body = {
+			title: "From the browser",
+			project: "personal",
+			projectName: "Personal",
+			createdAt: "2026-12-22T10:00:00.000Z",
+			updatedAt: "2026-12-22T10:00:00.000Z",
+			blob: "chat/gone-1",
+			hash: "h1",
+		};
+		store.write({
+			kind: "chat",
+			id: "gone-1",
+			body,
+			deleted: false,
+			by: "cloud",
+		});
+		await syncOnce(here.context);
+		expect(here.synced).toEqual(["gone-1"]);
+		// Deleted in the browser: it goes here, without waiting on that folder.
+		store.write({
+			kind: "chat",
+			id: "gone-1",
+			body: null,
+			deleted: true,
+			by: "cloud",
+		});
+		await syncOnce(here.context);
+		expect(here.deleted).toContain("gone-1");
+		expect(asked).not.toContain(stuck);
+		await rm(stuck, { recursive: true, force: true });
+	}, 10_000);
 
 	it("brings in another place's chat under its id, and retries one that failed", async () => {
 		const store = fakeStore();

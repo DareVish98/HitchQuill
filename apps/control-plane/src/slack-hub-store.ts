@@ -98,6 +98,8 @@ export interface SlackHubStore {
 
 const whoKey = (who: Who) => `${who.tenantId}\0${who.userId}`;
 const MAX_THREADS = 500;
+/** The thread a person's DM chat is kept under (slack-hub.ts uses it). */
+export const DM_THREAD = "dm";
 
 export class InMemorySlackHubStore implements SlackHubStore {
 	private readonly links = new Map<string, SlackLinkRow>();
@@ -166,7 +168,9 @@ export class InMemorySlackHubStore implements SlackHubStore {
 	async saveThread(row: SlackThreadRow) {
 		this.threads.set(`${whoKey(row)}\0${row.sessionId}`, { ...row });
 		while (this.threads.size > MAX_THREADS * 10) {
-			const first = this.threads.keys().next().value;
+			const first = [...this.threads].find(
+				([, thread]) => thread.threadTs !== DM_THREAD,
+			)?.[0];
 			if (first === undefined) break;
 			this.threads.delete(first);
 		}
@@ -415,10 +419,12 @@ export class PostgresSlackHubStore implements SlackHubStore {
 				row.threadTs,
 			],
 		);
-		// Old chats' threads go: replying there long after says nothing.
+		// Old chats' threads go: replying there long after says nothing. The
+		// person's DM chat stays, however old: a DM carries it on.
 		await this.pool.query(
 			`DELETE FROM slack_threads WHERE tenant_id=$1 AND user_id=$2 AND session_id IN (
 			   SELECT session_id FROM slack_threads WHERE tenant_id=$1 AND user_id=$2
+			   AND thread_ts <> '${DM_THREAD}'
 			   ORDER BY created_at DESC OFFSET ${MAX_THREADS})`,
 			[row.tenantId, row.userId],
 		);

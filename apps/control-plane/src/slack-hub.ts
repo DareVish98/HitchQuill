@@ -23,12 +23,13 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AuthContext } from "./auth.js";
 import { type SlackClient, slackEscape } from "./slack-app.js";
-import type {
-	SlackCommandRow,
-	SlackHubStore,
-	SlackPlaceRow,
-	SlackReplyTarget,
-	Who,
+import {
+	DM_THREAD,
+	type SlackCommandRow,
+	type SlackHubStore,
+	type SlackPlaceRow,
+	type SlackReplyTarget,
+	type Who,
 } from "./slack-hub-store.js";
 import type { ChatMessage } from "./slack-intent.js";
 
@@ -338,7 +339,7 @@ const LIBRARY = "HitchQuill → Library → Slack";
 
 /** The thread a person's DM chat is kept under: their DM itself, not a
  * thread in it. Messages there go to one ongoing chat of theirs. */
-export const DM_CHAT_THREAD = "dm";
+export const DM_CHAT_THREAD = DM_THREAD;
 export const DM_CHAT_TITLE = "HitchQuill in Slack";
 
 /** The first message of a person's DM chat: what it is for. */

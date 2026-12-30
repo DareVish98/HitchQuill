@@ -5,8 +5,10 @@
 // hidden and this one takes its place. Every change saves at once
 // (library.slack.setPrefs, the whole settings) and draws the answer.
 
+import { groupModels, modelDisplayName } from "@media/chat-ui.mjs";
 import { icon } from "@media/icons.mjs";
 import { policyFor, reasonFor } from "../../here.js";
+import { slackModels } from "./slack-models.js";
 import { whereNote } from "./slack-where.js";
 
 /** @typedef {import("../../context.js").ScreenContext} ScreenContext */
@@ -19,6 +21,16 @@ const NOTIFY = [
 	["plan", "A chat proposed a plan"],
 	["scheduled", "A scheduled run failed"],
 ];
+
+const EFFORT_NAMES = {
+	"": "Default",
+	none: "None",
+	low: "Low",
+	medium: "Medium",
+	high: "High",
+	xhigh: "Extra high",
+	max: "Max",
+};
 
 const WHERE = [
 	["computer", "This computer"],
@@ -258,13 +270,39 @@ export class SlackSection {
 		return undefined;
 	}
 
-	/** The model and effort chats from Slack run on. @param {any} prefs */
+	/** The model and effort chats from Slack run on, named and grouped as
+	 * the chat's model menu shows them (one row a model, whatever endpoints
+	 * it has). @param {any} prefs */
 	modelRows(prefs) {
-		const models = this.models ?? [];
 		const chosen = typeof prefs.model === "string" ? prefs.model : "";
-		const known = !chosen || models.some((model) => model.id === chosen);
-		const levels = chosen ? this.effortsOf(chosen) : null;
+		const { top, groups } = groupModels(slackModels(this.models), chosen);
+		const all = [...top, ...groups.flatMap((group) => group.items)];
+		const picked = all.find(
+			(model) => model.id === chosen || (model.aliases ?? []).includes(chosen),
+		);
+		const name = (/** @type {any} */ model) => {
+			if (model.id === "auto") return "Auto";
+			const nice = modelDisplayName(model.id);
+			return nice && nice !== model.id ? nice : model.label || model.id;
+		};
+		const option = (/** @type {any} */ model) =>
+			h("option", {
+				value: model.id,
+				text: name(model),
+				selected: model === picked,
+			});
+		const levels = picked ? this.effortsOf(picked.id) : null;
 		const effort = typeof prefs.effort === "string" ? prefs.effort : "";
+		const choose = (/** @type {string} */ level) =>
+			h("button", {
+				type: "button",
+				role: "radio",
+				class: "lib-seg-btn",
+				"aria-checked": level === effort ? "true" : "false",
+				disabled: Boolean(this.refused()),
+				text: EFFORT_NAMES[level] ?? level,
+				onclick: () => void this.save((p) => (p.effort = level)),
+			});
 		return [
 			this.row(
 				"Model for Slack chats",
@@ -289,53 +327,36 @@ export class SlackSection {
 						text: "Same as new chats",
 						selected: !chosen,
 					}),
-					known
-						? null
-						: h("option", {
+					chosen && !picked
+						? h("option", {
 								value: chosen,
-								text: `${chosen} (not on this computer)`,
+								// Chosen from an older, longer list, or on another computer.
+								text: (this.models ?? []).some((model) => model.id === chosen)
+									? modelDisplayName(chosen) || chosen
+									: `${modelDisplayName(chosen) || chosen} (not on this computer)`,
 								selected: true,
-							}),
-					models.map((model) =>
-						h("option", {
-							value: model.id,
-							text: model.label || model.id,
-							selected: model.id === chosen,
-						}),
+							})
+						: null,
+					top.map(option),
+					groups.map((group) =>
+						h("optgroup", { label: group.group }, group.items.map(option)),
 					),
 				),
 			),
 			levels?.length
 				? this.row(
 						"Effort",
-						"How hard the model thinks, for the levels it takes.",
+						"How hard the model thinks.",
 						h(
-							"select",
+							"div",
 							{
-								class: "lib-input lib-auto-select",
+								class: "lib-seg",
+								role: "radiogroup",
 								"aria-label": "Effort for Slack chats",
 								"data-key": "slack-effort",
-								disabled: Boolean(this.refused()),
-								onchange: (event) => {
-									const value = event.target.value;
-									void this.save((p) => (p.effort = value));
-								},
 							},
-							h("option", {
-								value: "",
-								text: "The model's default",
-								selected: !effort,
-							}),
-							levels.map((level) =>
-								h("option", {
-									value: level,
-									text:
-										level === "xhigh"
-											? "Extra high"
-											: level[0].toUpperCase() + level.slice(1),
-									selected: level === effort,
-								}),
-							),
+							choose(""),
+							levels.map(choose),
 						),
 					)
 				: null,

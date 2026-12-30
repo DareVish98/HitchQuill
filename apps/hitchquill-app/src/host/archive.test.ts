@@ -37,19 +37,13 @@ describe("chats that archive themselves", () => {
 		);
 	});
 
-	it("archives quiet chats there, not running ones or the person's own", () => {
+	it("archives quiet scheduled runs, not running ones or the person's own", () => {
 		const { record, changed } = archivedNow(
 			{},
 			[
-				chat("old-slack", 8, "slack"),
 				chat("old-sweep", 30, "sweep"),
-				// A Slack conversation goes once it is quiet for an hour; a
-				// scheduled task's run stays a week.
-				chat("hour-slack", 61 / 1440, "slack"),
-				chat("new-slack", 50 / 1440, "slack"),
 				chat("new-sweep", 2, "sweep"),
-				chat("running", 9, "slack", "running"),
-				chat("asking", 9, "slack", "waiting_approval"),
+				chat("running-sweep", 9, "sweep", "running"),
 				chat("mine", 60, "mine"),
 				chat("top", 60),
 			],
@@ -57,17 +51,29 @@ describe("chats that archive themselves", () => {
 			now,
 		);
 		expect(changed).toBe(true);
-		expect(Object.keys(record).sort()).toEqual([
-			"hour-slack",
-			"old-slack",
-			"old-sweep",
-		]);
+		expect(Object.keys(record)).toEqual(["old-sweep"]);
+	});
+
+	it("keeps Slack's chats out of the list, new, running or answered again", () => {
+		const { record, changed } = archivedNow(
+			{ answered: ago(3) },
+			[
+				chat("new", 0, "slack"),
+				chat("running", 0, "slack", "running"),
+				chat("answered", 1, "slack"),
+			],
+			auto,
+			now,
+		);
+		expect(changed).toBe(true);
+		expect(Object.keys(record).sort()).toEqual(["answered", "new", "running"]);
+		expect(record.answered).toBe(ago(3));
 	});
 
 	it("brings a chat back when something new happens in it", () => {
 		const { record, changed } = archivedNow(
 			{ revived: ago(3), still: ago(1), away: ago(1) },
-			[chat("revived", 1, "slack"), chat("still", 2, "mine")],
+			[chat("revived", 1, "sweep"), chat("still", 2, "mine")],
 			auto,
 			now,
 		);

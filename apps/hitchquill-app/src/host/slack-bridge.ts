@@ -19,6 +19,10 @@ import {
 	readChatFolders,
 } from "@shell/chatFolders";
 import { overview } from "./app-actions.js";
+
+/** The file a DM chat's messages carry: HitchQuill as it is right then. */
+const OVERVIEW_FILE = "HitchQuill right now.md";
+
 import { chatDefaults } from "./chat.js";
 import { addRepository } from "./cloud-workspace.js";
 import { serverFetch, signedIn } from "./library-server.js";
@@ -304,12 +308,26 @@ export class SlackBridge {
 		return answer.result;
 	}
 
-	/** A DM chat's message with the person's HitchQuill as it is now. */
-	private async withOverview(message: string): Promise<string> {
+	/** The person's HitchQuill as it is now, attached to a DM chat's message
+	 * as a file: the message stays what they wrote. */
+	private async overviewFile(
+		instructions = "",
+	): Promise<Array<{ name: string; content: string }>> {
 		const now = await overview(this.options.handlers, this.context, {}).catch(
 			(error) => `(It could not be read: ${String(error)})`,
 		);
-		return `${message}\n\n[What HitchQuill shows right now, read when this message came in. Answer from this; look further with hitchquill_app.]\n${now.slice(0, 12_000)}`;
+		return [
+			{
+				name: OVERVIEW_FILE,
+				content: [
+					instructions.trim().slice(0, 4_000),
+					"What HitchQuill shows right now, read when this message came in. Answer from this; look further with hitchquill_app.",
+					now.slice(0, 12_000),
+				]
+					.filter(Boolean)
+					.join("\n\n"),
+			},
+		];
 	}
 
 	private async titleOf(folder: string | undefined, sessionId: string) {
@@ -542,10 +560,10 @@ export class SlackBridge {
 				await this.request("chat.send", {
 					...at,
 					sessionId: text("sessionId"),
-					prompt:
-						command.input.dmChat === true
-							? await this.withOverview(text("text"))
-							: text("text"),
+					prompt: text("text"),
+					...(command.input.dmChat === true
+						? { files: await this.overviewFile() }
+						: {}),
 					...(model ? { model } : {}),
 					...(chosen.effort ? { effort: chosen.effort } : {}),
 				});
@@ -583,14 +601,14 @@ export class SlackBridge {
 				if (!folder)
 					throw new Error(`No project here is called “${text("folder")}”`);
 				const at = folder.home ? {} : { folder: folder.path };
-				const asked = text("prompt");
-				const title = (text("title") || asked).slice(0, 80);
+				const prompt = text("prompt");
+				const title = (text("title") || prompt).slice(0, 80);
 				// The person's DM chat: what HitchQuill shows right now comes with
 				// each message, so its answer is the real state, not a guess.
-				const prompt =
+				const files =
 					command.input.keepTitle === true
-						? await this.withOverview(asked)
-						: asked;
+						? await this.overviewFile(text("instructions"))
+						: [];
 				const session = (await this.request("chat.create", {
 					...at,
 					title,
@@ -602,6 +620,7 @@ export class SlackBridge {
 					...at,
 					sessionId: session.id,
 					prompt,
+					...(files.length ? { files } : {}),
 					...(model ? { model } : {}),
 					...(chosen.effort ? { effort: chosen.effort } : {}),
 				});

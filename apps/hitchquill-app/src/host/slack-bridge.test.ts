@@ -338,14 +338,21 @@ describe("HitchQuill in Slack, on this computer", () => {
 				orHome: true,
 				asked: true,
 				prompt: "How's it going?",
+				instructions: "Talk with them from Slack.",
 				title: "HitchQuill in Slack",
 				keepTitle: true,
 			},
 		});
-		const first = String(
-			done.filter((call) => call.kind === "chat.send").at(-1)?.params.prompt,
-		);
-		expect(first).toContain("How's it going?");
+		const firstSend = done.filter((call) => call.kind === "chat.send").at(-1)
+			?.params as {
+			prompt: string;
+			files: Array<{ name: string; content: string }>;
+		};
+		// The message is what they wrote; the rest goes beside it, as a file.
+		expect(firstSend.prompt).toBe("How's it going?");
+		const first = firstSend.files[0]?.content ?? "";
+		expect(firstSend.files[0]?.name).toBe("HitchQuill right now.md");
+		expect(first).toContain("Talk with them from Slack");
 		expect(first).toContain("What HitchQuill shows right now");
 		expect(first).toContain("Fix the flaky test");
 		// It keeps the name it was given.
@@ -361,11 +368,10 @@ describe("HitchQuill in Slack, on this computer", () => {
 				asked: "and now?",
 			},
 		});
-		const next = String(
-			done.filter((call) => call.kind === "chat.send").at(-1)?.params.prompt,
-		);
-		expect(next).toMatch(/^and now\?/);
-		expect(next).toContain("Fix the flaky test");
+		const nextSend = done.filter((call) => call.kind === "chat.send").at(-1)
+			?.params as { prompt: string; files: Array<{ content: string }> };
+		expect(nextSend.prompt).toBe("and now?");
+		expect(nextSend.files[0]?.content).toContain("Fix the flaky test");
 	});
 
 	it("runs Slack chats on the model and effort chosen for them", async () => {

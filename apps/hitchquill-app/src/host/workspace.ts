@@ -32,12 +32,12 @@ import { type Handlers, type HostContext, handler } from "./types.js";
 const PINNED = "workspace.pinned";
 const ARCHIVED = "workspace.archived";
 /** The chat folders whose chats archive themselves, and how long a chat
- * there stays in the list with nothing new in it. Chats from Slack keep out
- * of the way once a conversation goes quiet for an hour; a message in Slack
- * carries the same chat on, with all it knew. A scheduled task's runs stay
- * a week. */
+ * there stays in the list with nothing new in it. Chats from Slack never
+ * show in the list (0: archived at once, running or not); they are in
+ * Archived, and a message in Slack carries the same chat on, with all it
+ * knew. A scheduled task's runs stay a week. */
 export const AUTO_ARCHIVE_FOLDERS: Record<string, number> = {
-	"From Slack": 3_600_000,
+	"From Slack": 0,
 	"Scheduled tasks": 7 * 86_400_000,
 };
 const DISMISSED = "workspace.dismissed";
@@ -160,14 +160,20 @@ export function archivedNow(
 	for (const chat of chats) {
 		const at = record[chat.id];
 		const last = Date.parse(chat.updatedAt) || 0;
+		const after = chat.folderId
+			? autoFolders.get(chat.city)?.get(chat.folderId)
+			: undefined;
+		// Kept out of the list whatever happens in it.
+		if (after === 0) {
+			next[chat.id] = at ?? new Date(now).toISOString();
+			if (!at) changed = true;
+			continue;
+		}
 		if (at) {
 			if (Date.parse(at) >= last) next[chat.id] = at;
 			else changed = true;
 			continue;
 		}
-		const after = chat.folderId
-			? autoFolders.get(chat.city)?.get(chat.folderId)
-			: undefined;
 		const idle = !["running", "waiting_approval", "needs_input"].includes(
 			chat.status,
 		);

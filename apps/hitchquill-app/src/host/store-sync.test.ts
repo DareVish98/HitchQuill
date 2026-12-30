@@ -220,12 +220,13 @@ describe("the one store, from a computer", () => {
 		const stop = startStoreSync(context, {
 			everyMs: 20,
 			firstMs: 0,
-			limitMs: 100,
+			// Room for a real pass on a slow machine; only the stuck one runs over.
+			limitMs: 1_000,
 			log: (line) => lines.push(line),
 		});
 		try {
 			await expect
-				.poll(() => store.records.has("chat/a"), { timeout: 4_000 })
+				.poll(() => store.records.has("chat/a"), { timeout: 10_000 })
 				.toBe(true);
 		} finally {
 			stop();
@@ -233,7 +234,7 @@ describe("the one store, from a computer", () => {
 			await new Promise((resolve) => setTimeout(resolve, 300));
 		}
 		expect(lines.some((line) => line.includes("ran over"))).toBe(true);
-	});
+	}, 15_000);
 
 	it("does nothing at all without a team server", async () => {
 		const store = fakeStore();

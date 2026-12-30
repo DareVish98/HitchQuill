@@ -20,6 +20,8 @@ export function appEnvPath(env: NodeJS.ProcessEnv): string {
 
 const ALLOWED = /^(HITCHQUILL_|DATABRICKS_)[A-Z0-9_]+$/;
 const SECRET = /TOKEN|SECRET|PASSWORD|API_KEY|CREDENTIAL/;
+/** Tools only the app answers (its own window), never offered to the CLI. */
+const APP_ONLY = /^HITCHQUILL_APP_/;
 
 export function appEnvDefaults(
 	env: NodeJS.ProcessEnv,
@@ -35,7 +37,12 @@ export function appEnvDefaults(
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
 	const defaults: Record<string, string> = {};
 	for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-		if (typeof value !== "string" || !ALLOWED.test(key) || SECRET.test(key))
+		if (
+			typeof value !== "string" ||
+			!ALLOWED.test(key) ||
+			SECRET.test(key) ||
+			APP_ONLY.test(key)
+		)
 			continue;
 		if (env[key] === undefined) defaults[key] = value;
 	}

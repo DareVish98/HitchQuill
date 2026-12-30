@@ -8,6 +8,7 @@ describe("the app's setup for the CLI", () => {
 		DATABRICKS_HOST: "https://ws.example.test",
 		DATABRICKS_TOKEN: "never",
 		HITCHQUILL_OPENAI_API_KEY: "never",
+		HITCHQUILL_APP_ACTIONS: "on",
 		PATH: "/never",
 		HITCHQUILL_LOCAL_ONLY: "",
 	});

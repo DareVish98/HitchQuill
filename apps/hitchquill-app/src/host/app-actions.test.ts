@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import {
 	AppActions,
+	alwaysAsks,
 	answerAppAction,
 	answerChatListOp,
 	kindOf,
 	listText,
 	overviewText,
-	refusedFields,
 } from "./app-actions.js";
 import { RequestError } from "./check.js";
 import { allHandlers } from "./index.js";
@@ -25,37 +25,44 @@ describe("what a chat may do in the app", () => {
 			"headquarters.decide",
 			"orchestrations.answer",
 			"chat.answer",
-			"library.signinAddCustom",
+			"library.approve",
+			"library.deny",
 			"library.signinToken",
 			"library.setMcpToken",
+			"headquarters.follow",
+			"probe.filesDialog",
+		])
+			expect([name, kindOf(name)]).toEqual([name, "refused"]);
+		// Everything else a person does is the agent's too.
+		for (const name of [
+			"library.signinAddCustom",
 			"library.slack.link",
 			"account.signOut",
 			"account.quit",
 			"account.provider.save",
 			"app.update.install",
 			"admin.call",
-			"probe.filesDialog",
-			"headquarters.follow",
-			"library.approve",
-			"library.deny",
 			"library.trustSkill",
+			"account.setThemeColours",
+			"scheduled.chooseFiles",
 		])
-			expect([name, kindOf(name)]).toEqual([name, "refused"]);
+			expect([name, kindOf(name)]).toEqual([name, "act"]);
+		expect(kindOf("app.update.state")).toBe("read");
+		expect(kindOf("library.slack.state")).toBe("read");
+		expect(kindOf("admin.status")).toBe("read");
 	});
 
-	it("never raises a chat's permissions", () => {
-		expect(
-			refusedFields("chat.send", { permissionMode: "unrestricted" }),
-		).toMatch(/the user's to choose/);
-		expect(refusedFields("chat.send", { permissionMode: "acceptEdits" })).toBe(
-			undefined,
+	it("always asks before raising permissions, quitting or admin", () => {
+		expect(alwaysAsks("chat.send", { permissionMode: "unrestricted" })).toBe(
+			true,
 		);
-		expect(
-			refusedFields("chat.permission", { permissionMode: "acceptEdits" }),
-		).toMatch(/review, sandbox, allowlist/);
-		expect(refusedFields("chat.permission", { permissionMode: "review" })).toBe(
-			undefined,
+		expect(alwaysAsks("chat.permission", { mode: "bypass" })).toBe(true);
+		expect(alwaysAsks("chat.send", { permissionMode: "acceptEdits" })).toBe(
+			false,
 		);
+		expect(alwaysAsks("account.quit", {})).toBe(true);
+		expect(alwaysAsks("admin.call", {})).toBe(true);
+		expect(alwaysAsks("chat.rename", {})).toBe(false);
 	});
 
 	it("lists every real request it may use, and none of the person's own", () => {
@@ -66,7 +73,7 @@ describe("what a chat may do in the app", () => {
 		expect(text).toContain("orchestrations.start [act]");
 		expect(text).not.toContain("chat.decide");
 		expect(text).not.toContain("library.signinToken");
-		expect(text).not.toContain("account.quit");
+		expect(text).toContain("account.quit [act]");
 		// Every request described is one the app has (or one made here).
 		for (const line of text.split("\n"))
 			if (/^\S+ \[(read|act)\]/.test(line)) {

@@ -368,6 +368,53 @@ describe("HitchQuill in Slack, on this computer", () => {
 		expect(next).toContain("Fix the flaky test");
 	});
 
+	it("runs Slack chats on the model and effort chosen for them", async () => {
+		const { bridge, done } = setup({
+			models: [{ id: "auto" }, { id: "small-model" }, { id: "big-model" }],
+			prefs: {
+				approvals: true,
+				remoteControl: true,
+				notify: { done: true },
+				model: "big-model",
+				effort: "high",
+			},
+		});
+		await bridge.work({
+			id: "c1",
+			kind: "start",
+			input: { folder: "personal", orHome: true, asked: true, prompt: "hi" },
+		});
+		expect(
+			done.filter((call) => call.kind === "chat.send").at(-1)?.params,
+		).toMatchObject({ model: "big-model", effort: "high" });
+		// A message to a chat goes on with the chosen model, not the chat's.
+		await bridge.work({
+			id: "c2",
+			kind: "say",
+			input: { folder: "web-app", sessionId: "s1", text: "more" },
+		});
+		expect(
+			done.filter((call) => call.kind === "chat.send").at(-1)?.params,
+		).toMatchObject({ model: "big-model", effort: "high" });
+	});
+
+	it("uses the usual model when the chosen one isn't on this computer", async () => {
+		const { bridge, done } = setup({
+			models: [{ id: "auto" }, { id: "small-model" }],
+			prefs: { remoteControl: true, model: "gone-model", effort: "high" },
+		});
+		await bridge.work({
+			id: "c1",
+			kind: "start",
+			input: { folder: "personal", orHome: true, asked: true, prompt: "hi" },
+		});
+		const sent = done
+			.filter((call) => call.kind === "chat.send")
+			.at(-1)?.params;
+		expect(sent).toMatchObject({ model: "small-model" });
+		expect(sent).not.toHaveProperty("effort");
+	});
+
 	it("approves by words: the one chat waiting, or the one named", async () => {
 		const { bridge, calls, done } = setup();
 		const ask = (sessionId: string, runId: string, requestId: string) =>

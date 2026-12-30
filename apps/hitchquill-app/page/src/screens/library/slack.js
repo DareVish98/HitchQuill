@@ -80,6 +80,10 @@ export class SlackSection {
 	asked = 0;
 	/** Saves wait for the one before. */
 	saving = Promise.resolve();
+	/** @type {Array<{ id: string, label?: string }> | undefined} this computer's models */
+	models = undefined;
+	/** @type {Map<string, string[] | null>} the effort levels each model takes */
+	efforts = new Map();
 
 	/** @param {{ request: (kind: string, fields?: Record<string, unknown>) => Promise<any>, context?: ScreenContext }} bridge */
 	constructor(bridge) {
@@ -166,9 +170,15 @@ export class SlackSection {
 	async load() {
 		const asked = ++this.asked;
 		try {
-			const state = await this.bridge.request("library.slack.state");
+			const [state, models] = await Promise.all([
+				this.bridge.request("library.slack.state"),
+				this.models
+					? Promise.resolve(this.models)
+					: this.bridge.request("chat.models").catch(() => []),
+			]);
 			if (asked !== this.asked) return;
 			this.state = state;
+			this.models = Array.isArray(models) ? models : [];
 			this.error = undefined;
 		} catch (error) {
 			if (asked !== this.asked) return;
@@ -229,6 +239,107 @@ export class SlackSection {
 		const next = await this.send("library.slack.unlink");
 		if (next) this.state = next;
 		this.draw();
+	}
+
+	/** The effort levels a model takes, asked once and drawn when known.
+	 * @param {string} model @returns {string[] | null | undefined} */
+	effortsOf(model) {
+		if (!model || model === "auto") return null;
+		if (this.efforts.has(model)) return this.efforts.get(model);
+		this.efforts.set(model, null);
+		void this.bridge
+			.request("chat.modelEfforts", { model })
+			.then((answer) => {
+				const levels = Array.isArray(answer?.efforts) ? answer.efforts : null;
+				this.efforts.set(model, levels);
+				if (levels?.length) this.draw();
+			})
+			.catch(() => undefined);
+		return undefined;
+	}
+
+	/** The model and effort chats from Slack run on. @param {any} prefs */
+	modelRows(prefs) {
+		const models = this.models ?? [];
+		const chosen = typeof prefs.model === "string" ? prefs.model : "";
+		const known = !chosen || models.some((model) => model.id === chosen);
+		const levels = chosen ? this.effortsOf(chosen) : null;
+		const effort = typeof prefs.effort === "string" ? prefs.effort : "";
+		return [
+			this.row(
+				"Model for Slack chats",
+				"What chats you start or message from Slack run on.",
+				h(
+					"select",
+					{
+						class: "lib-input lib-auto-select",
+						"aria-label": "Model for Slack chats",
+						"data-key": "slack-model",
+						disabled: Boolean(this.refused()),
+						onchange: (event) => {
+							const value = event.target.value;
+							void this.save((p) => {
+								p.model = value;
+								p.effort = "";
+							});
+						},
+					},
+					h("option", {
+						value: "",
+						text: "Same as new chats",
+						selected: !chosen,
+					}),
+					known
+						? null
+						: h("option", {
+								value: chosen,
+								text: `${chosen} (not on this computer)`,
+								selected: true,
+							}),
+					models.map((model) =>
+						h("option", {
+							value: model.id,
+							text: model.label || model.id,
+							selected: model.id === chosen,
+						}),
+					),
+				),
+			),
+			levels?.length
+				? this.row(
+						"Effort",
+						"How hard the model thinks, for the levels it takes.",
+						h(
+							"select",
+							{
+								class: "lib-input lib-auto-select",
+								"aria-label": "Effort for Slack chats",
+								"data-key": "slack-effort",
+								disabled: Boolean(this.refused()),
+								onchange: (event) => {
+									const value = event.target.value;
+									void this.save((p) => (p.effort = value));
+								},
+							},
+							h("option", {
+								value: "",
+								text: "The model's default",
+								selected: !effort,
+							}),
+							levels.map((level) =>
+								h("option", {
+									value: level,
+									text:
+										level === "xhigh"
+											? "Extra high"
+											: level[0].toUpperCase() + level.slice(1),
+									selected: level === effort,
+								}),
+							),
+						),
+					)
+				: null,
+		];
 	}
 
 	/** Saves the whole settings with one change in it, one save at a time.
@@ -661,6 +772,7 @@ export class SlackSection {
 				{ class: "hq-slack-examples lib-row-sub" },
 				examples.map((text) => h("li", { text })),
 			),
+			...this.modelRows(prefs),
 			policy.startChats
 				? this.row(
 						"New chats run on",

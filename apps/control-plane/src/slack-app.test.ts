@@ -1159,10 +1159,9 @@ describe("HitchQuill in a person's Slack", () => {
 				asked: true,
 			},
 		});
-		expect(String(start?.input.prompt)).toContain("hitchquill.overview");
-		expect(String(start?.input.prompt)).toContain(
-			"how's it going with everything?",
-		);
+		// The message is what they wrote; what the chat is for goes beside it.
+		expect(start?.input.prompt).toBe("how's it going with everything?");
+		expect(String(start?.input.instructions)).toContain("hitchquill.overview");
 		await answer(h, String(start?.id), {
 			ok: true,
 			result: { sessionId: "s9", title: "HitchQuill in Slack", folder: "p" },
@@ -1196,7 +1195,8 @@ describe("HitchQuill in a person's Slack", () => {
 			kind: "start",
 			input: { title: "HitchQuill in Slack", keepTitle: true },
 		});
-		expect(String(again?.input.prompt)).toContain("and what failed?");
+		expect(again?.input.prompt).toBe("and what failed?");
+		expect(String(again?.input.instructions)).toContain("hitchquill_app");
 	});
 
 	it("does what a linked person asks in a channel, as their own HitchQuill", async () => {

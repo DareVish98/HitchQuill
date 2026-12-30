@@ -365,12 +365,11 @@ const LIBRARY = "HitchQuill → Library → Slack";
 export const DM_CHAT_THREAD = DM_THREAD;
 export const DM_CHAT_TITLE = "HitchQuill in Slack";
 
-/** The first message of a person's DM chat: what it is for. */
-export function dmChatPrompt(text: string, name?: string): string {
+/** What a person's DM chat is for. Sent beside their first message (the app
+ * attaches it, out of the message itself), never in it. */
+export function dmChatInstructions(name?: string): string {
 	return [
-		text.trim(),
-		"",
-		`(Sent in Slack, in ${name ? `${name}'s` : "the person's"} direct messages with HitchQuill. This chat is where they talk with you from Slack: everything they send there comes here. Each message comes with what HitchQuill shows right now. When they ask how it's going, what's running, what finished or failed, or what waits on them, answer from that, never from a guess, and look further with hitchquill_app (action "call", request hitchquill.overview, or the chats and tasks it names): what is running and for how long, what finished and what it found, what failed and why, what waits on them. You can also do anything they can do in HitchQuill with hitchquill_app: start, message, fork, rename or archive chats, orchestrations, scheduled tasks, usage and spend, settings and the rest. Your last message is posted back to them in Slack, so end with a short, plain answer.)`,
+		`Sent in Slack, in ${name ? `${name}'s` : "the person's"} direct messages with HitchQuill. This chat is where they talk with you from Slack: everything they send there comes here. Each message comes with what HitchQuill shows right now. When they ask how it's going, what's running, what finished or failed, or what waits on them, answer from that, never from a guess, and look further with hitchquill_app (action "call", request hitchquill.overview, or the chats and tasks it names): what is running and for how long, what finished and what it found, what failed and why, what waits on them. You can also do anything they can do in HitchQuill with hitchquill_app: start, message, fork, rename or archive chats, orchestrations, scheduled tasks, usage and spend, settings and the rest. Your last message is posted back to them in Slack, so end with a short, plain answer.`,
 	].join("\n");
 }
 
@@ -1071,7 +1070,8 @@ export function registerSlackHub(
 						folder: "personal",
 						orHome: true,
 						asked: true,
-						prompt: dmChatPrompt(command.input.asked),
+						prompt: command.input.asked.trim(),
+						instructions: dmChatInstructions(),
 						title: DM_CHAT_TITLE,
 						keepTitle: true,
 					},
@@ -1530,7 +1530,8 @@ export function registerSlackHub(
 				asked: true,
 				...(dmChat
 					? {
-							prompt: dmChatPrompt(message.text, message.name),
+							prompt: message.text.trim(),
+							instructions: dmChatInstructions(message.name),
 							title: DM_CHAT_TITLE,
 							keepTitle: true,
 						}

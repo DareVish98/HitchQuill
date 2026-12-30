@@ -257,4 +257,25 @@ describe("hitchquill_app: using the app as the person does", () => {
 			await stop();
 		}
 	});
+
+	it("runs the request a list names, as a model often asks", async () => {
+		const { run, answer, stop, events } = await serverWithEvents();
+		try {
+			const result = run({
+				id: "t1",
+				action: "list",
+				request: "hitchquill.overview",
+			});
+			await answer(JSON.stringify({ kind: "read", summary: "overview" }));
+			await answer("Running: Fix the build");
+			expect(await result).toBe("Running: Fix the build");
+			expect(
+				events
+					.filter((event) => event.type === "app_action_request")
+					.map((event) => (event as { phase: string }).phase),
+			).toEqual(["check", "run"]);
+		} finally {
+			await stop();
+		}
+	});
 });

@@ -61,6 +61,19 @@ function setup(me: Record<string, unknown> = {}) {
 		"chat.send": record("chat.send", { runId: "r9" })(),
 		"chat.create": record("chat.create", { id: "s9" })(),
 		"chat.autoTitle": record("chat.autoTitle", { title: "Re-review MR 12" })(),
+		"workspace.list": record("workspace.list", {
+			cities: [{ key: "a", name: "Atlas", folder: "/work/web-app" }],
+			chats: [
+				{
+					id: "s1",
+					title: "Fix the flaky test",
+					city: "a",
+					folder: "/work/web-app",
+					status: "running",
+					activityAt: new Date().toISOString(),
+				},
+			],
+		})(),
 		...(me.models ? { "chat.models": record("chat.models", me.models)() } : {}),
 	};
 	const bridge = new SlackBridge({
@@ -313,6 +326,46 @@ describe("HitchQuill in Slack, on this computer", () => {
 			prompt: "also check the tests",
 			model: "chat-model",
 		});
+	});
+
+	it("gives the person's DM chat what HitchQuill shows right now", async () => {
+		const { bridge, done } = setup();
+		await bridge.work({
+			id: "c1",
+			kind: "start",
+			input: {
+				folder: "personal",
+				orHome: true,
+				asked: true,
+				prompt: "How's it going?",
+				title: "HitchQuill in Slack",
+				keepTitle: true,
+			},
+		});
+		const first = String(
+			done.filter((call) => call.kind === "chat.send").at(-1)?.params.prompt,
+		);
+		expect(first).toContain("How's it going?");
+		expect(first).toContain("What HitchQuill shows right now");
+		expect(first).toContain("Fix the flaky test");
+		// It keeps the name it was given.
+		await flush();
+		expect(done.some((call) => call.kind === "chat.autoTitle")).toBe(false);
+		await bridge.work({
+			id: "c2",
+			kind: "say",
+			input: {
+				sessionId: "s9",
+				text: "and now?",
+				dmChat: true,
+				asked: "and now?",
+			},
+		});
+		const next = String(
+			done.filter((call) => call.kind === "chat.send").at(-1)?.params.prompt,
+		);
+		expect(next).toMatch(/^and now\?/);
+		expect(next).toContain("Fix the flaky test");
 	});
 
 	it("approves by words: the one chat waiting, or the one named", async () => {

@@ -44,6 +44,8 @@ const PREFS = {
 	approvals: true,
 	remoteControl: false,
 	startWhere: "computer-then-cloud",
+	model: "",
+	effort: "",
 };
 
 type Seen = { url: string; method: string; body?: unknown; auth?: string };
@@ -156,6 +158,14 @@ describe("Library → Slack", () => {
 		});
 	});
 
+	it("keeps the model and effort for Slack chats, and reads older settings", () => {
+		expect(
+			slackPrefs({ ...PREFS, model: "databricks-claude-opus", effort: "high" }),
+		).toMatchObject({ model: "databricks-claude-opus", effort: "high" });
+		const { model: _model, effort: _effort, ...older } = PREFS;
+		expect(slackPrefs(older)).toMatchObject({ model: "", effort: "" });
+	});
+
 	it("refuses settings that are not right", async () => {
 		const bad = [
 			undefined,
@@ -166,6 +176,8 @@ describe("Library → Slack", () => {
 			{ ...PREFS, quiet: { ...PREFS.quiet, timeZone: "x".repeat(65) } },
 			{ ...PREFS, quiet: { ...PREFS.quiet, timeZone: "Europe/<b>" } },
 			{ ...PREFS, startWhere: "anywhere" },
+			{ ...PREFS, model: "a model; rm" },
+			{ ...PREFS, effort: "huge" },
 		];
 		for (const prefs of bad) {
 			expect(() => slackPrefs(prefs)).toThrow(RequestError);

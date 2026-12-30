@@ -103,7 +103,22 @@ export type SlackPrefs = {
 	approvals: boolean;
 	remoteControl: boolean;
 	startWhere: (typeof START_WHERE)[number];
+	/** The model chats from Slack run on; "" is as the person's new chats. */
+	model: string;
+	/** Its effort, when the model takes one; "" is the model's own. */
+	effort: string;
 };
+
+const MODEL_ID = /^[\w.:/@+-]{0,200}$/;
+export const SLACK_EFFORTS = [
+	"",
+	"none",
+	"low",
+	"medium",
+	"high",
+	"xhigh",
+	"max",
+] as const;
 
 export const defaultSlackPrefs = (): SlackPrefs => ({
 	notify: {
@@ -119,6 +134,8 @@ export const defaultSlackPrefs = (): SlackPrefs => ({
 	approvals: true,
 	remoteControl: false,
 	startWhere: "computer-then-cloud",
+	model: "",
+	effort: "",
 });
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -147,6 +164,10 @@ export function readSlackPrefs(stored: unknown): SlackPrefs {
 		if (typeof saved[field] === "boolean") prefs[field] = saved[field];
 	if (START_WHERE.includes(saved.startWhere as never))
 		prefs.startWhere = saved.startWhere as SlackPrefs["startWhere"];
+	if (typeof saved.model === "string" && MODEL_ID.test(saved.model))
+		prefs.model = saved.model;
+	if (SLACK_EFFORTS.includes(saved.effort as never))
+		prefs.effort = saved.effort as string;
 	const quiet =
 		saved.quiet && typeof saved.quiet === "object"
 			? (saved.quiet as Record<string, unknown>)
@@ -182,6 +203,8 @@ const PrefsInput = z
 				approvals: z.boolean(),
 				remoteControl: z.boolean(),
 				startWhere: z.enum(START_WHERE),
+				model: z.string().regex(MODEL_ID).optional(),
+				effort: z.enum(SLACK_EFFORTS).optional(),
 			})
 			.strict(),
 	})

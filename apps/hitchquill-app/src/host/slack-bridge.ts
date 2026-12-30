@@ -33,6 +33,10 @@ type Me = {
 		approvals?: boolean;
 		remoteControl?: boolean;
 		notify?: Record<string, boolean>;
+		/** The model chats from Slack run on ("" or none: as new chats). */
+		model?: string;
+		/** Their effort, when the model takes one ("" or none: its own). */
+		effort?: string;
 	};
 };
 
@@ -350,6 +354,20 @@ export class SlackBridge {
 	/** The model a chat started from Slack runs on: the person's default, or
 	 * the provider's first model. Without one the daemon asks for a model
 	 * called "default", which no provider has. */
+	/** The model and effort Library → Slack chose for chats from Slack, when
+	 * this computer has that model. */
+	private async slackChoice(): Promise<{ model?: string; effort?: string }> {
+		const prefs = (await this.state())?.prefs;
+		const model = prefs?.model?.trim();
+		if (!model) return {};
+		const models = (await this.request("chat.models", {}).catch(
+			() => [],
+		)) as Array<{ id?: string }>;
+		if (!models.some((entry) => entry.id === model)) return {};
+		const effort = prefs?.effort?.trim();
+		return { model, ...(effort && model !== "auto" ? { effort } : {}) };
+	}
+
 	private async startModel(): Promise<string | undefined> {
 		const saved = chatDefaults(this.context).model;
 		if (saved) return saved;
@@ -516,7 +534,9 @@ export class SlackBridge {
 				const folder =
 					folders.find((entry) => entry.path === text("folder")) ?? named;
 				const at = folder && !folder.home ? { folder: folder.path } : {};
+				const chosen = await this.slackChoice();
 				const model =
+					chosen.model ??
 					(await this.modelOf(at.folder, text("sessionId"))) ??
 					(await this.startModel());
 				await this.request("chat.send", {
@@ -527,6 +547,7 @@ export class SlackBridge {
 							? await this.withOverview(text("text"))
 							: text("text"),
 					...(model ? { model } : {}),
+					...(chosen.effort ? { effort: chosen.effort } : {}),
 				});
 				return {
 					title: await this.titleOf(at.folder, text("sessionId")),
@@ -575,12 +596,14 @@ export class SlackBridge {
 					title,
 				})) as { id?: string };
 				if (!session?.id) throw new Error("The chat couldn't be made");
-				const model = await this.startModel();
+				const chosen = await this.slackChoice();
+				const model = chosen.model ?? (await this.startModel());
 				await this.request("chat.send", {
 					...at,
 					sessionId: session.id,
 					prompt,
 					...(model ? { model } : {}),
+					...(chosen.effort ? { effort: chosen.effort } : {}),
 				});
 				// Out of the way of the person's own chats: its own folder, whose
 				// chats archive themselves an hour after a conversation goes quiet (workspace.ts).

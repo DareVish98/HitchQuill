@@ -1349,6 +1349,31 @@ describe("HitchQuill in a person's Slack", () => {
 		expect(start).toMatchObject({ kind: "start", input: { asked: true } });
 	});
 
+	it("keeps the model and effort chosen for Slack chats", async () => {
+		const h = harness();
+		const me = await link(h);
+		expect(me.prefs).toMatchObject({ model: "", effort: "" });
+		const saved = await h.app.inject({
+			method: "PUT",
+			url: "/v1/slack/prefs",
+			headers: bearer("alice"),
+			payload: {
+				prefs: { ...me.prefs, model: "big-model", effort: "high" },
+			},
+		});
+		expect(saved.json().prefs).toMatchObject({
+			model: "big-model",
+			effort: "high",
+		});
+		const bad = await h.app.inject({
+			method: "PUT",
+			url: "/v1/slack/prefs",
+			headers: bearer("alice"),
+			payload: { prefs: { ...me.prefs, effort: "huge" } },
+		});
+		expect(bad.statusCode).toBe(400);
+	});
+
 	it("asks someone who hasn't linked Slack to link it first", async () => {
 		const h = harness();
 		await link(h);

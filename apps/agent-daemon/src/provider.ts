@@ -3905,7 +3905,44 @@ export type PromptEnvironment = {
 	date: string;
 	platform: string;
 	workspace?: string;
+	/** Sign-ins the person defined (HITCHQUILL_SIGNINS): no tokens. */
+	signins?: string;
 };
+
+/** The sign-ins a cloud workspace's commands have, in one line, from the
+ * list the host set (headless.ts). Names and variables only. */
+export function signinsNote(raw: string | undefined): string {
+	if (!raw) return "";
+	let list: unknown;
+	try {
+		list = JSON.parse(raw);
+	} catch {
+		return "";
+	}
+	if (!Array.isArray(list)) return "";
+	const word = (value: unknown) =>
+		typeof value === "string"
+			? value.replace(/[^\w.:/@ -]/g, "").slice(0, 200)
+			: "";
+	const items = (list as Array<Record<string, unknown>>)
+		.filter((item) => item && typeof item === "object" && word(item.env))
+		.slice(0, 20)
+		.map((item) => {
+			const env = word(item.env);
+			const how =
+				item.auth === "basic"
+					? `basic auth, user $${env}_USER and password $${env}`
+					: item.auth === "header"
+						? `header ${word(item.header)}: $${env}`
+						: `Authorization: Bearer $${env}`;
+			return `${word(item.name)} (${word(item.host)}): ${how}${
+				item.error ? ` [needs signing in again: ${word(item.error)}]` : ""
+			}`;
+		});
+	return items.length
+		? ` The person's own sign-ins are set for your commands; use them for those services instead of asking for a token, and never print one: ${items.join("; ")}. When a token may have run out, hq-signin <name> prints a current one.`
+		: "";
+}
 
 export type SystemPromptOptions = {
 	/** Defaults to the HITCHQUILL_EDITION the daemon was told (developer if unset). */
@@ -3926,6 +3963,9 @@ export function promptEnvironment(now = new Date()): PromptEnvironment {
 		date: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
 		platform: process.platform,
 		workspace: process.cwd(),
+		...(process.env.HITCHQUILL_SIGNINS
+			? { signins: process.env.HITCHQUILL_SIGNINS }
+			: {}),
 	};
 }
 
@@ -3943,7 +3983,7 @@ export function environmentBlock(environment: PromptEnvironment): string {
 					: environment.platform;
 	return `Environment: ${environment.date ? `today is ${environment.date}; ` : ""}the computer runs ${platform}${
 		environment.workspace ? `; the workspace is ${environment.workspace}` : ""
-	}.`;
+	}.${signinsNote(environment.signins)}`;
 }
 
 function modeInstruction(mode: string | undefined): string {

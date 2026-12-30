@@ -69,6 +69,55 @@ export const signInHandlers: Handlers = {
 		() => ({}),
 		(_params, context) => act(() => signIns(context).addSlack()),
 	),
+	"library.signinAddCustom": handler(
+		(input) => {
+			const field = (key: string, max = 1000) =>
+				typeof input[key] === "string"
+					? (input[key] as string).slice(0, max)
+					: undefined;
+			const auth = field("auth");
+			return {
+				name: field("name", 40) ?? "",
+				host: field("host", 300) ?? "",
+				auth: (["bearer", "basic", "header", "oauth"].includes(auth ?? "")
+					? auth
+					: "bearer") as "bearer" | "basic" | "header" | "oauth",
+				env: field("env", 64) ?? "",
+				...(field("header", 64) ? { header: field("header", 64) } : {}),
+				...(field("username", 200) ? { username: field("username", 200) } : {}),
+				...(field("token", 4096) ? { token: field("token", 4096) } : {}),
+				...(field("authorizeUrl")
+					? { authorizeUrl: field("authorizeUrl") }
+					: {}),
+				...(field("tokenUrl") ? { tokenUrl: field("tokenUrl") } : {}),
+				...(field("clientId", 256) ? { clientId: field("clientId", 256) } : {}),
+				...(field("clientSecret")
+					? { clientSecret: field("clientSecret") }
+					: {}),
+				...(field("scopes") ? { scopes: field("scopes") } : {}),
+			};
+		},
+		(params, context) => act(() => signIns(context).addCustom(params)),
+	),
+	"library.signinAddGitlab": handler(
+		(input) => ({
+			host: typeof input.host === "string" ? input.host.slice(0, 300) : "",
+			token: typeof input.token === "string" ? input.token.slice(0, 512) : "",
+		}),
+		({ host, token }, context) =>
+			act(() => signIns(context).addGitlab(host, token)),
+	),
+	"library.signinToken": handler(
+		(input) => ({
+			id: idOf(input.id, "id"),
+			token: typeof input.token === "string" ? input.token.slice(0, 4096) : "",
+		}),
+		({ id: entry, token }, context) =>
+			act(() => signIns(context).replaceToken(entry, token)),
+	),
+	"library.signinOauthAgain": handler(id, ({ id: entry }, context) =>
+		act(() => signIns(context).again(entry)),
+	),
 	"library.signinAgain": handler(id, ({ id: entry }, context) =>
 		act(() => signIns(context).again(entry)),
 	),

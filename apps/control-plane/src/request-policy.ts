@@ -101,6 +101,7 @@ const USER_MUTATION_ROUTES = new Set([
 	"/v1/cloud-connections",
 	"/v1/cloud-connections/:id",
 	"/v1/cloud-connections/:id/sign-in",
+	"/v1/cloud-connections/oauth/start",
 	"/v1/scheduled-tasks/:id/connections",
 	"/v1/scheduled-tasks/:id/secrets",
 	"/v1/scheduled-tasks/:id/secrets/:name",

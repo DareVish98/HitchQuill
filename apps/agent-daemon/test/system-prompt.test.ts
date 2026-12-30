@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
 	environmentBlock,
 	promptEdition,
+	signinsNote,
 	systemPrompt,
 } from "../src/provider.js";
 import { applyRuntimeConfig } from "../src/runtime-config.js";
@@ -123,5 +124,42 @@ describe("system prompt", () => {
 		const prompt = systemPrompt(undefined, { environment });
 		expect(prompt).not.toContain("Do not emit file:// links");
 		expect(prompt).not.toContain("Let me check how X is used elsewhere");
+	});
+
+	it("names the person's own sign-ins and their variables, never a token", () => {
+		const block = environmentBlock({
+			...environment,
+			signins: JSON.stringify([
+				{
+					name: "jira",
+					host: "https://jira.example.test",
+					auth: "basic",
+					env: "JIRA_TOKEN",
+					token: "tok-should-not-be-here",
+				},
+				{
+					name: "notes",
+					host: "https://n.example.test",
+					auth: "oauth",
+					env: "NOTES_TOKEN",
+				},
+				{
+					name: "api",
+					host: "https://a.example.test",
+					auth: "header",
+					header: "X-Api-Key",
+					env: "API_KEY",
+				},
+			]),
+		});
+		expect(block).toContain(
+			"jira (https://jira.example.test): basic auth, user $JIRA_TOKEN_USER and password $JIRA_TOKEN",
+		);
+		expect(block).toContain("Authorization: Bearer $NOTES_TOKEN");
+		expect(block).toContain("header X-Api-Key: $API_KEY");
+		expect(block).toContain("hq-signin <name>");
+		expect(block).not.toContain("tok-should-not-be-here");
+		expect(signinsNote(undefined)).toBe("");
+		expect(signinsNote("not json")).toBe("");
 	});
 });

@@ -41,9 +41,13 @@ export const LIBRARY_REFUSED = {
 		"signInDatabricks",
 		"signOut",
 		"signinAdd",
+		"signinAddCustom",
+		"signinAddGitlab",
 		"signinAddSlack",
 		"signinAgain",
+		"signinOauthAgain",
 		"signinRemove",
+		"signinToken",
 		"trustSkill",
 	],
 	cloud: [

@@ -29,7 +29,14 @@ import { CredentialKey } from "@shell/credentialBroker";
 import { setAccountDeps } from "./host/account.js";
 import { loadBuildConfig } from "./host/account-config.js";
 import { MemoryStore, PrivateFileStore } from "./host/account-secrets.js";
-import { setUpGitCredentials, startHeartbeat } from "./host/cloud-workspace.js";
+import {
+	setUpGitCredentials,
+	setUpSigninHelper,
+	signinEnv,
+	startHeartbeat,
+	type WorkspaceSignin,
+	workspaceSignins,
+} from "./host/cloud-workspace.js";
 import { setConnectorDeps } from "./host/connector-auth.js";
 import { Folders } from "./host/folders.js";
 import { allHandlers } from "./host/index.js";
@@ -187,6 +194,19 @@ export async function startHeadless(options: HeadlessOptions) {
 			: {}),
 	}));
 	const handlers = allHandlers();
+	// The person's own sign-ins (Library, Sign-ins), read when a chat's
+	// daemon starts; a minute's copy saves asking for each one.
+	let signinBin: string | undefined;
+	let signinCache: { at: number; list: WorkspaceSignin[] } | undefined;
+	const signins = async (): Promise<WorkspaceSignin[]> => {
+		if (signinCache && Date.now() - signinCache.at < 60_000)
+			return signinCache.list;
+		const list = serverUrl
+			? await workspaceSignins({ serverUrl, token: await currentToken() })
+			: [];
+		signinCache = { at: Date.now(), list };
+		return list;
+	};
 	let slack: SlackBridge | undefined;
 	const gitHosts = hostsOf(env.HITCHQUILL_WORKSPACE_GIT_HOSTS);
 	const personal = workspace
@@ -205,6 +225,8 @@ export async function startHeadless(options: HeadlessOptions) {
 		extraEnv: async () => ({
 			...(await account()).daemonEnv(),
 			...(workspace ? modelProxyEnv(env, await currentToken()) : {}),
+			// The sign-ins the person defined, as the variables they named.
+			...(workspace ? signinEnv(await signins(), signinBin, env.PATH) : {}),
 		}),
 		credentials: async () =>
 			(await (await account()).daemonCredentials()) as
@@ -307,6 +329,15 @@ export async function startHeadless(options: HeadlessOptions) {
 			}).catch((error) =>
 				log(`[git] credential helper not set up: ${String(error)}`),
 			);
+		if (serverUrl)
+			signinBin = await setUpSigninHelper({
+				home: env.HOME ?? homedir(),
+				serverUrl,
+				tokenFile: env.HITCHQUILL_API_TOKEN_FILE ?? "",
+			}).catch((error) => {
+				log(`[signins] hq-signin not set up: ${String(error)}`);
+				return undefined;
+			});
 		stopHeartbeat = startHeartbeat({
 			serverUrl,
 			token: currentToken,

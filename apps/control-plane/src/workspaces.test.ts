@@ -181,6 +181,7 @@ async function server(
 		kube?: KubeApi;
 		gitlabFetch?: typeof fetch;
 		databricksOauthFetch?: typeof fetch;
+		customSigninFetch?: typeof fetch;
 		connections?: ConnectionService;
 		upstream?: typeof fetch;
 	} = {},
@@ -200,6 +201,9 @@ async function server(
 		},
 		...(options.connections ? { cloudConnections: options.connections } : {}),
 		...(options.gitlabFetch ? { gitlabFetch: options.gitlabFetch } : {}),
+		...(options.customSigninFetch
+			? { customSigninFetch: options.customSigninFetch }
+			: {}),
 		...(options.databricksOauthFetch
 			? { databricksOauthFetch: options.databricksOauthFetch }
 			: {}),
@@ -811,6 +815,233 @@ describe("workspace routes", () => {
 			headers: signed("alice"),
 		});
 		expect(person.statusCode).toBe(403);
+	});
+
+	it("keeps a sign-in the person defines, and hands its token to their workspace", async () => {
+		const connections = connectionsFor();
+		const { app, fake } = await server({ connections });
+		await app.inject({
+			method: "POST",
+			url: "/v1/web/workspace/start",
+			headers: signed("alice"),
+		});
+		const token = fake.token();
+		const add = (payload: Record<string, unknown>) =>
+			app.inject({
+				method: "POST",
+				url: "/v1/cloud-connections",
+				headers: signed("alice"),
+				payload: { kind: "custom", name: "jira", token: "tok-1", ...payload },
+			});
+		// Its variable can't take over one the system or HitchQuill uses, and
+		// its address can't be a local one.
+		expect(
+			(
+				await add({
+					host: "https://jira.example.test",
+					auth: "bearer",
+					env: "PATH",
+				})
+			).statusCode,
+		).toBe(400);
+		expect(
+			(
+				await add({
+					host: "https://10.0.0.1",
+					auth: "bearer",
+					env: "JIRA_TOKEN",
+				})
+			).statusCode,
+		).toBe(400);
+		expect(
+			(
+				await add({
+					host: "https://jira.example.test",
+					auth: "header",
+					env: "JIRA_TOKEN",
+				})
+			).json().error,
+		).toContain("header");
+		const added = await add({
+			host: "https://jira.example.test/",
+			auth: "basic",
+			username: "pat@example.test",
+			env: "JIRA_TOKEN",
+		});
+		expect(added.statusCode).toBe(201);
+		expect(JSON.stringify(added.json())).not.toContain("tok-1");
+		expect(added.json().connection).toMatchObject({
+			kind: "custom",
+			name: "jira",
+			host: "https://jira.example.test",
+			custom: {
+				auth: "basic",
+				env: "JIRA_TOKEN",
+				username: "pat@example.test",
+			},
+		});
+		const given = await app.inject({
+			method: "GET",
+			url: "/v1/workspace/signins",
+			headers: bearer(token),
+		});
+		expect(given.statusCode).toBe(200);
+		expect(given.json().signins).toEqual([
+			expect.objectContaining({
+				name: "jira",
+				host: "https://jira.example.test",
+				auth: "basic",
+				env: "JIRA_TOKEN",
+				username: "pat@example.test",
+				token: "tok-1",
+			}),
+		]);
+		// Only the pod asks for them.
+		const person = await app.inject({
+			method: "GET",
+			url: "/v1/workspace/signins",
+			headers: signed("alice"),
+		});
+		expect(person.statusCode).toBe(403);
+	});
+
+	it("signs in to any service with OAuth, and renews at its token address", async () => {
+		const calls: Array<{ url: string; body: string }> = [];
+		let issued = 0;
+		const service = (async (
+			input: string | URL | Request,
+			init?: RequestInit,
+		) => {
+			calls.push({ url: String(input), body: String(init?.body) });
+			issued += 1;
+			return new Response(
+				JSON.stringify({
+					access_token: `acc-${issued}`,
+					refresh_token: `ref-${issued}`,
+					expires_in: 3600,
+				}),
+			);
+		}) as typeof fetch;
+		const connections = new ConnectionService({
+			rows: new InMemoryConnectionRows(),
+			box: new SecretBox(
+				parseSecretKeys(`k1:${Buffer.alloc(32, 3).toString("base64")}`),
+			),
+			gitHosts: [GIT_HOST],
+			customFetch: service,
+			now,
+		});
+		const { app, fake } = await server({
+			connections,
+			customSigninFetch: service,
+		});
+		const started = await app.inject({
+			method: "POST",
+			url: "/v1/cloud-connections/oauth/start",
+			headers: signed("alice"),
+			payload: {
+				name: "notes",
+				host: "https://notes.example.test",
+				env: "NOTES_TOKEN",
+				authorizeUrl: "https://auth.example.test/authorize",
+				tokenUrl: "https://auth.example.test/token",
+				clientId: "client-1",
+				clientSecret: "shh",
+				scopes: "read write",
+			},
+		});
+		expect(started.statusCode).toBe(200);
+		expect(started.json().redirectUri).toBe(
+			"https://hitchquill.example.test/api/v1/web/oauth/custom/callback",
+		);
+		const link = new URL(started.json().url);
+		expect(link.origin + link.pathname).toBe(
+			"https://auth.example.test/authorize",
+		);
+		expect(link.searchParams.get("scope")).toBe("read write");
+		expect(link.searchParams.get("code_challenge_method")).toBe("S256");
+		// The client's secret travels sealed, never readable in the link.
+		expect(started.json().url).not.toContain("shh");
+		const state = link.searchParams.get("state") as string;
+		const someoneElse = await app.inject({
+			method: "GET",
+			url: `/v1/web/oauth/custom/callback?code=c&state=${encodeURIComponent(state)}`,
+			headers: signed("bob"),
+		});
+		expect(someoneElse.statusCode).toBe(403);
+		const done = await app.inject({
+			method: "GET",
+			url: `/v1/web/oauth/custom/callback?code=c&state=${encodeURIComponent(state)}`,
+			headers: signed("alice"),
+		});
+		expect(done.statusCode).toBe(302);
+		expect(calls[0]?.url).toBe("https://auth.example.test/token");
+		expect(calls[0]?.body).toContain("grant_type=authorization_code");
+		expect(calls[0]?.body).toContain("code_verifier=");
+		expect(calls[0]?.body).toContain("client_secret=shh");
+		const [row] = await connections.list("tenant-1", "alice");
+		expect(row).toMatchObject({
+			kind: "custom",
+			name: "notes",
+			custom: { auth: "oauth", env: "NOTES_TOKEN" },
+		});
+		expect(JSON.stringify(row)).not.toContain("shh");
+		await app.inject({
+			method: "POST",
+			url: "/v1/web/workspace/start",
+			headers: signed("alice"),
+		});
+		const first = await app.inject({
+			method: "GET",
+			url: "/v1/workspace/signins",
+			headers: bearer(fake.token()),
+		});
+		expect(first.json().signins[0]).toMatchObject({ token: "acc-1" });
+		// Close to running out: renewed with the refresh token and the secret.
+		clock += 55 * 60_000;
+		const renewed = await app.inject({
+			method: "GET",
+			url: "/v1/workspace/signins",
+			headers: bearer(fake.token()),
+		});
+		expect(renewed.json().signins[0]).toMatchObject({ token: "acc-2" });
+		expect(calls[1]?.body).toContain("grant_type=refresh_token");
+		expect(calls[1]?.body).toContain("refresh_token=ref-1");
+		expect(calls[1]?.body).toContain("client_secret=shh");
+		// A token address on the cluster is refused before anything is called.
+		const local = await app.inject({
+			method: "POST",
+			url: "/v1/cloud-connections/oauth/start",
+			headers: signed("alice"),
+			payload: {
+				name: "evil",
+				host: "https://notes.example.test",
+				env: "EVIL_TOKEN",
+				authorizeUrl: "https://auth.example.test/authorize",
+				tokenUrl: "https://control-plane.hq.svc/token",
+				clientId: "c",
+			},
+		});
+		expect(local.statusCode).toBe(400);
+		// Signing in again keeps the same sign-in.
+		const again = await app.inject({
+			method: "POST",
+			url: "/v1/cloud-connections/oauth/start",
+			headers: signed("alice"),
+			payload: { id: row?.id },
+		});
+		expect(again.statusCode).toBe(200);
+		const againState = new URL(again.json().url).searchParams.get(
+			"state",
+		) as string;
+		await app.inject({
+			method: "GET",
+			url: `/v1/web/oauth/custom/callback?code=c2&state=${encodeURIComponent(againState)}`,
+			headers: signed("alice"),
+		});
+		const after = await connections.list("tenant-1", "alice");
+		expect(after).toHaveLength(1);
+		expect(after[0]?.id).toBe(row?.id);
 	});
 
 	it("sign in to GitLab with a sealed state that nobody else can use", async () => {

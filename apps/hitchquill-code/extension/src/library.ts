@@ -1377,7 +1377,40 @@ export class LibraryPanel
 			case "signinAddSlack":
 				await deps.signins?.addSlack();
 				return;
+			case "signinAddCustom": {
+				const text = (key: string) =>
+					typeof message[key] === "string" ? (message[key] as string) : "";
+				const auth = text("auth");
+				await deps.signins?.addCustom({
+					name: text("name"),
+					host: text("host"),
+					auth: (["bearer", "basic", "header", "oauth"].includes(auth)
+						? auth
+						: "bearer") as "bearer" | "basic" | "header" | "oauth",
+					env: text("env"),
+					header: text("header"),
+					username: text("username"),
+					token: text("token"),
+					authorizeUrl: text("authorizeUrl"),
+					tokenUrl: text("tokenUrl"),
+					clientId: text("clientId"),
+					clientSecret: text("clientSecret"),
+					scopes: text("scopes"),
+				});
+				return;
+			}
+			case "signinAddGitlab":
+				await deps.signins?.addGitlab(
+					typeof message.host === "string" ? message.host : "",
+					typeof message.token === "string" ? message.token : "",
+				);
+				return;
+			case "signinToken":
+				if (id && typeof message.token === "string")
+					await deps.signins?.replaceToken(id, message.token);
+				return;
 			case "signinAgain":
+			case "signinOauthAgain":
 				if (id) await deps.signins?.again(id);
 				return;
 			case "signinRemove": {

@@ -1115,6 +1115,8 @@ export function createApp(
 		};
 		/** Test seam: how the server talks to GitLab for its sign-in. */
 		gitlabFetch?: typeof fetch;
+		/** What custom sign-ins reach their services with (tests). */
+		customSigninFetch?: typeof fetch;
 		/** Test seam: where log lines go (defaults to stdout). */
 		logStream?: { write(line: string): void };
 		/** Per-user request limits (default: environment, then built-in values). */
@@ -1338,6 +1340,9 @@ export function createApp(
 					audit: recordSecurityAudit,
 					now,
 					gitHosts,
+					...(options.customSigninFetch
+						? { customFetch: options.customSigninFetch }
+						: {}),
 					gitlabRefresher: gitlabRefresher({
 						fetch: gitlabFetch,
 						...(process.env.HITCHQUILL_GITLAB_OAUTH_CLIENT_SECRET
@@ -4782,6 +4787,26 @@ export function createApp(
 		// workspace the browser is the keyboard.
 		workspaceUser: (context) =>
 			context.runId === undefined && workspaces.enabledFor(context),
+		gitlab: {
+			hosts: gitHosts,
+			...(gitlabOauth() && publicOrigin
+				? { signInUrl: `${publicOrigin}/api/v1/web/oauth/gitlab/start` }
+				: {}),
+		},
+		...(publicOrigin
+			? {
+					oauth: {
+						redirectUri: `${publicOrigin}/api/v1/web/oauth/custom/callback`,
+						seal: (value) => auth.sealValue(value, "custom-oauth-state"),
+						open: <T>(value: string) =>
+							auth.openValue<T>(value, "custom-oauth-state"),
+						returnTo: safeReturnTo,
+						...(options.customSigninFetch
+							? { fetch: options.customSigninFetch }
+							: {}),
+					},
+				}
+			: {}),
 	});
 	app.get("/v1/scheduled-tasks", async (request, reply) => {
 		const context = requiredAuth(requestAuth, request);

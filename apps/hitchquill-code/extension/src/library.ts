@@ -1410,26 +1410,24 @@ export class LibraryPanel
 				if (id && typeof message.token === "string")
 					await deps.signins?.replaceToken(id, message.token);
 				return;
-			case "signinEdit":
-				if (id)
-					await deps.signins?.update(id, {
-						...(typeof message.name === "string" ? { name: message.name } : {}),
-						...(typeof message.host === "string" ? { host: message.host } : {}),
-						...(typeof message.token === "string"
-							? { token: message.token }
-							: {}),
-						...(typeof message.env === "string" ? { env: message.env } : {}),
-						...(typeof message.header === "string"
-							? { header: message.header }
-							: {}),
-						...(typeof message.username === "string"
-							? { username: message.username }
-							: {}),
-						...(typeof message.scopes === "string"
-							? { scopes: message.scopes }
-							: {}),
-					});
+			case "signinEdit": {
+				if (!id) return;
+				const fields = message as unknown as Record<string, unknown>;
+				const change: Record<string, string> = {};
+				for (const key of [
+					"name",
+					"host",
+					"token",
+					"env",
+					"header",
+					"username",
+					"scopes",
+				])
+					if (typeof fields[key] === "string")
+						change[key] = fields[key] as string;
+				await deps.signins?.update(id, change);
 				return;
+			}
 			case "signinAgain":
 			case "signinOauthAgain":
 				if (id) await deps.signins?.again(id);

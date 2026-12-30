@@ -905,6 +905,112 @@ describe("workspace routes", () => {
 		expect(person.statusCode).toBe(403);
 	});
 
+	it("changes a sign-in the person has, and keeps it as it was when the service refuses", async () => {
+		const connections = connectionsFor(async (_host, _client, token) =>
+			token === "glpat-bad"
+				? { ok: false, permanent: true, reason: "GitLab refused it" }
+				: {
+						ok: true,
+						grant: { accessToken: `access-for-${token}`, expiresIn: 3600 },
+					},
+		);
+		const { app } = await server({ connections });
+		const call = (
+			method: "POST" | "PATCH",
+			url: string,
+			payload: Record<string, unknown>,
+			user = "alice",
+		) => app.inject({ method, url, headers: signed(user), payload });
+		const jira = (
+			await call("POST", "/v1/cloud-connections", {
+				kind: "custom",
+				name: "jira",
+				host: "https://jira.example.test",
+				auth: "header",
+				header: "X-Api-Key",
+				env: "JIRA_TOKEN",
+				token: "tok-1",
+			})
+		).json().connection;
+		const changed = await call("PATCH", `/v1/cloud-connections/${jira.id}`, {
+			name: "jira-cloud",
+			host: "https://jira2.example.test",
+			env: "JIRA_API_TOKEN",
+			header: "X-Token",
+			token: "tok-2",
+		});
+		expect(changed.statusCode).toBe(200);
+		expect(JSON.stringify(changed.json())).not.toContain("tok-2");
+		expect(changed.json().connection).toMatchObject({
+			name: "jira-cloud",
+			host: "https://jira2.example.test",
+			status: "active",
+			custom: { auth: "header", env: "JIRA_API_TOKEN", header: "X-Token" },
+		});
+		// The same checks as adding one.
+		expect(
+			(
+				await call("PATCH", `/v1/cloud-connections/${jira.id}`, {
+					env: "PATH",
+				})
+			).statusCode,
+		).toBe(400);
+		expect(
+			(
+				await call("PATCH", `/v1/cloud-connections/${jira.id}`, {
+					host: "https://10.0.0.1",
+				})
+			).statusCode,
+		).toBe(400);
+		// Someone else's is not there.
+		expect(
+			(
+				await call(
+					"PATCH",
+					`/v1/cloud-connections/${jira.id}`,
+					{ name: "mine" },
+					"bob",
+				)
+			).statusCode,
+		).toBe(404);
+		const gitlab = (
+			await call("POST", "/v1/cloud-connections", {
+				kind: "gitlab",
+				host: `https://${GIT_HOST}`,
+				token: "glpat-1",
+			})
+		).json().connection;
+		// A name another sign-in has is refused.
+		expect(
+			(
+				await call("PATCH", `/v1/cloud-connections/${gitlab.id}`, {
+					name: "jira-cloud",
+				})
+			).statusCode,
+		).toBe(409);
+		const refused = await call("PATCH", `/v1/cloud-connections/${gitlab.id}`, {
+			name: "work-git",
+			token: "glpat-bad",
+		});
+		expect(refused.statusCode).toBe(400);
+		expect(refused.json().error).toContain("Nothing was changed");
+		const listed = (
+			await app.inject({
+				method: "GET",
+				url: "/v1/cloud-connections",
+				headers: signed("alice"),
+			})
+		).json().connections;
+		expect(
+			listed.find((row: { id: string }) => row.id === gitlab.id),
+		).toMatchObject({ name: "gitlab", status: "active" });
+		const token = await connections.accessToken("tenant-1", gitlab.id, {
+			actor: "alice",
+			purpose: "workspace",
+		});
+		expect(token).toMatchObject({ ok: true, token: "access-for-glpat-1" });
+	});
+
 	it("signs in to any service with OAuth, and renews at its token address", async () => {
 		const calls: Array<{ url: string; body: string }> = [];
 		let issued = 0;

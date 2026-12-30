@@ -224,6 +224,12 @@ const REFUSED = [
 	/\.follow(Events)?$/,
 ];
 
+/** A request that may change a sign-in may not carry a token from the
+ * chat: the person pastes it in Library themselves. */
+function typesToken(name: string, args: Record<string, unknown>): boolean {
+	return name === "library.signinEdit" && args.token !== undefined;
+}
+
 /** Asked every time, even in a chat that may otherwise act freely. */
 const ALWAYS_ASK = [
 	/^account\.(quit|restartDaemons|signOut|remote\.)/,
@@ -499,7 +505,7 @@ export async function answerAppAction(
 				return JSON.stringify({
 					error: `No request ${name}. List them with action "list".`,
 				});
-			const kind = kindOf(name);
+			const kind = typesToken(name, args) ? "refused" : kindOf(name);
 			if (kind === "refused")
 				return JSON.stringify({
 					kind,
@@ -519,7 +525,7 @@ export async function answerAppAction(
 			});
 		}
 		// Run: checked again here, so nothing but the check's verdict runs.
-		if (!known || kindOf(name) === "refused")
+		if (!known || kindOf(name) === "refused" || typesToken(name, args))
 			return `${name} was not run: it is not the agent's to do.`;
 		if (name === OVERVIEW) return cut(await overview(handlers, context, args));
 		if (name === START_CHAT)

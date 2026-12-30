@@ -1008,6 +1008,29 @@ export class HitchQuillAgent {
 		).connection;
 	}
 
+	/** Changes a sign-in the person has: its name, address, a custom
+	 * sign-in's settings, or a pasted token. The server checks a new address
+	 * or token at once and changes nothing if the service refuses it. */
+	async updateCloudConnection(
+		id: string,
+		change: {
+			name?: string;
+			host?: string;
+			token?: string;
+			env?: string;
+			header?: string;
+			username?: string;
+			scopes?: string;
+		},
+	): Promise<CloudConnection> {
+		return (
+			await this.json<{ connection: CloudConnection }>(
+				`/v1/cloud-connections/${encodeURIComponent(id)}`,
+				{ method: "PATCH", body: JSON.stringify(change) },
+			)
+		).connection;
+	}
+
 	/** Revokes the sign-in at Databricks where it can and deletes it. */
 	async removeCloudConnection(id: string): Promise<void> {
 		await this.request(`/v1/cloud-connections/${encodeURIComponent(id)}`, {

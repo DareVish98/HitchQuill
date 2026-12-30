@@ -9626,8 +9626,9 @@ const signinsUi = {
 	clientId: "",
 	clientSecret: "",
 	scopes: "",
-	/** The sign-in whose token is being replaced. */
-	tokenFor: "",
+	/** The sign-in being changed, and what its fields say now. */
+	editFor: "",
+	edit: {},
 	busy: false,
 	seen: null,
 };
@@ -9659,13 +9660,89 @@ function signinTitle(item) {
 	return `${item.name} · ${item.host}`;
 }
 
+/** The fields a sign-in's Edit form shows, by kind. */
+function signinEditFields(item) {
+	const fields = [];
+	if (item.kind === "databricks" || item.kind === "custom")
+		fields.push({
+			field: "name",
+			label: "Name",
+			hint:
+				item.kind === "databricks"
+					? "The profile name a task uses, like prod in databricks auth token -p prod."
+					: undefined,
+		});
+	if (item.kind !== "slack")
+		fields.push({
+			field: "host",
+			label: item.kind === "databricks" ? "Workspace address" : "Address",
+			hint:
+				item.kind === "databricks"
+					? "A new address must accept this sign-in; otherwise sign in again."
+					: undefined,
+		});
+	if (item.kind === "custom") {
+		fields.push({
+			field: "env",
+			label: "Variable",
+			hint: "The environment variable commands find the token in.",
+		});
+		if (item.custom?.auth === "header")
+			fields.push({ field: "header", label: "Header" });
+		if (item.custom?.auth === "basic")
+			fields.push({ field: "username", label: "User name" });
+		if (item.custom?.auth === "oauth")
+			fields.push({ field: "scopes", label: "Scopes" });
+	}
+	if (
+		(item.kind === "custom" && item.custom?.auth !== "oauth") ||
+		item.kind === "gitlab"
+	)
+		fields.push({
+			field: "token",
+			label: "Token",
+			secret: true,
+			hint:
+				item.kind === "gitlab"
+					? "A personal access token with the api, read_repository and write_repository scopes."
+					: undefined,
+		});
+	return fields;
+}
+
+/** What a sign-in's Edit form starts with. */
+function signinEditValues(item) {
+	return {
+		name: item.name ?? "",
+		host: item.host ?? "",
+		env: item.custom?.env ?? "",
+		header: item.custom?.header ?? "",
+		username: item.custom?.username ?? "",
+		scopes: item.custom?.scopes ?? "",
+		token: "",
+	};
+}
+
+/** Only what the person changed, trimmed; an empty token keeps the old one. */
+function signinChange(item, values) {
+	const before = signinEditValues(item);
+	const change = {};
+	for (const { field } of signinEditFields(item)) {
+		const value = String(values[field] ?? "").trim();
+		if (field === "token" ? value : value && value !== before[field])
+			change[field] = value;
+	}
+	return change;
+}
+
 function renderSignins(data) {
 	// The host answered the last action by sending the tab data again.
 	if (signinsUi.busy && data !== signinsUi.seen) {
 		signinsUi.busy = false;
 		if (!data.error) {
 			signinsUi.adding = false;
-			signinsUi.tokenFor = "";
+			signinsUi.editFor = "";
+			signinsUi.edit = {};
 			signinsUi.token = "";
 			signinsUi.clientSecret = "";
 		}
@@ -10045,7 +10122,92 @@ function renderSignins(data) {
 			(item.kind === "custom" && item.custom?.auth !== "oauth") ||
 			item.kind === "gitlab";
 		const oauthCustom = item.kind === "custom" && item.custom?.auth === "oauth";
-		const replacing = ui.tokenFor === item.id;
+		const editing = ui.editFor === item.id;
+		const editFields = signinEditFields(item);
+		const editInput = (field, props = {}) =>
+			h("input", {
+				id: `signin-edit-${field}:${item.id}`,
+				class: "lib-input",
+				"data-key": `signin-edit-${field}:${item.id}`,
+				value: ui.edit[field] ?? "",
+				oninput: (event) => {
+					ui.edit[field] = event.target.value;
+				},
+				...props,
+			});
+		const startEditing = () => {
+			if (editing) {
+				ui.editFor = "";
+				ui.edit = {};
+			} else {
+				ui.editFor = item.id;
+				ui.edit = signinEditValues(item);
+			}
+			renderPanel();
+			if (!editing)
+				focusKey(
+					`signin-edit-${item.status === "needs_sign_in" && pasted ? "token" : editFields[0]?.field}:${item.id}`,
+				);
+		};
+		const editForm = editing
+			? h(
+					"form",
+					{
+						class: "lib-sched-editor",
+						novalidate: "",
+						onsubmit: (event) => {
+							event.preventDefault();
+							const change = signinChange(item, ui.edit);
+							if (!Object.keys(change).length) {
+								ui.editFor = "";
+								ui.edit = {};
+								renderPanel();
+								return;
+							}
+							send("signinEdit", { id: item.id, ...change });
+						},
+					},
+					...editFields.map(({ field, label, hint, secret: hidden }) =>
+						schedField(
+							label,
+							editInput(
+								field,
+								hidden
+									? {
+											type: "password",
+											autocomplete: "off",
+											placeholder: "Leave empty to keep the one it has",
+										}
+									: {},
+							),
+							{ id: `signin-edit-${field}:${item.id}`, hint },
+						),
+					),
+					h(
+						"div",
+						{ class: "lib-sched-actions" },
+						button(ui.busy ? "Saving…" : "Save", () => undefined, {
+							kind: "t-primary",
+							key: `signin-edit-save:${item.id}`,
+							attrs: { type: "submit" },
+							disabled: ui.busy,
+						}),
+						button(
+							"Cancel",
+							() => {
+								ui.editFor = "";
+								ui.edit = {};
+								renderPanel();
+							},
+							{
+								kind: "t-ghost",
+								key: `signin-edit-cancel:${item.id}`,
+								disabled: ui.busy,
+							},
+						),
+					),
+				)
+			: null;
 		return h(
 			"div",
 			{ class: "lib-row" },
@@ -10057,54 +10219,24 @@ function renderSignins(data) {
 					class: "lib-row-sub",
 					text: `${words.label}. ${words.detail}`,
 				}),
-				replacing
-					? h(
-							"form",
-							{
-								class: "lib-sched-actions",
-								onsubmit: (event) => {
-									event.preventDefault();
-									if (item.kind === "gitlab")
-										send("signinAddGitlab", {
-											host: item.host,
-											token: ui.token,
-										});
-									else send("signinToken", { id: item.id, token: ui.token });
-								},
-							},
-							secret(`signin-newtoken:${item.id}`, "token", {
-								placeholder: "New token",
-							}),
-							button("Save", () => undefined, {
-								kind: "t-primary",
-								key: `signin-newtoken-save:${item.id}`,
-								attrs: { type: "submit" },
-								disabled: ui.busy,
-							}),
-						)
-					: null,
+				editForm,
 			),
 			h(
 				"div",
 				{ class: "lib-row-actions" },
+				editFields.length
+					? button(editing ? "Close" : "Edit", startEditing, {
+							kind:
+								item.status === "needs_sign_in" && pasted
+									? "t-primary"
+									: "t-ghost",
+							key: `signin-edit:${item.id}`,
+							disabled: ui.busy,
+							...allowedHere("signinEdit"),
+						})
+					: null,
 				pasted
-					? button(
-							"New token",
-							() => {
-								ui.tokenFor = replacing ? "" : item.id;
-								ui.token = "";
-								renderPanel();
-								focusKey(`signin-newtoken:${item.id}`);
-							},
-							{
-								kind: item.status === "needs_sign_in" ? "t-primary" : "t-ghost",
-								key: `signin-token:${item.id}`,
-								disabled: ui.busy,
-								...allowedHere(
-									item.kind === "gitlab" ? "signinAddGitlab" : "signinToken",
-								),
-							},
-						)
+					? null
 					: button(
 							"Sign in again",
 							() =>

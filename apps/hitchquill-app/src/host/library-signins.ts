@@ -115,6 +115,28 @@ export const signInHandlers: Handlers = {
 		({ id: entry, token }, context) =>
 			act(() => signIns(context).replaceToken(entry, token)),
 	),
+	"library.signinEdit": handler(
+		(input) => {
+			const field = (key: string, max: number) =>
+				typeof input[key] === "string"
+					? { [key]: (input[key] as string).slice(0, max) }
+					: {};
+			return {
+				id: idOf(input.id, "id"),
+				change: {
+					...field("name", 40),
+					...field("host", 300),
+					...field("token", 4096),
+					...field("env", 64),
+					...field("header", 64),
+					...field("username", 200),
+					...field("scopes", 1000),
+				},
+			};
+		},
+		({ id: entry, change }, context) =>
+			act(() => signIns(context).update(entry, change)),
+	),
 	"library.signinOauthAgain": handler(id, ({ id: entry }, context) =>
 		act(() => signIns(context).again(entry)),
 	),

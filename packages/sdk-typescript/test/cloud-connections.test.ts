@@ -96,10 +96,15 @@ describe("sign-ins and secrets for cloud tasks (SDK)", () => {
 		expect((await client.listCloudConnections()).consent).toMatch(/act as you/);
 		await client.signInCloudConnectionAgain("c 1", "new-refresh");
 		await client.removeCloudConnection("c 1");
+		await client.updateCloudConnection("c 1", { name: "work" });
 		expect(calls[1]?.url).toBe(
 			"https://hitchquill.example.test/v1/cloud-connections/c%201/sign-in",
 		);
 		expect(calls[2]).toMatchObject({ method: "DELETE" });
+		expect(calls[3]).toMatchObject({
+			method: "PATCH",
+			url: "https://hitchquill.example.test/v1/cloud-connections/c%201",
+		});
 	});
 
 	it("sets a scheduled task's sign-ins with consent, and its secrets by name", async () => {

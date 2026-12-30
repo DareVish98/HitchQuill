@@ -207,6 +207,21 @@ export function customConfigOf(input: {
 	};
 }
 
+/** What may change on a sign-in the person already has. */
+const ConnectionUpdate = z
+	.object({
+		name: z.string().min(1).max(40).optional(),
+		host: z.string().min(1).max(300).optional(),
+		/** A pasted token (GitLab, or a custom sign-in that is not OAuth). */
+		token: z.string().min(1).max(4096).optional(),
+		/** A custom sign-in's settings. */
+		env: z.string().min(1).max(64).optional(),
+		header: z.string().min(1).max(64).optional(),
+		username: z.string().min(1).max(200).optional(),
+		scopes: z.string().max(1000).optional(),
+	})
+	.strict();
+
 const SignInAgain = z
 	.object({ refreshToken: z.string().min(1).max(4096) })
 	.strict();
@@ -612,6 +627,59 @@ export function registerCloudConnectionRoutes(deps: ConnectionRouteDeps) {
 			);
 			if (!connection)
 				return reply.code(404).send({ error: "sign-in not found" });
+			return { connection };
+		} catch (error) {
+			return fail(reply, error);
+		}
+	});
+
+	app.patch("/v1/cloud-connections/:id", async (request, reply) => {
+		const context = gate(request, reply, true);
+		if (!context) return reply;
+		if (!deps.connections) return notSetUp(reply);
+		const id = idParam(request);
+		if (!id) return reply.code(404).send({ error: "sign-in not found" });
+		if (!deps.allow(`connection-update:${context.userId}`, 30, 3_600_000))
+			return reply
+				.code(429)
+				.send({ error: "too many changes; try again later" });
+		const parsed = ConnectionUpdate.safeParse(request.body);
+		if (!parsed.success)
+			return reply.code(400).send({ error: "the change is not valid" });
+		const row = await deps.connections.owned(
+			context.tenantId,
+			context.userId,
+			id,
+		);
+		if (!row) return reply.code(404).send({ error: "sign-in not found" });
+		const { env, header, username, scopes, ...rest } = parsed.data;
+		let config: CustomConfig | undefined;
+		const settings = [env, header, username, scopes].some(
+			(value) => value !== undefined,
+		);
+		if (settings) {
+			if (row.kind !== "custom" || !row.config)
+				return reply
+					.code(400)
+					.send({ error: "only a custom sign-in has these settings" });
+			const checked = customConfigOf({
+				auth: row.config.auth,
+				env: env ?? row.config.env,
+				header: header ?? row.config.header,
+				username: username ?? row.config.username,
+				tokenUrl: row.config.tokenUrl,
+				scopes: scopes ?? row.config.scopes,
+			});
+			if (!checked.ok) return reply.code(400).send({ error: checked.error });
+			config = checked.config;
+		}
+		try {
+			const connection = await deps.connections.update(
+				context.tenantId,
+				context.userId,
+				id,
+				{ ...rest, ...(config ? { config } : {}) },
+			);
 			return { connection };
 		} catch (error) {
 			return fail(reply, error);

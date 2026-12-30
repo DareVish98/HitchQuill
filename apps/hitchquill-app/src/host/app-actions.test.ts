@@ -202,6 +202,13 @@ function fakeHandlers(calls: string[]): Handlers {
 				return { title: params.title };
 			},
 		),
+		"library.signinEdit": handler(
+			(input) => input,
+			(params) => {
+				calls.push(`edit ${JSON.stringify(params)}`);
+				return {};
+			},
+		),
 		"chat.decide": handler(
 			() => ({}),
 			() => {
@@ -310,7 +317,20 @@ describe("answering the agent", () => {
 		expect(await ask("run", "chat.rename", { sessionId: "c1" })).toBe(
 			"The request was refused: title is required",
 		);
+		// A sign-in may be renamed, but its token is never typed in a chat.
+		const edit = { id: "11111111-1111-1111-1111-111111111111", token: "t" };
+		expect(
+			JSON.parse(await ask("check", "library.signinEdit", edit)),
+		).toMatchObject({ kind: "refused" });
+		expect(await ask("run", "library.signinEdit", edit)).toContain(
+			"not the agent's to do",
+		);
 		expect(calls).toEqual([]);
+		expect(
+			JSON.parse(
+				await ask("check", "library.signinEdit", { id: edit.id, name: "w" }),
+			),
+		).toMatchObject({ kind: "act" });
 	});
 
 	it("keeps the sidebar's own state for ChatTask", async () => {

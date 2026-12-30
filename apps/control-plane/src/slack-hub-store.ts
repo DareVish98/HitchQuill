@@ -172,9 +172,10 @@ export class InMemorySlackHubStore implements SlackHubStore {
 		}
 	}
 	async threadByTs(channel: string, ts: string) {
+		let found: SlackThreadRow | undefined;
 		for (const row of this.threads.values())
-			if (row.channel === channel && row.threadTs === ts) return { ...row };
-		return undefined;
+			if (row.channel === channel && row.threadTs === ts) found = row;
+		return found ? { ...found } : undefined;
 	}
 	async seen(who: Who, place: Omit<SlackPlaceRow, "seenAt">, at: Date) {
 		const places = this.placesBy.get(whoKey(who)) ?? new Map();
@@ -424,7 +425,8 @@ export class PostgresSlackHubStore implements SlackHubStore {
 	}
 	async threadByTs(channel: string, ts: string) {
 		const { rows } = await this.pool.query(
-			"SELECT * FROM slack_threads WHERE channel=$1 AND thread_ts=$2 LIMIT 1",
+			// The newest: a person's DM chat is kept under one thread name.
+			"SELECT * FROM slack_threads WHERE channel=$1 AND thread_ts=$2 ORDER BY created_at DESC LIMIT 1",
 			[channel, ts],
 		);
 		return rows[0] ? threadOf(rows[0]) : undefined;

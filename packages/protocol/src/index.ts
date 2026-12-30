@@ -166,6 +166,7 @@ export const Message = z.object({
 				"readCloudTaskLog",
 				"appView",
 				"appData",
+				"appAction",
 				"waitFor",
 			]),
 			arguments: z.record(z.string(), z.unknown()),
@@ -2296,6 +2297,23 @@ export const ToolRequest = z.discriminatedUnion("tool", [
 	}),
 	z.object({
 		id: z.string(),
+		tool: z.literal("appAction"),
+		/** list: what the app can do (its own requests, as the page sends them);
+		 * call: do one, as the person would from the window. */
+		action: z.enum(["list", "call"]),
+		/** call: the request's name, as list gives it (for example chat.rename). */
+		request: z
+			.string()
+			.trim()
+			.regex(/^[A-Za-z][\w.]{0,80}$/)
+			.optional(),
+		/** call: the request's fields. */
+		args: z.record(z.string(), z.unknown()).optional(),
+		/** list: keep only requests whose name or description contains this. */
+		query: z.string().trim().min(1).max(200).optional(),
+	}),
+	z.object({
+		id: z.string(),
 		tool: z.literal("mcpTool"),
 		serverId: z.string().min(1),
 		name: z.string().min(1),
@@ -3170,6 +3188,21 @@ export const AgentEvent = z.discriminatedUnion("type", [
 			.enum(["skills", "plugins", "connectors", "agents", "all"])
 			.optional(),
 		task: z.string().optional(),
+	}),
+	z.object({
+		// The agent uses the app as the person does (hitchquill_app): lists what
+		// it can do, checks one request (whether it only reads, changes
+		// something, or is the person's own to do) and runs it. The app answers
+		// through app-view/answer. The chat is the session the event came from.
+		type: z.literal("app_action_request"),
+		requestId: z.string(),
+		phase: z.enum(["list", "check", "run"]),
+		/** The app's request, as list names it. */
+		name: z.string().optional(),
+		args: z.record(z.string(), z.unknown()).optional(),
+		query: z.string().optional(),
+		/** check: the chat is in a read-only mode (ask, plan). */
+		readOnly: z.boolean().optional(),
 	}),
 	z.object({
 		type: z.literal("plan_proposal"),

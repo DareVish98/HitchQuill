@@ -7567,13 +7567,13 @@ export function createApp(
 		return sendPublished(request, reply, `archive-${version}.json`, "manifest");
 	});
 
-	// `curl -fsSL <host>/install | bash`: installs or updates HitchQuill Code on
-	// a Mac from the stable channel.
+	// `curl -fsSL <host>/install | bash`: the HitchQuill app, as /install-app.
+	// It installed HitchQuill Code, which is retired.
 	app.get("/install", async (request, reply) =>
 		reply
 			.header("cache-control", "no-cache")
 			.type("text/x-shellscript; charset=utf-8")
-			.send(macInstallScript(publicHost(request))),
+			.send(macAppInstallScript(publicHost(request))),
 	);
 
 	// The HitchQuill app's channel, its list of versions and one kept version:
@@ -8042,181 +8042,9 @@ function isPublicDownloadPath(url: string): boolean {
 	);
 }
 
-/** The Mac installer `/install` serves. It downloads with curl, which sets
- * no quarantine flag, so the ad-hoc-signed app opens without a Gatekeeper
- * prompt and no Apple Developer ID is needed. */
-export function macInstallScript(host: string): string {
-	return `#!/bin/bash
-# Installs or updates HitchQuill Code. Usage: curl -fsSL ${host}/install | bash
-set -euo pipefail
-if [ "$(uname -s)" != "Darwin" ]; then
-  echo "HitchQuill Code installs on macOS only for now." >&2
-  exit 1
-fi
-case "$(uname -m)" in
-  arm64) ARCH=arm64 ;;
-  x86_64) ARCH=x64 ;;
-  *) echo "Unsupported Mac CPU: $(uname -m)" >&2; exit 1 ;;
-esac
-APP_NAME="HitchQuill Code.app"
-DEST=/Applications
-if [ ! -w "$DEST" ]; then DEST="$HOME/Applications"; mkdir -p "$DEST"; fi
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-echo "Downloading HitchQuill Code for $ARCH..."
-URL="${host}/download/macos?arch=$ARCH"
-STATUS="$(curl -sS -o /dev/null -w '%{http_code}' "$URL" || true)"
-case "$STATUS" in
-  2??|3??) ;;
-  404)
-    echo "No HitchQuill Code build is published for this Mac yet. Ask the HitchQuill team to publish a release, then run this again." >&2
-    exit 1 ;;
-  *)
-    echo "Couldn't download HitchQuill Code (HTTP \${STATUS:-no response}). Check your connection and run this again." >&2
-    exit 1 ;;
-esac
-# The build is large, and the service in front of this server ends any single
-# response after about 16 seconds, so a whole-file request is always cut short
-# (curl: HTTP/2 stream was not closed cleanly) and has to be resumed. Fetch it
-# in small pieces instead: each finishes inside that on a slow connection too.
-# A piece that fails is fetched again at half the size (down to 1 MB), so a
-# connection that cannot move 8 MB in 16 seconds still gets through.
-fail_download() {
-  echo "Couldn't finish downloading HitchQuill Code. Check your connection and run this again." >&2
-  exit 1
-}
-# Every piece from one build: the address the latest build redirects to,
-# looked up once. A release going out mid-download otherwise mixes two builds'
-# pieces, and the app it unpacks will not open (its signature is broken).
-FIXED="$(curl -sSL -r 0-0 -o /dev/null -w '%{url_effective}' "$URL" || true)"
-case "$FIXED" in https://*) URL="$FIXED" ;; esac
-SIZE="$(curl -sSL -r 0-0 -D - -o /dev/null "$URL" | tr -d '\\r' | awk -F/ 'tolower($0) ~ /^content-range:/ {print $2}' | tail -1 || true)"
-if [[ "$SIZE" =~ ^[0-9]+$ ]] && [ "$SIZE" -gt 0 ]; then
-  CHUNK=8388608
-  MIN_CHUNK=1048576
-  OFFSET=0
-  : > "$WORK/hitchquill.zip"
-  while [ "$OFFSET" -lt "$SIZE" ]; do
-    OK=""
-    for TRY in 1 2 3 4 5 6 7 8 9 10; do
-      END=$((OFFSET + CHUNK - 1))
-      if [ "$END" -ge "$SIZE" ]; then END=$((SIZE - 1)); fi
-      WANT=$((END - OFFSET + 1))
-      if curl -sSL -r "$OFFSET-$END" "$URL" -o "$WORK/part" 2>/dev/null && [ "$(stat -f %z "$WORK/part")" -eq "$WANT" ]; then OK=yes; break; fi
-      if [ "$CHUNK" -gt "$MIN_CHUNK" ]; then CHUNK=$((CHUNK / 2)); fi
-      sleep 2
-    done
-    [ -n "$OK" ] || fail_download
-    cat "$WORK/part" >> "$WORK/hitchquill.zip"
-    OFFSET=$((END + 1))
-    printf '\\rDownloading... %d%%' $((OFFSET * 100 / SIZE))
-  done
-  echo
-else
-  # A server that does not answer ranges: one request, resumed when it drops.
-  DONE=""
-  for ATTEMPT in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    if curl -sSL -C - --progress-bar "$URL" -o "$WORK/hitchquill.zip"; then DONE=yes; break; fi
-    echo "The download was interrupted; resuming ($ATTEMPT)..." >&2
-    sleep 2
-  done
-  [ -n "$DONE" ] || fail_download
-fi
-ditto -x -k "$WORK/hitchquill.zip" "$WORK/app"
-if [ ! -d "$WORK/app/$APP_NAME" ]; then
-  echo "The download didn't contain $APP_NAME." >&2
-  exit 1
-fi
-# A damaged download is never put in place of a working copy.
-if ! codesign --verify --deep --strict "$WORK/app/$APP_NAME" >/dev/null 2>&1; then
-  echo "The download was damaged (its signature doesn't check out). Run this again." >&2
-  exit 1
-fi
-if pgrep -f "$DEST/$APP_NAME/Contents/MacOS/" >/dev/null 2>&1; then
-  echo "Quitting HitchQuill Code to update it..."
-  osascript -e 'quit app "HitchQuill Code"' >/dev/null 2>&1 || true
-  # Wait for it to be gone (up to 30 seconds): swapping the app under a process
-  # that is still running leaves the old version running and "Opening it" only
-  # brings that one to the front.
-  for _ in $(seq 1 60); do
-    pgrep -f "$DEST/$APP_NAME/Contents/MacOS/" >/dev/null 2>&1 || break
-    sleep 0.5
-  done
-  if pgrep -f "$DEST/$APP_NAME/Contents/MacOS/" >/dev/null 2>&1; then
-    echo "HitchQuill Code is still running (it may be asking whether to save something). Quit it, then run this command again." >&2
-    exit 1
-  fi
-fi
-# Keep the installed app until the new one is in place, so a failed move
-# never leaves the person with no app.
-if [ -d "$DEST/$APP_NAME" ]; then mv "$DEST/$APP_NAME" "$WORK/previous.app"; fi
-if ! mv "$WORK/app/$APP_NAME" "$DEST/"; then
-  if [ -d "$WORK/previous.app" ]; then mv "$WORK/previous.app" "$DEST/$APP_NAME"; fi
-  echo "Couldn't put HitchQuill Code in $DEST; your existing copy was kept." >&2
-  exit 1
-fi
-xattr -dr com.apple.quarantine "$DEST/$APP_NAME" 2>/dev/null || true
-# Whatever else touched the copy, it starts only if its programs can run and
-# its plists can be read (a helper left at 0600 quits the app at once).
-chmod -R u+rw,go+r "$DEST/$APP_NAME" 2>/dev/null || true
-find "$DEST/$APP_NAME" -path "*/Contents/MacOS/*" -type f -exec chmod 755 {} + 2>/dev/null || true
-# An older npm install of the CLI (npm install -g @hitchquill/cli) would come first
-# on the PATH and never follow app updates, so remove it. Only a \`hqai\` that
-# really resolves into the @hitchquill/cli package is touched. npm installs are per
-# Node version (nvm), so every one is checked, not just the active Node.
-remove_old_npm_cli() {
-  local OLD REAL ROOT PREFIX NPM
-  for OLD in $(type -ap hqai 2>/dev/null) "$HOME"/.nvm/versions/node/*/bin/hqai /opt/homebrew/bin/hqai /usr/local/bin/hqai; do
-    [ -e "$OLD" ] || continue
-    REAL="$(perl -MCwd -e 'print Cwd::realpath(shift)' "$OLD" 2>/dev/null || true)"
-    case "$REAL" in */node_modules/@hitchquill/cli/*) ;; *) continue ;; esac
-    ROOT="\${REAL%%/node_modules/@hitchquill/cli/*}/node_modules/@hitchquill/cli"
-    grep -qs '"name": "@hitchquill/cli"' "$ROOT/package.json" || continue
-    PREFIX="$(cd "$ROOT/../../../.." 2>/dev/null && pwd || true)"
-    NPM="$PREFIX/bin/npm"
-    [ -x "$NPM" ] || NPM="$(command -v npm || true)"
-    if [ -n "$PREFIX" ] && [ -n "$NPM" ] && "$NPM" uninstall -g @hitchquill/cli --prefix "$PREFIX" >/dev/null 2>&1; then
-      echo "Removed the old npm install of hqai ($ROOT); the one in HitchQuill Code replaces it."
-    else
-      rm -f "$OLD" && rm -rf "$ROOT" && echo "Removed the old npm install of hqai ($ROOT); the one in HitchQuill Code replaces it."
-    fi
-  done
-}
-remove_old_npm_cli || true
-# Put a \`hqai\` command on the PATH, like \`claude\`. It runs the CLI that ships
-# inside the app, so updating the app updates it.
-CLI="$DEST/$APP_NAME/Contents/Resources/app/extensions/hitchquill/cli/hqai"
-if [ -x "$CLI" ]; then
-  if [ -d /usr/local/bin ] && [ -w /usr/local/bin ]; then BIN=/usr/local/bin; else BIN="$HOME/.local/bin"; mkdir -p "$BIN"; fi
-  if ln -sf "$CLI" "$BIN/hqai" 2>/dev/null; then
-    # The same CLI under its other names, where nothing else has taken them.
-    for NAME in hitchquill hitchq hquill; do
-      if [ ! -e "$BIN/$NAME" ] || [ "$(readlink "$BIN/$NAME" 2>/dev/null)" = "$CLI" ]; then ln -sf "$CLI" "$BIN/$NAME" 2>/dev/null || true; fi
-    done
-    echo "Installed the hqai command in $BIN (also: hitchquill, hitchq, hquill)."
-    case ":$PATH:" in
-      *":$BIN:"*) ;;
-      *)
-        LINE="export PATH=\\"$BIN:\\$PATH\\""
-        for RC in "$HOME/.zshrc" "$HOME/.bash_profile"; do
-          if [ -f "$RC" ] || [ "$RC" = "$HOME/.zshrc" ]; then
-            if ! grep -qsF "$LINE" "$RC"; then printf '\\n# Added by the HitchQuill installer\\n%s\\n' "$LINE" >> "$RC"; fi
-          fi
-        done
-        echo "Added $BIN to your PATH in ~/.zshrc. Open a new terminal tab, then run: hqai" ;;
-    esac
-  else
-    echo "Couldn't create the hqai command in $BIN. Run the app's \\"Install 'hqai' command\\" action instead." >&2
-  fi
-fi
-echo "Installed HitchQuill Code in $DEST. Opening it..."
-open "$DEST/$APP_NAME"
-`;
-}
-
-/** The Mac installer \`/install-app\` serves: the HitchQuill app (HitchQuill.app),
- * which installs beside HitchQuill Code and updates itself from its own channel.
- * Same download rules as \`macInstallScript\`. */
+/** The Mac installer \`/install-app\` (and \`/install\`) serves: the HitchQuill
+ * app (HitchQuill.app), which updates itself from its own channel, and the
+ * \`hqai\` command that runs the CLI inside it. */
 export function macAppInstallScript(host: string): string {
 	return `#!/bin/bash
 # Installs or updates the HitchQuill app. Usage: curl -fsSL ${host}/install-app | bash
@@ -8402,6 +8230,59 @@ xattr -dr com.apple.quarantine "$DEST/$APP_NAME" 2>/dev/null || true
 # its plists can be read (a helper left at 0600 quits the app at once).
 chmod -R u+rw,go+r "$DEST/$APP_NAME" 2>/dev/null || true
 find "$DEST/$APP_NAME" -path "*/Contents/MacOS/*" -type f -exec chmod 755 {} + 2>/dev/null || true
+# An older npm install of the CLI (npm install -g @hitchquill/cli) would come first
+# on the PATH and never follow app updates, so remove it. Only a \`hqai\` that
+# really resolves into the @hitchquill/cli package is touched. npm installs are per
+# Node version (nvm), so every one is checked, not just the active Node.
+remove_old_npm_cli() {
+  local OLD REAL ROOT PREFIX NPM
+  for OLD in $(type -ap hqai 2>/dev/null) "$HOME"/.nvm/versions/node/*/bin/hqai /opt/homebrew/bin/hqai /usr/local/bin/hqai; do
+    [ -e "$OLD" ] || continue
+    REAL="$(perl -MCwd -e 'print Cwd::realpath(shift)' "$OLD" 2>/dev/null || true)"
+    case "$REAL" in */node_modules/@hitchquill/cli/*) ;; *) continue ;; esac
+    ROOT="\${REAL%%/node_modules/@hitchquill/cli/*}/node_modules/@hitchquill/cli"
+    grep -qs '"name": "@hitchquill/cli"' "$ROOT/package.json" || continue
+    PREFIX="$(cd "$ROOT/../../../.." 2>/dev/null && pwd || true)"
+    NPM="$PREFIX/bin/npm"
+    [ -x "$NPM" ] || NPM="$(command -v npm || true)"
+    if [ -n "$PREFIX" ] && [ -n "$NPM" ] && "$NPM" uninstall -g @hitchquill/cli --prefix "$PREFIX" >/dev/null 2>&1; then
+      echo "Removed the old npm install of hqai ($ROOT); the one in HitchQuill replaces it."
+    else
+      rm -f "$OLD" && rm -rf "$ROOT" && echo "Removed the old npm install of hqai ($ROOT); the one in HitchQuill replaces it."
+    fi
+  done
+}
+remove_old_npm_cli || true
+# Put a \`hqai\` command on the PATH, like \`claude\`. It runs the CLI that ships
+# inside the app, so updating the app updates it.
+CLI="$DEST/$APP_NAME/Contents/Resources/app/dist/hqai"
+if [ -x "$CLI" ]; then
+  # ~/.local/bin, where the app keeps it too (src/host/cli-command.ts).
+  BIN="$HOME/.local/bin"; mkdir -p "$BIN"
+  if ln -sf "$CLI" "$BIN/hqai" 2>/dev/null; then
+    # The same CLI under its other names, where nothing else has taken them.
+    for NAME in hitchquill hitchq hquill; do
+      case "$(readlink "$BIN/$NAME" 2>/dev/null)" in
+        "$CLI"|*/extensions/hitchquill/cli/hqai) ln -sf "$CLI" "$BIN/$NAME" 2>/dev/null || true ;;
+        *) [ -e "$BIN/$NAME" ] || ln -sf "$CLI" "$BIN/$NAME" 2>/dev/null || true ;;
+      esac
+    done
+    echo "Installed the hqai command in $BIN (also: hitchquill, hitchq, hquill)."
+    case ":$PATH:" in
+      *":$BIN:"*) ;;
+      *)
+        LINE="export PATH=\\"$BIN:\\$PATH\\""
+        for RC in "$HOME/.zshrc" "$HOME/.bash_profile"; do
+          if [ -f "$RC" ] || [ "$RC" = "$HOME/.zshrc" ]; then
+            if ! grep -qsF "$LINE" "$RC"; then printf '\\n# Added by the HitchQuill installer\\n%s\\n' "$LINE" >> "$RC"; fi
+          fi
+        done
+        echo "Added $BIN to your PATH in ~/.zshrc. Open a new terminal tab, then run: hqai" ;;
+    esac
+  else
+    echo "Couldn't create the hqai command in $BIN. Open HitchQuill once: it makes the command itself." >&2
+  fi
+fi
 echo "Installed HitchQuill in $DEST. Opening it..."
 open "$DEST/$APP_NAME"
 `;

@@ -263,7 +263,12 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		routing: {
 			evaluations: parseEvaluations(env.HITCHQUILL_MODEL_EVALUATIONS_JSON),
 			autoMode: {
-				enabled: env.HITCHQUILL_MODEL_SELECTION === "auto",
+				// Auto unless the person picked a model: with neither, the first
+				// endpoint by name was used, which may not answer at all.
+				enabled:
+					env.HITCHQUILL_MODEL_SELECTION === "auto" ||
+					(env.HITCHQUILL_MODEL_SELECTION === undefined &&
+						!env.HITCHQUILL_MODEL?.trim()),
 				strategy:
 					env.HITCHQUILL_AUTO_MODEL_STRATEGY === "economy"
 						? "economy"

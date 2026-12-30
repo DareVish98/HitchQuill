@@ -3,6 +3,7 @@
 // HitchQuill Code (its pages' rendering helpers, the city art, the top bar's
 // menus and art) rather than copying them, so the two apps look the same.
 import {
+	chmodSync,
 	cpSync,
 	mkdirSync,
 	readFileSync,
@@ -208,6 +209,61 @@ async function buildAdmin() {
 	);
 }
 
+/** The `hqai` CLI (apps/hitchquill-cli), beside the daemon it starts
+ * (dist/hitchquill-agent.js), with a launcher that runs it on the app's own
+ * Electron as Node. The app links ~/.local/bin/hqai to it (src/host/cli-command.ts),
+ * so updating the app updates the CLI. */
+async function buildCli() {
+	const config = JSON.parse(readFileSync(resolve(out, "config.json"), "utf8"));
+	const serverUrl =
+		typeof config["hitchquill.artifacts.serverUrl"] === "string"
+			? config["hitchquill.artifacts.serverUrl"]
+			: "";
+	await build({
+		entryPoints: [resolve(repo, "apps/hitchquill-cli/src/index.ts")],
+		bundle: true,
+		platform: "node",
+		format: "esm",
+		target: "node22",
+		external: ["node-pty"],
+		define: {
+			"process.env.HITCHQUILL_BUILD_SERVER_URL": JSON.stringify(serverUrl),
+			HITCHQUILL_CLI_VERSION: JSON.stringify(
+				JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")).version,
+			),
+		},
+		banner: { js: requireBanner },
+		outfile: resolve(out, "cli.js"),
+		logLevel: "warning",
+	});
+	mkdirSync(resolve(out, "canvas"), { recursive: true });
+	for (const name of ["runtime.js", "worker.js", "canvas.css"])
+		cpSync(resolve(media, "canvas", name), resolve(out, "canvas", name));
+	cpSync(resolve(media, "tokens.css"), resolve(out, "canvas", "tokens.css"));
+	// <app>/Contents/Resources/app/dist/hqai: the app's binary is three levels
+	// up, in Contents/MacOS. Links are followed, so ~/.local/bin/hqai works.
+	const launcher = resolve(out, "hqai");
+	writeFileSync(
+		launcher,
+		`#!/bin/sh
+SELF="$0"
+while [ -L "$SELF" ]; do
+  LINK="$(readlink "$SELF")"
+  case "$LINK" in /*) SELF="$LINK" ;; *) SELF="$(dirname "$SELF")/$LINK" ;; esac
+done
+DIR="$(cd "$(dirname "$SELF")" && pwd)"
+CONTENTS="$(cd "$DIR/../../.." && pwd)"
+APP="$(ls "$CONTENTS/MacOS" 2>/dev/null | grep -v '^\\.' | head -1)"
+if [ -n "$APP" ] && [ -x "$CONTENTS/MacOS/$APP" ]; then
+  export ELECTRON_RUN_AS_NODE=1
+  exec "$CONTENTS/MacOS/$APP" "$DIR/cli.js" "$@"
+fi
+exec node "$DIR/cli.js" "$@"
+`,
+	);
+	chmodSync(launcher, 0o755);
+}
+
 async function buildAll() {
 	rmSync(out, { recursive: true, force: true });
 	mkdirSync(out, { recursive: true });
@@ -263,6 +319,7 @@ async function buildAll() {
 			outfile: resolve(out, "hitchquill-agent.js"),
 			logLevel: "warning",
 		}),
+		buildCli(),
 		buildPage(),
 		// The same page for a browser (docs/web-app.md), beside the app's.
 		buildPage(resolve(out, "web"), [], { web: true }),

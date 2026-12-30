@@ -29,6 +29,7 @@ import { CredentialKey } from "@shell/credentialBroker";
 import { setAccountDeps } from "./host/account.js";
 import { loadBuildConfig } from "./host/account-config.js";
 import { MemoryStore, PrivateFileStore } from "./host/account-secrets.js";
+import { AppActions } from "./host/app-actions.js";
 import {
 	setUpGitCredentials,
 	setUpSigninHelper,
@@ -194,6 +195,8 @@ export async function startHeadless(options: HeadlessOptions) {
 			: {}),
 	}));
 	const handlers = allHandlers();
+	// Chats use the app as the person does (host/app-actions.ts).
+	const appActions = new AppActions(handlers, () => context);
 	// The person's own sign-ins (Library, Sign-ins), read when a chat's
 	// daemon starts; a minute's copy saves asking for each one.
 	let signinBin: string | undefined;
@@ -261,7 +264,10 @@ export async function startHeadless(options: HeadlessOptions) {
 		folders: () => folders.list(),
 		send(topic, payload = {}) {
 			remote.event({ topic, ...payload });
-			if (topic === "run") slack?.onRun(payload);
+			if (topic === "run") {
+				slack?.onRun(payload);
+				appActions.onRun(payload);
+			}
 		},
 		settings,
 		async openExternal(target) {

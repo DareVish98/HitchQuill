@@ -9,9 +9,10 @@
 # manifest and puts it on the `channels` release. See docs/releasing.md.
 name: Release app
 
+# HitchQuill Code is retired: the HitchQuill app (release-hitchquill-app.yml)
+# replaces it, so `v*` tags no longer build it. The scheduled re-sign below
+# still keeps every channel's signature fresh, the app's included.
 on:
-  push:
-    tags: ["v*"]
   schedule:
     - cron: "17 4 * * *"
   workflow_dispatch:

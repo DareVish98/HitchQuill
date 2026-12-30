@@ -570,7 +570,8 @@ export class SlackBridge {
 					fileSlackChat(folder.path, session.id, this.options.log);
 				// Named by the model from what was asked and the thread, as a chat
 				// started here is: a few words like "approve it" say little.
-				if (command.input.asked === true)
+				// The person's own chat in their DMs keeps the name it was given.
+				if (command.input.asked === true && command.input.keepTitle !== true)
 					void this.request("chat.autoTitle", {
 						...at,
 						sessionId: session.id,

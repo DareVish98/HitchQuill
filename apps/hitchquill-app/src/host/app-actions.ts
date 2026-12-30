@@ -1,0 +1,710 @@
+/**
+ * hitchquill_app: a chat uses HitchQuill as the person does. Every click in
+ * the window is a request the page sends to the host (host/index.ts); the
+ * agent sends the same ones, so whatever the person can do here, a chat can
+ * do too: start chats in any project, rename, fork, archive, pin and move
+ * them, see what runs and waits across every project, start and steer
+ * orchestrations, read usage, manage scheduled and cloud tasks, the Library
+ * and settings.
+ *
+ * Each request is one of three kinds. "read" runs at once. "act" changes
+ * something: the daemon asks the person first unless the chat may act freely
+ * (agent-daemon executeAppActionTool), and a read-only mode never runs one.
+ * "refused" stays the person's own: sign-ins and secrets, deciding approvals
+ * and answering questions meant for them, raising a chat's permissions,
+ * quitting, updating, the admin site and dialogs on the computer.
+ */
+import { maskSecrets } from "@shell/uiViewsCore";
+import { RequestError } from "./check.js";
+import type { Handlers, HostContext } from "./types.js";
+
+export type ActionKind = "read" | "act" | "refused";
+
+type Described = { kind: ActionKind; what: string; fields?: string };
+
+/** Made here for the agent: the views the person reads at a glance. */
+const OVERVIEW = "hitchquill.overview";
+const START_CHAT = "hitchquill.startChat";
+
+/** What the agent is told about the requests it will use most. */
+const DESCRIBED: Record<string, Described> = {
+	[OVERVIEW]: {
+		kind: "read",
+		what: 'What is going on, across every project: chats running, waiting on the person (and for what), failed, and recently finished, with their ids and projects; scheduled tasks and their last runs; orchestrations. Start here for "how\'s it going" or "what\'s running".',
+		fields: "limit? (recent chats per state, default 8)",
+	},
+	[START_CHAT]: {
+		kind: "act",
+		what: "Start a new chat in a project and send it its first message; it runs on its own, like one the person started.",
+		fields:
+			"prompt, folder? (the project's folder from the overview; omit for Personal), title?, model? (default Auto), permissionMode? (review | acceptEdits | sandbox | allowlist; default acceptEdits)",
+	},
+	"workspace.list": {
+		kind: "read",
+		what: "Every project (city) and chat the Workspace lists, with status, folders, pins and the archived ones.",
+		fields: "fresh?",
+	},
+	"workspace.summary": {
+		kind: "read",
+		what: "A chat's title and its running summary.",
+		fields: "sessionId, folder?",
+	},
+	"chat.get": {
+		kind: "read",
+		what: "A chat as it opens: messages, runs, plan, queue.",
+		fields: "sessionId, folder?",
+	},
+	"chat.list": {
+		kind: "read",
+		what: "The chats of one project.",
+		fields: "folder?",
+	},
+	"chat.create": {
+		kind: "act",
+		what: "Make an empty chat in a project (send to it with chat.send).",
+		fields: "folder?, title?",
+	},
+	"chat.send": {
+		kind: "act",
+		what: "Send a message to a chat (queued behind what it is doing).",
+		fields:
+			"sessionId, prompt, folder?, model?, effort?, permissionMode? (not unrestricted), delivery? (auto | next_step | after_run)",
+	},
+	"chat.rename": {
+		kind: "act",
+		what: "Rename a chat.",
+		fields: "sessionId, title, folder?",
+	},
+	"chat.fork": {
+		kind: "act",
+		what: "Copy a chat (optionally through one message) into a new one.",
+		fields: "sessionId, folder?, throughMessageId?, title?",
+	},
+	"chat.stop": {
+		kind: "act",
+		what: "Stop a chat's running turn.",
+		fields: "runId, sessionId?, folder?",
+	},
+	"chat.compact": {
+		kind: "act",
+		what: "Summarise a chat's context to make room.",
+		fields: "sessionId, folder?",
+	},
+	"chat.rewind": {
+		kind: "act",
+		what: "Drop a chat's messages from one message on.",
+		fields: "sessionId, messageId, folder?",
+	},
+	"chat.permission": {
+		kind: "act",
+		what: "Make a chat's permissions stricter (review, sandbox or allowlist).",
+		fields: "sessionId, permissionMode, folder?",
+	},
+	"chat.usage": {
+		kind: "read",
+		what: "How full a chat's context is.",
+		fields: "sessionId, folder?",
+	},
+	"chat.models": { kind: "read", what: "The models a chat can use." },
+	"workspace.archive": {
+		kind: "act",
+		what: "Archive or unarchive chats (they leave the main list).",
+		fields: "sessionIds (list), archived (true | false)",
+	},
+	"workspace.pin": {
+		kind: "act",
+		what: "Pin or unpin a chat.",
+		fields: "sessionId, pinned",
+	},
+	"workspace.moveChats": {
+		kind: "act",
+		what: "File chats in one of a project's sidebar folders (omit folderId for none).",
+		fields: "city (the project key from workspace.list), sessionIds, folderId?",
+	},
+	"workspace.createFolder": {
+		kind: "act",
+		what: "Make a sidebar folder in a project.",
+		fields: "city, name, parentId?",
+	},
+	"workspace.delete": {
+		kind: "act",
+		what: "Delete a chat and its child chats.",
+		fields: "sessionId, folder?",
+	},
+	"orchestrations.list": {
+		kind: "read",
+		what: "Orchestrations and their steps.",
+		fields: "folder?",
+	},
+	"orchestrations.start": {
+		kind: "act",
+		what: "Start an orchestration: a plan run as several chats.",
+		fields:
+			"objective, folder?, and what the Orchestrations page asks for (the call says what is missing)",
+	},
+	"orchestrations.tell": {
+		kind: "act",
+		what: "Tell one step of an orchestration something (through its orchestrator).",
+		fields: "id, sessionId (the step), text, folder?",
+	},
+	"orchestrations.step": {
+		kind: "act",
+		what: "Finish, accept, nudge, restart or retry a step.",
+		fields: "id, sessionId, action, model?, folder?",
+	},
+	"orchestrations.stop": {
+		kind: "act",
+		what: "Stop an orchestration, keeping its steps' work.",
+		fields: "id, folder?",
+	},
+	"scheduled.snapshot": {
+		kind: "read",
+		what: "Scheduled tasks, their settings and runs.",
+		fields: "history?",
+	},
+	"scheduled.save": {
+		kind: "act",
+		what: "Make or change a scheduled task.",
+		fields: "form (as scheduled.snapshot shows a task)",
+	},
+	"scheduled.runNow": {
+		kind: "act",
+		what: "Run a scheduled task now.",
+		fields: "id",
+	},
+	"scheduled.setEnabled": {
+		kind: "act",
+		what: "Turn a scheduled task on or off.",
+		fields: "id, enabled",
+	},
+	"scheduled.remove": {
+		kind: "act",
+		what: "Delete a scheduled task.",
+		fields: "id",
+	},
+	"library.data": {
+		kind: "read",
+		what: "One Library section: usage and spend, skills, connectors, memory, agents, artifacts and the rest.",
+		fields: "section (the call lists them), refresh?",
+	},
+	"account.workingRuns": {
+		kind: "read",
+		what: "How many chats are working now.",
+	},
+	"account.status": {
+		kind: "read",
+		what: "Whether the person is signed in, the provider, limits and version.",
+	},
+	"headquarters.attention": {
+		kind: "read",
+		what: "How many approvals wait on the person.",
+	},
+	"app.info": { kind: "read", what: "The app's version and edition." },
+	"app.folders": {
+		kind: "read",
+		what: "The projects (folders) HitchQuill works in.",
+	},
+};
+
+/** The person's own, whatever the request is called. */
+const REFUSED = [
+	/^account\.(?!status$|workingRuns$|reconcileUsage$)/,
+	/^library\.(signin|signIn|signOut|setMcpToken|slack\.)/,
+	/^library\.signInArtifacts$/,
+	/^app\.update\./,
+	/^admin\./,
+	/^probe\./,
+	/^connectors\./,
+	/^chat\.handoff\.import$/,
+	/\.(decide|answer|askRetry|askCancel|approve|deny)$/,
+	/^library\.(trustSkill|shareTerminal)$/,
+	/(Dialog|chooseFiles|clearFiles)$/,
+	/\.follow(Events)?$/,
+	/^remote/,
+];
+
+/** The last part of a request's name that means it only reads. */
+const READS =
+	/\.(get|list|snapshot|status|data|models|modelEfforts|settings|skills|usage|older|summary|repositories|world|districts|attention|routes|look|templates|workers|worker|diff|pipeline|ciJob|deliverable|processOutput|preferences|searchHistory|syncStatus|artifactVersions|info|folders|defaults|chats|cloudLog|cloudTask|view|memoryUrl|jiraSearch|jiraSprints|jiraLoad|workingRuns|nextPrompt|askDetail|export|memoryOpenOwn|taskDetail)$/;
+
+/** Only stricter than the person's default; unrestricted is theirs to give. */
+const AGENT_MODES = new Set(["review", "acceptEdits", "sandbox", "allowlist"]);
+const STRICTER_MODES = new Set(["review", "sandbox", "allowlist"]);
+
+export function kindOf(name: string): ActionKind {
+	if (DESCRIBED[name]) return DESCRIBED[name].kind;
+	if (REFUSED.some((pattern) => pattern.test(name))) return "refused";
+	return READS.test(name) ? "read" : "act";
+}
+
+/** Why these fields are not the agent's to send, if they are not. */
+export function refusedFields(
+	name: string,
+	args: Record<string, unknown>,
+): string | undefined {
+	const mode = args.permissionMode;
+	if (mode === undefined) return undefined;
+	const allowed = name === "chat.permission" ? STRICTER_MODES : AGENT_MODES;
+	if (typeof mode !== "string" || !allowed.has(mode))
+		return `permissionMode ${String(mode)} is the user's to choose; a chat may only pick ${[...allowed].join(", ")}.`;
+	return undefined;
+}
+
+function summaryOf(name: string, args: Record<string, unknown>): string {
+	const what = DESCRIBED[name]?.what ?? name;
+	const fields = Object.entries(args)
+		.filter(([, value]) => typeof value !== "object" || value === null)
+		.map(([key, value]) => `${key}: ${String(value).slice(0, 80)}`)
+		.slice(0, 6)
+		.join(", ");
+	return `${name}${fields ? ` (${fields})` : ""}: ${what}`.slice(0, 400);
+}
+
+/** The catalogue the agent reads: described requests first, then the rest. */
+export function listText(
+	handlers: Handlers,
+	query: string | undefined,
+	chat: { sessionId: string; folder?: string },
+): string {
+	const names = [
+		...Object.keys(DESCRIBED),
+		...Object.keys(handlers)
+			.filter((name) => !DESCRIBED[name])
+			.sort(),
+	];
+	const needle = query?.toLowerCase();
+	const lines: string[] = [];
+	for (const name of names) {
+		const kind = kindOf(name);
+		if (kind === "refused") continue;
+		const described = DESCRIBED[name];
+		const line = described
+			? `${name} [${kind}] ${described.what}${described.fields ? ` Fields: ${described.fields}.` : ""}`
+			: `${name} [${kind}]`;
+		if (needle && !line.toLowerCase().includes(needle)) continue;
+		lines.push(line);
+	}
+	return [
+		`This chat: sessionId ${chat.sessionId}${chat.folder ? `, folder ${chat.folder}` : " (Personal)"}.`,
+		"Call with action \"call\", request and args. [read] runs at once; [act] asks the user first unless this chat may act freely. A request named without a description takes the fields the window sends; a call without them says which are missing. Folders: omit for Personal, else the project's folder path. Sign-ins, secrets, approvals and answers meant for the user, quitting and updating are not listed: they stay the user's.",
+		"",
+		...(lines.length ? lines : ["Nothing matches; list without a query."]),
+	].join("\n");
+}
+
+type Chat = {
+	id: string;
+	title: string;
+	city: string;
+	folder: string;
+	status: string;
+	ask?: string;
+	error?: string;
+	needsAction?: boolean;
+	activityAt: string;
+	parentSessionId?: string;
+	sideChat?: boolean;
+	pendingApprovals?: number;
+	preview?: string;
+};
+
+type Listing = {
+	cities?: Array<{
+		key: string;
+		name: string;
+		folder: string;
+		personal?: boolean;
+	}>;
+	chats?: Chat[];
+	archived?: string[];
+};
+
+function ago(iso: string | undefined, now: number): string {
+	const at = iso ? Date.parse(iso) : Number.NaN;
+	if (!Number.isFinite(at)) return "";
+	const minutes = Math.max(0, Math.round((now - at) / 60_000));
+	if (minutes < 1) return "just now";
+	if (minutes < 60) return `${minutes}m ago`;
+	const hours = Math.round(minutes / 60);
+	if (hours < 48) return `${hours}h ago`;
+	return `${Math.round(hours / 24)}d ago`;
+}
+
+const RUNNING = /^(running|queued|starting|compacting|streaming)$/;
+const FAILED = /^(failed|error|cancelled|interrupted|timed_out)$/;
+
+/** What the overview says, from the Workspace's own list and the rest. */
+export function overviewText(
+	listing: Listing,
+	extra: { scheduled?: unknown; orchestrations?: unknown; working?: number },
+	limit = 8,
+	now = Date.now(),
+): string {
+	const cities = new Map(
+		(listing.cities ?? []).map((city) => [city.key, city]),
+	);
+	const archived = new Set(listing.archived ?? []);
+	const chats = (listing.chats ?? []).filter((chat) => !chat.sideChat);
+	const line = (chat: Chat) => {
+		const city = cities.get(chat.city);
+		const where = city?.personal ? "Personal" : (city?.name ?? chat.city);
+		const bits = [
+			`"${chat.title || "Untitled"}"`,
+			where,
+			ago(chat.activityAt, now),
+			chat.ask ? `asks: ${chat.ask.slice(0, 160)}` : "",
+			chat.pendingApprovals
+				? `${chat.pendingApprovals} approval(s) waiting`
+				: "",
+			chat.error ? `error: ${chat.error.slice(0, 160)}` : "",
+			`id ${chat.id}`,
+			city && !city.personal ? `folder ${chat.folder}` : "",
+		].filter(Boolean);
+		return `- ${bits.join(" · ")}`;
+	};
+	const recent = (list: Chat[]) =>
+		[...list]
+			.sort((a, b) => Date.parse(b.activityAt) - Date.parse(a.activityAt))
+			.slice(0, limit);
+	const waiting = chats.filter(
+		(chat) => chat.needsAction || (chat.pendingApprovals ?? 0) > 0,
+	);
+	const running = chats.filter(
+		(chat) => RUNNING.test(chat.status) && !waiting.includes(chat),
+	);
+	const failed = chats.filter(
+		(chat) =>
+			FAILED.test(chat.status) &&
+			!archived.has(chat.id) &&
+			now - Date.parse(chat.activityAt) < 7 * 86_400_000,
+	);
+	const done = chats.filter(
+		(chat) =>
+			!waiting.includes(chat) &&
+			!running.includes(chat) &&
+			!failed.includes(chat) &&
+			now - Date.parse(chat.activityAt) < 2 * 86_400_000,
+	);
+	const section = (title: string, list: Chat[]) =>
+		list.length
+			? [`${title} (${list.length}):`, ...recent(list).map(line)]
+			: [`${title}: none.`];
+	const out = [
+		`Projects: ${[...cities.values()].map((city) => (city.personal ? "Personal" : `${city.name} (folder ${city.folder})`)).join(", ") || "none"}.`,
+		...(extra.working !== undefined ? [`Working now: ${extra.working}.`] : []),
+		"",
+		...section("Waiting on the user", waiting),
+		"",
+		...section("Running", running),
+		"",
+		...section("Failed in the last week", failed),
+		"",
+		...section("Finished or idle in the last two days", done),
+	];
+	const tasks = (extra.scheduled as { tasks?: unknown[] } | undefined)?.tasks;
+	if (Array.isArray(tasks) && tasks.length) {
+		out.push("", `Scheduled tasks (${tasks.length}):`);
+		for (const task of tasks.slice(0, 20) as Array<Record<string, unknown>>) {
+			const last = (task.lastRun ?? task.last ?? {}) as Record<string, unknown>;
+			out.push(
+				`- "${String(task.name ?? "Untitled")}"${task.enabled === false ? " (off)" : ""}${task.when ? ` · ${String(task.when)}` : ""}${last.status ? ` · last: ${String(last.status)} ${ago(String(last.finishedAt ?? last.startedAt ?? ""), now)}` : ""}${task.next ? ` · next ${String(task.next)}` : ""} · id ${String(task.id ?? "")}`,
+			);
+			if (typeof last.result === "string" && last.result.trim())
+				out.push(
+					`  answered: ${last.result.trim().replace(/\s+/g, " ").slice(0, 240)}`,
+				);
+		}
+	}
+	const items = (extra.orchestrations as { items?: unknown[] } | undefined)
+		?.items;
+	if (Array.isArray(items) && items.length) {
+		out.push("", `Orchestrations (${items.length}):`);
+		for (const item of items.slice(0, 10) as Array<Record<string, unknown>>)
+			out.push(
+				`- "${String(item.title ?? item.objective ?? "Untitled")}" · ${String(item.status ?? item.state ?? "")} · id ${String(item.id ?? "")}`,
+			);
+	}
+	return out.join("\n");
+}
+
+/** One request from the agent, as the daemon's event carries it. */
+export type AppActionEvent = {
+	type: "app_action_request";
+	requestId: string;
+	phase: "list" | "check" | "run";
+	name?: string;
+	args?: Record<string, unknown>;
+	query?: string;
+	readOnly?: boolean;
+};
+
+const MAX_ANSWER = 24_000;
+
+function cut(text: string): string {
+	const masked = maskSecrets(text);
+	return masked.length > MAX_ANSWER
+		? `${masked.slice(0, MAX_ANSWER)}\n… (cut here; ask for less)`
+		: masked;
+}
+
+/** The answer to one phase, as text for the model. Never throws. */
+export async function answerAppAction(
+	handlers: Handlers,
+	context: HostContext,
+	event: AppActionEvent,
+	chat: { sessionId: string; folder?: string },
+): Promise<string> {
+	try {
+		if (event.phase === "list") return listText(handlers, event.query, chat);
+		const name = event.name ?? "";
+		const args = event.args ?? {};
+		const known =
+			Boolean(handlers[name]) || name === OVERVIEW || name === START_CHAT;
+		if (event.phase === "check") {
+			if (!known)
+				return JSON.stringify({
+					error: `No request ${name}. List them with action "list".`,
+				});
+			const kind = kindOf(name);
+			if (kind === "refused")
+				return JSON.stringify({
+					kind,
+					error: `${name} is the user's own to do (sign-ins, secrets, approvals, quitting and updating stay theirs). Ask them.`,
+				});
+			const refused = refusedFields(name, args);
+			if (refused) return JSON.stringify({ kind: "refused", error: refused });
+			if (event.readOnly && kind === "act")
+				return JSON.stringify({
+					kind: "refused",
+					error: `${name} changes something, and this chat is in a read-only mode.`,
+				});
+			return JSON.stringify({ kind, summary: summaryOf(name, args) });
+		}
+		// Run: checked again here, so nothing but the check's verdict runs.
+		if (!known || kindOf(name) === "refused" || refusedFields(name, args))
+			return `${name} was not run: it is not the agent's to do.`;
+		if (name === OVERVIEW) return cut(await overview(handlers, context, args));
+		if (name === START_CHAT)
+			return cut(await startChat(handlers, context, args));
+		const handler = handlers[name];
+		if (!handler) return `No request ${name}.`;
+		const params = handler.check(args);
+		const result = await handler.run(params as never, context);
+		return cut(
+			result === undefined ? "Done." : JSON.stringify(result, null, 1),
+		);
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		return error instanceof RequestError
+			? `The request was refused: ${message}`
+			: `Could not do it: ${message}`;
+	}
+}
+
+async function quietly(run: () => unknown): Promise<unknown> {
+	try {
+		return await run();
+	} catch {
+		return undefined;
+	}
+}
+
+async function call(
+	handlers: Handlers,
+	context: HostContext,
+	name: string,
+	args: Record<string, unknown> = {},
+): Promise<unknown> {
+	const handler = handlers[name];
+	if (!handler) throw new Error(`No request ${name}`);
+	return handler.run(handler.check(args) as never, context);
+}
+
+async function overview(
+	handlers: Handlers,
+	context: HostContext,
+	args: Record<string, unknown>,
+): Promise<string> {
+	const limit =
+		typeof args.limit === "number" && args.limit > 0
+			? Math.min(30, Math.floor(args.limit))
+			: 8;
+	const [listing, scheduled, orchestrations, working] = await Promise.all([
+		call(handlers, context, "workspace.list"),
+		quietly(() => call(handlers, context, "scheduled.snapshot")),
+		quietly(() => call(handlers, context, "orchestrations.list")),
+		quietly(() => call(handlers, context, "account.workingRuns")),
+	]);
+	return overviewText(
+		listing as Listing,
+		{
+			scheduled,
+			orchestrations,
+			working: (working as { count?: number } | undefined)?.count,
+		},
+		limit,
+	);
+}
+
+async function startChat(
+	handlers: Handlers,
+	context: HostContext,
+	args: Record<string, unknown>,
+): Promise<string> {
+	if (typeof args.prompt !== "string" || !args.prompt.trim())
+		throw new RequestError("prompt is required");
+	const folder =
+		typeof args.folder === "string" && args.folder.trim()
+			? args.folder.trim()
+			: undefined;
+	const session = (await call(handlers, context, "chat.create", {
+		...(folder ? { folder } : {}),
+		...(typeof args.title === "string" ? { title: args.title } : {}),
+	})) as { id: string; title?: string };
+	const sent = (await call(handlers, context, "chat.send", {
+		...(folder ? { folder } : {}),
+		sessionId: session.id,
+		prompt: args.prompt,
+		...(typeof args.model === "string" ? { model: args.model } : {}),
+		...(typeof args.permissionMode === "string"
+			? { permissionMode: args.permissionMode }
+			: {}),
+	})) as { runId?: string };
+	return JSON.stringify({
+		sessionId: session.id,
+		title: session.title,
+		runId: sent.runId,
+		folder: folder ?? "Personal",
+	});
+}
+
+/** ChatTask's list actions (archive, pin, folders): the sidebar's own state,
+ * which this app keeps (workspace.ts). */
+export async function answerChatListOp(
+	handlers: Handlers,
+	context: HostContext,
+	event: { op: string; chatId: string; folder?: string },
+): Promise<string> {
+	try {
+		switch (event.op) {
+			case "archive":
+			case "unarchive":
+				await call(handlers, context, "workspace.archive", {
+					sessionIds: [event.chatId],
+					archived: event.op === "archive",
+				});
+				return `The chat is ${event.op === "archive" ? "archived" : "back in the list"}.`;
+			case "pin":
+			case "unpin":
+				await call(handlers, context, "workspace.pin", {
+					sessionId: event.chatId,
+					pinned: event.op === "pin",
+				});
+				return `The chat is ${event.op === "pin" ? "pinned" : "unpinned"}.`;
+			case "move_to_folder":
+			case "remove_from_folder": {
+				const listing = (await call(handlers, context, "workspace.list")) as {
+					chats?: Array<{ id: string; city: string }>;
+					folders?: Array<{ id: string; name: string; city: string }>;
+				};
+				const chat = listing.chats?.find((item) => item.id === event.chatId);
+				if (!chat) return "That chat is not in the Workspace list.";
+				let folderId: string | undefined;
+				if (event.op === "move_to_folder") {
+					const name = event.folder?.trim() ?? "";
+					folderId = listing.folders?.find(
+						(item) =>
+							item.city === chat.city &&
+							item.name.toLowerCase() === name.toLowerCase(),
+					)?.id;
+					if (!folderId) {
+						const made = (await call(
+							handlers,
+							context,
+							"workspace.createFolder",
+							{
+								city: chat.city,
+								name,
+							},
+						)) as { folder?: { id: string }; error?: string };
+						if (!made.folder)
+							return made.error ?? "The folder could not be made.";
+						folderId = made.folder.id;
+					}
+				}
+				await call(handlers, context, "workspace.moveChats", {
+					city: chat.city,
+					sessionIds: [event.chatId],
+					...(folderId ? { folderId } : {}),
+				});
+				return event.op === "move_to_folder"
+					? `The chat is in the folder ${event.folder}.`
+					: "The chat is out of its folder.";
+			}
+			default:
+				return `${event.op} is not something this app keeps for a chat.`;
+		}
+	} catch (error) {
+		return `Could not change the chat list: ${(error as Error).message}`;
+	}
+}
+
+/** Watches the daemons' events (the host's "run" topic) and answers the
+ * agent's app_action_request and app_chat_request events, once each. */
+export class AppActions {
+	private readonly answered = new Set<string>();
+
+	constructor(
+		private readonly handlers: Handlers,
+		private readonly context: () => HostContext,
+	) {}
+
+	onRun(payload: Record<string, unknown>): void {
+		const event = payload.event as
+			| AppActionEvent
+			| {
+					type: "app_chat_request";
+					requestId: string;
+					op: string;
+					chatId: string;
+					folder?: string;
+			  }
+			| undefined;
+		if (
+			event?.type !== "app_action_request" &&
+			event?.type !== "app_chat_request"
+		)
+			return;
+		const sessionId = String(payload.sessionId ?? "");
+		const runId = String(payload.runId ?? "");
+		const folder =
+			typeof payload.folder === "string" && payload.folder
+				? payload.folder
+				: undefined;
+		const key = `${runId}:${event.requestId}`;
+		if (!sessionId || !runId || this.answered.has(key)) return;
+		this.answered.add(key);
+		if (this.answered.size > 2_000)
+			for (const old of [...this.answered].slice(0, 1_000))
+				this.answered.delete(old);
+		const context = this.context();
+		const answer =
+			event.type === "app_chat_request"
+				? answerChatListOp(this.handlers, context, event)
+				: answerAppAction(this.handlers, context, event, { sessionId, folder });
+		void answer
+			.then(async (text) =>
+				(await context.client(folder)).answerAppView({
+					sessionId,
+					runId,
+					requestId: event.requestId,
+					text,
+				}),
+			)
+			.catch((error: unknown) =>
+				console.warn(
+					`[app-actions] could not answer ${event.type}: ${(error as Error).message}`,
+				),
+			);
+	}
+}

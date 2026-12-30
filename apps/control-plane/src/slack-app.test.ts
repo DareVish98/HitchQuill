@@ -1135,6 +1135,70 @@ describe("HitchQuill in a person's Slack", () => {
 		);
 	});
 
+	it("talks with one ongoing chat in the person's DMs, and answers there", async () => {
+		const h = harness();
+		await link(h);
+		await inbox(h); // the computer is there
+		const dm = (ts: string, text: string) =>
+			h.event(`Ev-${ts}`, {
+				type: "message",
+				channel_type: "im",
+				user: "U1",
+				channel: "D1",
+				ts,
+				text,
+			});
+		await dm("300.1", "how's it going with everything?");
+		const [start] = await inbox(h);
+		expect(start).toMatchObject({
+			kind: "start",
+			input: {
+				folder: "personal",
+				title: "HitchQuill in Slack",
+				keepTitle: true,
+				asked: true,
+			},
+		});
+		expect(String(start?.input.prompt)).toContain("hitchquill.overview");
+		expect(String(start?.input.prompt)).toContain(
+			"how's it going with everything?",
+		);
+		await answer(h, String(start?.id), {
+			ok: true,
+			result: { sessionId: "s9", title: "HitchQuill in Slack", folder: "p" },
+		});
+		// Its answer goes in the DM itself, not in a thread.
+		await notify(h, {
+			sessionId: "s9",
+			title: "HitchQuill in Slack",
+			answer: "Two chats are running; the docs one finished.",
+		});
+		const done = h.posts().at(-1);
+		expect(done?.body.channel).toBe("D1");
+		expect(done?.body.thread_ts).toBeUndefined();
+		expect(String(done?.body.text)).toContain("the docs one finished");
+		// The next DM goes to the same chat, with no "Sent to" reply.
+		const before = h.posts().length;
+		await dm("300.2", "rename the docs one to Docs");
+		const [say] = await inbox(h);
+		expect(say).toMatchObject({
+			kind: "say",
+			input: { sessionId: "s9", text: "rename the docs one to Docs" },
+		});
+		await answer(h, String(say?.id), { ok: true, result: {} });
+		expect(h.posts()).toHaveLength(before);
+		// The chat is gone: a new one takes the message.
+		await dm("300.3", "and what failed?");
+		const [lost] = await inbox(h);
+		await answer(h, String(lost?.id), { ok: false, error: "no such chat" });
+		const [again] = await inbox(h);
+		expect(again).toMatchObject({
+			kind: "start",
+			input: { title: "HitchQuill in Slack", keepTitle: true },
+		});
+		expect(String(again?.input.prompt)).toContain("and what failed?");
+	});
+
 	it("does what a linked person asks in a channel, as their own HitchQuill", async () => {
 		const h = harness();
 		await link(h);

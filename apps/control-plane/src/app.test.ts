@@ -753,6 +753,17 @@ describe("control plane", () => {
 		expect(script).toContain("/download/macos-app?arch=$ARCH");
 		expect(script).toContain("CHUNK=8388608");
 		expect(script).not.toContain("HitchQuill Code");
+		// The CLI inside the app, linked where the app keeps it, taking over the
+		// links HitchQuill Code (retired) made.
+		expect(script).toContain(
+			'CLI="$DEST/$APP_NAME/Contents/Resources/app/dist/hqai"',
+		);
+		expect(script).toContain('BIN="$HOME/.local/bin"');
+		expect(script).toContain("*/extensions/hitchquill/cli/hqai)");
+		// /install is the same installer now.
+		expect((await app.inject({ method: "GET", url: "/install" })).body).toBe(
+			script,
+		);
 	});
 
 	it("serves an installer that is valid shell and resumes a dropped download", async () => {
@@ -768,8 +779,8 @@ describe("control plane", () => {
 		expect(script).toContain("resuming");
 		// It waits for the running app to quit before swapping it, and says so
 		// when it will not, instead of leaving the old version running.
-		expect(script).toContain("HitchQuill Code is still running");
-		expect(script.indexOf("HitchQuill Code is still running")).toBeLessThan(
+		expect(script).toContain("HitchQuill is still running");
+		expect(script.indexOf("HitchQuill is still running")).toBeLessThan(
 			script.indexOf('mv "$WORK/app/$APP_NAME" "$DEST/"'),
 		);
 	});
@@ -948,11 +959,11 @@ describe("control plane", () => {
 		const install = await app.inject({ method: "GET", url: "/install" });
 		expect(install.statusCode).toBe(200);
 		expect(install.body).toContain(
-			'"https://hitchquill.example.test/download/macos?arch=$ARCH"',
+			'"https://hitchquill.example.test/download/macos-app?arch=$ARCH"',
 		);
 		// A missing release reads as a sentence, not a curl error, and an
 		// existing app is kept until the new one is in place.
-		expect(install.body).toContain("No HitchQuill Code build is published");
+		expect(install.body).toContain("No HitchQuill app build is published");
 		expect(install.body).toContain("previous.app");
 		expect(install.body).not.toContain("server-only-token");
 		const download = await app.inject({

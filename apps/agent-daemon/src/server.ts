@@ -21505,7 +21505,13 @@ export class AgentServer {
 			late,
 			{ record: false },
 		);
-		let verdict: { kind?: string; summary?: string; error?: string };
+		let verdict: {
+			kind?: string;
+			summary?: string;
+			error?: string;
+			/** Raising permissions, quitting, admin: asked even when unrestricted. */
+			alwaysAsk?: boolean;
+		};
 		try {
 			verdict = JSON.parse(checked) as typeof verdict;
 		} catch {
@@ -21521,8 +21527,9 @@ export class AgentServer {
 					`${request.request} changes something, and this chat is in a read-only mode. Describe the change instead, or ask the user to switch modes.`,
 				);
 			if (
-				params.permissionMode !== "unrestricted" &&
-				params.permissionMode !== "bypass" &&
+				(verdict.alwaysAsk === true ||
+					(params.permissionMode !== "unrestricted" &&
+						params.permissionMode !== "bypass")) &&
 				!(await this.requestEffectApproval(
 					params,
 					request.id,

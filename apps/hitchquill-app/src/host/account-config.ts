@@ -368,6 +368,8 @@ export function providerProfile(
 
 /** Names never written for the CLI, whatever the daemon setup holds. */
 const SECRET_NAME = /TOKEN|SECRET|PASSWORD|API_KEY|CREDENTIAL/;
+/** The app answers these tools; the CLI has no app to answer them. */
+const APP_ONLY = /^HITCHQUILL_APP_/;
 
 /** Writes the daemon setup for the hqai CLI (hitchquill-cli app-env.ts):
  * only HITCHQUILL_ and DATABRICKS_ names, none that looks like a secret, and
@@ -375,7 +377,11 @@ const SECRET_NAME = /TOKEN|SECRET|PASSWORD|API_KEY|CREDENTIAL/;
 export function writeCliEnv(path: string, env: Record<string, string>): void {
 	const kept: Record<string, string> = {};
 	for (const [key, value] of Object.entries(env))
-		if (/^(HITCHQUILL_|DATABRICKS_)/.test(key) && !SECRET_NAME.test(key))
+		if (
+			/^(HITCHQUILL_|DATABRICKS_)/.test(key) &&
+			!SECRET_NAME.test(key) &&
+			!APP_ONLY.test(key)
+		)
 			kept[key] = value;
 	const text = `${JSON.stringify(kept, null, "\t")}\n`;
 	try {

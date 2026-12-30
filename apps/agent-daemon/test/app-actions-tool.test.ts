@@ -240,4 +240,21 @@ describe("hitchquill_app: using the app as the person does", () => {
 			await stop();
 		}
 	});
+
+	it("still asks before quitting or raising permissions in a free chat", async () => {
+		const { run, answer, approval, stop } = await serverWithEvents();
+		try {
+			const result = run(
+				{ id: "t1", action: "call", request: "account.quit" },
+				"unrestricted",
+			);
+			await answer(
+				JSON.stringify({ kind: "act", summary: "quit", alwaysAsk: true }),
+			);
+			(await approval())?.resolve({ approved: false });
+			await expect(result).rejects.toThrow("denied by the user");
+		} finally {
+			await stop();
+		}
+	});
 });

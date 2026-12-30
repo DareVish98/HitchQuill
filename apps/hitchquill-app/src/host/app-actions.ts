@@ -10,9 +10,13 @@
  * Each request is one of three kinds. "read" runs at once. "act" changes
  * something: the daemon asks the person first unless the chat may act freely
  * (agent-daemon executeAppActionTool), and a read-only mode never runs one.
- * "refused" stays the person's own: sign-ins and secrets, deciding approvals
- * and answering questions meant for them, raising a chat's permissions,
- * quitting, updating, the admin site and dialogs on the computer.
+ * Some acts always ask, even in a chat that may act freely (ALWAYS_ASK):
+ * raising a chat's permissions, quitting or restarting, signing out, the
+ * admin site, remote control and trusting a skill. "refused" is only what an
+ * agent must never do whoever asks: answer approvals and questions meant for
+ * the person (that would make asking pointless), take a token as text (a
+ * secret never passes through the model), and the internal callbacks that
+ * are not things a person does.
  */
 import { maskSecrets } from "@shell/uiViewsCore";
 import { RequestError } from "./check.js";
@@ -208,28 +212,41 @@ const DESCRIBED: Record<string, Described> = {
 
 /** The person's own, whatever the request is called. */
 const REFUSED = [
-	/^account\.(?!status$|workingRuns$|reconcileUsage$)/,
-	/^library\.(signin|signIn|signOut|setMcpToken|slack\.)/,
-	/^library\.signInArtifacts$/,
-	/^app\.update\./,
-	/^admin\./,
-	/^probe\./,
-	/^connectors\./,
-	/^chat\.handoff\.import$/,
+	// Answers meant for the person: the agent answering them defeats asking.
 	/\.(decide|answer|askRetry|askCancel|approve|deny)$/,
-	/^library\.(trustSkill|shareTerminal)$/,
-	/(Dialog|chooseFiles|clearFiles)$/,
+	/^account\.remote\.denyPairing$/,
+	// A secret typed as text would pass through the model.
+	/^library\.(setMcpToken|signinToken)$/,
+	// Callbacks and streams, not things a person does.
+	/^probe\./,
+	/^connectors\.oauthComplete$/,
+	/^chat\.handoff\.import$/,
 	/\.follow(Events)?$/,
-	/^remote/,
 ];
+
+/** Asked every time, even in a chat that may otherwise act freely. */
+const ALWAYS_ASK = [
+	/^account\.(quit|restartDaemons|signOut|remote\.)/,
+	/^app\.update\.(install|restart)$/,
+	/^admin\.call$/,
+	/^library\.(trustSkill|signOut|signinRemove|shareTerminal)$/,
+	/^library\.slack\.unlink$/,
+	/^account\.provider\.save$/,
+];
+
+/** These end the run that asked, so they happen once its answer is sent. */
+const AFTER_ANSWER = new Set([
+	"account.quit",
+	"app.update.restart",
+	"account.restartDaemons",
+]);
 
 /** The last part of a request's name that means it only reads. */
 const READS =
-	/\.(get|list|snapshot|status|data|models|modelEfforts|settings|skills|usage|older|summary|repositories|world|districts|attention|routes|look|templates|workers|worker|diff|pipeline|ciJob|deliverable|processOutput|preferences|searchHistory|syncStatus|artifactVersions|info|folders|defaults|chats|cloudLog|cloudTask|view|memoryUrl|jiraSearch|jiraSprints|jiraLoad|workingRuns|nextPrompt|askDetail|export|memoryOpenOwn|taskDetail)$/;
+	/\.(get|list|snapshot|status|data|models|modelEfforts|settings|skills|usage|older|summary|repositories|world|districts|attention|routes|look|templates|workers|worker|diff|pipeline|ciJob|deliverable|processOutput|preferences|searchHistory|syncStatus|artifactVersions|info|folders|defaults|chats|cloudLog|cloudTask|view|memoryUrl|jiraSearch|jiraSprints|jiraLoad|workingRuns|nextPrompt|askDetail|export|memoryOpenOwn|taskDetail|state|connection|mine)$/;
 
-/** Only stricter than the person's default; unrestricted is theirs to give. */
-const AGENT_MODES = new Set(["review", "acceptEdits", "sandbox", "allowlist"]);
-const STRICTER_MODES = new Set(["review", "sandbox", "allowlist"]);
+/** Modes that let a chat act without asking: choosing one always asks. */
+const FREE_MODES = new Set(["unrestricted", "bypass"]);
 
 export function kindOf(name: string): ActionKind {
 	if (DESCRIBED[name]) return DESCRIBED[name].kind;
@@ -237,17 +254,19 @@ export function kindOf(name: string): ActionKind {
 	return READS.test(name) ? "read" : "act";
 }
 
-/** Why these fields are not the agent's to send, if they are not. */
-export function refusedFields(
+/** Whether the person is asked even in a chat that may act freely. */
+export function alwaysAsks(
 	name: string,
 	args: Record<string, unknown>,
-): string | undefined {
-	const mode = args.permissionMode;
-	if (mode === undefined) return undefined;
-	const allowed = name === "chat.permission" ? STRICTER_MODES : AGENT_MODES;
-	if (typeof mode !== "string" || !allowed.has(mode))
-		return `permissionMode ${String(mode)} is the user's to choose; a chat may only pick ${[...allowed].join(", ")}.`;
-	return undefined;
+): boolean {
+	if (ALWAYS_ASK.some((pattern) => pattern.test(name))) return true;
+	const raises = (value: unknown): boolean =>
+		typeof value === "string" && FREE_MODES.has(value);
+	return (
+		raises(args.permissionMode) ||
+		raises(args.mode) ||
+		raises(args.defaultPermissionMode)
+	);
 }
 
 function summaryOf(name: string, args: Record<string, unknown>): string {
@@ -286,7 +305,7 @@ export function listText(
 	}
 	return [
 		`This chat: sessionId ${chat.sessionId}${chat.folder ? `, folder ${chat.folder}` : " (Personal)"}.`,
-		"Call with action \"call\", request and args. [read] runs at once; [act] asks the user first unless this chat may act freely. A request named without a description takes the fields the window sends; a call without them says which are missing. Folders: omit for Personal, else the project's folder path. Sign-ins, secrets, approvals and answers meant for the user, quitting and updating are not listed: they stay the user's.",
+		"Call with action \"call\", request and args. [read] runs at once; [act] asks the user first unless this chat may act freely (raising permissions, quitting, restarting, signing out, admin and remote control always ask). A request named without a description takes the fields the window sends; a call without them says which are missing. Folders: omit for Personal, else the project's folder path. Not listed: answering approvals or questions meant for the user, and typing tokens (sign-ins open in the user's browser instead).",
 		"",
 		...(lines.length ? lines : ["Nothing matches; list without a query."]),
 	].join("\n");
@@ -469,19 +488,23 @@ export async function answerAppAction(
 			if (kind === "refused")
 				return JSON.stringify({
 					kind,
-					error: `${name} is the user's own to do (sign-ins, secrets, approvals, quitting and updating stay theirs). Ask them.`,
+					error: `${name} is not the agent's: approvals and questions meant for the user are theirs to answer, and tokens are never typed through a chat. Ask them.`,
 				});
-			const refused = refusedFields(name, args);
-			if (refused) return JSON.stringify({ kind: "refused", error: refused });
 			if (event.readOnly && kind === "act")
 				return JSON.stringify({
 					kind: "refused",
 					error: `${name} changes something, and this chat is in a read-only mode.`,
 				});
-			return JSON.stringify({ kind, summary: summaryOf(name, args) });
+			return JSON.stringify({
+				kind,
+				summary: summaryOf(name, args),
+				...(kind === "act" && alwaysAsks(name, args)
+					? { alwaysAsk: true }
+					: {}),
+			});
 		}
 		// Run: checked again here, so nothing but the check's verdict runs.
-		if (!known || kindOf(name) === "refused" || refusedFields(name, args))
+		if (!known || kindOf(name) === "refused")
 			return `${name} was not run: it is not the agent's to do.`;
 		if (name === OVERVIEW) return cut(await overview(handlers, context, args));
 		if (name === START_CHAT)
@@ -489,6 +512,14 @@ export async function answerAppAction(
 		const handler = handlers[name];
 		if (!handler) return `No request ${name}.`;
 		const params = handler.check(args);
+		if (AFTER_ANSWER.has(name)) {
+			setTimeout(() => {
+				void Promise.resolve(handler.run(params as never, context)).catch(
+					() => undefined,
+				);
+			}, 1_500);
+			return `${name} runs in a moment; this chat's run ends with it.`;
+		}
 		const result = await handler.run(params as never, context);
 		return cut(
 			result === undefined ? "Done." : JSON.stringify(result, null, 1),

@@ -12,7 +12,7 @@ import { type SecretBox, SecretBoxError, sealAad } from "./secret-box.js";
 
 const AAD_REFRESH = "connection-refresh" as const;
 const AAD_ACCESS = "connection-access" as const;
-const AAD_CLIENT_SECRET = "connection-client-secret" as const;
+const AAD_OAUTH_CLIENT = "connection-client-secret" as const;
 
 /**
  * Sign-ins a person gives cloud tasks (migration 0028, secret-box.ts).
@@ -871,7 +871,7 @@ export class PostgresConnectionRows implements ConnectionRows {
 					if (secret && row.config) {
 						const next = box.rewrap(
 							secret,
-							sealAad(AAD_CLIENT_SECRET, row.tenantId, row.owner, row.id),
+							sealAad(AAD_OAUTH_CLIENT, row.tenantId, row.owner, row.id),
 						);
 						if (next !== secret)
 							patch.config = { ...row.config, clientSecretSealed: next };
@@ -1015,7 +1015,7 @@ export class InMemoryConnectionRows implements ConnectionRows {
 			if (secret && row.config) {
 				const wrapped = box.rewrap(
 					secret,
-					sealAad(AAD_CLIENT_SECRET, row.tenantId, row.owner, row.id),
+					sealAad(AAD_OAUTH_CLIENT, row.tenantId, row.owner, row.id),
 				);
 				if (wrapped !== secret) {
 					next.config = { ...row.config, clientSecretSealed: wrapped };
@@ -1109,7 +1109,7 @@ export class ConnectionService {
 				try {
 					clientSecret = this.deps.box.open(
 						config.clientSecretSealed,
-						this.aad(AAD_CLIENT_SECRET, row),
+						this.aad(AAD_OAUTH_CLIENT, row),
 					);
 				} catch {
 					// Renewing without it fails at the service and says so.
@@ -1248,7 +1248,7 @@ export class ConnectionService {
 					? {
 							clientSecretSealed: this.deps.box.seal(
 								input.clientSecret,
-								this.aad(AAD_CLIENT_SECRET, base),
+								this.aad(AAD_OAUTH_CLIENT, base),
 							),
 						}
 					: {}),
@@ -1370,7 +1370,7 @@ export class ConnectionService {
 		const sealed = row.config?.clientSecretSealed;
 		if (!sealed) return undefined;
 		try {
-			return this.deps.box.open(sealed, this.aad(AAD_CLIENT_SECRET, row));
+			return this.deps.box.open(sealed, this.aad(AAD_OAUTH_CLIENT, row));
 		} catch {
 			return undefined;
 		}

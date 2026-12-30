@@ -559,6 +559,14 @@ export class SlackBridge {
 					prompt,
 					...(model ? { model } : {}),
 				});
+				// Named by the model from what was asked and the thread, as a chat
+				// started here is: a few words like "approve it" say little.
+				if (command.input.asked === true)
+					void this.request("chat.autoTitle", {
+						...at,
+						sessionId: session.id,
+						prompt: prompt.slice(0, 20_000),
+					}).catch(() => undefined);
 				return {
 					sessionId: session.id,
 					title,

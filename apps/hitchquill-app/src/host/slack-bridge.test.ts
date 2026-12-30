@@ -60,6 +60,7 @@ function setup(me: Record<string, unknown> = {}) {
 		"chat.decide": record("chat.decide")(),
 		"chat.send": record("chat.send", { runId: "r9" })(),
 		"chat.create": record("chat.create", { id: "s9" })(),
+		"chat.autoTitle": record("chat.autoTitle", { title: "Re-review MR 12" })(),
 		...(me.models ? { "chat.models": record("chat.models", me.models)() } : {}),
 	};
 	const bridge = new SlackBridge({
@@ -273,6 +274,11 @@ describe("HitchQuill in Slack, on this computer", () => {
 			prompt: "re-review this MR",
 			model: "big-model",
 		});
+		await flush();
+		// Named by the model from the request and the thread.
+		expect(
+			done.find((call) => call.kind === "chat.autoTitle")?.params,
+		).toMatchObject({ sessionId: "s9", prompt: "re-review this MR" });
 		bridge.onRun({
 			sessionId: "s9",
 			runId: "r1",

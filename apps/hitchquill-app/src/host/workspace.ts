@@ -31,11 +31,15 @@ import { type Handlers, type HostContext, handler } from "./types.js";
 
 const PINNED = "workspace.pinned";
 const ARCHIVED = "workspace.archived";
-/** Chats started for you (from Slack, or a scheduled task's runs) go out
- * of the list after this long with nothing new in them. */
-export const AUTO_ARCHIVE_DAYS = 7;
-/** The chat folders whose chats archive themselves. */
-export const AUTO_ARCHIVE_FOLDERS = ["From Slack", "Scheduled tasks"];
+/** The chat folders whose chats archive themselves, and how long a chat
+ * there stays in the list with nothing new in it. Chats from Slack keep out
+ * of the way once a conversation goes quiet for an hour; a message in Slack
+ * carries the same chat on, with all it knew. A scheduled task's runs stay
+ * a week. */
+export const AUTO_ARCHIVE_FOLDERS: Record<string, number> = {
+	"From Slack": 3_600_000,
+	"Scheduled tasks": 7 * 86_400_000,
+};
 const DISMISSED = "workspace.dismissed";
 const ADDED = "folders";
 /** Chats read per folder; past this the city says there are more. */
@@ -106,23 +110,27 @@ export type WorkspaceList = {
 	detail?: string;
 };
 
-/** The folders (and their subfolders) whose chats archive themselves. */
+/** The folders (and their subfolders) whose chats archive themselves, each
+ * with how long its chats stay listed when quiet. */
 export function autoArchiveFolderIds(
 	folders: Array<{ id: string; name: string; parentId?: string }>,
-): Set<string> {
-	const out = new Set(
-		folders
-			.filter((folder) => AUTO_ARCHIVE_FOLDERS.includes(folder.name.trim()))
-			.map((folder) => folder.id),
-	);
+): Map<string, number> {
+	const out = new Map<string, number>();
+	for (const folder of folders) {
+		const name = folder.name.trim();
+		if (Object.hasOwn(AUTO_ARCHIVE_FOLDERS, name))
+			out.set(folder.id, AUTO_ARCHIVE_FOLDERS[name] as number);
+	}
 	let grew = true;
 	while (grew) {
 		grew = false;
-		for (const folder of folders)
-			if (folder.parentId && out.has(folder.parentId) && !out.has(folder.id)) {
-				out.add(folder.id);
+		for (const folder of folders) {
+			const parent = folder.parentId ? out.get(folder.parentId) : undefined;
+			if (parent !== undefined && !out.has(folder.id)) {
+				out.set(folder.id, parent);
 				grew = true;
 			}
+		}
 	}
 	return out;
 }
@@ -130,7 +138,7 @@ export function autoArchiveFolderIds(
 /**
  * Which chats are archived now: the ones archived at or after their last
  * activity (something new brings a chat back), and, in the folders chats
- * started for you go to, the ones quiet for AUTO_ARCHIVE_DAYS that are not
+ * started for you go to, the ones quiet for their folder's time that are not
  * running or waiting on you. Returns the record to keep, and whether it
  * changed.
  */
@@ -143,7 +151,7 @@ export function archivedNow(
 		folderId?: string;
 		city: string;
 	}>,
-	autoFolders: Map<string, Set<string>>,
+	autoFolders: Map<string, Map<string, number>>,
 	now = Date.now(),
 ): { record: Record<string, string>; changed: boolean } {
 	const next: Record<string, string> = {};
@@ -157,16 +165,13 @@ export function archivedNow(
 			else changed = true;
 			continue;
 		}
-		const quiet = now - last >= AUTO_ARCHIVE_DAYS * 86_400_000;
+		const after = chat.folderId
+			? autoFolders.get(chat.city)?.get(chat.folderId)
+			: undefined;
 		const idle = !["running", "waiting_approval", "needs_input"].includes(
 			chat.status,
 		);
-		if (
-			quiet &&
-			idle &&
-			chat.folderId &&
-			autoFolders.get(chat.city)?.has(chat.folderId)
-		) {
+		if (after !== undefined && now - last >= after && idle) {
 			next[chat.id] = new Date(now).toISOString();
 			changed = true;
 		}
@@ -630,7 +635,7 @@ async function listWorkspace(
 		archived: [],
 		connection: "connected",
 	};
-	const autoFolders = new Map<string, Set<string>>();
+	const autoFolders = new Map<string, Map<string, number>>();
 	const seen = new Set<string>();
 	const perCity = await Promise.all(
 		places.map(async (city) => ({

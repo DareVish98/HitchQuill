@@ -32,7 +32,7 @@ const chat = (
 
 describe("chats that archive themselves", () => {
 	it("takes the Slack and scheduled folders and their subfolders only", () => {
-		expect([...autoArchiveFolderIds(folders)].sort()).toEqual(
+		expect([...autoArchiveFolderIds(folders).keys()].sort()).toEqual(
 			["slack", "sched", "sweep"].sort(),
 		);
 	});
@@ -43,7 +43,11 @@ describe("chats that archive themselves", () => {
 			[
 				chat("old-slack", 8, "slack"),
 				chat("old-sweep", 30, "sweep"),
-				chat("new-slack", 2, "slack"),
+				// A Slack conversation goes once it is quiet for an hour; a
+				// scheduled task's run stays a week.
+				chat("hour-slack", 61 / 1440, "slack"),
+				chat("new-slack", 50 / 1440, "slack"),
+				chat("new-sweep", 2, "sweep"),
 				chat("running", 9, "slack", "running"),
 				chat("asking", 9, "slack", "waiting_approval"),
 				chat("mine", 60, "mine"),
@@ -53,7 +57,11 @@ describe("chats that archive themselves", () => {
 			now,
 		);
 		expect(changed).toBe(true);
-		expect(Object.keys(record).sort()).toEqual(["old-slack", "old-sweep"]);
+		expect(Object.keys(record).sort()).toEqual([
+			"hour-slack",
+			"old-slack",
+			"old-sweep",
+		]);
 	});
 
 	it("brings a chat back when something new happens in it", () => {

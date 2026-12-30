@@ -565,7 +565,7 @@ export class SlackBridge {
 					...(model ? { model } : {}),
 				});
 				// Out of the way of the person's own chats: its own folder, whose
-				// chats archive themselves after a quiet week (workspace.ts).
+				// chats archive themselves an hour after a conversation goes quiet (workspace.ts).
 				if (command.input.asked === true && folder.path)
 					fileSlackChat(folder.path, session.id, this.options.log);
 				// Named by the model from what was asked and the thread, as a chat

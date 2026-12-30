@@ -53,6 +53,17 @@ export type CustomSigninInput = {
 	scopes?: string;
 };
 
+/** What may change on a sign-in the person has (cloud-connection-routes.ts). */
+export type SigninChange = {
+	name?: string;
+	host?: string;
+	token?: string;
+	env?: string;
+	header?: string;
+	username?: string;
+	scopes?: string;
+};
+
 export type SignInsSnapshot = {
 	available: boolean;
 	reason?: string;
@@ -290,6 +301,20 @@ export class CloudAccessService {
 			const signedIn = await this.deps.signIn(existing.host);
 			await agent.signInCloudConnectionAgain(id, signedIn.refreshToken);
 			this.told.delete(id);
+		});
+	}
+
+	/** Changes a sign-in the person has: only the fields given, trimmed;
+	 * empty ones are left as they are. */
+	async update(id: string, change: SigninChange): Promise<void> {
+		await this.run(async (agent) => {
+			const clean: SigninChange = {};
+			for (const [key, value] of Object.entries(change))
+				if (typeof value === "string" && value.trim())
+					clean[key as keyof SigninChange] = value.trim();
+			if (!Object.keys(clean).length) throw new Error("Nothing to change.");
+			await agent.updateCloudConnection(id, clean);
+			if (clean.token || clean.host) this.told.delete(id);
 		});
 	}
 

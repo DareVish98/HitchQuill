@@ -125,6 +125,16 @@ export class Hosts {
 	route(message) {
 		const primary = this.primary;
 		if (!primary) throw new Error("Not connected yet");
+		// `host` names the computer, except where it is a request's own field:
+		// a sign-in's address (https://gitlab.example.com) is no computer.
+		if (!namesComputer(message)) {
+			const { host: _address, ...others } = message;
+			const routed = this.route(others);
+			return {
+				host: routed.host,
+				message: { ...routed.message, host: message.host },
+			};
+		}
 		const { host: named, ...rest } = message;
 		if (typeof named === "string") {
 			const host = this.host(named);
@@ -448,6 +458,19 @@ export class Hosts {
 				this.onEvent(listener),
 		};
 	}
+}
+
+/** Whether a request's `host` is the computer it goes to (the page adds
+ * it), not a field of the request itself, like a sign-in's address.
+ * @param {Record<string, unknown>} message */
+export function namesComputer(message) {
+	if (typeof message.host !== "string") return true;
+	if (
+		typeof message.kind === "string" &&
+		message.kind.startsWith("library.signin")
+	)
+		return false;
+	return !/^[a-z][a-z0-9+.-]*:\/\//i.test(message.host);
 }
 
 /**

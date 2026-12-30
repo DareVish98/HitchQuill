@@ -87,6 +87,17 @@ export function connectionView(row: ConnectionRow): ConnectionView {
 	};
 }
 
+/** The service a sign-in is for, as the person knows it. */
+function providerName(row: Pick<ConnectionRow, "kind" | "name">): string {
+	return row.kind === "slack"
+		? "Slack"
+		: row.kind === "gitlab"
+			? "GitLab"
+			: row.kind === "custom"
+				? row.name
+				: "Databricks";
+}
+
 export class ConnectionError extends Error {
 	constructor(
 		message: string,
@@ -627,6 +638,7 @@ const COLUMNS = `tenant_id,id,owner_user_id,kind,name,host,client_id,status,refr
   access_sealed,access_expires_at,last_refreshed_at,last_used_at,last_error,config,created_at,updated_at`;
 
 const PATCH_COLUMNS: Record<string, string> = {
+	name: "name",
 	status: "status",
 	refreshSealed: "refresh_sealed",
 	accessSealed: "access_sealed",
@@ -1363,6 +1375,144 @@ export class ConnectionService {
 			if (row.id !== created.id)
 				await this.remove(tenantId, owner, row.id).catch(() => false);
 		return created;
+	}
+
+	/**
+	 * Changes one of the person's own sign-ins: its name, its address, a
+	 * custom sign-in's settings, or a pasted token. A new address or token is
+	 * checked at once, and the sign-in goes back to how it was if the service
+	 * turns it down. Sealed values stay valid: they are bound to the sign-in's
+	 * id, not to its name or address.
+	 */
+	async update(
+		tenantId: string,
+		owner: string,
+		id: string,
+		input: {
+			name?: string;
+			host?: string;
+			token?: string;
+			/** A custom sign-in's settings, checked by the route. */
+			config?: Omit<CustomConfig, "clientSecretSealed">;
+		},
+	): Promise<ConnectionView> {
+		const existing = await this.owned(tenantId, owner, id);
+		if (!existing) throw new ConnectionError("sign-in not found", 404);
+		const patch: Partial<ConnectionRow> = {};
+		if (input.name !== undefined && input.name !== existing.name) {
+			const problem = checkConnectionName(input.name);
+			if (problem) throw new ConnectionError(problem);
+			const taken = (await this.deps.rows.list(tenantId, owner)).some(
+				(row) =>
+					row.id !== id && row.name.toLowerCase() === input.name?.toLowerCase(),
+			);
+			if (taken)
+				throw new ConnectionError(
+					`you already have a sign-in called "${input.name}"`,
+					409,
+				);
+			patch.name = input.name;
+		}
+		if (input.host !== undefined) {
+			if (existing.kind === "slack")
+				throw new ConnectionError(`a Slack sign-in is always at ${SLACK_HOST}`);
+			const checked =
+				existing.kind === "custom"
+					? (() => {
+							const service = checkServiceUrl(input.host);
+							return service.ok
+								? { ok: true as const, host: service.url }
+								: service;
+						})()
+					: existing.kind === "gitlab"
+						? checkGitlabHost(input.host, this.deps.gitHosts ?? [])
+						: checkConnectionHost(input.host, this.deps.env);
+			if (!checked.ok) throw new ConnectionError(checked.error);
+			if (checked.host !== existing.host) patch.host = checked.host;
+		}
+		if (input.config !== undefined) {
+			if (existing.kind !== "custom" || !existing.config)
+				throw new ConnectionError("only a custom sign-in has settings");
+			const { authorizeUrl, clientSecretSealed } = existing.config;
+			patch.config = {
+				...input.config,
+				...(authorizeUrl ? { authorizeUrl } : {}),
+				...(clientSecretSealed ? { clientSecretSealed } : {}),
+			};
+		}
+		const pasted =
+			(existing.kind === "gitlab" && existing.clientId === GITLAB_PAT_CLIENT) ||
+			(existing.kind === "custom" && existing.config?.auth !== "oauth");
+		if (input.token !== undefined) {
+			if (!pasted)
+				throw new ConnectionError(
+					"this sign-in has no token to paste; sign in again instead",
+				);
+			if (!input.token || input.token.length > 4096)
+				throw new ConnectionError("the token is not valid");
+		}
+		const recheck = input.token !== undefined || patch.host !== undefined;
+		if (!Object.keys(patch).length && input.token === undefined)
+			return connectionView(existing);
+		await this.deps.rows.withLock(tenantId, id, async (row, save) => {
+			if (!row) return;
+			await save({
+				...patch,
+				...(input.token !== undefined
+					? {
+							status: "active" as const,
+							refreshSealed: this.deps.box.seal(
+								input.token,
+								this.aad("connection-refresh", row),
+							),
+						}
+					: {}),
+				...(recheck
+					? {
+							accessSealed: undefined,
+							accessExpiresAt: undefined,
+							lastError: undefined,
+						}
+					: {}),
+			});
+		});
+		if (recheck) {
+			const first = await this.accessToken(tenantId, id, {
+				minValidMs: Number.POSITIVE_INFINITY,
+				actor: owner,
+				purpose: "take-over",
+			});
+			if (!first.ok) {
+				// Back to how it was: the old address, token and state.
+				await this.deps.rows.withLock(tenantId, id, async (row, save) => {
+					if (!row) return;
+					await save({
+						name: existing.name,
+						host: existing.host,
+						config: existing.config,
+						status: existing.status,
+						refreshSealed: existing.refreshSealed,
+						accessSealed: existing.accessSealed,
+						accessExpiresAt: existing.accessExpiresAt,
+						lastRefreshedAt: existing.lastRefreshedAt,
+						lastError: existing.lastError,
+					});
+				});
+				throw new ConnectionError(
+					first.needsSignIn
+						? `${providerName(existing)} did not accept this. Nothing was changed.`
+						: `The change could not be checked (${first.reason}). Nothing was changed.`,
+					first.needsSignIn ? 400 : 502,
+				);
+			}
+		}
+		await this.audit(tenantId, owner, id, "update", "success", {
+			name: patch.name ?? existing.name,
+			...(patch.host ? { host: patch.host } : {}),
+			...(input.token !== undefined ? { token: true } : {}),
+		});
+		const row = await this.deps.rows.get(tenantId, id);
+		return connectionView(row as ConnectionRow);
 	}
 
 	/** A custom OAuth client's secret, opened, or undefined. */

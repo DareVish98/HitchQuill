@@ -156,6 +156,29 @@ describe("Hosts", () => {
 		});
 	});
 
+	it("keeps a sign-in's address, and sends it where the Library is", async () => {
+		const { hosts, cloud } = twoHosts();
+		const request = {
+			kind: "library.signinAddGitlab",
+			host: "https://gitlab.example.test",
+			token: "x",
+		};
+		await hosts.request(request);
+		expect(cloud.asked.at(-1)).toEqual(request);
+		// Any request's address is not a computer either.
+		await hosts.request({
+			kind: "library.data",
+			host: "https://a.example.test",
+		});
+		expect(cloud.asked.at(-1)).toMatchObject({
+			host: "https://a.example.test",
+		});
+		// A computer that is not there still says so.
+		await expect(
+			hosts.request({ kind: "library.data", host: "gone" }),
+		).rejects.toThrow("not connected");
+	});
+
 	it("draws headquarters from a computer when the first place is the cloud", async () => {
 		const cloud = fakeHost("cloud", "Cloud", "cloud", {
 			"headquarters.world": { from: "cloud" },

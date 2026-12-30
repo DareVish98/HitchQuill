@@ -5,6 +5,7 @@
  * need Electron.
  */
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -16,7 +17,7 @@ import {
 	shell,
 } from "electron";
 import { signInToDatabricks } from "../../../../packages/sdk-typescript/src/local.js";
-import { loadBuildConfig } from "./account-config.js";
+import { loadBuildConfig, writeCliEnv } from "./account-config.js";
 import { electronLegacyCipher, PrivateFileStore } from "./account-secrets.js";
 import type { AccountDeps } from "./account-service.js";
 import { isRemote, refuseOnComputer, remoteOpen } from "./remote.js";
@@ -46,6 +47,13 @@ export function electronAccountDeps(): AccountDeps {
 				? []
 				: readJsonList(resolve(here, "update-trusted-keys.json")),
 		env,
+		saveCliEnv: (daemonEnv) => {
+			if (app.isPackaged)
+				writeCliEnv(
+					resolve(homedir(), ".hitchquill", "app-env.json"),
+					daemonEnv,
+				);
+		},
 		fetch: globalThis.fetch,
 		async openBrowser(url) {
 			if (isRemote()) return remoteOpen(url);

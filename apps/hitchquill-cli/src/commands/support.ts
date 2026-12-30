@@ -17,7 +17,10 @@ import {
 	textFlag,
 } from "./host.js";
 
-export const CLI_VERSION = "0.1.0";
+/** The app's version when built into it (hitchquill-app scripts/build.mjs). */
+declare const HITCHQUILL_CLI_VERSION: string | undefined;
+export const CLI_VERSION =
+	typeof HITCHQUILL_CLI_VERSION === "string" ? HITCHQUILL_CLI_VERSION : "0.1.0";
 
 /** Where the supervised daemon for this folder writes its log (see daemon.ts). */
 export function daemonLogPath(

@@ -6,7 +6,8 @@
  * defaults; provider setup in the app overrides the provider part. Nothing
  * here is a secret: keys and tokens live in account-secrets.ts.
  */
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import type { ProviderProfile } from "@hitchquill/protocol";
 
 export type BuildConfig = Readonly<Record<string, unknown>>;
@@ -274,6 +275,28 @@ export function daemonAccountEnv(
 		HITCHQUILL_DATABRICKS_ENDPOINT_TAG_VALUE: text(
 			"hitchquill.provider.databricksEndpointTagValue",
 		),
+		...autoModelEnv(build),
+		// Chats use the app as the person does (host/app-actions.ts).
+		HITCHQUILL_APP_ACTIONS: "on",
+	};
+}
+
+/** How Auto picks a model, from the build's settings. The composer's Auto
+ * sends no model, so without this the daemon took the first endpoint by name,
+ * which may not answer at all. */
+export function autoModelEnv(build: BuildConfig): Record<string, string> {
+	const preferences = build["hitchquill.autoModel.preferences"];
+	const strategy = build["hitchquill.autoModel.strategy"];
+	return {
+		HITCHQUILL_MODEL_SELECTION: "auto",
+		...(preferences && typeof preferences === "object"
+			? { HITCHQUILL_AUTO_MODEL_PREFERENCES_JSON: JSON.stringify(preferences) }
+			: {}),
+		...(strategy === "economy" ||
+		strategy === "weighted" ||
+		strategy === "chain"
+			? { HITCHQUILL_AUTO_MODEL_STRATEGY: strategy }
+			: {}),
 	};
 }
 
@@ -341,4 +364,31 @@ export function providerProfile(
 			refreshToken: secrets.databricksRefreshToken,
 		},
 	} as ProviderProfile;
+}
+
+/** Names never written for the CLI, whatever the daemon setup holds. */
+const SECRET_NAME = /TOKEN|SECRET|PASSWORD|API_KEY|CREDENTIAL/;
+
+/** Writes the daemon setup for the hqai CLI (hitchquill-cli app-env.ts):
+ * only HITCHQUILL_ and DATABRICKS_ names, none that looks like a secret, and
+ * only when it changed. Never throws. */
+export function writeCliEnv(path: string, env: Record<string, string>): void {
+	const kept: Record<string, string> = {};
+	for (const [key, value] of Object.entries(env))
+		if (/^(HITCHQUILL_|DATABRICKS_)/.test(key) && !SECRET_NAME.test(key))
+			kept[key] = value;
+	const text = `${JSON.stringify(kept, null, "\t")}\n`;
+	try {
+		if (readFileSync(path, "utf8") === text) return;
+	} catch {
+		// Not written yet.
+	}
+	try {
+		mkdirSync(dirname(path), { recursive: true });
+		const temporary = `${path}.${process.pid}.tmp`;
+		writeFileSync(temporary, text, { mode: 0o600 });
+		renameSync(temporary, path);
+	} catch {
+		// The CLI then starts from its own defaults.
+	}
 }

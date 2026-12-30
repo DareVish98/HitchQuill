@@ -15211,6 +15211,11 @@ export class AgentServer {
 				`${request.name} is not available to a sub-agent; ask the main agent.`,
 			);
 		}
+		if (request.tool === "appAction") {
+			throw new Error(
+				"hitchquill_app is not available to a sub-agent; ask the main agent.",
+			);
+		}
 		// definition.tools is the declared capability set (e.g. "verifier" and
 		// "test-runner" are both readOnly:true but declare "process", since
 		// they need to run tests/commands without touching source files) —
@@ -19947,6 +19952,13 @@ export class AgentServer {
 				this.executeAppDataTool(params, request, controller),
 			);
 		}
+		if (request.tool === "appAction") {
+			if (params.commandSource === "subagent")
+				throw new Error("Subagents cannot use the app.");
+			return this.withToolStep(params, request, reason, () =>
+				this.executeAppActionTool(params, request, controller),
+			);
+		}
 		if (request.tool === "task") {
 			if (
 				workspaceRootOverride &&
@@ -20992,6 +21004,10 @@ export class AgentServer {
 			case "appData":
 				// Only reads.
 				return;
+			case "appAction":
+				// The app checks each request: in a read-only mode it runs only
+				// those that read (executeAppActionTool).
+				return;
 			case "appView":
 				// Looking is allowed; bringing a view up is navigation, not a read.
 				if (request.action !== "open") return;
@@ -21442,6 +21458,93 @@ export class AgentServer {
 				...(request.task ? { task: request.task } : {}),
 			},
 			`The app did not answer in time, so ${request.name} could not be read (the app may be closed or busy). Try again, or ask the user.`,
+		);
+	}
+
+	/** The agent uses the app as the person does (hitchquill_app). The app
+	 * lists its requests, says of each whether it only reads, changes
+	 * something or is the person's own, and runs it. A change is the person's
+	 * to allow, unless the chat may act freely; a read-only mode only reads. */
+	private async executeAppActionTool(
+		params: PromptParamsType & { runId: string },
+		request: Extract<ProtocolToolRequest, { tool: "appAction" }>,
+		controller: AbortController,
+	): Promise<string> {
+		const late =
+			"The app did not answer in time (it may be closed or busy). Try again, or ask the user.";
+		if (request.action === "list")
+			return this.askApp(
+				params,
+				request.id,
+				controller,
+				{
+					type: "app_action_request",
+					requestId: request.id,
+					phase: "list",
+					...(request.query ? { query: request.query } : {}),
+				},
+				late,
+			);
+		if (!request.request)
+			throw new Error(
+				'hitchquill_app call needs request: a name from action "list".',
+			);
+		const readOnly = isReadOnlyMode(this.runModes.get(params.runId));
+		const checked = await this.askApp(
+			params,
+			`${request.id}:check`,
+			controller,
+			{
+				type: "app_action_request",
+				requestId: `${request.id}:check`,
+				phase: "check",
+				name: request.request,
+				...(request.args ? { args: request.args } : {}),
+				readOnly,
+			},
+			late,
+			{ record: false },
+		);
+		let verdict: { kind?: string; summary?: string; error?: string };
+		try {
+			verdict = JSON.parse(checked) as typeof verdict;
+		} catch {
+			throw new Error(checked);
+		}
+		if (verdict.error || verdict.kind === "refused")
+			throw new Error(
+				verdict.error ?? `${request.request} is the user's own to do.`,
+			);
+		if (verdict.kind === "act") {
+			if (readOnly)
+				throw new Error(
+					`${request.request} changes something, and this chat is in a read-only mode. Describe the change instead, or ask the user to switch modes.`,
+				);
+			if (
+				params.permissionMode !== "unrestricted" &&
+				params.permissionMode !== "bypass" &&
+				!(await this.requestEffectApproval(
+					params,
+					request.id,
+					"integration",
+					`HitchQuill: ${verdict.summary ?? request.request}`,
+				))
+			)
+				throw new Error(`${request.request} was denied by the user.`);
+		}
+		return this.askApp(
+			params,
+			request.id,
+			controller,
+			{
+				type: "app_action_request",
+				requestId: request.id,
+				phase: "run",
+				name: request.request,
+				...(request.args ? { args: request.args } : {}),
+			},
+			late,
+			{ waitMs: 120_000 },
 		);
 	}
 
@@ -23332,6 +23435,8 @@ function protocolToolToCore(request: ProtocolToolRequest): ToolRequest {
 			throw new Error("appView must be handled before protocolToolToCore");
 		case "appData":
 			throw new Error("appData must be handled before protocolToolToCore");
+		case "appAction":
+			throw new Error("appAction must be handled before protocolToolToCore");
 		case "waitFor":
 			throw new Error("waitFor tool must be handled before protocolToolToCore");
 	}
@@ -23609,6 +23714,8 @@ function describeSubagentTool(request: ProtocolToolRequest): string {
 			return `readCloudTaskLog: ${request.task ?? "list"}${request.stream === "pod" ? " (pod)" : ""}${request.query ? ` ${request.query}` : ""}`;
 		case "appData":
 			return `appData: ${request.name}${request.query ? ` ${request.query}` : ""}`;
+		case "appAction":
+			return `hitchquill_app: ${request.action}${request.request ? ` ${request.request}` : ""}${request.query ? ` ${request.query}` : ""}`;
 		case "appView":
 			return `appView: ${request.action}${request.view ? ` ${request.view}` : ""}${request.tab ? `/${request.tab}` : ""}${request.query ? ` ${request.query}` : ""}`;
 		case "waitFor":

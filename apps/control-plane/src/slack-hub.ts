@@ -336,6 +336,20 @@ export const HELP_TEXT = [
 
 const LIBRARY = "HitchQuill → Library → Slack";
 
+/** The thread a person's DM chat is kept under: their DM itself, not a
+ * thread in it. Messages there go to one ongoing chat of theirs. */
+export const DM_CHAT_THREAD = "dm";
+export const DM_CHAT_TITLE = "HitchQuill in Slack";
+
+/** The first message of a person's DM chat: what it is for. */
+export function dmChatPrompt(text: string, name?: string): string {
+	return [
+		text.trim(),
+		"",
+		`(Sent in Slack, in ${name ? `${name}'s` : "the person's"} direct messages with HitchQuill. This chat is where they talk with you from Slack: everything they send there comes here. When they ask how it's going, what's running, what finished or failed, or what waits on them, look it up with hitchquill_app (hitchquill.overview first, then the chats or tasks it names) and say it plainly: what is running and for how long, what finished and what it found, what failed and why, what waits on them. You can also do what they ask in HitchQuill: start or message chats, rename or archive them, run orchestrations and scheduled tasks, read usage and spend. Your last message is posted back to them in Slack, so end with a short, plain answer.)`,
+	].join("\n");
+}
+
 /** A DM's channel id starts with D; a channel's with C, a private one's G. */
 export const isDirectChannel = (channel: string) => channel.startsWith("D");
 
@@ -743,7 +757,7 @@ export function registerSlackHub(
 			slackUserId,
 			text,
 			blocks,
-			thread?.threadTs,
+			thread?.threadTs === DM_CHAT_THREAD ? undefined : thread?.threadTs,
 		);
 		if (!thread && posted.ts && posted.channel)
 			await store.saveThread({
@@ -782,7 +796,7 @@ export function registerSlackHub(
 		if (
 			client &&
 			asked &&
-			!isDirectChannel(asked.channel) &&
+			(!isDirectChannel(asked.channel) || asked.threadTs === DM_CHAT_THREAD) &&
 			(input.kind === "done" ||
 				input.kind === "error" ||
 				input.kind === "input")
@@ -804,7 +818,9 @@ export function registerSlackHub(
 			try {
 				await client.postMessage({
 					channel: asked.channel,
-					threadTs: asked.threadTs,
+					...(asked.threadTs === DM_CHAT_THREAD
+						? {}
+						: { threadTs: asked.threadTs }),
 					text,
 				});
 			} catch (error) {
@@ -833,9 +849,13 @@ export function registerSlackHub(
 		const asking = input.kind === "approval" && input.approval?.summary.trim();
 		// What it wants to do is in the text too, so it stays on the message
 		// once it is answered.
+		// A finished chat says what it found, not only that it finished.
+		const answered = input.kind === "done" && input.answer?.trim();
 		const text = asking
 			? `${head}\nwants your approval to:\n> ${slackEscape(asking).slice(0, 1200)}`
-			: `${head}\n${slackEscape(input.text)}`;
+			: answered
+				? `${head} finished:\n${slackEscape(answered).slice(0, 2800)}`
+				: `${head}\n${slackEscape(input.text)}`;
 		let blocks: unknown[] | undefined;
 		if (
 			input.kind === "approval" &&
@@ -995,7 +1015,9 @@ export function registerSlackHub(
 		}
 		await client.postMessage({
 			channel: target.channel,
-			...(target.threadTs ? { threadTs: target.threadTs } : {}),
+			...(target.threadTs && target.threadTs !== DM_CHAT_THREAD
+				? { threadTs: target.threadTs }
+				: {}),
 			text,
 		});
 	};
@@ -1010,6 +1032,29 @@ export function registerSlackHub(
 		const where = await placeName(command);
 		const label = command.reply.label ? `${command.reply.label}\n` : "";
 		if (!result.ok) {
+			// The DM chat is gone (deleted, or its place lost it): a new one
+			// takes the message.
+			if (
+				command.kind === "say" &&
+				command.input.dmChat === true &&
+				typeof command.input.asked === "string"
+			) {
+				await enqueue(
+					command,
+					command.placeId,
+					"start",
+					{
+						folder: "personal",
+						orHome: true,
+						asked: true,
+						prompt: dmChatPrompt(command.input.asked),
+						title: DM_CHAT_TITLE,
+						keepTitle: true,
+					},
+					command.reply,
+				);
+				return;
+			}
 			const why = slackEscape(String(result.error ?? "it failed")).slice(
 				0,
 				400,
@@ -1070,6 +1115,8 @@ export function registerSlackHub(
 					`Stopped ${quoteTitle(title)} on ${slackEscape(where)}.`,
 				);
 			case "say":
+				// The DM chat answers by itself when it is done.
+				if (command.input.dmChat === true) return;
 				return post(command.reply, `Sent to ${quoteTitle(title)}.`);
 			case "start": {
 				const sessionId =
@@ -1364,11 +1411,17 @@ export function registerSlackHub(
 			await say("HitchQuill in Slack is turned off by your admin.");
 			return;
 		}
+		// In their DMs (not in a thread there), a person talks with one ongoing
+		// chat of theirs: the first message starts it, the rest go to it.
+		const dmChat = isDirectChannel(message.channel) && !message.threadTs;
+		if (dmChat) target.threadTs = DM_CHAT_THREAD;
 		// Asking again in a thread one of the asker's chats answers: that chat
 		// carries on. Anyone else asking there gets a chat of their own.
-		const bound = message.threadTs
-			? await store.threadByTs(message.channel, message.threadTs)
-			: undefined;
+		const bound = dmChat
+			? await store.threadByTs(message.channel, DM_CHAT_THREAD)
+			: message.threadTs
+				? await store.threadByTs(message.channel, message.threadTs)
+				: undefined;
 		if (
 			bound &&
 			bound.tenantId === link.tenantId &&
@@ -1382,10 +1435,13 @@ export function registerSlackHub(
 				{
 					sessionId: bound.sessionId,
 					...(bound.folder ? { folder: bound.folder } : {}),
-					text: followUpText(message.text, message.since ?? []).slice(
-						0,
-						20_000,
-					),
+					text: (dmChat
+						? message.text
+						: followUpText(message.text, message.since ?? [])
+					).slice(0, 20_000),
+					...(dmChat
+						? { dmChat: true, asked: message.text.slice(0, 20_000) }
+						: {}),
 				},
 				target,
 			);
@@ -1442,12 +1498,22 @@ export function registerSlackHub(
 			place.placeId,
 			"start",
 			{
-				folder: repositoryOf([message.text, ...message.earlier]) ?? "personal",
+				folder: dmChat
+					? "personal"
+					: (repositoryOf([message.text, ...message.earlier]) ?? "personal"),
 				...(repository ? { repository } : {}),
 				orHome: true,
 				asked: true,
-				prompt: askedPrompt(message),
-				title: message.text.trim().slice(0, 80) || "Asked in Slack",
+				...(dmChat
+					? {
+							prompt: dmChatPrompt(message.text, message.name),
+							title: DM_CHAT_TITLE,
+							keepTitle: true,
+						}
+					: {
+							prompt: askedPrompt(message),
+							title: message.text.trim().slice(0, 80) || "Asked in Slack",
+						}),
 			},
 			target,
 			seconds,

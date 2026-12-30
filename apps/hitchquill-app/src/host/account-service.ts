@@ -70,6 +70,9 @@ export type AccountDeps = {
 		openBrowser: (url: string) => Promise<boolean> | boolean;
 		signal?: AbortSignal;
 	}): Promise<{ refreshToken: string }>;
+	/** Keeps the daemon setup (no secrets) where the hqai CLI reads it, so a
+	 * terminal chat uses the same provider and models (hitchquill-cli app-env.ts). */
+	saveCliEnv?(env: Record<string, string>): void;
 	/** update-trusted-keys.json shipped with the build, if any. */
 	bundledUpdateKeys?: unknown[];
 	platform?: string;
@@ -174,7 +177,9 @@ export class AccountService {
 
 	/** The account part of a daemon's environment (for host/folders.ts). */
 	daemonEnv(): Record<string, string> {
-		return daemonAccountEnv(this.config(), this.deps.build);
+		const env = daemonAccountEnv(this.config(), this.deps.build);
+		this.deps.saveCliEnv?.(env);
+		return env;
 	}
 
 	/** The credentials a daemon is started with, for its credential pipe. */

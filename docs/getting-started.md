@@ -6,39 +6,33 @@ pages and cloud tasks with a team.
 
 ## 1. Install
 
-### HitchQuill Code (desktop app)
+### The HitchQuill app
 
-Download the archive for your platform from the
-[releases page](https://github.com/DareVish98/HitchQuill/releases):
-
-| Platform | File |
-|---|---|
-| macOS, Apple silicon | `hitchquill-code-macos-arm64.zip` |
-| macOS, Intel | `hitchquill-code-macos-x64.zip` |
-| Linux, x64 | `hitchquill-code-linux-x64.tar.gz` |
-
-On macOS, unzip it and move `HitchQuill Code.app` to `/Applications`. Release
-builds are not signed with an Apple Developer ID, so Gatekeeper blocks the
-first launch and may say the app "is damaged". It isn't. Clear the quarantine
-flag once:
+Download `HitchQuill.app` for your Mac from the `app-v*` releases on the
+[releases page](https://github.com/DareVish98/HitchQuill/releases), or install
+it with your team server's installer (see below). Release builds are not
+signed with an Apple Developer ID, so Gatekeeper blocks the first launch and
+may say the app "is damaged". It isn't. Clear the quarantine flag once:
 
 ```sh
-xattr -dr com.apple.quarantine "/Applications/HitchQuill Code.app"
+xattr -dr com.apple.quarantine "/Applications/HitchQuill.app"
 ```
 
 or right-click the app in Finder, choose **Open**, and confirm.
 
-There are no Windows release builds yet. To build the app yourself, see
-[Building from source](building-from-source.md).
+HitchQuill Code, the earlier app built on Code OSS, is retired: the HitchQuill
+app replaces it, and you can delete `HitchQuill Code.app` once the app is
+installed. There are no Windows builds yet.
 
 ### The `hqai` CLI
 
-HitchQuill Code ships with the CLI. On start it writes a small `hqai` launcher
-to `~/.local/bin` (plus `hitchquill`, `hitchq` and `hquill`, which run the same
-CLI), skipping any name another program already uses. If `~/.local/bin` is not
-on your `PATH`, add it, or run **HitchQuill: Install 'hqai' Command in PATH**.
+The HitchQuill app ships with the CLI. Each time it opens it links `hqai` in
+`~/.local/bin` (plus `hitchquill`, `hitchq` and `hquill`) to the copy inside
+the app, taking over the links HitchQuill Code made and skipping any name
+another program already uses. If `~/.local/bin` is not on your `PATH`, add it.
 The command always runs the CLI bundled with the installed app, so it updates
-with the app.
+with the app, and it uses the app's model provider and Auto model choice
+(the app keeps them, without secrets, in `~/.hitchquill/app-env.json`).
 
 Without the app, build the CLI from a checkout (Node.js 22 or newer):
 

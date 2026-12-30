@@ -176,6 +176,12 @@ export function appToolsOffered(): boolean {
 	);
 }
 
+/** The HitchQuill app (apps/hitchquill-app) answers hitchquill_app: it says
+ * so with HITCHQUILL_APP_ACTIONS=on. Its requests are the window's own. */
+export function appActionsOffered(): boolean {
+	return process.env.HITCHQUILL_APP_ACTIONS === "on";
+}
+
 /** The model-facing names that all become one `appData` request. */
 const APP_DATA_FUNCTIONS = new Set([
 	"usage_summary",
@@ -1729,6 +1735,8 @@ function toolFunctionName(
 			return "read_cloud_task_log";
 		case "appView":
 			return "app_view";
+		case "appAction":
+			return "hitchquill_app";
 		case "appData":
 			// One request kind, five model-facing functions: the name is in its arguments.
 			return typeof args?.name === "string" ? args.name : "app_status";
@@ -4579,6 +4587,36 @@ const TOOL_DEFINITIONS: Array<{
 	{
 		type: "function",
 		function: {
+			name: "hitchquill_app",
+			description:
+				'Use HitchQuill itself, as the person does from its window: everything they can do there is a request the window sends, and this sends the same ones. Start chats in any project, send to, rename, fork, archive, pin or move chats, look at every chat and what is running, waiting on them, finished or failed (across all projects, not only this one), start or steer orchestrations, read usage and spend, manage scheduled tasks, cloud tasks, the Library (skills, connectors, memory, agents, artifacts) and settings. action "list" gives the requests with what each does and its fields; pass query to narrow it (for example "chat", "usage", "scheduled"). action "call" runs one: request is its name from list, args its fields. A request that only reads runs at once; one that changes something asks the person first unless the chat may act freely, and a read-only mode (ask, plan) may only read. Sign-ins, secrets, quitting and updating stay the person\'s: those are refused. Prefer this over guessing what the app shows, and over the screen tool for HitchQuill\'s own windows.',
+			parameters: {
+				type: "object",
+				properties: {
+					action: { type: "string", enum: ["list", "call"] },
+					request: {
+						type: "string",
+						description:
+							"For call: the request's name, as list gives it (for example workspace.list or chat.rename).",
+					},
+					args: {
+						type: "object",
+						description:
+							"For call: the request's fields, as list describes them.",
+					},
+					query: {
+						type: "string",
+						description:
+							"For list: only requests whose name or description contains this.",
+					},
+				},
+				required: ["action"],
+			},
+		},
+	},
+	{
+		type: "function",
+		function: {
 			name: "app_view",
 			description:
 				'Look at HitchQuill\'s own interface: what the person sees in the Usage & Spend view, the Library, the Review panel (Changes, Files, Terminal, Cloud, Details, Made for you), the dashboard, cloud task tabs and the like. Use it to check how something you changed or cleaned up actually shows in the app, instead of the screen tool, which never touches HitchQuill\'s own windows. app_view shows what is DISPLAYED; for what is TRUE (usage and spend numbers, app status, cloud tasks, what the Library lists, the settings) prefer the data tools usage_summary, app_status, cloud_tasks, app_library and app_settings, which give exact values. Read only: it cannot click, type or press anything, and the person\'s chat transcripts are not readable through it (you already have this chat; use the chat history tools for others). action "list" lists the views that exist (kind, title, id, whether visible). action "open" brings a view to the front (view: usage, library, review, cloud, home or settings; for review, tab: changes, files, terminal, cloud, details or made-for-you); it only navigates. action "read" returns the text of a view as the person sees it, in reading order (tables as lines with " | ", headings, button labels, form values): view is a kind or an id from list, a view must be open to be read (open it first), query returns only matching lines with context, max_chars (default 12000, at most 24000) and offset page through a long one. Secrets are masked.',
@@ -6066,6 +6104,8 @@ function selectTools(
 		// Looking at HitchQuill's own interface is read only (opening a view is
 		// refused in read-only modes when it is called); never for a sub-agent.
 		if (name === "app_view") return !subagent && appViewToolOffered();
+		// Using the app as the person does: their own chats only, never a worker.
+		if (name === "hitchquill_app") return !subagent && appActionsOffered();
 		// The data tools only read, so a read-only answer may use them; never a
 		// sub-agent, and never a pod (no app to answer).
 		if (APP_DATA_FUNCTIONS.has(name)) return !subagent && appToolsOffered();
@@ -6914,6 +6954,23 @@ export function buildToolRequest(
 				? { schedule: args.schedule }
 				: {}),
 			...scheduledTaskFields(args),
+		});
+	if (name === "hitchquill_app")
+		return ProtocolToolRequest.parse({
+			id,
+			tool: "appAction" as const,
+			action: args.action === "call" ? "call" : "list",
+			...(typeof args.request === "string" && args.request.trim()
+				? { request: args.request.trim() }
+				: {}),
+			...(args.args &&
+			typeof args.args === "object" &&
+			!Array.isArray(args.args)
+				? { args: args.args }
+				: {}),
+			...(typeof args.query === "string" && args.query.trim()
+				? { query: args.query.trim().slice(0, 200) }
+				: {}),
 		});
 	if (APP_DATA_FUNCTIONS.has(name))
 		return ProtocolToolRequest.parse({

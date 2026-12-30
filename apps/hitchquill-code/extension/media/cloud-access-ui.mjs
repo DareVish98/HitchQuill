@@ -188,11 +188,21 @@ export function signinWords(connection, now = new Date()) {
 			label: "Needs you to sign in again",
 			detail:
 				connection.problem ||
-				`${connection.kind === "slack" ? "Slack" : "Databricks"} no longer accepts this sign-in, so tasks that use it stop with a message until you sign in again.`,
+				`${connection.kind === "slack" ? "Slack" : connection.kind === "gitlab" ? "GitLab" : connection.kind === "custom" ? connection.name : "Databricks"} no longer accepts this sign-in, so what uses it stops with a message until you sign in again.`,
 		};
 	const expires = connection.accessExpiresAt
 		? Date.parse(connection.accessExpiresAt)
 		: Number.NaN;
+	if (
+		(connection.kind === "custom" && connection.custom?.auth !== "oauth") ||
+		(connection.kind === "gitlab" && !connection.lastRefreshedAt)
+	)
+		return {
+			tone: "ok",
+			label: "Saved",
+			detail:
+				"HitchQuill keeps the token encrypted and hands it out as you set.",
+		};
 	return {
 		tone: "ok",
 		label: "Signed in",

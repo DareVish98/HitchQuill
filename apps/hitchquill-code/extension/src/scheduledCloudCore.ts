@@ -228,5 +228,8 @@ export function createCloudAccessCore(options: {
 			: {}),
 		defaultHost: () => options.defaultHost().trim(),
 		notify: options.notify,
+		openUrl: async (url) => {
+			await options.openBrowser(url);
+		},
 	});
 }

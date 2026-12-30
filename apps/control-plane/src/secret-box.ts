@@ -187,7 +187,11 @@ export class SecretBox {
 
 /** What a sealed value is bound to. Different purposes never open each other. */
 export function sealAad(
-	purpose: "connection-refresh" | "connection-access" | "task-secret",
+	purpose:
+		| "connection-refresh"
+		| "connection-access"
+		| "connection-client-secret"
+		| "task-secret",
 	tenantId: string,
 	ownerId: string,
 	rowId: string,

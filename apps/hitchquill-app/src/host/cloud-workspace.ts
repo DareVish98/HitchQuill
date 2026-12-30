@@ -149,6 +149,136 @@ export async function gitToken(
 	return typeof body.token === "string" ? body.token : undefined;
 }
 
+/** A sign-in the person defined (Library, Sign-ins), as the team server
+ * gives it to their workspace: never its OAuth client's secret. */
+export type WorkspaceSignin = {
+	name: string;
+	host: string;
+	auth: "bearer" | "basic" | "header" | "oauth";
+	env: string;
+	header?: string;
+	username?: string;
+	token?: string;
+	expiresAt?: string;
+	error?: string;
+};
+
+/** The person's custom sign-ins with current tokens, or [] when the server
+ * has none or can't be reached (a chat still starts without them). */
+export async function workspaceSignins(options: {
+	serverUrl: string;
+	token: string;
+	fetch?: typeof fetch;
+}): Promise<WorkspaceSignin[]> {
+	try {
+		const response = await (options.fetch ?? fetch)(
+			`${options.serverUrl.replace(/\/+$/, "")}/v1/workspace/signins`,
+			{
+				headers: {
+					authorization: `Bearer ${options.token}`,
+					accept: "application/json",
+				},
+				signal: AbortSignal.timeout(15_000),
+			},
+		);
+		if (!response.ok) return [];
+		const body = (await response.json()) as { signins?: unknown };
+		return Array.isArray(body.signins)
+			? (body.signins as WorkspaceSignin[]).filter(
+					(item) =>
+						typeof item?.name === "string" &&
+						typeof item.env === "string" &&
+						/^[A-Z][A-Z0-9_]{1,63}$/.test(item.env),
+				)
+			: [];
+	} catch {
+		return [];
+	}
+}
+
+/** What a chat's commands get: each sign-in's token as the variable it
+ * names (and its user name beside it for basic auth), and a list the agent
+ * is told about (no tokens in it). */
+export function signinEnv(
+	signins: WorkspaceSignin[],
+	binDir?: string,
+	path?: string,
+): Record<string, string> {
+	const env: Record<string, string> = {};
+	for (const item of signins) {
+		if (!item.token) continue;
+		env[item.env] = item.token;
+		if (item.auth === "basic" && item.username)
+			env[`${item.env}_USER`] = item.username;
+	}
+	if (signins.length) {
+		env.HITCHQUILL_SIGNINS = JSON.stringify(
+			signins.map((item) => ({
+				name: item.name,
+				host: item.host,
+				auth: item.auth,
+				env: item.env,
+				...(item.header ? { header: item.header } : {}),
+				...(item.username ? { username: item.username } : {}),
+				...(item.error ? { error: item.error } : {}),
+			})),
+		);
+		if (binDir) env.PATH = path ? `${binDir}:${path}` : binDir;
+	}
+	return env;
+}
+
+/** `hq-signin <name>`: prints a current token for one of the person's
+ * sign-ins, from the team server (an OAuth token renews while a chat runs). */
+export function signinHelperScript(options: {
+	serverUrl: string;
+	tokenFile: string;
+}): string {
+	return `// HitchQuill cloud workspace: a current token for one of your sign-ins.
+import { readFileSync } from "node:fs";
+const name = (process.argv[2] || "").toLowerCase();
+if (!name) { console.error("usage: hq-signin <name>"); process.exit(2); }
+const token = readFileSync(${JSON.stringify(options.tokenFile)}, "utf8").trim();
+const response = await fetch(${JSON.stringify(`${options.serverUrl.replace(/\/+$/, "")}/v1/workspace/signins`)}, {
+	headers: { authorization: "Bearer " + token, accept: "application/json" },
+	signal: AbortSignal.timeout(15000),
+});
+if (!response.ok) { console.error("the team server answered " + response.status); process.exit(1); }
+const found = ((await response.json()).signins || []).find((item) => String(item.name).toLowerCase() === name);
+if (!found) { console.error("no sign-in called " + name + " (add it in Library, Sign-ins)"); process.exit(1); }
+if (!found.token) { console.error(found.error || "this sign-in needs signing in again"); process.exit(1); }
+process.stdout.write(found.token + "\\n");
+`;
+}
+
+/** Writes `hq-signin` where the workspace's chats find it; its folder. */
+export async function setUpSigninHelper(options: {
+	home: string;
+	serverUrl: string;
+	tokenFile: string;
+	execPath?: string;
+}): Promise<string> {
+	const dir = resolve(options.home, ".hitchquill", "bin");
+	await mkdir(dir, { recursive: true });
+	const script = join(dir, "hq-signin.mjs");
+	await writeFile(
+		script,
+		signinHelperScript({
+			serverUrl: options.serverUrl,
+			tokenFile: options.tokenFile,
+		}),
+		{ mode: 0o600 },
+	);
+	const path = join(dir, "hq-signin");
+	await writeFile(
+		path,
+		`#!/bin/sh\nexec ${JSON.stringify(options.execPath ?? process.execPath)} ${JSON.stringify(script)} "$@"\n`,
+		{ mode: 0o700 },
+	);
+	await chmod(path, 0o700);
+	return dir;
+}
+
 export const cloudWorkspaceHandlers: Handlers = {
 	"workspace.addRepository": handler(
 		(input) => ({ url: text(input.url, "url", { max: 2048 }) }),

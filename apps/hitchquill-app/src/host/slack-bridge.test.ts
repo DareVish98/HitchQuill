@@ -17,7 +17,11 @@ function setup(me: Record<string, unknown> = {}) {
 		client: async () => ({
 			getSession: async () => ({
 				messages: [
-					{ role: "user", content: "review it" },
+					{
+						role: "user",
+						content: "review it",
+						metadata: { model: "chat-model" },
+					},
 					{
 						role: "assistant",
 						content: "Looking.",
@@ -208,7 +212,12 @@ describe("HitchQuill in Slack, on this computer", () => {
 		});
 		expect(calls.at(-1)?.body).toEqual({
 			ok: true,
-			result: { sessionId: "s9", title: "fix the build", folder: "web-app" },
+			result: {
+				sessionId: "s9",
+				title: "fix the build",
+				folder: "web-app",
+				path: "/work/web-app",
+			},
 		});
 		expect(
 			done.filter((call) => call.kind === "chat.send").at(-1)?.params,
@@ -275,6 +284,28 @@ describe("HitchQuill in Slack, on this computer", () => {
 		).toMatchObject({
 			kind: "done",
 			answer: "Two issues: the retry never ends.",
+		});
+	});
+
+	it("goes on with a chat its thread names by folder name, on the chat's model", async () => {
+		const { bridge, calls, done } = setup();
+		await bridge.work({
+			id: "c1",
+			kind: "say",
+			input: {
+				folder: "web-app",
+				sessionId: "s1",
+				text: "also check the tests",
+			},
+		});
+		expect(calls.at(-1)?.body).toMatchObject({ ok: true });
+		expect(
+			done.filter((call) => call.kind === "chat.send").at(-1)?.params,
+		).toEqual({
+			folder: "/work/web-app",
+			sessionId: "s1",
+			prompt: "also check the tests",
+			model: "chat-model",
 		});
 	});
 

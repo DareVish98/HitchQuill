@@ -20,6 +20,7 @@ import {
 } from "./scheduled-task-store.js";
 import {
 	closingTextFromLog,
+	messageText,
 	RecentKeys,
 	slackConfigFromEnvironment,
 	verifySlackSignature,
@@ -519,7 +520,8 @@ function harness(options: { slack?: boolean; socket?: boolean } = {}) {
 	const slackCalls: Array<{ method: string; body: Record<string, unknown> }> =
 		[];
 	const state = {
-		thread: [] as Array<{ ts: string; text: string }>,
+		thread: [] as Array<Record<string, unknown>>,
+		threadError: undefined as string | undefined,
 		model: '{"action":"none"}' as string | Error,
 		posted: 0,
 	};
@@ -540,7 +542,17 @@ function harness(options: { slack?: boolean; socket?: boolean } = {}) {
 			answer.user = {
 				profile: { display_name: "Pat", email: "pat@example.test" },
 			};
-		if (method === "conversations.replies") answer.messages = state.thread;
+		if (method === "conversations.replies") {
+			if (state.threadError)
+				return new Response(
+					JSON.stringify({
+						ok: false,
+						error: state.threadError,
+						needed: "groups:history",
+					}),
+				);
+			answer.messages = state.thread;
+		}
 		if (method === "chat.postMessage") {
 			state.posted += 1;
 			answer.ts = `900.${state.posted}`;
@@ -1195,6 +1207,46 @@ describe("HitchQuill in a person's Slack", () => {
 		});
 	});
 
+	it("reads a bot's post in the thread, and says when the thread can't be read", async () => {
+		const h = harness();
+		await link(h);
+		await inbox(h);
+		// A bot's post: no text of its own, the link is in an attachment.
+		h.state.thread = [
+			{
+				ts: "100.1",
+				bot_id: "B1",
+				text: "",
+				attachments: [
+					{
+						pretext: "Approval request: atlas",
+						title: "Read and apply replies",
+						title_link: MR,
+						text: "with pipeline state Running",
+						fallback: "Approval request",
+					},
+				],
+			},
+		];
+		await h.event(
+			"Ev-bt1",
+			mention("is the MR merged?", { thread_ts: "100.1" }),
+		);
+		const [start] = await inbox(h);
+		expect(start?.input.repository).toBe("https://gitlab.example/g/p");
+		const prompt = String(start?.input.prompt);
+		expect(prompt).toContain("Approval request: atlas");
+		expect(prompt).toContain(MR);
+		expect(prompt).toContain("pipeline state Running");
+		// A private channel the app can't read: the chat is told why.
+		h.state.threadError = "missing_scope";
+		await h.event("Ev-bt2", mention("and now?", { thread_ts: "200.1" }));
+		const [next] = await inbox(h);
+		expect(String(next?.input.prompt)).toContain(
+			"could not be read (Slack said: Slack conversations.replies: missing_scope (needs groups:history))",
+		);
+	});
+
 	it("starts where the person chose new chats run", async () => {
 		const h = harness();
 		const me = await link(h);
@@ -1271,6 +1323,61 @@ describe("HitchQuill in a person's Slack", () => {
 			headers: bearer("alice"),
 		});
 		expect(admin.statusCode).toBe(403);
+	});
+});
+
+describe("a message's text", () => {
+	it("keeps text, blocks, attachments and their links, once each", () => {
+		expect(
+			messageText({
+				text: "Heads up",
+				blocks: [
+					{
+						type: "rich_text",
+						elements: [
+							{
+								type: "rich_text_section",
+								elements: [{ type: "text", text: "Heads up" }],
+							},
+						],
+					},
+					{ type: "section", text: { type: "mrkdwn", text: "See below" } },
+					{
+						type: "context",
+						elements: [{ type: "mrkdwn", text: "by <@U2>" }],
+					},
+				],
+				attachments: [
+					{
+						title: "MR 12",
+						title_link: MR,
+						fields: [{ title: "State", value: "open" }],
+						fallback: "MR 12",
+					},
+				],
+			}),
+		).toBe(`Heads up\nSee below\nby <@U2>\n<${MR}|MR 12>\nState: open`);
+		expect(messageText({ attachments: [{ fallback: "Only this" }] })).toBe(
+			"Only this",
+		);
+		expect(
+			messageText({
+				blocks: [
+					{
+						type: "rich_text",
+						elements: [
+							{
+								type: "rich_text_section",
+								elements: [
+									{ type: "text", text: "Look at " },
+									{ type: "link", url: MR, text: "this" },
+								],
+							},
+						],
+					},
+				],
+			}),
+		).toBe(`Look at <${MR}|this>`);
 	});
 });
 

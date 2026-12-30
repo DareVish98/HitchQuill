@@ -452,6 +452,8 @@ export type SlackHub = {
 		text: string;
 		/** The thread's earlier messages, oldest first. */
 		earlier: string[];
+		/** Why the thread could not be read (Slack's error), when it could not. */
+		threadUnread?: string;
 		/** The asker's name, as Slack gives it. */
 		name?: string;
 	}): Promise<void>;
@@ -510,6 +512,7 @@ export function repositoryUrlOf(texts: string[]): string | undefined {
 export function askedPrompt(input: {
 	text: string;
 	earlier: string[];
+	threadUnread?: string;
 	name?: string;
 }): string {
 	const thread = input.earlier
@@ -522,6 +525,12 @@ export function askedPrompt(input: {
 		input.text.trim() || "Look at this thread and help with it.",
 		"",
 		`(Asked in a Slack thread${input.name ? ` by ${input.name}` : ""}. Use the skills and tools you have for it, as you would for any request: for a merge request, the review skill of its repository. Ask before anything that posts, approves, creates or changes something outside this chat. Your last message is posted back in the thread, so end with a short, plain answer.)`,
+		...(input.threadUnread
+			? [
+					"",
+					`The thread's earlier messages could not be read (Slack said: ${input.threadUnread.slice(0, 200)}). If the request needs them, say so in your answer: in a private channel the app needs to be added to the channel, and the Slack app needs the groups:history scope.`,
+				]
+			: []),
 		...(thread
 			? [
 					"",

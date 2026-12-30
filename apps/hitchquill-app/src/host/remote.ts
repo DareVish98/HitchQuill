@@ -238,6 +238,7 @@ export const ALLOWED_REMOTELY: ReadonlySet<string> = new Set([
 	"workspace.list",
 	"workspace.moveChats",
 	"workspace.moveFolder",
+	"workspace.archive",
 	"workspace.pin",
 	"workspace.removeFolder",
 	"workspace.rename",

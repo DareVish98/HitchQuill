@@ -408,6 +408,7 @@ export class Hosts {
 			chats: /** @type {any[]} */ ([]),
 			folders: /** @type {any[]} */ ([]),
 			pinned: /** @type {string[]} */ ([]),
+			archived: /** @type {string[]} */ ([]),
 			connection: "connected",
 			/** @type {string[]} */
 			unreachable: [],
@@ -422,6 +423,8 @@ export class Hosts {
 			out.folders.push(...(answer.folders ?? []));
 			for (const id of answer.pinned ?? [])
 				if (!out.pinned.includes(id)) out.pinned.push(id);
+			for (const id of answer.archived ?? [])
+				if (!out.archived.includes(id)) out.archived.push(id);
 			if (answer.connection === "disconnected" && host === this.primary) {
 				out.connection = "disconnected";
 				if (answer.detail) /** @type {any} */ (out).detail = answer.detail;

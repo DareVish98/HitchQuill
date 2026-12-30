@@ -1378,8 +1378,9 @@ export class LibraryPanel
 				await deps.signins?.addSlack();
 				return;
 			case "signinAddCustom": {
+				const fields = message as unknown as Record<string, unknown>;
 				const text = (key: string) =>
-					typeof message[key] === "string" ? (message[key] as string) : "";
+					typeof fields[key] === "string" ? (fields[key] as string) : "";
 				const auth = text("auth");
 				await deps.signins?.addCustom({
 					name: text("name"),

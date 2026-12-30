@@ -345,6 +345,27 @@ export class SlackBridge {
 		return models.find((model) => model.id && model.id !== "auto")?.id;
 	}
 
+	/** The model a chat's last turn ran on, so a message from Slack goes on
+	 * with it. */
+	private async modelOf(
+		folder: string | undefined,
+		sessionId: string,
+	): Promise<string | undefined> {
+		const client = await this.context.client(folder).catch(() => undefined);
+		const session = (await client
+			?.getSession(sessionId)
+			.catch(() => undefined)) as
+			| { messages?: Array<Record<string, unknown>> }
+			| undefined;
+		for (const message of [...(session?.messages ?? [])].reverse()) {
+			const model = (message.metadata as Record<string, unknown> | undefined)
+				?.model;
+			if (message.role === "user" && typeof model === "string" && model)
+				return model;
+		}
+		return undefined;
+	}
+
 	/** A finished chat's last answer, for a thread it was asked for in. */
 	private async answerOf(
 		folder: string | undefined,
@@ -472,16 +493,26 @@ export class SlackBridge {
 				return { title: chat.title, summary: chat.pending.summary };
 			}
 			case "say": {
+				// The server may know the chat's folder by its name (as a start
+				// reported it), not its path: either finds it here.
+				const named = text("folder")
+					? await this.folderNamed(text("folder"))
+					: undefined;
+				const folders = await this.context.folders();
+				const folder =
+					folders.find((entry) => entry.path === text("folder")) ?? named;
+				const at = folder && !folder.home ? { folder: folder.path } : {};
+				const model =
+					(await this.modelOf(at.folder, text("sessionId"))) ??
+					(await this.startModel());
 				await this.request("chat.send", {
-					...where,
+					...at,
 					sessionId: text("sessionId"),
 					prompt: text("text"),
+					...(model ? { model } : {}),
 				});
 				return {
-					title: await this.titleOf(
-						text("folder") || undefined,
-						text("sessionId"),
-					),
+					title: await this.titleOf(at.folder, text("sessionId")),
 				};
 			}
 			case "start": {
@@ -528,10 +559,20 @@ export class SlackBridge {
 					prompt,
 					...(model ? { model } : {}),
 				});
+				// Named by the model from what was asked and the thread, as a chat
+				// started here is: a few words like "approve it" say little.
+				if (command.input.asked === true)
+					void this.request("chat.autoTitle", {
+						...at,
+						sessionId: session.id,
+						prompt: prompt.slice(0, 20_000),
+					}).catch(() => undefined);
 				return {
 					sessionId: session.id,
 					title,
 					folder: folder.home ? "Personal" : folder.name,
+					// Where it is here, for a later message to the chat.
+					...(folder.home ? {} : { path: folder.path }),
 				};
 			}
 			default:

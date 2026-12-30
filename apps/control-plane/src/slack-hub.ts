@@ -987,7 +987,11 @@ export function registerSlackHub(
 				command.reply,
 				command.kind === "decide" && command.input.requestId
 					? `${label}Couldn't answer from Slack: ${why}. Open HitchQuill to answer it.`
-					: `${slackEscape(where)}: ${why}`,
+					: command.kind === "say"
+						? `Couldn't pass that on to the chat on ${slackEscape(where)}: ${why}.`
+						: command.kind === "start"
+							? `Couldn't start that on ${slackEscape(where)}: ${why}.`
+							: `${slackEscape(where)}: ${why}`,
 			);
 		}
 		const value = result.result ?? {};
@@ -1045,9 +1049,13 @@ export function registerSlackHub(
 						userId: command.userId,
 						sessionId,
 						placeId: command.placeId,
-						...(typeof value.folder === "string"
-							? { folder: value.folder }
-							: {}),
+						// Its path, so a later message finds it; older places
+						// only gave its name.
+						...(typeof value.path === "string"
+							? { folder: value.path }
+							: typeof value.folder === "string"
+								? { folder: value.folder }
+								: {}),
 						...(title ? { title } : {}),
 						channel: command.reply.channel,
 						threadTs: command.reply.threadTs,

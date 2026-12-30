@@ -21472,7 +21472,8 @@ export class AgentServer {
 	): Promise<string> {
 		const late =
 			"The app did not answer in time (it may be closed or busy). Try again, or ask the user.";
-		if (request.action === "list")
+		// A list naming a request means that request: models often ask so.
+		if (request.action === "list" && !request.request)
 			return this.askApp(
 				params,
 				request.id,

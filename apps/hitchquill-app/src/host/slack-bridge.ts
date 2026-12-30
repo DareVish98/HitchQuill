@@ -18,6 +18,7 @@ import {
 	moveChatSession,
 	readChatFolders,
 } from "@shell/chatFolders";
+import { overview } from "./app-actions.js";
 import { chatDefaults } from "./chat.js";
 import { addRepository } from "./cloud-workspace.js";
 import { serverFetch, signedIn } from "./library-server.js";
@@ -299,6 +300,14 @@ export class SlackBridge {
 		return answer.result;
 	}
 
+	/** A DM chat's message with the person's HitchQuill as it is now. */
+	private async withOverview(message: string): Promise<string> {
+		const now = await overview(this.options.handlers, this.context, {}).catch(
+			(error) => `(It could not be read: ${String(error)})`,
+		);
+		return `${message}\n\n[What HitchQuill shows right now, read when this message came in. Answer from this; look further with hitchquill_app.]\n${now.slice(0, 12_000)}`;
+	}
+
 	private async titleOf(folder: string | undefined, sessionId: string) {
 		const key = folder ?? "";
 		const cached = this.titles.get(key);
@@ -513,7 +522,10 @@ export class SlackBridge {
 				await this.request("chat.send", {
 					...at,
 					sessionId: text("sessionId"),
-					prompt: text("text"),
+					prompt:
+						command.input.dmChat === true
+							? await this.withOverview(text("text"))
+							: text("text"),
 					...(model ? { model } : {}),
 				});
 				return {
@@ -550,8 +562,14 @@ export class SlackBridge {
 				if (!folder)
 					throw new Error(`No project here is called “${text("folder")}”`);
 				const at = folder.home ? {} : { folder: folder.path };
-				const prompt = text("prompt");
-				const title = (text("title") || prompt).slice(0, 80);
+				const asked = text("prompt");
+				const title = (text("title") || asked).slice(0, 80);
+				// The person's DM chat: what HitchQuill shows right now comes with
+				// each message, so its answer is the real state, not a guess.
+				const prompt =
+					command.input.keepTitle === true
+						? await this.withOverview(asked)
+						: asked;
 				const session = (await this.request("chat.create", {
 					...at,
 					title,

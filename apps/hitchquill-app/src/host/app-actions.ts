@@ -293,6 +293,9 @@ export function listText(
 	];
 	const needle = query?.toLowerCase();
 	const lines: string[] = [];
+	// The rest by area, names only, unless a query asks for them: the whole
+	// catalogue one per line is too long to read at once.
+	const others = new Map<string, string[]>();
 	for (const name of names) {
 		const kind = kindOf(name);
 		if (kind === "refused") continue;
@@ -301,10 +304,22 @@ export function listText(
 			? `${name} [${kind}] ${described.what}${described.fields ? ` Fields: ${described.fields}.` : ""}`
 			: `${name} [${kind}]`;
 		if (needle && !line.toLowerCase().includes(needle)) continue;
+		if (!needle && !described) {
+			const area = name.split(".")[0] ?? name;
+			others.set(area, [...(others.get(area) ?? []), `${name} [${kind}]`]);
+			continue;
+		}
 		lines.push(line);
 	}
+	if (others.size)
+		lines.push(
+			"",
+			"Everything else, by area (list with a query, such as the area's name, for one area):",
+			...[...others].map(([area, items]) => `${area}: ${items.join(", ")}`),
+		);
 	return [
 		`This chat: sessionId ${chat.sessionId}${chat.folder ? `, folder ${chat.folder}` : " (Personal)"}.`,
+		`What is going on (running, waiting, finished, failed): call with action "call" and request "${OVERVIEW}".`,
 		"Call with action \"call\", request and args. [read] runs at once; [act] asks the user first unless this chat may act freely (raising permissions, quitting, restarting, signing out, admin and remote control always ask). A request named without a description takes the fields the window sends; a call without them says which are missing. Folders: omit for Personal, else the project's folder path. Not listed: answering approvals or questions meant for the user, and typing tokens (sign-ins open in the user's browser instead).",
 		"",
 		...(lines.length ? lines : ["Nothing matches; list without a query."]),
@@ -551,7 +566,9 @@ async function call(
 	return handler.run(handler.check(args) as never, context);
 }
 
-async function overview(
+/** What hitchquill.overview answers: the person's chats, tasks and
+ * orchestrations right now. */
+export async function overview(
 	handlers: Handlers,
 	context: HostContext,
 	args: Record<string, unknown>,

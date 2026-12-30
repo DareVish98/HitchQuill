@@ -13,6 +13,11 @@
  * whether they have.
  */
 import { randomUUID } from "node:crypto";
+import {
+	createChatFolder,
+	moveChatSession,
+	readChatFolders,
+} from "@shell/chatFolders";
 import { chatDefaults } from "./chat.js";
 import { addRepository } from "./cloud-workspace.js";
 import { serverFetch, signedIn } from "./library-server.js";
@@ -559,6 +564,10 @@ export class SlackBridge {
 					prompt,
 					...(model ? { model } : {}),
 				});
+				// Out of the way of the person's own chats: its own folder, whose
+				// chats archive themselves after a quiet week (workspace.ts).
+				if (command.input.asked === true && folder.path)
+					fileSlackChat(folder.path, session.id, this.options.log);
 				// Named by the model from what was asked and the thread, as a chat
 				// started here is: a few words like "approve it" say little.
 				if (command.input.asked === true)
@@ -672,5 +681,29 @@ export class SlackBridge {
 		}).catch((error) =>
 			this.options.log?.(`slack notify: ${(error as Error).message}`),
 		);
+	}
+}
+
+export const SLACK_FOLDER = "From Slack";
+
+/** Files a chat started from Slack in its project's "From Slack" folder,
+ * made the first time. A failure leaves the chat where it is. */
+export function fileSlackChat(
+	root: string,
+	sessionId: string,
+	log?: (message: string) => void,
+): void {
+	try {
+		const layout = readChatFolders(root, true);
+		const existing = layout.folders.find(
+			(item) =>
+				!item.parentId &&
+				item.kind !== "orchestration" &&
+				item.name.trim() === SLACK_FOLDER,
+		);
+		const id = existing?.id ?? createChatFolder(root, SLACK_FOLDER).id;
+		moveChatSession(root, sessionId, id);
+	} catch (error) {
+		log?.(`slack: couldn't file the chat: ${String(error)}`);
 	}
 }

@@ -212,6 +212,7 @@ export class ChatList {
 				chats: [],
 				folders: [],
 				pinned: [],
+				archived: [],
 				connection: "disconnected",
 			};
 			this.data.connection = "disconnected";
@@ -766,6 +767,11 @@ export class ChatList {
 			{
 				label: pinned ? "Unpin" : "Pin to Top",
 				run: () => void this.pin(chat, !pinned),
+			},
+			{
+				label: this.data?.archived?.includes(chat.id) ? "Unarchive" : "Archive",
+				run: () =>
+					void this.archive(chat, !this.data?.archived?.includes(chat.id)),
 			},
 			{ separator: true },
 			{
@@ -1822,10 +1828,23 @@ export class ChatList {
 				.map((id) => items.find((item) => item.id === id))
 				.filter(Boolean);
 			if (pinned.length) this.renderPinned(/** @type {Chat[]} */ (pinned));
-			const rest = items.filter((item) => !data.pinned.includes(item.id));
+			// Archived chats wait in their own fold at the end; one that needs
+			// you, or is open, stays in the list.
+			const archived = new Set(data.archived ?? []);
+			const isArchived = (/** @type {Chat} */ item) =>
+				archived.has(item.id) &&
+				!needsYou(item) &&
+				item.id !== this.hooks.current().sessionId;
+			const rest = items.filter(
+				(item) => !data.pinned.includes(item.id) && !isArchived(item),
+			);
 			if (!items.length && !data.folders.length) this.renderEmpty();
 			if (this.groupBy === "status") this.renderByStatus(rest);
 			else this.renderByCity(rest);
+			const put = items.filter(
+				(item) => !data.pinned.includes(item.id) && isArchived(item),
+			);
+			if (put.length) this.renderArchived(put);
 		}
 		this.drawSelectBar();
 		this.sessions.scrollTop = scrollTop;
@@ -1973,6 +1992,61 @@ export class ChatList {
 				this.makeSession(item, { showFolder: true, showCity: "always" }),
 			);
 		this.tree.append(section);
+	}
+
+	/** Chats out of the list (archived by hand, or quiet for a week in
+	 * From Slack or Scheduled tasks), newest first, folded by default.
+	 * @param {Chat[]} chats */
+	renderArchived(chats) {
+		const section = element("section", "section archived-section");
+		section.setAttribute("aria-label", "Archived");
+		const key = "archived";
+		// Folded unless the person opened it.
+		const open = this.collapsed.has("archived:open");
+		const { header } = this.groupHeader({
+			key,
+			label: "Archived",
+			count: chats.length,
+			icon: { name: "archive", className: "group-icon" },
+			collapsible: false,
+		});
+		const toggle = element(
+			"button",
+			"t-btn t-ghost archived-toggle",
+			open ? "Hide" : "Show",
+		);
+		toggle.type = "button";
+		toggle.dataset.focusKey = "archived-toggle";
+		toggle.setAttribute("aria-expanded", String(open));
+		toggle.addEventListener("click", () => {
+			if (open) this.collapsed.delete("archived:open");
+			else this.collapsed.add("archived:open");
+			this.saveState();
+			this.refocusKey = "archived-toggle";
+			this.render(true);
+		});
+		header.querySelector(".group-trail")?.append(toggle);
+		section.append(header);
+		if (open)
+			for (const item of [...chats].sort(
+				(a, b) => parseTime(b.updatedAt) - parseTime(a.updatedAt),
+			))
+				section.append(this.makeSession(item, { showCity: "always" }));
+		this.tree.append(section);
+	}
+
+	/** @param {Chat} chat @param {boolean} archived */
+	async archive(chat, archived) {
+		await this.context.request("workspace.archive", {
+			sessionId: chat.id,
+			sessionIds: [chat.id],
+			archived,
+		});
+		if (this.data) {
+			const rest = (this.data.archived ?? []).filter((id) => id !== chat.id);
+			this.data.archived = archived ? [...rest, chat.id] : rest;
+		}
+		this.render(true);
 	}
 
 	/** @param {Chat[]} pinned */

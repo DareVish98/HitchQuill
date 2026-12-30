@@ -1192,7 +1192,14 @@ describe("HitchQuill in a person's Slack", () => {
 		expect(String(approval?.body.text)).toContain(
 			"wants your approval to:\n> approve the MR",
 		);
-		// Tagging it again in the thread adds to that chat.
+		// Tagging it again in the thread adds to that chat, with what others
+		// wrote there since its answer.
+		h.state.thread = [
+			{ ts: "100.1", text: `New MR <${MR}>` },
+			{ ts: "100.2", user: "U1", text: "re-review this please" },
+			{ ts: "100.3", user: "UBOT", text: "Two issues: the retry never ends." },
+			{ ts: "100.4", user: "U2", text: "fixed the retry in the last push" },
+		];
 		await h.event(
 			"Ev-ch2",
 			mention("also check the tests", { thread_ts: "100.1" }),
@@ -1205,6 +1212,13 @@ describe("HitchQuill in a person's Slack", () => {
 				text: expect.stringContaining("also check the tests"),
 			},
 		});
+		expect(String(say?.input.text)).toContain(
+			"New in the thread since your last reply",
+		);
+		expect(String(say?.input.text)).toContain(
+			"<@U2>: fixed the retry in the last push",
+		);
+		expect(String(say?.input.text)).not.toContain("Two issues");
 	});
 
 	it("reads a bot's post in the thread, and says when the thread can't be read", async () => {

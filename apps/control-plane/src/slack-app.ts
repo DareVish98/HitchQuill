@@ -381,6 +381,29 @@ export function messageText(message: Record<string, unknown>): string {
 	return parts.join("\n");
 }
 
+/** What the thread got after the app's own last reply, before this
+ * message, each with who wrote it: what a chat that answered there earlier
+ * has not seen. Empty when the app never replied in it. */
+export function sinceLastReply(
+	thread: SlackMessage[],
+	ts: string,
+	botUser: string | undefined,
+): string[] {
+	const before = thread.filter((message) => message.ts !== ts);
+	let last = -1;
+	before.forEach((message, index) => {
+		if (botUser && message.user === botUser) last = index;
+	});
+	if (last < 0) return [];
+	return before
+		.slice(last + 1)
+		.slice(-THREAD_MESSAGES)
+		.filter((message) => message.text.trim())
+		.map((message) =>
+			message.user ? `<@${message.user}>: ${message.text}` : message.text,
+		);
+}
+
 export type SlackMessage = {
 	ts: string;
 	text: string;
@@ -789,6 +812,7 @@ export function registerSlackRoutes(
 					.slice(-THREAD_MESSAGES)
 					.map((message) => message.text)
 					.filter(Boolean),
+				since: sinceLastReply(thread, ts, botUser),
 				...(unread ? { threadUnread: unread } : {}),
 				...(asker.name ? { name: asker.name } : {}),
 			});

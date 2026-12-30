@@ -30,6 +30,12 @@ import { refuseOnComputer } from "./remote.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
 const PINNED = "workspace.pinned";
+const ARCHIVED = "workspace.archived";
+/** Chats started for you (from Slack, or a scheduled task's runs) go out
+ * of the list after this long with nothing new in them. */
+export const AUTO_ARCHIVE_DAYS = 7;
+/** The chat folders whose chats archive themselves. */
+export const AUTO_ARCHIVE_FOLDERS = ["From Slack", "Scheduled tasks"];
 const DISMISSED = "workspace.dismissed";
 const ADDED = "folders";
 /** Chats read per folder; past this the city says there are more. */
@@ -94,9 +100,82 @@ export type WorkspaceList = {
 	chats: WorkspaceChat[];
 	folders: WorkspaceFolder[];
 	pinned: string[];
+	/** Out of the list until something new happens in them. */
+	archived: string[];
 	connection: "connected" | "disconnected";
 	detail?: string;
 };
+
+/** The folders (and their subfolders) whose chats archive themselves. */
+export function autoArchiveFolderIds(
+	folders: Array<{ id: string; name: string; parentId?: string }>,
+): Set<string> {
+	const out = new Set(
+		folders
+			.filter((folder) => AUTO_ARCHIVE_FOLDERS.includes(folder.name.trim()))
+			.map((folder) => folder.id),
+	);
+	let grew = true;
+	while (grew) {
+		grew = false;
+		for (const folder of folders)
+			if (folder.parentId && out.has(folder.parentId) && !out.has(folder.id)) {
+				out.add(folder.id);
+				grew = true;
+			}
+	}
+	return out;
+}
+
+/**
+ * Which chats are archived now: the ones archived at or after their last
+ * activity (something new brings a chat back), and, in the folders chats
+ * started for you go to, the ones quiet for AUTO_ARCHIVE_DAYS that are not
+ * running or waiting on you. Returns the record to keep, and whether it
+ * changed.
+ */
+export function archivedNow(
+	record: Record<string, string>,
+	chats: Array<{
+		id: string;
+		updatedAt: string;
+		status: string;
+		folderId?: string;
+		city: string;
+	}>,
+	autoFolders: Map<string, Set<string>>,
+	now = Date.now(),
+): { record: Record<string, string>; changed: boolean } {
+	const next: Record<string, string> = {};
+	let changed = false;
+	const listed = new Set(chats.map((chat) => chat.id));
+	for (const chat of chats) {
+		const at = record[chat.id];
+		const last = Date.parse(chat.updatedAt) || 0;
+		if (at) {
+			if (Date.parse(at) >= last) next[chat.id] = at;
+			else changed = true;
+			continue;
+		}
+		const quiet = now - last >= AUTO_ARCHIVE_DAYS * 86_400_000;
+		const idle = !["running", "waiting_approval", "needs_input"].includes(
+			chat.status,
+		);
+		if (
+			quiet &&
+			idle &&
+			chat.folderId &&
+			autoFolders.get(chat.city)?.has(chat.folderId)
+		) {
+			next[chat.id] = new Date(now).toISOString();
+			changed = true;
+		}
+	}
+	// A chat that is not listed right now (its computer is off) keeps its mark.
+	for (const [id, at] of Object.entries(record))
+		if (!listed.has(id) && !(id in next)) next[id] = at;
+	return { record: next, changed };
+}
 
 /** A city with the folders the app may use in it. */
 export type CityPlace = {
@@ -548,8 +627,10 @@ async function listWorkspace(
 		chats: [],
 		folders: [],
 		pinned: context.settings.get<string[]>(PINNED) ?? [],
+		archived: [],
 		connection: "connected",
 	};
+	const autoFolders = new Map<string, Set<string>>();
 	const seen = new Set<string>();
 	const perCity = await Promise.all(
 		places.map(async (city) => ({
@@ -635,6 +716,7 @@ async function listWorkspace(
 				});
 			}
 		}
+		autoFolders.set(city.key, autoArchiveFolderIds(layout.folders));
 		for (const folder of layout.folders)
 			if (folder.kind !== "orchestration")
 				out.folders.push({
@@ -656,7 +738,25 @@ async function listWorkspace(
 			...(city.roots.some((root) => added.has(root)) ? { added: true } : {}),
 		});
 	}
+	const archived = archivedNow(
+		context.settings.get<Record<string, string>>(ARCHIVED) ?? {},
+		out.chats,
+		autoFolders,
+	);
+	if (archived.changed)
+		await context.settings.set(ARCHIVED, trimArchived(archived.record));
+	const pinned = new Set(out.pinned);
+	out.archived = Object.keys(archived.record).filter((id) => !pinned.has(id));
 	return out;
+}
+
+/** Keeps the newest marks: a record of chats long deleted stays small. */
+function trimArchived(record: Record<string, string>): Record<string, string> {
+	const entries = Object.entries(record);
+	if (entries.length <= 5000) return record;
+	return Object.fromEntries(
+		entries.sort((a, b) => b[1].localeCompare(a[1])).slice(0, 5000),
+	);
 }
 
 /** The ids of a city's chats, read fresh. */
@@ -784,6 +884,23 @@ export const workspaceHandlers: Handlers = {
 			const next = (pinned ? [sessionId, ...rest] : rest).slice(0, 200);
 			await context.settings.set(PINNED, next);
 			return { pinned: next };
+		},
+	),
+	"workspace.archive": handler(
+		(input) => ({
+			sessionIds: ids(input.sessionIds),
+			archived: flag(input.archived, "archived"),
+		}),
+		async ({ sessionIds, archived }, context) => {
+			const record = {
+				...(context.settings.get<Record<string, string>>(ARCHIVED) ?? {}),
+			};
+			const at = new Date().toISOString();
+			for (const sessionId of sessionIds)
+				if (archived) record[sessionId] = at;
+				else delete record[sessionId];
+			await context.settings.set(ARCHIVED, trimArchived(record));
+			return { archived: Object.keys(record) };
 		},
 	),
 	"workspace.dismissFailure": handler(

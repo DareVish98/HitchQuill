@@ -11,6 +11,7 @@ import { parseCommandList } from "./command-list.js";
 import {
 	accessNote,
 	ConnectionTokens,
+	customEnv,
 	forTask,
 	isDatabricks,
 	isSlack,
@@ -327,6 +328,7 @@ async function run(
 						? { HITCHQUILL_TASK_CONCURRENCY: env.HITCHQUILL_TASK_CONCURRENCY }
 						: {}),
 					...taskEnv,
+					...customEnv(given),
 					...(defaultProfile
 						? { DATABRICKS_CONFIG_PROFILE: defaultProfile }
 						: {}),

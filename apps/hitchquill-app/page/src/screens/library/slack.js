@@ -7,6 +7,8 @@
 
 import { icon } from "@media/icons.mjs";
 import { policyFor, reasonFor } from "../../here.js";
+import { ModelPicker } from "../../model-picker.js";
+import { slackModels } from "./slack-models.js";
 import { whereNote } from "./slack-where.js";
 
 /** @typedef {import("../../context.js").ScreenContext} ScreenContext */
@@ -20,10 +22,29 @@ const NOTIFY = [
 	["scheduled", "A scheduled run failed"],
 ];
 
+/** The element and its ancestors that are scrolled, with how far.
+ * @param {HTMLElement} element @returns {Array<[Element, number]>} */
+function scrollers(element) {
+	/** @type {Array<[Element, number]>} */
+	const found = [];
+	for (
+		let node = /** @type {Element | null} */ (element);
+		node;
+		node =
+			node.parentElement ??
+			/** @type {any} */ (node.getRootNode())?.host ??
+			null
+	)
+		if (node.scrollTop > 0) found.push([node, node.scrollTop]);
+	const page = document.scrollingElement;
+	if (page && page.scrollTop > 0) found.push([page, page.scrollTop]);
+	return found;
+}
+
+// Slack is outside the app, so by default it needs none: the cloud.
 const WHERE = [
-	["computer", "This computer"],
-	["cloud", "Cloud workspace"],
-	["computer-then-cloud", "This computer, or the cloud when it's off"],
+	["cloud", "Cloud workspace (needs no app open)"],
+	["computer", "This computer only"],
 ];
 
 /** An element with attributes, handlers (on…) and children. */
@@ -80,6 +101,10 @@ export class SlackSection {
 	asked = 0;
 	/** Saves wait for the one before. */
 	saving = Promise.resolve();
+	/** @type {Array<{ id: string, label?: string }> | undefined} this computer's models */
+	models = undefined;
+	/** @type {ModelPicker | undefined} */
+	modelPicker = undefined;
 
 	/** @param {{ request: (kind: string, fields?: Record<string, unknown>) => Promise<any>, context?: ScreenContext }} bridge */
 	constructor(bridge) {
@@ -166,10 +191,18 @@ export class SlackSection {
 	async load() {
 		const asked = ++this.asked;
 		try {
-			const state = await this.bridge.request("library.slack.state");
+			const [state, models] = await Promise.all([
+				this.bridge.request("library.slack.state"),
+				this.models
+					? Promise.resolve(this.models)
+					: this.bridge.request("chat.models").catch(() => []),
+			]);
 			if (asked !== this.asked) return;
 			this.state = state;
+			this.models = Array.isArray(models) ? models : [];
 			this.error = undefined;
+			// Each model's efforts asked now, so picking one shows them at once.
+			this.picker().warm();
 		} catch (error) {
 			if (asked !== this.asked) return;
 			this.error = String(error?.message ?? error);
@@ -177,11 +210,12 @@ export class SlackSection {
 		this.draw();
 	}
 
-	/** One request that answers with the new state. @param {string} kind @param {Record<string, unknown>} [fields] */
-	async send(kind, fields = {}) {
+	/** One request that answers with the new state.
+	 * @param {string} kind @param {Record<string, unknown>} [fields] @param {boolean} [quiet] not drawn as busy */
+	async send(kind, fields = {}, quiet = false) {
 		this.busy = true;
 		this.asked++;
-		this.draw();
+		if (!quiet) this.draw();
 		try {
 			const answer = await this.bridge.request(kind, fields);
 			this.error = undefined;
@@ -231,23 +265,69 @@ export class SlackSection {
 		this.draw();
 	}
 
+	/** The chat's own model menu, effort inside it; one for the screen, so
+	 * it stays open (and where it was) across redraws. */
+	picker() {
+		this.modelPicker ??= new ModelPicker({
+			request: (kind, fields) => this.bridge.request(kind, fields),
+			label: "Model for Slack chats",
+			models: () => this.models,
+			filter: slackModels,
+			extras: [{ id: "", label: "Same as new chats" }],
+			defaultEffort: true,
+			onChange: ({ model, effort }) =>
+				void this.save(
+					(p) => {
+						p.model = model;
+						p.effort = effort;
+					},
+					{ quiet: true },
+				),
+		});
+		return this.modelPicker;
+	}
+
+	/** The model and effort chats from Slack run on, in the chat's model
+	 * menu. @param {any} prefs */
+	modelRows(prefs) {
+		const picker = this.picker();
+		picker.set(
+			typeof prefs.model === "string" ? prefs.model : "",
+			typeof prefs.effort === "string" ? prefs.effort : "",
+		);
+		picker.disable(Boolean(this.refused()));
+		return [
+			this.row(
+				"Model for Slack chats",
+				"What chats you start or message from Slack run on, and how hard the model thinks.",
+				picker.element,
+			),
+		];
+	}
+
 	/** Saves the whole settings with one change in it, one save at a time.
-	 * @param {(prefs: any) => void} change */
-	save(change) {
+	 * Quiet: the control already shows the change, so the page is only
+	 * drawn again if the save is refused.
+	 * @param {(prefs: any) => void} change @param {{ quiet?: boolean }} [how] */
+	save(change, how = {}) {
 		if (!this.state?.prefs) return;
 		// Shown at once; the server's answer is drawn when it comes.
 		const shown = structuredClone(this.state.prefs);
 		change(shown);
 		this.state = { ...this.state, prefs: shown };
-		this.draw();
+		if (!how.quiet) this.draw();
 		this.saving = this.saving.then(async () => {
 			if (!this.state?.prefs) return;
 			const prefs = structuredClone(this.state.prefs);
 			change(prefs);
-			const next = await this.send("library.slack.setPrefs", { prefs });
+			const next = await this.send(
+				"library.slack.setPrefs",
+				{ prefs },
+				how.quiet,
+			);
 			if (next) {
 				this.state = next;
-				this.draw();
+				if (!how.quiet) this.draw();
 			} else {
 				// Refused: show what the server holds, with the error.
 				const error = this.error;
@@ -262,6 +342,8 @@ export class SlackSection {
 		if (!this.active) return;
 		const focused = /** @type {HTMLElement | null} */ (document.activeElement);
 		const key = this.pane.contains(focused) ? focused?.dataset.key : undefined;
+		// Emptied for a moment, the page would shrink and scroll to the top.
+		const scrolled = scrollers(this.pane);
 		this.pane.replaceChildren(
 			h(
 				"header",
@@ -294,6 +376,7 @@ export class SlackSection {
 				this.body(),
 			),
 		);
+		for (const [element, top] of scrolled) element.scrollTop = top;
 		if (key)
 			[...this.pane.querySelectorAll("[data-key]")]
 				.find((element) => element.dataset.key === key)
@@ -661,15 +744,16 @@ export class SlackSection {
 				{ class: "hq-slack-examples lib-row-sub" },
 				examples.map((text) => h("li", { text })),
 			),
+			...this.modelRows(prefs),
 			policy.startChats
 				? this.row(
-						"New chats run on",
+						"Chats from Slack run on",
 						whereNote(prefs, this.refused()),
 						h(
 							"select",
 							{
 								class: "lib-input lib-auto-select",
-								"aria-label": "New chats run on",
+								"aria-label": "Chats from Slack run on",
 								"data-key": "slack-where",
 								disabled: Boolean(whereNote(prefs, this.refused())),
 								onchange: (event) => {

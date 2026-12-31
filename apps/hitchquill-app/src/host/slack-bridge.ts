@@ -13,6 +13,16 @@
  * whether they have.
  */
 import { randomUUID } from "node:crypto";
+import {
+	createChatFolder,
+	moveChatSession,
+	readChatFolders,
+} from "@shell/chatFolders";
+import { overview } from "./app-actions.js";
+
+/** The file a DM chat's messages carry: HitchQuill as it is right then. */
+const OVERVIEW_FILE = "HitchQuill right now.md";
+
 import { chatDefaults } from "./chat.js";
 import { addRepository } from "./cloud-workspace.js";
 import { serverFetch, signedIn } from "./library-server.js";
@@ -27,6 +37,10 @@ type Me = {
 		approvals?: boolean;
 		remoteControl?: boolean;
 		notify?: Record<string, boolean>;
+		/** The model chats from Slack run on ("" or none: as new chats). */
+		model?: string;
+		/** Their effort, when the model takes one ("" or none: its own). */
+		effort?: string;
 	};
 };
 
@@ -54,6 +68,13 @@ const INBOX_WAIT_SECONDS = 10;
 /** Less than this for an empty inbox means the server did not wait. */
 const MIN_WAIT_MS = 5_000;
 const RETRY_MS = 30_000;
+/** After the server could not be asked about Slack (a blip, a sign-in being
+ * renewed): asked again soon, not in CHECK_MS, which is longer than a
+ * message from Slack waits (the server's SLACK_COMMAND_SECONDS). */
+const STATE_RETRY_MS = 5_000;
+/** How long one request from Slack may take here before it is answered as
+ * failed, under the 90 s the server waits for it. */
+const WORK_MS = 70_000;
 
 /** What a chat event says in Slack, or nothing for events it doesn't tell. */
 export function slackNotice(event: Record<string, unknown>):
@@ -143,6 +164,11 @@ export type SlackBridgeOptions = {
 export class SlackBridge {
 	private me: Me | undefined;
 	private checkedAt = 0;
+	/** The last look at the Slack settings failed (not: not linked). */
+	private stateFailed = false;
+	/** Requests from Slack being done now: each on its own, so one that is
+	 * slow does not hold up the next. */
+	private readonly working = new Set<Promise<void>>();
 	private stopped = false;
 	private looping = false;
 	private readonly running = new Map<string, Running>();
@@ -202,11 +228,18 @@ export class SlackBridge {
 		try {
 			if (!this.options.fetch && !(await signedIn(this.context))) {
 				this.me = undefined;
+				this.stateFailed = false;
 				return undefined;
 			}
 			this.me = await this.call<Me>("/v1/slack/me");
-		} catch {
+			this.stateFailed = false;
+		} catch (error) {
+			if (!this.stateFailed)
+				this.options.log?.(`slack settings: ${(error as Error).message}`);
 			this.me = undefined;
+			this.stateFailed = true;
+			// Looked at again on the next turn of the loop.
+			this.checkedAt = 0;
 		}
 		return this.me;
 	}
@@ -237,7 +270,7 @@ export class SlackBridge {
 				((me.policy?.approvals && me.prefs?.approvals) ||
 					(me.policy?.remoteControl && me.prefs?.remoteControl));
 			if (!wanted) {
-				await this.sleep(CHECK_MS);
+				await this.sleep(this.stateFailed ? STATE_RETRY_MS : CHECK_MS);
 				continue;
 			}
 			const asked = Date.now();
@@ -252,7 +285,12 @@ export class SlackBridge {
 						timeoutMs: 30_000,
 					},
 				);
-				for (const command of commands ?? []) await this.work(command);
+				for (const command of commands ?? []) {
+					const doing = this.work(command).finally(() =>
+						this.working.delete(doing),
+					);
+					this.working.add(doing);
+				}
 				// The server waits for something to do; one that answers an empty
 				// inbox at once must not be asked again straight away.
 				if (!commands?.length && Date.now() - asked < MIN_WAIT_MS)
@@ -271,11 +309,35 @@ export class SlackBridge {
 			result?: Record<string, unknown>;
 			error?: string;
 		};
+		const started = Date.now();
+		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
-			answer = { ok: true, result: await this.run(command) };
+			const tooLong = new Promise<never>((_, reject) => {
+				timer = setTimeout(
+					() =>
+						reject(
+							new Error(
+								"HitchQuill on this computer took too long with this. Try again in a moment.",
+							),
+						),
+					WORK_MS,
+				);
+				timer.unref?.();
+			});
+			answer = {
+				ok: true,
+				result: await Promise.race([this.run(command), tooLong]),
+			};
 		} catch (error) {
 			answer = { ok: false, error: (error as Error).message.slice(0, 900) };
+		} finally {
+			if (timer) clearTimeout(timer);
 		}
+		const took = Date.now() - started;
+		if (!answer.ok || took > 10_000)
+			this.options.log?.(
+				`slack ${command.kind}: ${answer.ok ? "done" : `failed: ${answer.error}`} in ${Math.round(took / 1000)}s`,
+			);
 		await this.call(`/v1/slack/inbox/${command.id}`, {
 			method: "POST",
 			body: answer,
@@ -292,6 +354,32 @@ export class SlackBridge {
 		);
 		if (!answer.ok) throw new Error(answer.error);
 		return answer.result;
+	}
+
+	/** The person's HitchQuill as it is now, attached to a DM chat's message
+	 * as a file: the message stays what they wrote. */
+	private async overviewFile(
+		instructions = "",
+		self?: string,
+	): Promise<Array<{ name: string; content: string }>> {
+		const now = await overview(
+			this.options.handlers,
+			this.context,
+			{},
+			self,
+		).catch((error) => `(It could not be read: ${String(error)})`);
+		return [
+			{
+				name: OVERVIEW_FILE,
+				content: [
+					instructions.trim().slice(0, 4_000),
+					"What HitchQuill shows right now, read when this message came in. Answer from this; look further with hitchquill_app.",
+					now.slice(0, 12_000),
+				]
+					.filter(Boolean)
+					.join("\n\n"),
+			},
+		];
 	}
 
 	private async titleOf(folder: string | undefined, sessionId: string) {
@@ -336,6 +424,21 @@ export class SlackBridge {
 	/** The model a chat started from Slack runs on: the person's default, or
 	 * the provider's first model. Without one the daemon asks for a model
 	 * called "default", which no provider has. */
+	/** The model and effort Library → Slack chose for chats from Slack, when
+	 * this computer has that model. */
+	private async slackChoice(): Promise<{ model?: string; effort?: string }> {
+		// Fresh: a model just picked in Library applies to the next message.
+		const prefs = (await this.state(true))?.prefs;
+		const model = prefs?.model?.trim();
+		if (!model) return {};
+		const models = (await this.request("chat.models", {}).catch(
+			() => [],
+		)) as Array<{ id?: string }>;
+		if (!models.some((entry) => entry.id === model)) return {};
+		const effort = prefs?.effort?.trim();
+		return { model, ...(effort && model !== "auto" ? { effort } : {}) };
+	}
+
 	private async startModel(): Promise<string | undefined> {
 		const saved = chatDefaults(this.context).model;
 		if (saved) return saved;
@@ -343,6 +446,27 @@ export class SlackBridge {
 			() => [],
 		)) as Array<{ id?: string }>;
 		return models.find((model) => model.id && model.id !== "auto")?.id;
+	}
+
+	/** The model a chat's last turn ran on, so a message from Slack goes on
+	 * with it. */
+	private async modelOf(
+		folder: string | undefined,
+		sessionId: string,
+	): Promise<string | undefined> {
+		const client = await this.context.client(folder).catch(() => undefined);
+		const session = (await client
+			?.getSession(sessionId)
+			.catch(() => undefined)) as
+			| { messages?: Array<Record<string, unknown>> }
+			| undefined;
+		for (const message of [...(session?.messages ?? [])].reverse()) {
+			const model = (message.metadata as Record<string, unknown> | undefined)
+				?.model;
+			if (message.role === "user" && typeof model === "string" && model)
+				return model;
+		}
+		return undefined;
 	}
 
 	/** A finished chat's last answer, for a thread it was asked for in. */
@@ -472,16 +596,32 @@ export class SlackBridge {
 				return { title: chat.title, summary: chat.pending.summary };
 			}
 			case "say": {
+				// The server may know the chat's folder by its name (as a start
+				// reported it), not its path: either finds it here.
+				const named = text("folder")
+					? await this.folderNamed(text("folder"))
+					: undefined;
+				const folders = await this.context.folders();
+				const folder =
+					folders.find((entry) => entry.path === text("folder")) ?? named;
+				const at = folder && !folder.home ? { folder: folder.path } : {};
+				const chosen = await this.slackChoice();
+				const model =
+					chosen.model ??
+					(await this.modelOf(at.folder, text("sessionId"))) ??
+					(await this.startModel());
 				await this.request("chat.send", {
-					...where,
+					...at,
 					sessionId: text("sessionId"),
 					prompt: text("text"),
+					...(command.input.dmChat === true
+						? { files: await this.overviewFile("", text("sessionId")) }
+						: {}),
+					...(model ? { model } : {}),
+					...(chosen.effort ? { effort: chosen.effort } : {}),
 				});
 				return {
-					title: await this.titleOf(
-						text("folder") || undefined,
-						text("sessionId"),
-					),
+					title: await this.titleOf(at.folder, text("sessionId")),
 				};
 			}
 			case "start": {
@@ -516,22 +656,46 @@ export class SlackBridge {
 				const at = folder.home ? {} : { folder: folder.path };
 				const prompt = text("prompt");
 				const title = (text("title") || prompt).slice(0, 80);
+				// The person's DM chat: what HitchQuill shows right now comes with
+				// each message, so its answer is the real state, not a guess.
+				const files =
+					command.input.keepTitle === true
+						? await this.overviewFile(text("instructions"))
+						: [];
 				const session = (await this.request("chat.create", {
 					...at,
 					title,
 				})) as { id?: string };
 				if (!session?.id) throw new Error("The chat couldn't be made");
-				const model = await this.startModel();
+				const chosen = await this.slackChoice();
+				const model = chosen.model ?? (await this.startModel());
 				await this.request("chat.send", {
 					...at,
 					sessionId: session.id,
 					prompt,
+					...(files.length ? { files } : {}),
 					...(model ? { model } : {}),
+					...(chosen.effort ? { effort: chosen.effort } : {}),
 				});
+				// Out of the way of the person's own chats: its own folder, whose
+				// chats archive themselves an hour after a conversation goes quiet (workspace.ts).
+				if (command.input.asked === true && folder.path)
+					fileSlackChat(folder.path, session.id, this.options.log);
+				// Named by the model from what was asked and the thread, as a chat
+				// started here is: a few words like "approve it" say little.
+				// The person's own chat in their DMs keeps the name it was given.
+				if (command.input.asked === true && command.input.keepTitle !== true)
+					void this.request("chat.autoTitle", {
+						...at,
+						sessionId: session.id,
+						prompt: prompt.slice(0, 20_000),
+					}).catch(() => undefined);
 				return {
 					sessionId: session.id,
 					title,
 					folder: folder.home ? "Personal" : folder.name,
+					// Where it is here, for a later message to the chat.
+					...(folder.home ? {} : { path: folder.path }),
 				};
 			}
 			default:
@@ -631,5 +795,29 @@ export class SlackBridge {
 		}).catch((error) =>
 			this.options.log?.(`slack notify: ${(error as Error).message}`),
 		);
+	}
+}
+
+export const SLACK_FOLDER = "From Slack";
+
+/** Files a chat started from Slack in its project's "From Slack" folder,
+ * made the first time. A failure leaves the chat where it is. */
+export function fileSlackChat(
+	root: string,
+	sessionId: string,
+	log?: (message: string) => void,
+): void {
+	try {
+		const layout = readChatFolders(root, true);
+		const existing = layout.folders.find(
+			(item) =>
+				!item.parentId &&
+				item.kind !== "orchestration" &&
+				item.name.trim() === SLACK_FOLDER,
+		);
+		const id = existing?.id ?? createChatFolder(root, SLACK_FOLDER).id;
+		moveChatSession(root, sessionId, id);
+	} catch (error) {
+		log?.(`slack: couldn't file the chat: ${String(error)}`);
 	}
 }

@@ -20,6 +20,7 @@ import {
 } from "./scheduled-task-store.js";
 import {
 	closingTextFromLog,
+	messageText,
 	RecentKeys,
 	slackConfigFromEnvironment,
 	verifySlackSignature,
@@ -519,9 +520,11 @@ function harness(options: { slack?: boolean; socket?: boolean } = {}) {
 	const slackCalls: Array<{ method: string; body: Record<string, unknown> }> =
 		[];
 	const state = {
-		thread: [] as Array<{ ts: string; text: string }>,
+		thread: [] as Array<Record<string, unknown>>,
+		threadError: undefined as string | undefined,
 		model: '{"action":"none"}' as string | Error,
 		posted: 0,
+		eyes: new Set<string>(),
 	};
 	const slackFetch = (async (
 		input: string | URL | Request,
@@ -536,11 +539,31 @@ function harness(options: { slack?: boolean; socket?: boolean } = {}) {
 		slackCalls.push({ method, body });
 		const answer: Record<string, unknown> = { ok: true };
 		if (method === "auth.test") answer.user_id = "UBOT";
+		// Reactions as Slack keeps them: on a message, listed with it.
+		if (method === "reactions.add") state.eyes.add(String(body.timestamp));
+		if (method === "reactions.remove")
+			state.eyes.delete(String(body.timestamp));
+		if (method === "conversations.history")
+			answer.messages = [...state.eyes].map((ts) => ({
+				ts,
+				text: "",
+				reactions: [{ name: "eyes", users: ["UBOT"], count: 1 }],
+			}));
 		if (method === "users.info")
 			answer.user = {
 				profile: { display_name: "Pat", email: "pat@example.test" },
 			};
-		if (method === "conversations.replies") answer.messages = state.thread;
+		if (method === "conversations.replies") {
+			if (state.threadError)
+				return new Response(
+					JSON.stringify({
+						ok: false,
+						error: state.threadError,
+						needed: "groups:history",
+					}),
+				);
+			answer.messages = state.thread;
+		}
 		if (method === "chat.postMessage") {
 			state.posted += 1;
 			answer.ts = `900.${state.posted}`;
@@ -857,7 +880,8 @@ describe("the Slack routes", () => {
 
 describe("HitchQuill in a person's Slack", () => {
 	const PLACE = { placeId: "mac-1", name: "Mac", kind: "computer" };
-	const link = async (h: ReturnType<typeof harness>) => {
+	/** Linked, with "Use HitchQuill from Slack" on unless `on` is false. */
+	const link = async (h: ReturnType<typeof harness>, on = true) => {
 		const asked = await h.app.inject({
 			method: "POST",
 			url: "/v1/slack/link",
@@ -891,7 +915,15 @@ describe("HitchQuill in a person's Slack", () => {
 			available: true,
 			linked: { slackUserId: "U1", name: "Alice" },
 		});
-		return right.json() as { prefs: Record<string, unknown> };
+		const linked = right.json() as { prefs: Record<string, unknown> };
+		if (!on) return linked;
+		const saved = await h.app.inject({
+			method: "PUT",
+			url: "/v1/slack/prefs",
+			headers: bearer("alice"),
+			payload: { prefs: { ...linked.prefs, remoteControl: true } },
+		});
+		return { prefs: saved.json().prefs as Record<string, unknown> };
 	};
 	const inbox = async (h: ReturnType<typeof harness>) => {
 		const response = await h.app.inject({
@@ -1010,7 +1042,7 @@ describe("HitchQuill in a person's Slack", () => {
 
 	it("answers what's running from a DM, and says when the computer is away", async () => {
 		const h = harness();
-		const me = await link(h);
+		const me = await link(h, false);
 		const dm = (ts: string, text: string, threadTs?: string) =>
 			h.event(`Ev-${ts}`, {
 				type: "message",
@@ -1123,6 +1155,159 @@ describe("HitchQuill in a person's Slack", () => {
 		);
 	});
 
+	it("talks with one ongoing chat in the person's DMs, and answers there", async () => {
+		const h = harness();
+		await link(h);
+		await inbox(h); // the computer is there
+		const dm = (ts: string, text: string) =>
+			h.event(`Ev-${ts}`, {
+				type: "message",
+				channel_type: "im",
+				user: "U1",
+				channel: "D1",
+				ts,
+				text,
+			});
+		await dm("300.1", "how's it going with everything?");
+		const [start] = await inbox(h);
+		expect(start).toMatchObject({
+			kind: "start",
+			input: {
+				folder: "personal",
+				title: "HitchQuill in Slack",
+				keepTitle: true,
+				asked: true,
+			},
+		});
+		// The message is what they wrote; what the chat is for goes beside it.
+		expect(start?.input.prompt).toBe("how's it going with everything?");
+		expect(String(start?.input.instructions)).toContain("hitchquill.overview");
+		await answer(h, String(start?.id), {
+			ok: true,
+			result: { sessionId: "s9", title: "HitchQuill in Slack", folder: "p" },
+		});
+		// Its answer goes in the DM itself, not in a thread.
+		await notify(h, {
+			sessionId: "s9",
+			title: "HitchQuill in Slack",
+			answer: "Two chats are running; the docs one finished.",
+		});
+		const done = h.posts().at(-1);
+		expect(done?.body.channel).toBe("D1");
+		expect(done?.body.thread_ts).toBeUndefined();
+		expect(String(done?.body.text)).toContain("the docs one finished");
+		// The next DM goes to the same chat, with no "Sent to" reply.
+		const before = h.posts().length;
+		await dm("300.2", "rename the docs one to Docs");
+		const [say] = await inbox(h);
+		expect(say).toMatchObject({
+			kind: "say",
+			input: { sessionId: "s9", text: "rename the docs one to Docs" },
+		});
+		// 👀 on the message once the computer has it: HitchQuill is on it.
+		expect(
+			h.slackCalls.some(
+				(call) =>
+					call.method === "reactions.add" &&
+					(call.body as { timestamp?: string }).timestamp === "300.2",
+			),
+		).toBe(true);
+		await answer(h, String(say?.id), { ok: true, result: {} });
+		expect(h.posts()).toHaveLength(before);
+		// Answered: the 👀 comes off.
+		await notify(h, {
+			sessionId: "s9",
+			title: "HitchQuill in Slack",
+			answer: "Renamed it to Docs.",
+		});
+		expect(
+			h.slackCalls.some(
+				(call) =>
+					call.method === "reactions.remove" &&
+					(call.body as { timestamp?: string }).timestamp === "300.2",
+			),
+		).toBe(true);
+		// The chat is gone: a new one takes the message.
+		await dm("300.3", "and what failed?");
+		const [lost] = await inbox(h);
+		await answer(h, String(lost?.id), { ok: false, error: "no such chat" });
+		const [again] = await inbox(h);
+		expect(again).toMatchObject({
+			kind: "start",
+			input: { title: "HitchQuill in Slack", keepTitle: true },
+		});
+		expect(again?.input.prompt).toBe("and what failed?");
+		expect(String(again?.input.instructions)).toContain("hitchquill_app");
+
+		await answer(h, String(again?.id), {
+			ok: true,
+			result: { sessionId: "s10", title: "HitchQuill in Slack", folder: "p" },
+		});
+		// The computer goes away: the next DM says so at once, not 90 s later.
+		h.advance(61_000);
+		const queued = h.posts().length;
+		await dm("300.4", "still there?");
+		expect(String(h.posts().at(queued)?.body.text)).toContain("isn't open");
+		// Nothing was left waiting for it.
+		expect(await inbox(h)).toEqual([]);
+	});
+
+	it("goes on with a DM chat in the cloud workspace when the computer is off", async () => {
+		const h = harness();
+		await link(h);
+		await inbox(h); // the computer is there
+		const dm = (ts: string, text: string) =>
+			h.event(`Ev-${ts}`, {
+				type: "message",
+				channel_type: "im",
+				user: "U1",
+				channel: "D1",
+				ts,
+				text,
+			});
+		await dm("400.1", "tell me about my day");
+		const [start] = await inbox(h);
+		expect(start?.kind).toBe("start");
+		const answered = await answer(h, String(start?.id), {
+			ok: true,
+			result: { sessionId: "s9", title: "HitchQuill in Slack", folder: "p" },
+		});
+		await notify(h, {
+			sessionId: "s9",
+			title: "HitchQuill in Slack",
+			answer: "Nothing is running.",
+		});
+		expect(answered.statusCode, answered.body).toBe(200);
+		// The computer goes away; the cloud workspace is there.
+		h.advance(61_000);
+		const cloudInbox = () =>
+			h.app
+				.inject({
+					method: "POST",
+					url: "/v1/slack/inbox",
+					headers: bearer("alice"),
+					payload: {
+						placeId: "cloud-1",
+						name: "Cloud workspace",
+						kind: "cloud",
+						waitSeconds: 0,
+					},
+				})
+				.then(
+					(response) =>
+						response.json().commands as Array<{
+							kind: string;
+							input: Record<string, unknown>;
+						}>,
+				);
+		await cloudInbox();
+		await dm("400.2", "and now?");
+		// The same chat, with what it knew: the cloud has it under the same id.
+		expect(await cloudInbox()).toMatchObject([
+			{ kind: "say", input: { sessionId: "s9", text: "and now?" } },
+		]);
+	});
+
 	it("does what a linked person asks in a channel, as their own HitchQuill", async () => {
 		const h = harness();
 		await link(h);
@@ -1180,7 +1365,14 @@ describe("HitchQuill in a person's Slack", () => {
 		expect(String(approval?.body.text)).toContain(
 			"wants your approval to:\n> approve the MR",
 		);
-		// Tagging it again in the thread adds to that chat.
+		// Tagging it again in the thread adds to that chat, with what others
+		// wrote there since its answer.
+		h.state.thread = [
+			{ ts: "100.1", text: `New MR <${MR}>` },
+			{ ts: "100.2", user: "U1", text: "re-review this please" },
+			{ ts: "100.3", user: "UBOT", text: "Two issues: the retry never ends." },
+			{ ts: "100.4", user: "U2", text: "fixed the retry in the last push" },
+		];
 		await h.event(
 			"Ev-ch2",
 			mention("also check the tests", { thread_ts: "100.1" }),
@@ -1193,21 +1385,125 @@ describe("HitchQuill in a person's Slack", () => {
 				text: expect.stringContaining("also check the tests"),
 			},
 		});
+		expect(String(say?.input.text)).toContain(
+			"New in the thread since your last reply",
+		);
+		expect(String(say?.input.text)).toContain(
+			"<@U2>: fixed the retry in the last push",
+		);
+		expect(String(say?.input.text)).not.toContain("Two issues");
 	});
 
-	it("starts where the person chose new chats run", async () => {
+	it("reads a bot's post in the thread, and says when the thread can't be read", async () => {
+		const h = harness();
+		await link(h);
+		await inbox(h);
+		// A bot's post: no text of its own, the link is in an attachment.
+		h.state.thread = [
+			{
+				ts: "100.1",
+				bot_id: "B1",
+				text: "",
+				attachments: [
+					{
+						pretext: "Approval request: atlas",
+						title: "Read and apply replies",
+						title_link: MR,
+						text: "with pipeline state Running",
+						fallback: "Approval request",
+					},
+				],
+			},
+		];
+		await h.event(
+			"Ev-bt1",
+			mention("is the MR merged?", { thread_ts: "100.1" }),
+		);
+		const [start] = await inbox(h);
+		expect(start?.input.repository).toBe("https://gitlab.example/g/p");
+		const prompt = String(start?.input.prompt);
+		expect(prompt).toContain("Approval request: atlas");
+		expect(prompt).toContain(MR);
+		expect(prompt).toContain("pipeline state Running");
+		// A private channel the app can't read: the chat is told why.
+		h.state.threadError = "missing_scope";
+		await h.event("Ev-bt2", mention("and now?", { thread_ts: "200.1" }));
+		const [next] = await inbox(h);
+		expect(String(next?.input.prompt)).toContain(
+			"could not be read (Slack said: Slack conversations.replies: missing_scope (needs groups:history))",
+		);
+	});
+
+	it("does nothing asked in a DM or a tag while Use HitchQuill from Slack is off", async () => {
+		const h = harness();
+		await link(h, false);
+		await inbox(h); // the computer is there
+		await h.event("Ev-off1", {
+			type: "message",
+			channel_type: "im",
+			user: "U1",
+			channel: "D1",
+			ts: "500.1",
+			text: "tell me about my day",
+		});
+		await h.event("Ev-off2", mention("summarise this thread"));
+		expect(await inbox(h)).toEqual([]);
+		expect(String(h.posts().at(-1)?.body.text)).toContain(
+			"Use HitchQuill from Slack",
+		);
+	});
+
+	it("starts new chats from Slack in the cloud workspace, the computer only when chosen", async () => {
 		const h = harness();
 		const me = await link(h);
+		// The usual: the cloud, the old default read as it.
+		expect(me.prefs.startWhere).toBe("cloud");
+		expect(
+			(
+				await h.app.inject({
+					method: "PUT",
+					url: "/v1/slack/prefs",
+					headers: bearer("alice"),
+					payload: {
+						prefs: { ...me.prefs, startWhere: "computer-then-cloud" },
+					},
+				})
+			).json().prefs.startWhere,
+		).toBe("cloud");
 		await inbox(h); // the computer is there
-		await h.app.inject({
-			method: "PUT",
-			url: "/v1/slack/prefs",
-			headers: bearer("alice"),
-			payload: { prefs: { ...me.prefs, startWhere: "cloud" } },
-		});
+		const cloudInbox = () =>
+			h.app
+				.inject({
+					method: "POST",
+					url: "/v1/slack/inbox",
+					headers: bearer("alice"),
+					payload: {
+						placeId: "cloud-1",
+						name: "Cloud workspace",
+						kind: "cloud",
+						waitSeconds: 0,
+					},
+				})
+				.then(
+					(response) =>
+						response.json().commands as Array<{
+							kind: string;
+							input: Record<string, unknown>;
+						}>,
+				);
+		// No cloud workspace yet (never opened in the browser): the open
+		// computer rather than nothing.
+		await h.event("Ev-w0", mention("summarise this thread"));
+		expect((await inbox(h))[0]?.kind).toBe("start");
+		// With one, the cloud, though the computer is open.
+		await cloudInbox();
 		await h.event("Ev-w1", mention("summarise this thread"));
 		expect(await inbox(h)).toEqual([]);
-		expect(String(h.posts().at(-1)?.body.text)).toContain("open HitchQuill");
+		expect((await cloudInbox())[0]).toMatchObject({
+			kind: "start",
+			input: { asked: true },
+		});
+		// Chosen: the computer.
 		await h.app.inject({
 			method: "PUT",
 			url: "/v1/slack/prefs",
@@ -1215,8 +1511,34 @@ describe("HitchQuill in a person's Slack", () => {
 			payload: { prefs: { ...me.prefs, startWhere: "computer" } },
 		});
 		await h.event("Ev-w2", mention("summarise this thread"));
+		expect(await cloudInbox()).toEqual([]);
 		const [start] = await inbox(h);
 		expect(start).toMatchObject({ kind: "start", input: { asked: true } });
+	});
+
+	it("keeps the model and effort chosen for Slack chats", async () => {
+		const h = harness();
+		const me = await link(h);
+		expect(me.prefs).toMatchObject({ model: "", effort: "" });
+		const saved = await h.app.inject({
+			method: "PUT",
+			url: "/v1/slack/prefs",
+			headers: bearer("alice"),
+			payload: {
+				prefs: { ...me.prefs, model: "big-model", effort: "high" },
+			},
+		});
+		expect(saved.json().prefs).toMatchObject({
+			model: "big-model",
+			effort: "high",
+		});
+		const bad = await h.app.inject({
+			method: "PUT",
+			url: "/v1/slack/prefs",
+			headers: bearer("alice"),
+			payload: { prefs: { ...me.prefs, effort: "huge" } },
+		});
+		expect(bad.statusCode).toBe(400);
 	});
 
 	it("asks someone who hasn't linked Slack to link it first", async () => {
@@ -1271,6 +1593,61 @@ describe("HitchQuill in a person's Slack", () => {
 			headers: bearer("alice"),
 		});
 		expect(admin.statusCode).toBe(403);
+	});
+});
+
+describe("a message's text", () => {
+	it("keeps text, blocks, attachments and their links, once each", () => {
+		expect(
+			messageText({
+				text: "Heads up",
+				blocks: [
+					{
+						type: "rich_text",
+						elements: [
+							{
+								type: "rich_text_section",
+								elements: [{ type: "text", text: "Heads up" }],
+							},
+						],
+					},
+					{ type: "section", text: { type: "mrkdwn", text: "See below" } },
+					{
+						type: "context",
+						elements: [{ type: "mrkdwn", text: "by <@U2>" }],
+					},
+				],
+				attachments: [
+					{
+						title: "MR 12",
+						title_link: MR,
+						fields: [{ title: "State", value: "open" }],
+						fallback: "MR 12",
+					},
+				],
+			}),
+		).toBe(`Heads up\nSee below\nby <@U2>\n<${MR}|MR 12>\nState: open`);
+		expect(messageText({ attachments: [{ fallback: "Only this" }] })).toBe(
+			"Only this",
+		);
+		expect(
+			messageText({
+				blocks: [
+					{
+						type: "rich_text",
+						elements: [
+							{
+								type: "rich_text_section",
+								elements: [
+									{ type: "text", text: "Look at " },
+									{ type: "link", url: MR, text: "this" },
+								],
+							},
+						],
+					},
+				],
+			}),
+		).toBe(`Look at <${MR}|this>`);
 	});
 });
 

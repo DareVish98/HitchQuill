@@ -44,6 +44,8 @@ const PREFS = {
 	approvals: true,
 	remoteControl: false,
 	startWhere: "computer-then-cloud",
+	model: "",
+	effort: "",
 };
 
 type Seen = { url: string; method: string; body?: unknown; auth?: string };
@@ -156,6 +158,14 @@ describe("Library → Slack", () => {
 		});
 	});
 
+	it("keeps the model and effort for Slack chats, and reads older settings", () => {
+		expect(
+			slackPrefs({ ...PREFS, model: "databricks-claude-opus", effort: "high" }),
+		).toMatchObject({ model: "databricks-claude-opus", effort: "high" });
+		const { model: _model, effort: _effort, ...older } = PREFS;
+		expect(slackPrefs(older)).toMatchObject({ model: "", effort: "" });
+	});
+
 	it("refuses settings that are not right", async () => {
 		const bad = [
 			undefined,
@@ -166,6 +176,8 @@ describe("Library → Slack", () => {
 			{ ...PREFS, quiet: { ...PREFS.quiet, timeZone: "x".repeat(65) } },
 			{ ...PREFS, quiet: { ...PREFS.quiet, timeZone: "Europe/<b>" } },
 			{ ...PREFS, startWhere: "anywhere" },
+			{ ...PREFS, model: "a model; rm" },
+			{ ...PREFS, effort: "huge" },
 		];
 		for (const prefs of bad) {
 			expect(() => slackPrefs(prefs)).toThrow(RequestError);
@@ -173,7 +185,36 @@ describe("Library → Slack", () => {
 				RequestError,
 			);
 		}
-		expect(seen).toEqual([]);
+		expect(seen.filter((entry) => entry.method === "PUT")).toEqual([]);
+	});
+
+	it("changes only what it is given, the rest as saved", async () => {
+		answer = (entry) =>
+			new Response(
+				JSON.stringify(
+					entry.method === "GET"
+						? { available: true, prefs: { ...PREFS, approvals: false } }
+						: { available: true },
+				),
+			);
+		await run("library.slack.setPrefs", {
+			model: "databricks-claude-sonnet",
+		});
+		await run("library.slack.setPrefs", {
+			prefs: { effort: "high", quiet: { enabled: true } },
+		});
+		const puts = seen.filter((entry) => entry.method === "PUT");
+		expect(puts[0]?.body).toEqual({
+			prefs: { ...PREFS, approvals: false, model: "databricks-claude-sonnet" },
+		});
+		expect(puts[1]?.body).toEqual({
+			prefs: {
+				...PREFS,
+				approvals: false,
+				effort: "high",
+				quiet: { ...PREFS.quiet, enabled: true },
+			},
+		});
 	});
 
 	it("unlinks and asks for a link with the right calls", async () => {

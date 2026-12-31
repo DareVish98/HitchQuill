@@ -17,7 +17,11 @@ function setup(me: Record<string, unknown> = {}) {
 		client: async () => ({
 			getSession: async () => ({
 				messages: [
-					{ role: "user", content: "review it" },
+					{
+						role: "user",
+						content: "review it",
+						metadata: { model: "chat-model" },
+					},
 					{
 						role: "assistant",
 						content: "Looking.",
@@ -56,6 +60,20 @@ function setup(me: Record<string, unknown> = {}) {
 		"chat.decide": record("chat.decide")(),
 		"chat.send": record("chat.send", { runId: "r9" })(),
 		"chat.create": record("chat.create", { id: "s9" })(),
+		"chat.autoTitle": record("chat.autoTitle", { title: "Re-review MR 12" })(),
+		"workspace.list": record("workspace.list", {
+			cities: [{ key: "a", name: "Atlas", folder: "/work/web-app" }],
+			chats: [
+				{
+					id: "s1",
+					title: "Fix the flaky test",
+					city: "a",
+					folder: "/work/web-app",
+					status: "running",
+					activityAt: new Date().toISOString(),
+				},
+			],
+		})(),
 		...(me.models ? { "chat.models": record("chat.models", me.models)() } : {}),
 	};
 	const bridge = new SlackBridge({
@@ -208,7 +226,12 @@ describe("HitchQuill in Slack, on this computer", () => {
 		});
 		expect(calls.at(-1)?.body).toEqual({
 			ok: true,
-			result: { sessionId: "s9", title: "fix the build", folder: "web-app" },
+			result: {
+				sessionId: "s9",
+				title: "fix the build",
+				folder: "web-app",
+				path: "/work/web-app",
+			},
 		});
 		expect(
 			done.filter((call) => call.kind === "chat.send").at(-1)?.params,
@@ -264,6 +287,11 @@ describe("HitchQuill in Slack, on this computer", () => {
 			prompt: "re-review this MR",
 			model: "big-model",
 		});
+		await flush();
+		// Named by the model from the request and the thread.
+		expect(
+			done.find((call) => call.kind === "chat.autoTitle")?.params,
+		).toMatchObject({ sessionId: "s9", prompt: "re-review this MR" });
 		bridge.onRun({
 			sessionId: "s9",
 			runId: "r1",
@@ -276,6 +304,121 @@ describe("HitchQuill in Slack, on this computer", () => {
 			kind: "done",
 			answer: "Two issues: the retry never ends.",
 		});
+	});
+
+	it("goes on with a chat its thread names by folder name, on the chat's model", async () => {
+		const { bridge, calls, done } = setup();
+		await bridge.work({
+			id: "c1",
+			kind: "say",
+			input: {
+				folder: "web-app",
+				sessionId: "s1",
+				text: "also check the tests",
+			},
+		});
+		expect(calls.at(-1)?.body).toMatchObject({ ok: true });
+		expect(
+			done.filter((call) => call.kind === "chat.send").at(-1)?.params,
+		).toEqual({
+			folder: "/work/web-app",
+			sessionId: "s1",
+			prompt: "also check the tests",
+			model: "chat-model",
+		});
+	});
+
+	it("gives the person's DM chat what HitchQuill shows right now", async () => {
+		const { bridge, done } = setup();
+		await bridge.work({
+			id: "c1",
+			kind: "start",
+			input: {
+				folder: "personal",
+				orHome: true,
+				asked: true,
+				prompt: "How's it going?",
+				instructions: "Talk with them from Slack.",
+				title: "HitchQuill in Slack",
+				keepTitle: true,
+			},
+		});
+		const firstSend = done.filter((call) => call.kind === "chat.send").at(-1)
+			?.params as {
+			prompt: string;
+			files: Array<{ name: string; content: string }>;
+		};
+		// The message is what they wrote; the rest goes beside it, as a file.
+		expect(firstSend.prompt).toBe("How's it going?");
+		const first = firstSend.files[0]?.content ?? "";
+		expect(firstSend.files[0]?.name).toBe("HitchQuill right now.md");
+		expect(first).toContain("Talk with them from Slack");
+		expect(first).toContain("What HitchQuill shows right now");
+		expect(first).toContain("Fix the flaky test");
+		// It keeps the name it was given.
+		await flush();
+		expect(done.some((call) => call.kind === "chat.autoTitle")).toBe(false);
+		await bridge.work({
+			id: "c2",
+			kind: "say",
+			input: {
+				sessionId: "s9",
+				text: "and now?",
+				dmChat: true,
+				asked: "and now?",
+			},
+		});
+		const nextSend = done.filter((call) => call.kind === "chat.send").at(-1)
+			?.params as { prompt: string; files: Array<{ content: string }> };
+		expect(nextSend.prompt).toBe("and now?");
+		expect(nextSend.files[0]?.content).toContain("Fix the flaky test");
+	});
+
+	it("runs Slack chats on the model and effort chosen for them", async () => {
+		const { bridge, done } = setup({
+			models: [{ id: "auto" }, { id: "small-model" }, { id: "big-model" }],
+			prefs: {
+				approvals: true,
+				remoteControl: true,
+				notify: { done: true },
+				model: "big-model",
+				effort: "high",
+			},
+		});
+		await bridge.work({
+			id: "c1",
+			kind: "start",
+			input: { folder: "personal", orHome: true, asked: true, prompt: "hi" },
+		});
+		expect(
+			done.filter((call) => call.kind === "chat.send").at(-1)?.params,
+		).toMatchObject({ model: "big-model", effort: "high" });
+		// A message to a chat goes on with the chosen model, not the chat's.
+		await bridge.work({
+			id: "c2",
+			kind: "say",
+			input: { folder: "web-app", sessionId: "s1", text: "more" },
+		});
+		expect(
+			done.filter((call) => call.kind === "chat.send").at(-1)?.params,
+		).toMatchObject({ model: "big-model", effort: "high" });
+	});
+
+	it("uses the usual model when the chosen one isn't on this computer", async () => {
+		const { bridge, done } = setup({
+			models: [{ id: "auto" }, { id: "small-model" }],
+			prefs: { remoteControl: true, model: "gone-model", effort: "high" },
+		});
+		await bridge.work({
+			id: "c1",
+			kind: "start",
+			input: { folder: "personal", orHome: true, asked: true, prompt: "hi" },
+		});
+		const sent = done
+			.filter((call) => call.kind === "chat.send")
+			.at(-1)?.params;
+		expect(sent).toMatchObject({ model: "small-model" });
+		expect(sent).not.toHaveProperty("effort");
 	});
 
 	it("approves by words: the one chat waiting, or the one named", async () => {
@@ -370,5 +513,101 @@ describe("HitchQuill in Slack, on this computer", () => {
 		bridge.onRun({ sessionId: "s1", runId: "r1", event: { type: "done" } });
 		await flush();
 		expect(calls.some((call) => call.path === "/v1/slack/notify")).toBe(false);
+	});
+});
+
+describe("HitchQuill in Slack, listening", () => {
+	it("asks again soon after a blip, and a slow request does not hold up the next", async () => {
+		const slept: number[] = [];
+		const answered: string[] = [];
+		let meCalls = 0;
+		let inboxCalls = 0;
+		const context = {
+			settings: { get: () => "place-1", set: async () => undefined },
+			environment: { kind: "computer", name: "Mac" },
+			folders: async () => [{ path: "/home", name: "Personal", home: true }],
+		} as unknown as HostContext;
+		const never = new Promise<never>(() => undefined);
+		const handlers: Handlers = {
+			"chat.list": handler(
+				(input) => input,
+				async () => [{ id: "s1", title: "Fix the flaky test" }],
+			),
+			// The stop never ends here; the status after it is answered anyway.
+			"chat.stop": handler(
+				(input) => input,
+				() => never,
+			),
+			"workspace.list": handler(
+				(input) => input,
+				async () => ({
+					cities: [{ key: "a", name: "Atlas", folder: "/home" }],
+					chats: [
+						{
+							id: "s1",
+							title: "Fix the flaky test",
+							city: "a",
+							folder: "/home",
+							status: "running",
+							activityAt: new Date().toISOString(),
+						},
+					],
+				}),
+			),
+		};
+		const bridge: SlackBridge = new SlackBridge({
+			context,
+			handlers,
+			focused: () => false,
+			fetch: (async (path: string, init?: { body?: unknown }) => {
+				if (path === "/v1/slack/me") {
+					meCalls++;
+					// The first look fails, as when a sign-in is being renewed.
+					if (meCalls === 1) throw new Error("502");
+					return {
+						available: true,
+						linked: { slackUserId: "U1" },
+						policy: { approvals: true, remoteControl: true },
+						prefs: { approvals: true, remoteControl: true },
+					};
+				}
+				if (path === "/v1/slack/inbox") {
+					inboxCalls++;
+					if (inboxCalls > 1) {
+						bridge.stop();
+						return { commands: [] };
+					}
+					return {
+						commands: [
+							{ id: "c1", kind: "stop", input: { chat: "flaky" } },
+							{ id: "c2", kind: "status", input: {} },
+						],
+					};
+				}
+				if (path.startsWith("/v1/slack/inbox/"))
+					answered.push(`${path} ${JSON.stringify(init?.body)}`);
+				return {};
+			}) as never,
+			sleep: async (ms: number) => {
+				slept.push(ms);
+			},
+		});
+		// A chat running here, for the stop to find.
+		bridge.onRun({
+			sessionId: "s1",
+			runId: "r1",
+			folder: "/home",
+			event: { type: "text" },
+		});
+		bridge.start();
+		await flush();
+		await flush();
+		// Asked again in seconds, not minutes.
+		expect(slept[0]).toBeLessThan(10_000);
+		expect(meCalls).toBeGreaterThanOrEqual(2);
+		expect(
+			answered.map((line) => line.split(" ")[0]),
+			answered.join("\n"),
+		).toEqual(["/v1/slack/inbox/c2"]);
 	});
 });

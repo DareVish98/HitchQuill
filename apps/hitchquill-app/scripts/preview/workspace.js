@@ -224,14 +224,31 @@ const clash = (name, city, parentId, except) =>
 		? `A folder named “${name.trim()}” is already here.`
 		: undefined;
 
+/** Old chats out of the list, enough that Archived scrolls on its own. */
+const archivedRows = () => {
+	const [first] = rows();
+	if (!first) return [];
+	return Array.from({ length: 40 }, (_, index) => ({
+		...structuredClone(first),
+		id: `archived-${index + 1}`,
+		title: `Old chat ${index + 1}`,
+		status: "idle",
+		updatedAt: new Date(Date.now() - (index + 2) * 86_400_000).toISOString(),
+	}));
+};
+
 export const workspaceHandlers = {
-	"workspace.list": () => ({
-		cities: cities.map((city) => ({ ...city })),
-		chats: rows(),
-		folders: folders.map((folder) => ({ ...folder })),
-		pinned: [...pinned],
-		connection: "connected",
-	}),
+	"workspace.list": () => {
+		const old = archivedRows();
+		return {
+			cities: cities.map((city) => ({ ...city })),
+			chats: [...rows(), ...old],
+			folders: folders.map((folder) => ({ ...folder })),
+			pinned: [...pinned],
+			archived: old.map((chat) => chat.id),
+			connection: "connected",
+		};
+	},
 	"workspace.rename": ({ sessionId, title }) => {
 		const chat = chats.find((item) => item.id === sessionId);
 		if (!chat) throw new Error("That chat is gone");

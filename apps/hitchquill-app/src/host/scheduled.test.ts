@@ -436,6 +436,36 @@ describe("the scheduled service", () => {
 		});
 	});
 
+	it("changes only what an edit names, the rest as the task has it", async () => {
+		const tasks = service();
+		const made = await tasks.save(
+			checkForm(form({ permissions: "trusted", model: "m-1", effort: "high" })),
+			consent({ allowChanges: true }),
+		);
+		const id = made.id as string;
+		const filled = await tasks.filled({ id, name: "Renamed" });
+		expect(filled).toMatchObject({
+			id,
+			name: "Renamed",
+			prompt: "Summarise last week.",
+			permissions: "trusted",
+			place: "computer",
+			model: "m-1",
+			effort: "high",
+		});
+		expect(
+			await tasks.save(checkForm(filled), consent({ allowChanges: true })),
+		).toHaveProperty("id", id);
+		expect((await tasks.snapshot()).tasks[0]).toMatchObject({
+			name: "Renamed",
+			permissions: "trusted",
+			model: "m-1",
+		});
+		// A new task has nothing to fill from.
+		expect(await tasks.filled({ name: "x" })).toEqual({ name: "x" });
+		tasks.shutdown();
+	});
+
 	it("refuses a project the app does not work in, and a cloud task", async () => {
 		const tasks = service();
 		expect(
@@ -689,7 +719,7 @@ describe("cloud tasks, with a server", () => {
 		expect(snapshot.canCloud).toBe(true);
 		expect(snapshot.tasks[0]).toMatchObject({
 			place: "cloud",
-			chatMode: "none",
+			chatMode: "new",
 			last: { result: "It is all fine." },
 		});
 		expect(await tasks.cloudLog("ct-1", { stream: "activity" })).toMatchObject({
@@ -705,6 +735,19 @@ describe("cloud tasks, with a server", () => {
 			{ id: "ct-1", kind: "approve", requestId: "ap-9" },
 			{ id: "ct-1", kind: "model", modelId: "b" },
 		]);
+	});
+
+	it("brings the runs of a task saved elsewhere into a new chat", async () => {
+		const tasks = service(cloud());
+		// Nothing chosen on this computer (the task was made in a browser).
+		await tasks.deliverCloudResults();
+		const delivered = client.prompts.filter((prompt) =>
+			String(prompt.prompt).startsWith("[Scheduled task result]"),
+		);
+		expect(delivered).toHaveLength(1);
+		expect(String(delivered[0]?.prompt)).toContain("It is all fine.");
+		const store = await tasks.storeOf();
+		expect((await store.cloudChats())["cloud-1"]?.chatMode).toBe("new");
 	});
 
 	it("brings a finished run into a new chat once", async () => {

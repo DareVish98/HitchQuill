@@ -147,8 +147,12 @@ export function clientScopeAllows(
 	if (
 		scopes.includes("tasks") &&
 		(/^\/v1\/cloud-connections$/.test(path) ||
+			path === "/v1/cloud-connections/oauth/start" ||
 			/^\/v1\/cloud-connections\/[0-9a-f-]{36}(?:\/sign-in)?$/.test(path)) &&
-		(method === "GET" || method === "POST" || method === "DELETE")
+		(method === "GET" ||
+			method === "POST" ||
+			method === "PATCH" ||
+			method === "DELETE")
 	)
 		return true;
 	// The user's own scheduled tasks (cloud ones start remote tasks), with their
@@ -291,6 +295,7 @@ export function workspaceScopeAllows(method: string, url: string): boolean {
 		return true;
 	if (method === "POST" && path === "/v1/workspace/heartbeat") return true;
 	if (method === "GET" && path === "/v1/workspace/git-token") return true;
+	if (method === "GET" && path === "/v1/workspace/signins") return true;
 	return (
 		(method === "GET" || method === "POST") &&
 		path.startsWith("/v1/model-proxy/")

@@ -30,6 +30,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import { CATALOG_SERVER_PREFIX } from "@shell/edition";
 import { hasWorkspaces, ownServer } from "./chat-copies.js";
+import { refreshMcpServers } from "./connector-auth.js";
 import { syncConnectors } from "./library-server.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
@@ -43,8 +44,13 @@ export type LibraryItem = {
 };
 type RemoteItem = LibraryItem & { updatedBy?: string };
 
-const MAX_ITEM = 1024 * 1024;
-const MAX_FILE = 256 * 1024;
+// As the server keeps them (chat-copies.ts): a skill's files whole, so it
+// works the same in every place.
+const MAX_ITEM = 6 * 1024 * 1024;
+const MAX_FILE = 4 * 1024 * 1024;
+/** One request's items, in characters: under the server's 16 MB body. */
+const MAX_BATCH_CHARS = 10 * 1024 * 1024;
+const MAX_BATCH_ITEMS = 200;
 const SKILL_NAME = /^[A-Za-z0-9._ -]{1,120}$/;
 const NAME = /^[A-Za-z0-9._\- /@]{1,200}$/;
 const TEAM = "@team";
@@ -299,6 +305,7 @@ async function applyItem(
 			ids.filter((id) => typeof id === "string"),
 		);
 		await syncConnectors(context).catch(() => undefined);
+		refreshMcpServers();
 		return;
 	}
 	if (item.name.startsWith(CATALOG_SERVER_PREFIX)) return;
@@ -325,6 +332,8 @@ async function applyItem(
 		mcpPath(roots),
 		`${JSON.stringify({ ...mcp, mcpServers: servers }, null, 2)}\n`,
 	);
+	// The daemons here have it now, not at the next minute.
+	refreshMcpServers();
 }
 
 // ---------- one sync ----------
@@ -432,17 +441,34 @@ export async function syncOnce(
 		}
 	}
 	let pushed = 0;
-	if (changes.length) {
+	const batches: LibraryItem[][] = [];
+	let size = 0;
+	for (const change of changes) {
+		const chars = change.content?.length ?? 0;
+		const last = batches.at(-1);
+		if (
+			!last ||
+			last.length >= MAX_BATCH_ITEMS ||
+			(last.length && size + chars > MAX_BATCH_CHARS)
+		) {
+			batches.push([change]);
+			size = chars;
+		} else {
+			last.push(change);
+			size += chars;
+		}
+	}
+	for (const batch of batches) {
 		const result = await ownServer<{
 			applied?: Array<{ kind: string; name: string }>;
 			stale?: unknown[];
 		}>(context, "/v1/library-items", {
 			method: "PUT",
-			body: { from, items: changes },
+			body: { from, items: batch },
 			timeoutMs: 60_000,
 		});
 		const applied = new Set((result.applied ?? []).map(keyOf));
-		for (const change of changes) {
+		for (const change of batch) {
 			const key = keyOf(change);
 			if (!applied.has(key)) continue;
 			state.items[key] = {

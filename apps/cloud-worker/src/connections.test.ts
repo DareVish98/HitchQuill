@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
 	accessNote,
 	ConnectionTokens,
+	customEnv,
 	databricksProfiles,
 	databricksTokenCache,
 	forTask,
@@ -411,5 +412,40 @@ describe("a Slack sign-in next to the Databricks ones", () => {
 			"xoxe.first-slack-token",
 			"xoxe.second-slack-token",
 		]);
+	});
+});
+
+describe("a task's custom sign-ins", () => {
+	const jira = {
+		id: "c1",
+		kind: "custom",
+		name: "jira",
+		host: "https://jira.example.test",
+		accessToken: "tok-1",
+		expiresAt: "2027-01-01T00:00:00Z",
+		custom: {
+			auth: "basic" as const,
+			env: "JIRA_TOKEN",
+			username: "pat@example.test",
+		},
+	};
+	it("sets the token as the variable it names, and tells the agent how to use it", () => {
+		expect(
+			customEnv([
+				jira,
+				{ ...jira, id: "c2", custom: { auth: "bearer", env: "bad name" } },
+				{
+					...jira,
+					id: "c3",
+					error: "Sign in again.",
+					custom: { auth: "bearer", env: "OTHER_TOKEN" },
+				},
+			]),
+		).toEqual({ JIRA_TOKEN: "tok-1", JIRA_TOKEN_USER: "pat@example.test" });
+		const note = accessNote({ connections: [jira], secretNames: [] });
+		expect(note).toContain(
+			"jira (https://jira.example.test): basic auth, user $JIRA_TOKEN_USER and password $JIRA_TOKEN",
+		);
+		expect(note).not.toContain("tok-1");
 	});
 });

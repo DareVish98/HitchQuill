@@ -15,11 +15,10 @@ sign-in, usage, published pages and long-running cloud tasks.
 
 It comes as:
 
-- **HitchQuill Code**, a desktop app built on Code OSS. It opens on the app
-  layout: Headquarters, Workspace, Orchestrations, Scheduled and Library in
-  one top bar, for every project on your computer. It has two editions:
-  *developer* (files, git and the terminal too, and a switch back to the
-  classic editor layout) and *business* (for people who never need an editor).
+- **The HitchQuill app** (`apps/hitchquill-app`, HitchQuill.app): Headquarters,
+  Workspace, Orchestrations, Scheduled and Library in one window, for every
+  project on your computer, and the same workspace in a browser from the team
+  server. HitchQuill Code, the earlier app built on Code OSS, is retired.
 - **The `hqai` CLI** (also `hitchquill`, `hitchq` and `hquill`): the same agent
   in a terminal, for interactive chats and scripts.
 - **A JetBrains Rider plugin.**
@@ -112,14 +111,16 @@ lowest cost of the four and was within two seconds of Pi.
 
 ## Quick start
 
-1. Download HitchQuill Code for macOS or Linux from the
-   [releases page](https://github.com/DareVish98/HitchQuill/releases), or
+1. Download the HitchQuill app for macOS from the
+   [releases page](https://github.com/DareVish98/HitchQuill/releases) (the
+   `app-v*` releases), install it with your team server's installer
+   (`curl -fsSL https://<server>/install | bash`), or
    [build it from source](docs/building-from-source.md).
 2. On macOS, move it to `/Applications` and clear the quarantine flag once
    (release builds are not signed with an Apple Developer ID):
 
    ```sh
-   xattr -dr com.apple.quarantine "/Applications/HitchQuill Code.app"
+   xattr -dr com.apple.quarantine "/Applications/HitchQuill.app"
    ```
 
 3. Open it and pick a model provider. For a fully local setup, start
@@ -129,7 +130,8 @@ lowest cost of the four and was within two seconds of Pi.
    ask for something.
 
 There is no sign-in and nothing is sent anywhere except to the model provider
-you chose. The `hqai` command is installed alongside the app.
+you chose. The app puts the `hqai` command in `~/.local/bin` the first time it
+opens.
 [Getting started](docs/getting-started.md) has the details.
 
 ## Documentation
@@ -155,7 +157,8 @@ The full index is in [docs/README.md](docs/README.md).
 | Path | What it is |
 |---|---|
 | `apps/agent-daemon` | The local agent daemon: runs, tools, policy, providers, sessions |
-| `apps/hitchquill-code` | HitchQuill Code: product configuration, branding and the built-in extension (`extension/`) |
+| `apps/hitchquill-app` | The HitchQuill app (HitchQuill.app), its host and its page |
+| `apps/hitchquill-code` | HitchQuill Code (retired): the shared extension modules and pages the app still builds from (`extension/`) |
 | `apps/hitchquill-cli` | The `hqai` CLI |
 | `apps/rider-plugin`, `apps/resharper-bridge` | The JetBrains Rider plugin and its ReSharper bridge |
 | `apps/control-plane` | The optional team server (Fastify and PostgreSQL) |

@@ -161,9 +161,9 @@ export async function setConnector(
 }
 
 /** Where the daemon reads the person's MCP servers. */
-export function mcpConfigPath(): string {
+export function mcpConfigPath(context?: { stateHome?: string }): string {
 	return join(
-		process.env.HITCHQUILL_STATE_HOME ?? homedir(),
+		context?.stateHome ?? process.env.HITCHQUILL_STATE_HOME ?? homedir(),
 		".hitchquill",
 		"mcp.json",
 	);
@@ -173,7 +173,7 @@ export function mcpConfigPath(): string {
  * person's own servers alone. */
 export async function syncConnectors(context: HostContext): Promise<void> {
 	const enabled = new Set(context.settings.get<string[]>(ENABLED) ?? []);
-	const path = mcpConfigPath();
+	const path = mcpConfigPath(context);
 	let existing: { mcpServers?: Record<string, Record<string, unknown>> } = {};
 	try {
 		existing = JSON.parse(await readFile(path, "utf8"));

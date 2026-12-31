@@ -1,9 +1,18 @@
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
+import {
+	type CustomConfig,
+	type CustomView,
+	checkServiceUrl,
+	customRefresher,
+	customView,
+	NO_REFRESH,
+} from "./custom-signins.js";
 import { type SecretBox, SecretBoxError, sealAad } from "./secret-box.js";
 
 const AAD_REFRESH = "connection-refresh" as const;
 const AAD_ACCESS = "connection-access" as const;
+const AAD_OAUTH_CLIENT = "connection-client-secret" as const;
 
 /**
  * Sign-ins a person gives cloud tasks (migration 0028, secret-box.ts).
@@ -16,7 +25,7 @@ const AAD_ACCESS = "connection-access" as const;
  * break each other).
  */
 
-export type ConnectionKind = "databricks" | "slack" | "gitlab";
+export type ConnectionKind = "databricks" | "slack" | "gitlab" | "custom";
 export type ConnectionStatus = "active" | "needs_sign_in";
 
 export type ConnectionRow = {
@@ -34,6 +43,8 @@ export type ConnectionRow = {
 	lastRefreshedAt?: string;
 	lastUsedAt?: string;
 	lastError?: string;
+	/** A custom sign-in's settings (custom-signins.ts). */
+	config?: CustomConfig;
 	createdAt: string;
 	updatedAt: string;
 };
@@ -51,6 +62,8 @@ export type ConnectionView = {
 	lastUsedAt?: string;
 	/** Why it needs signing in, in plain words. */
 	problem?: string;
+	/** A custom sign-in: how it signs in and the variable it is set as. */
+	custom?: CustomView;
 	createdAt: string;
 };
 
@@ -67,8 +80,22 @@ export function connectionView(row: ConnectionRow): ConnectionView {
 		...(row.status === "needs_sign_in" && row.lastError
 			? { problem: row.lastError }
 			: {}),
+		...(row.kind === "custom" && row.config
+			? { custom: customView(row.config) }
+			: {}),
 		createdAt: row.createdAt,
 	};
+}
+
+/** The service a sign-in is for, as the person knows it. */
+function providerName(row: Pick<ConnectionRow, "kind" | "name">): string {
+	return row.kind === "slack"
+		? "Slack"
+		: row.kind === "gitlab"
+			? "GitLab"
+			: row.kind === "custom"
+				? row.name
+				: "Databricks";
 }
 
 export class ConnectionError extends Error {
@@ -599,15 +626,19 @@ function toRow(row: Record<string, unknown>): ConnectionRow {
 			: {}),
 		...(row.last_used_at ? { lastUsedAt: iso(row.last_used_at) } : {}),
 		...(row.last_error ? { lastError: String(row.last_error) } : {}),
+		...(row.config && typeof row.config === "object"
+			? { config: row.config as CustomConfig }
+			: {}),
 		createdAt: iso(row.created_at),
 		updatedAt: iso(row.updated_at),
 	};
 }
 
 const COLUMNS = `tenant_id,id,owner_user_id,kind,name,host,client_id,status,refresh_sealed,
-  access_sealed,access_expires_at,last_refreshed_at,last_used_at,last_error,created_at,updated_at`;
+  access_sealed,access_expires_at,last_refreshed_at,last_used_at,last_error,config,created_at,updated_at`;
 
 const PATCH_COLUMNS: Record<string, string> = {
+	name: "name",
 	status: "status",
 	refreshSealed: "refresh_sealed",
 	accessSealed: "access_sealed",
@@ -617,6 +648,7 @@ const PATCH_COLUMNS: Record<string, string> = {
 	lastError: "last_error",
 	host: "host",
 	clientId: "client_id",
+	config: "config",
 };
 
 export class PostgresConnectionRows implements ConnectionRows {
@@ -631,8 +663,8 @@ export class PostgresConnectionRows implements ConnectionRows {
 			await this.pool.query(
 				`INSERT INTO cloud_connections
 				 (tenant_id,id,owner_user_id,kind,name,host,client_id,status,refresh_sealed,
-				  access_sealed,access_expires_at,last_refreshed_at,created_at,updated_at)
-				 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13)`,
+				  access_sealed,access_expires_at,last_refreshed_at,config,created_at,updated_at)
+				 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14)`,
 				[
 					row.tenantId,
 					row.id,
@@ -646,6 +678,7 @@ export class PostgresConnectionRows implements ConnectionRows {
 					row.accessSealed ?? null,
 					row.accessExpiresAt ?? null,
 					row.lastRefreshedAt ?? null,
+					row.config ? JSON.stringify(row.config) : null,
 					row.createdAt,
 				],
 			);
@@ -714,7 +747,9 @@ export class PostgresConnectionRows implements ConnectionRows {
 				for (const [key, value] of Object.entries(patch)) {
 					const column = PATCH_COLUMNS[key];
 					if (!column) continue;
-					values.push(value ?? null);
+					values.push(
+						key === "config" && value ? JSON.stringify(value) : (value ?? null),
+					);
 					sets.push(`${column}=$${values.length}`);
 				}
 				if (!sets.length) return;
@@ -843,6 +878,15 @@ export class PostgresConnectionRows implements ConnectionRows {
 							sealAad(purpose, row.tenantId, row.owner, row.id),
 						);
 						if (next !== sealed) patch[field] = next;
+					}
+					const secret = row.config?.clientSecretSealed;
+					if (secret && row.config) {
+						const next = box.rewrap(
+							secret,
+							sealAad(AAD_OAUTH_CLIENT, row.tenantId, row.owner, row.id),
+						);
+						if (next !== secret)
+							patch.config = { ...row.config, clientSecretSealed: next };
 					}
 					if (Object.keys(patch).length) {
 						await save(patch);
@@ -979,6 +1023,17 @@ export class InMemoryConnectionRows implements ConnectionRows {
 					touched = true;
 				}
 			}
+			const secret = row.config?.clientSecretSealed;
+			if (secret && row.config) {
+				const wrapped = box.rewrap(
+					secret,
+					sealAad(AAD_OAUTH_CLIENT, row.tenantId, row.owner, row.id),
+				);
+				if (wrapped !== secret) {
+					next.config = { ...row.config, clientSecretSealed: wrapped };
+					touched = true;
+				}
+			}
 			if (touched) {
 				this.rows.set(key, next);
 				changed += 1;
@@ -1016,6 +1071,7 @@ export type AccessToken =
 			name: string;
 			host: string;
 			kind: ConnectionKind;
+			custom?: CustomView;
 	  }
 	| { ok: false; reason: string; needsSignIn: boolean };
 
@@ -1036,6 +1092,8 @@ export class ConnectionService {
 			/** Git hosts a GitLab sign-in may point at. */
 			gitHosts?: string[];
 			fetch?: typeof globalThis.fetch;
+			/** What a custom sign-in renews with (tests). */
+			customFetch?: typeof globalThis.fetch;
 			now?: () => Date;
 			audit?: AuditFn;
 			env?: NodeJS.ProcessEnv;
@@ -1053,11 +1111,30 @@ export class ConnectionService {
 			});
 	}
 
-	/** Each kind renews against its own provider. */
-	private refresherFor(kind: ConnectionKind): Refresher {
-		return kind === "slack"
+	/** Each kind renews against its own provider; a custom one against the
+	 * token address it names. */
+	private refresherFor(row: ConnectionRow): Refresher {
+		if (row.kind === "custom") {
+			const config = row.config ?? { auth: "bearer" as const, env: "" };
+			let clientSecret: string | undefined;
+			if (config.clientSecretSealed)
+				try {
+					clientSecret = this.deps.box.open(
+						config.clientSecretSealed,
+						this.aad(AAD_OAUTH_CLIENT, row),
+					);
+				} catch {
+					// Renewing without it fails at the service and says so.
+				}
+			return customRefresher({
+				config,
+				...(clientSecret ? { clientSecret } : {}),
+				fetch: this.deps.customFetch ?? this.fetchImpl,
+			});
+		}
+		return row.kind === "slack"
 			? this.slack
-			: kind === "gitlab"
+			: row.kind === "gitlab"
 				? this.gitlab
 				: this.refresher;
 	}
@@ -1083,7 +1160,10 @@ export class ConnectionService {
 	}
 
 	private aad(
-		purpose: "connection-refresh" | "connection-access",
+		purpose:
+			| "connection-refresh"
+			| "connection-access"
+			| "connection-client-secret",
 		row: Pick<ConnectionRow, "tenantId" | "owner" | "id">,
 	) {
 		return sealAad(purpose, row.tenantId, row.owner, row.id);
@@ -1104,28 +1184,52 @@ export class ConnectionService {
 			clientId: string;
 			refreshToken: string;
 			kind?: ConnectionKind;
+			/** A custom sign-in's settings, checked by the route. */
+			config?: Omit<CustomConfig, "clientSecretSealed">;
+			/** A custom OAuth client's secret, sealed here. */
+			clientSecret?: string;
+			/** Tokens the sign-in just got (OAuth): kept as they are, with no
+			 * renewal first. */
+			initial?: TokenGrant;
 		},
 	): Promise<ConnectionView> {
 		const kind = input.kind ?? "databricks";
 		const provider =
-			kind === "slack" ? "Slack" : kind === "gitlab" ? "GitLab" : "Databricks";
+			kind === "slack"
+				? "Slack"
+				: kind === "gitlab"
+					? "GitLab"
+					: kind === "custom"
+						? input.name
+						: "Databricks";
 		const nameProblem = checkConnectionName(input.name);
 		if (nameProblem) throw new ConnectionError(nameProblem);
 		// Slack signs in at one fixed address; only Databricks has a host to check.
+		const service = kind === "custom" ? checkServiceUrl(input.host) : undefined;
 		const host =
-			kind === "gitlab"
-				? checkGitlabHost(input.host, this.deps.gitHosts ?? [])
-				: kind === "slack"
-					? input.host === SLACK_HOST
-						? { ok: true as const, host: SLACK_HOST }
-						: {
-								ok: false as const,
-								error: `a Slack sign-in is always at ${SLACK_HOST}`,
-							}
-					: checkConnectionHost(input.host, this.deps.env);
+			service !== undefined
+				? service.ok
+					? { ok: true as const, host: service.url }
+					: service
+				: kind === "gitlab"
+					? checkGitlabHost(input.host, this.deps.gitHosts ?? [])
+					: kind === "slack"
+						? input.host === SLACK_HOST
+							? { ok: true as const, host: SLACK_HOST }
+							: {
+									ok: false as const,
+									error: `a Slack sign-in is always at ${SLACK_HOST}`,
+								}
+						: checkConnectionHost(input.host, this.deps.env);
 		if (!host.ok) throw new ConnectionError(host.error);
-		if (!/^[A-Za-z0-9._-]{1,128}$/.test(input.clientId))
+		if (
+			!(
+				kind === "custom" ? /^[\x21-\x7e]{1,256}$/ : /^[A-Za-z0-9._-]{1,128}$/
+			).test(input.clientId)
+		)
 			throw new ConnectionError("the client id is not valid");
+		if (kind === "custom" && !input.config)
+			throw new ConnectionError("say how this sign-in signs in");
 		if (!input.refreshToken || input.refreshToken.length > 4096)
 			throw new ConnectionError("the sign-in is not valid");
 		if (
@@ -1149,16 +1253,40 @@ export class ConnectionService {
 			createdAt: now,
 			updatedAt: now,
 		};
+		if (kind === "custom" && input.config)
+			base.config = {
+				...input.config,
+				...(input.clientSecret
+					? {
+							clientSecretSealed: this.deps.box.seal(
+								input.clientSecret,
+								this.aad(AAD_OAUTH_CLIENT, base),
+							),
+						}
+					: {}),
+			};
 		base.refreshSealed = this.deps.box.seal(
 			input.refreshToken,
 			this.aad("connection-refresh", base),
 		);
+		if (input.initial) {
+			base.accessSealed = this.deps.box.seal(
+				input.initial.accessToken,
+				this.aad("connection-access", base),
+			);
+			base.accessExpiresAt = new Date(
+				this.now().getTime() + input.initial.expiresIn * 1000,
+			).toISOString();
+			base.lastRefreshedAt = now;
+		}
 		await this.deps.rows.insert(base);
-		const first = await this.accessToken(tenantId, id, {
-			minValidMs: Number.POSITIVE_INFINITY,
-			actor: owner,
-			purpose: "take-over",
-		});
+		const first = input.initial
+			? ({ ok: true } as const)
+			: await this.accessToken(tenantId, id, {
+					minValidMs: Number.POSITIVE_INFINITY,
+					actor: owner,
+					purpose: "take-over",
+				});
 		if (!first.ok) {
 			await this.deps.rows.delete(tenantId, id);
 			throw new ConnectionError(
@@ -1208,7 +1336,7 @@ export class ConnectionService {
 		if (!first.ok)
 			throw new ConnectionError(
 				first.needsSignIn
-					? `${existing.kind === "slack" ? "Slack" : existing.kind === "gitlab" ? "GitLab" : "Databricks"} did not accept this sign-in. Try signing in again.`
+					? `${existing.kind === "slack" ? "Slack" : existing.kind === "gitlab" ? "GitLab" : existing.kind === "custom" ? existing.name : "Databricks"} did not accept this sign-in. Try signing in again.`
 					: `The sign-in could not be checked: ${first.reason}`,
 				first.needsSignIn ? 400 : 502,
 			);
@@ -1247,6 +1375,189 @@ export class ConnectionService {
 			if (row.id !== created.id)
 				await this.remove(tenantId, owner, row.id).catch(() => false);
 		return created;
+	}
+
+	/**
+	 * Changes one of the person's own sign-ins: its name, its address, a
+	 * custom sign-in's settings, or a pasted token. A new address or token is
+	 * checked at once, and the sign-in goes back to how it was if the service
+	 * turns it down. Sealed values stay valid: they are bound to the sign-in's
+	 * id, not to its name or address.
+	 */
+	async update(
+		tenantId: string,
+		owner: string,
+		id: string,
+		input: {
+			name?: string;
+			host?: string;
+			token?: string;
+			/** A custom sign-in's settings, checked by the route. */
+			config?: Omit<CustomConfig, "clientSecretSealed">;
+		},
+	): Promise<ConnectionView> {
+		const existing = await this.owned(tenantId, owner, id);
+		if (!existing) throw new ConnectionError("sign-in not found", 404);
+		const patch: Partial<ConnectionRow> = {};
+		if (input.name !== undefined && input.name !== existing.name) {
+			const problem = checkConnectionName(input.name);
+			if (problem) throw new ConnectionError(problem);
+			const taken = (await this.deps.rows.list(tenantId, owner)).some(
+				(row) =>
+					row.id !== id && row.name.toLowerCase() === input.name?.toLowerCase(),
+			);
+			if (taken)
+				throw new ConnectionError(
+					`you already have a sign-in called "${input.name}"`,
+					409,
+				);
+			patch.name = input.name;
+		}
+		if (input.host !== undefined) {
+			if (existing.kind === "slack")
+				throw new ConnectionError(`a Slack sign-in is always at ${SLACK_HOST}`);
+			const checked =
+				existing.kind === "custom"
+					? (() => {
+							const service = checkServiceUrl(input.host);
+							return service.ok
+								? { ok: true as const, host: service.url }
+								: service;
+						})()
+					: existing.kind === "gitlab"
+						? checkGitlabHost(input.host, this.deps.gitHosts ?? [])
+						: checkConnectionHost(input.host, this.deps.env);
+			if (!checked.ok) throw new ConnectionError(checked.error);
+			if (checked.host !== existing.host) patch.host = checked.host;
+		}
+		if (input.config !== undefined) {
+			if (existing.kind !== "custom" || !existing.config)
+				throw new ConnectionError("only a custom sign-in has settings");
+			const { authorizeUrl, clientSecretSealed } = existing.config;
+			patch.config = {
+				...input.config,
+				...(authorizeUrl ? { authorizeUrl } : {}),
+				...(clientSecretSealed ? { clientSecretSealed } : {}),
+			};
+		}
+		const pasted =
+			(existing.kind === "gitlab" && existing.clientId === GITLAB_PAT_CLIENT) ||
+			(existing.kind === "custom" && existing.config?.auth !== "oauth");
+		if (input.token !== undefined) {
+			if (!pasted)
+				throw new ConnectionError(
+					"this sign-in has no token to paste; sign in again instead",
+				);
+			if (!input.token || input.token.length > 4096)
+				throw new ConnectionError("the token is not valid");
+		}
+		const recheck = input.token !== undefined || patch.host !== undefined;
+		if (!Object.keys(patch).length && input.token === undefined)
+			return connectionView(existing);
+		await this.deps.rows.withLock(tenantId, id, async (row, save) => {
+			if (!row) return;
+			await save({
+				...patch,
+				...(input.token !== undefined
+					? {
+							status: "active" as const,
+							refreshSealed: this.deps.box.seal(
+								input.token,
+								this.aad("connection-refresh", row),
+							),
+						}
+					: {}),
+				...(recheck
+					? {
+							accessSealed: undefined,
+							accessExpiresAt: undefined,
+							lastError: undefined,
+						}
+					: {}),
+			});
+		});
+		if (recheck) {
+			const first = await this.accessToken(tenantId, id, {
+				minValidMs: Number.POSITIVE_INFINITY,
+				actor: owner,
+				purpose: "take-over",
+			});
+			if (!first.ok) {
+				// Back to how it was: the old address, token and state.
+				await this.deps.rows.withLock(tenantId, id, async (row, save) => {
+					if (!row) return;
+					await save({
+						name: existing.name,
+						host: existing.host,
+						config: existing.config,
+						status: existing.status,
+						refreshSealed: existing.refreshSealed,
+						accessSealed: existing.accessSealed,
+						accessExpiresAt: existing.accessExpiresAt,
+						lastRefreshedAt: existing.lastRefreshedAt,
+						lastError: existing.lastError,
+					});
+				});
+				throw new ConnectionError(
+					first.needsSignIn
+						? `${providerName(existing)} did not accept this. Nothing was changed.`
+						: `The change could not be checked (${first.reason}). Nothing was changed.`,
+					first.needsSignIn ? 400 : 502,
+				);
+			}
+		}
+		await this.audit(tenantId, owner, id, "update", "success", {
+			name: patch.name ?? existing.name,
+			...(patch.host ? { host: patch.host } : {}),
+			...(input.token !== undefined ? { token: true } : {}),
+		});
+		const row = await this.deps.rows.get(tenantId, id);
+		return connectionView(row as ConnectionRow);
+	}
+
+	/** A custom OAuth client's secret, opened, or undefined. */
+	clientSecretOf(row: ConnectionRow): string | undefined {
+		const sealed = row.config?.clientSecretSealed;
+		if (!sealed) return undefined;
+		try {
+			return this.deps.box.open(sealed, this.aad(AAD_OAUTH_CLIENT, row));
+		} catch {
+			return undefined;
+		}
+	}
+
+	/** Tokens a sign-in just got again (OAuth), for one of the person's own. */
+	async replaceTokens(
+		tenantId: string,
+		owner: string,
+		id: string,
+		grant: TokenGrant,
+	): Promise<ConnectionView | undefined> {
+		const existing = await this.owned(tenantId, owner, id);
+		if (!existing) throw new ConnectionError("sign-in not found", 404);
+		const now = this.now();
+		await this.deps.rows.withLock(tenantId, id, async (row, save) => {
+			if (!row) return;
+			await save({
+				status: "active",
+				refreshSealed: this.deps.box.seal(
+					grant.refreshToken ?? NO_REFRESH,
+					this.aad("connection-refresh", row),
+				),
+				accessSealed: this.deps.box.seal(
+					grant.accessToken,
+					this.aad("connection-access", row),
+				),
+				accessExpiresAt: new Date(
+					now.getTime() + grant.expiresIn * 1000,
+				).toISOString(),
+				lastRefreshedAt: now.toISOString(),
+				lastError: undefined,
+			});
+		});
+		await this.audit(tenantId, owner, id, "sign-in-again", "success");
+		const row = await this.deps.rows.get(tenantId, id);
+		return row ? connectionView(row) : undefined;
 	}
 
 	async list(tenantId: string, owner: string): Promise<ConnectionView[]> {
@@ -1351,6 +1662,9 @@ export class ConnectionService {
 								name: row.name,
 								host: row.host,
 								kind: row.kind,
+								...(row.kind === "custom" && row.config
+									? { custom: customView(row.config) }
+									: {}),
 							} as AccessToken;
 						} catch {
 							// Fall through: renew instead of failing on a bad cache.
@@ -1379,7 +1693,7 @@ export class ConnectionService {
 					});
 					return { ok: false, reason, needsSignIn: true } as AccessToken;
 				}
-				const outcome = await this.refresherFor(row.kind)(
+				const outcome = await this.refresherFor(row)(
 					row.host,
 					row.clientId,
 					refreshToken,
@@ -1431,6 +1745,9 @@ export class ConnectionService {
 					name: row.name,
 					host: row.host,
 					kind: row.kind,
+					...(row.kind === "custom" && row.config
+						? { custom: customView(row.config) }
+						: {}),
 				} as AccessToken;
 			},
 		);

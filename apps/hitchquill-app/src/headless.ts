@@ -29,11 +29,21 @@ import { CredentialKey } from "@shell/credentialBroker";
 import { setAccountDeps } from "./host/account.js";
 import { loadBuildConfig } from "./host/account-config.js";
 import { MemoryStore, PrivateFileStore } from "./host/account-secrets.js";
-import { setUpGitCredentials, startHeartbeat } from "./host/cloud-workspace.js";
-import { setConnectorDeps } from "./host/connector-auth.js";
+import { AppActions } from "./host/app-actions.js";
+import {
+	setUpGitCredentials,
+	setUpSigninHelper,
+	signinEnv,
+	startHeartbeat,
+	type WorkspaceSignin,
+	workspaceSignins,
+} from "./host/cloud-workspace.js";
+import { setConnectorDeps, watchMcpTokens } from "./host/connector-auth.js";
 import { Folders } from "./host/folders.js";
 import { allHandlers } from "./host/index.js";
+import { keepConnectors, mcpConfigPath } from "./host/library-server.js";
 import { defaultRoots, startLibrarySync } from "./host/library-sync.js";
+import { syncMcpServers } from "./host/mcp-sync.js";
 import { remoteOpen } from "./host/remote.js";
 import { computerName, remoteControlService } from "./host/remote-service.js";
 import { useScheduledCloud } from "./host/scheduled.js";
@@ -187,6 +197,21 @@ export async function startHeadless(options: HeadlessOptions) {
 			: {}),
 	}));
 	const handlers = allHandlers();
+	// Chats use the app as the person does (host/app-actions.ts).
+	const appActions = new AppActions(handlers, () => context);
+	// The person's own sign-ins (Library, Sign-ins), read when a chat's
+	// daemon starts; a minute's copy saves asking for each one.
+	let signinBin: string | undefined;
+	let signinCache: { at: number; list: WorkspaceSignin[] } | undefined;
+	const signins = async (): Promise<WorkspaceSignin[]> => {
+		if (signinCache && Date.now() - signinCache.at < 60_000)
+			return signinCache.list;
+		const list = serverUrl
+			? await workspaceSignins({ serverUrl, token: await currentToken() })
+			: [];
+		signinCache = { at: Date.now(), list };
+		return list;
+	};
 	let slack: SlackBridge | undefined;
 	const gitHosts = hostsOf(env.HITCHQUILL_WORKSPACE_GIT_HOSTS);
 	const personal = workspace
@@ -205,6 +230,8 @@ export async function startHeadless(options: HeadlessOptions) {
 		extraEnv: async () => ({
 			...(await account()).daemonEnv(),
 			...(workspace ? modelProxyEnv(env, await currentToken()) : {}),
+			// The sign-ins the person defined, as the variables they named.
+			...(workspace ? signinEnv(await signins(), signinBin, env.PATH) : {}),
 		}),
 		credentials: async () =>
 			(await (await account()).daemonCredentials()) as
@@ -234,12 +261,28 @@ export async function startHeadless(options: HeadlessOptions) {
 					.then((service) => service.attach(folder))
 					.catch(() => attaching.delete(key));
 			}
+			// Its MCP servers (the team's switched on, the person's own) and
+			// their sign-ins, as the app gives its daemons: without them every
+			// connector here stayed on "Connecting…" and no chat had its tools.
+			watchMcpTokens(context, client, log, async () => {
+				await keepConnectors(context);
+				return syncMcpServers(
+					client,
+					folder ?? folders.home,
+					folders.home,
+					log,
+					mcpConfigPath(context),
+				);
+			});
 			return client;
 		},
 		folders: () => folders.list(),
 		send(topic, payload = {}) {
 			remote.event({ topic, ...payload });
-			if (topic === "run") slack?.onRun(payload);
+			if (topic === "run") {
+				slack?.onRun(payload);
+				appActions.onRun(payload);
+			}
 		},
 		settings,
 		async openExternal(target) {
@@ -248,6 +291,8 @@ export async function startHeadless(options: HeadlessOptions) {
 			remoteOpen(target);
 		},
 		dataDir,
+		// As the Library is kept (library-sync.ts defaultRoots).
+		stateHome: env.HITCHQUILL_STATE_HOME ?? env.HOME ?? homedir(),
 		forgetFolders: () => folders.forget(),
 		appVersion: VERSION,
 		environment: workspace
@@ -307,6 +352,15 @@ export async function startHeadless(options: HeadlessOptions) {
 			}).catch((error) =>
 				log(`[git] credential helper not set up: ${String(error)}`),
 			);
+		if (serverUrl)
+			signinBin = await setUpSigninHelper({
+				home: env.HOME ?? homedir(),
+				serverUrl,
+				tokenFile: env.HITCHQUILL_API_TOKEN_FILE ?? "",
+			}).catch((error) => {
+				log(`[signins] hq-signin not set up: ${String(error)}`);
+				return undefined;
+			});
 		stopHeartbeat = startHeartbeat({
 			serverUrl,
 			token: currentToken,

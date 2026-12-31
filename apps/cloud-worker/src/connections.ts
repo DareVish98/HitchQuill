@@ -27,6 +27,13 @@ export type PodConnection = {
 	modelOnly?: boolean;
 	error?: string;
 	needsSignIn?: boolean;
+	/** A sign-in the person defined: the variable its token is set as. */
+	custom?: {
+		auth: "bearer" | "basic" | "header" | "oauth";
+		env: string;
+		header?: string;
+		username?: string;
+	};
 };
 
 /** Renew when this much is left (the control plane renews at 10 minutes). */
@@ -53,6 +60,25 @@ export const isDatabricks = (item: PodConnection): boolean =>
 	!item.kind || item.kind === "databricks";
 
 export const isSlack = (item: PodConnection): boolean => item.kind === "slack";
+
+export const isCustom = (item: PodConnection): boolean =>
+	item.kind === "custom" &&
+	/^[A-Z][A-Z0-9_]{1,63}$/.test(item.custom?.env ?? "");
+
+/** A custom sign-in's token as the variable it names (with the user name
+ * beside it for basic auth), for the task's commands. */
+export function customEnv(
+	connections: PodConnection[],
+): Record<string, string> {
+	const env: Record<string, string> = {};
+	for (const item of connections.filter(isCustom)) {
+		if (!item.accessToken || item.error || !item.custom) continue;
+		env[item.custom.env] = item.accessToken;
+		if (item.custom.auth === "basic" && item.custom.username)
+			env[`${item.custom.env}_USER`] = item.custom.username;
+	}
+	return env;
+}
 
 /** The sign-ins the task itself was given: what its commands and the agent
  * may use. One linked only for the model is left out. */
@@ -153,6 +179,22 @@ export function accessNote(input: {
 	const lines: string[] = [];
 	const good = input.connections.filter(isDatabricks).filter(usable);
 	const slack = input.connections.filter(isSlack).find(usable);
+	const custom = input.connections.filter(isCustom).filter(usable);
+	if (custom.length)
+		lines.push(
+			`These sign-ins of the person who started this task are set as environment variables for your commands; use them for those services instead of asking for a token, and never print one: ${custom
+				.map((item) => {
+					const env = item.custom?.env ?? "";
+					const how =
+						item.custom?.auth === "basic"
+							? `basic auth, user $${env}_USER and password $${env}`
+							: item.custom?.auth === "header"
+								? `header ${item.custom.header ?? ""}: $${env}`
+								: `Authorization: Bearer $${env}`;
+					return `${item.name} (${item.host}): ${how}`;
+				})
+				.join("; ")}.`,
+		);
 	if (slack)
 		lines.push(
 			slack.mayPost

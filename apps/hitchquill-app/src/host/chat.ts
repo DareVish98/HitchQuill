@@ -35,7 +35,12 @@ import {
 import { refuseIfMoved } from "./moved-chats.js";
 import { detached } from "./remote.js";
 import { nudgeStoreSync, pullChat, syncedSubagents } from "./store-sync.js";
-import { type Handlers, type HostContext, handler } from "./types.js";
+import {
+	type Handlers,
+	type HostContext,
+	handler,
+	partialHandler,
+} from "./types.js";
 
 /** The runs this window streams, by run id. */
 const runs = new Map<string, RunHandle>();
@@ -986,7 +991,8 @@ export const chatHandlers: Handlers = {
 		}),
 	),
 	/** "Make default": the model and effort every new chat starts on. */
-	"chat.setDefaults": handler(
+	"chat.setDefaults": partialHandler(
+		(context) => chatDefaults(context),
 		(input) => ({
 			model: text(input.model, "model", { max: 200 }),
 			effort: optionalOneOf(input.effort, "effort", EFFORTS),

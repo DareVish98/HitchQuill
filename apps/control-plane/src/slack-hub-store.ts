@@ -98,6 +98,8 @@ export interface SlackHubStore {
 
 const whoKey = (who: Who) => `${who.tenantId}\0${who.userId}`;
 const MAX_THREADS = 500;
+/** The thread a person's DM chat is kept under (slack-hub.ts uses it). */
+export const DM_THREAD = "dm";
 
 export class InMemorySlackHubStore implements SlackHubStore {
 	private readonly links = new Map<string, SlackLinkRow>();
@@ -166,15 +168,18 @@ export class InMemorySlackHubStore implements SlackHubStore {
 	async saveThread(row: SlackThreadRow) {
 		this.threads.set(`${whoKey(row)}\0${row.sessionId}`, { ...row });
 		while (this.threads.size > MAX_THREADS * 10) {
-			const first = this.threads.keys().next().value;
+			const first = [...this.threads].find(
+				([, thread]) => thread.threadTs !== DM_THREAD,
+			)?.[0];
 			if (first === undefined) break;
 			this.threads.delete(first);
 		}
 	}
 	async threadByTs(channel: string, ts: string) {
+		let found: SlackThreadRow | undefined;
 		for (const row of this.threads.values())
-			if (row.channel === channel && row.threadTs === ts) return { ...row };
-		return undefined;
+			if (row.channel === channel && row.threadTs === ts) found = row;
+		return found ? { ...found } : undefined;
 	}
 	async seen(who: Who, place: Omit<SlackPlaceRow, "seenAt">, at: Date) {
 		const places = this.placesBy.get(whoKey(who)) ?? new Map();
@@ -414,17 +419,20 @@ export class PostgresSlackHubStore implements SlackHubStore {
 				row.threadTs,
 			],
 		);
-		// Old chats' threads go: replying there long after says nothing.
+		// Old chats' threads go: replying there long after says nothing. The
+		// person's DM chat stays, however old: a DM carries it on.
 		await this.pool.query(
 			`DELETE FROM slack_threads WHERE tenant_id=$1 AND user_id=$2 AND session_id IN (
 			   SELECT session_id FROM slack_threads WHERE tenant_id=$1 AND user_id=$2
+			   AND thread_ts <> '${DM_THREAD}'
 			   ORDER BY created_at DESC OFFSET ${MAX_THREADS})`,
 			[row.tenantId, row.userId],
 		);
 	}
 	async threadByTs(channel: string, ts: string) {
 		const { rows } = await this.pool.query(
-			"SELECT * FROM slack_threads WHERE channel=$1 AND thread_ts=$2 LIMIT 1",
+			// The newest: a person's DM chat is kept under one thread name.
+			"SELECT * FROM slack_threads WHERE channel=$1 AND thread_ts=$2 ORDER BY created_at DESC LIMIT 1",
 			[channel, ts],
 		);
 		return rows[0] ? threadOf(rows[0]) : undefined;

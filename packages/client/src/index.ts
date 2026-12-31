@@ -274,6 +274,11 @@ type Pending = {
 /** How long a request may wait for its answer when it names no time. */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 15 * 60_000;
 
+/** How much of a chat's export one reply carries; the rest comes in further
+ * parts (exportSession). Escaped on the wire it stays far under the largest
+ * message a daemon sends. */
+export const EXPORT_PART_CHARS = 4 * 1024 * 1024;
+
 export class JsonRpcClient {
 	private nextId = 1;
 	private readonly pending = new Map<string | number, Pending>();
@@ -1922,14 +1927,37 @@ export class HitchQuillClient {
 		};
 	}
 
+	/** A chat's export, read in parts: a big chat (tens of megabytes) in one
+	 * reply is more than the daemon sends at once. A daemon from before parts
+	 * answers the first request with the whole export. */
 	async exportSession(
 		params: Parameters<typeof SessionExportParams.parse>[0],
 	): Promise<import("@hitchquill/protocol").SessionExportResult> {
-		const result = await this.rpc.request<unknown>(
-			"session/export",
-			SessionExportParams.parse(params),
+		const request = SessionExportParams.parse({
+			limit: EXPORT_PART_CHARS,
+			...(params as Record<string, unknown>),
+		});
+		const first = SessionExportResult.parse(
+			await this.rpc.request<unknown>("session/export", request),
 		);
-		return SessionExportResult.parse(result);
+		if (first.next === undefined || !first.exportId) return first;
+		const parts = [first.content];
+		let next: number | undefined = first.next;
+		while (next !== undefined) {
+			const part = SessionExportResult.parse(
+				await this.rpc.request<unknown>("session/export", {
+					...request,
+					exportId: first.exportId,
+					offset: next,
+				}),
+			);
+			if (part.next !== undefined && part.next <= next)
+				throw new Error("the chat's export did not move on to its next part");
+			parts.push(part.content);
+			next = part.next;
+		}
+		const { exportId: _id, next: _next, ...rest } = first;
+		return { ...rest, content: parts.join("") };
 	}
 
 	async listProviderModels(

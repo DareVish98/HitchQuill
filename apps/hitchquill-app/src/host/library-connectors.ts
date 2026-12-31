@@ -4,7 +4,7 @@
  * has (connected, needs a sign-in, failed), with restart, reconnect, a
  * bearer token, a browser sign-in, and removing one.
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { flag, id, oneOf, optionalText, RequestError, text } from "./check.js";
 import {
@@ -13,6 +13,7 @@ import {
 	connectorDeps,
 	type McpSummary,
 	readMcpServers,
+	refreshMcpServers,
 	saveBearerToken,
 	signInWithBrowser,
 	syncMcpTokens,
@@ -252,18 +253,45 @@ async function manage(
 	}
 }
 
+type McpConfig = { mcpServers?: Record<string, Record<string, unknown>> };
+
+async function readMcpConfig(path: string): Promise<McpConfig> {
+	try {
+		const parsed = JSON.parse(await readFile(path, "utf8")) as McpConfig;
+		return parsed && typeof parsed === "object" ? parsed : {};
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+		// Unreadable: never written over (the person's servers are in it).
+		throw new RequestError(
+			`Your MCP settings (${path}) could not be read: ${errorText(error)}`,
+		);
+	}
+}
+
+async function writeMcpConfig(path: string, config: McpConfig): Promise<void> {
+	await mkdir(dirname(path), { recursive: true });
+	const temporary = `${path}.${process.pid}.tmp`;
+	await writeFile(temporary, `${JSON.stringify(config, null, 2)}\n`, {
+		mode: 0o600,
+	});
+	await rename(temporary, path);
+}
+
 export const connectorHandlers: Handlers = {
 	"library.setConnector": handler(
 		(input) => ({
 			id: id(input.id, "id"),
 			enabled: flag(input.enabled, "enabled"),
 		}),
-		async ({ id: entry, enabled }, context): Promise<Reply> =>
-			(await setConnector(context, entry, enabled))
-				? redraw("connectors")
-				: failed("That connector is no longer in your team's list.", [
-						"connectors",
-					]),
+		async ({ id: entry, enabled }, context): Promise<Reply> => {
+			if (!(await setConnector(context, entry, enabled)))
+				return failed("That connector is no longer in your team's list.", [
+					"connectors",
+				]);
+			// Its daemons have it (or are rid of it) now, not in a minute.
+			refreshMcpServers();
+			return redraw("connectors");
+		},
 	),
 	"library.signIn": handler(
 		() => ({}),
@@ -306,12 +334,53 @@ export const connectorHandlers: Handlers = {
 			return ok(`${server} has the token. It reconnects now.`, ["connectors"]);
 		},
 	),
-	// Adding a server: the MCP settings file every HitchQuill window reads,
-	// made if there is none yet, opened in the editor the person uses.
+	// Adding a server. From a browser tab (nobody at this host to edit a
+	// file): its name and address, written into the MCP settings file. In the
+	// app: that file every HitchQuill window reads, made if there is none
+	// yet, opened in the editor the person uses.
 	"library.addMcp": handler(
-		(input) => ({ note: optionalText(input.note, "note", 10) }),
-		async (_params, context): Promise<Reply> => {
-			const path = mcpConfigPath();
+		(input) => ({
+			note: optionalText(input.note, "note", 10),
+			name:
+				input.name === undefined
+					? undefined
+					: text(input.name, "name", { max: 64 }).trim(),
+			url:
+				input.url === undefined
+					? undefined
+					: text(input.url, "url", { max: 2048 }).trim(),
+		}),
+		async ({ name, url }, context): Promise<Reply> => {
+			const path = mcpConfigPath(context);
+			if (name !== undefined || url !== undefined) {
+				if (!name || !/^[A-Za-z0-9._-]{1,64}$/.test(name))
+					return failed(
+						"Give the server a name of letters, digits, dots, dashes or underscores.",
+					);
+				let address: URL;
+				try {
+					address = new URL(url ?? "");
+				} catch {
+					return failed("Give the server's address, starting https://.");
+				}
+				if (address.protocol !== "https:")
+					return failed("Give the server's address, starting https://.");
+				const servers = await readMcpConfig(path);
+				if (servers.mcpServers?.[name])
+					return failed(`There is already a server called ${name}.`);
+				await writeMcpConfig(path, {
+					...servers,
+					mcpServers: {
+						...(servers.mcpServers ?? {}),
+						[name]: { url: address.toString() },
+					},
+				});
+				refreshMcpServers();
+				return ok(
+					`Added ${name}. HitchQuill connects to it and finds its tools; if it asks, sign in from its row.`,
+					["connectors"],
+				);
+			}
 			await mkdir(dirname(path), { recursive: true });
 			await writeFile(
 				path,

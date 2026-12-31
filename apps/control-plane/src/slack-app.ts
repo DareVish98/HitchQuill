@@ -160,7 +160,11 @@ export class SlackClient {
 			throw new Error(`Slack ${method} returned ${response.status}`);
 		const body = (await response.json()) as Record<string, unknown>;
 		if (body.ok !== true)
-			throw new Error(`Slack ${method}: ${String(body.error ?? "failed")}`);
+			throw new Error(
+				`Slack ${method}: ${String(body.error ?? "failed")}${
+					typeof body.needed === "string" ? ` (needs ${body.needed})` : ""
+				}`,
+			);
 		return body;
 	}
 
@@ -250,6 +254,41 @@ export class SlackClient {
 		await this.call("reactions.add", { channel, timestamp: ts, name });
 	}
 
+	async unreact(channel: string, ts: string, name: string): Promise<void> {
+		await this.call("reactions.remove", { channel, timestamp: ts, name });
+	}
+
+	/** The latest messages in a DM (or a thread's) that carry this reaction. */
+	async reacted(
+		channel: string,
+		name: string,
+		threadTs?: string,
+	): Promise<string[]> {
+		const body = threadTs
+			? await this.call(
+					"conversations.replies",
+					{ channel, ts: threadTs, limit: 30 },
+					true,
+				)
+			: await this.call("conversations.history", { channel, limit: 30 }, true);
+		const messages = Array.isArray(body.messages) ? body.messages : [];
+		return messages
+			.filter(
+				(message): message is Record<string, unknown> =>
+					typeof message === "object" &&
+					message !== null &&
+					typeof message.ts === "string" &&
+					Array.isArray(message.reactions) &&
+					message.reactions.some(
+						(reaction: unknown) =>
+							typeof reaction === "object" &&
+							reaction !== null &&
+							(reaction as { name?: unknown }).name === name,
+					),
+			)
+			.map((message) => String(message.ts));
+	}
+
 	async user(id: string): Promise<SlackUser> {
 		const body = await this.call("users.info", { user: id }, true);
 		const user = (body.user ?? {}) as Record<string, unknown>;
@@ -287,7 +326,7 @@ export class SlackClient {
 			)
 			.map((message) => ({
 				ts: typeof message.ts === "string" ? message.ts : "",
-				text: typeof message.text === "string" ? message.text : "",
+				text: messageText(message),
 				...(typeof message.user === "string" ? { user: message.user } : {}),
 				...(typeof message.bot_id === "string" ? { bot: true } : {}),
 			}));
@@ -297,6 +336,107 @@ export class SlackClient {
 		const body = await this.call("auth.test", {});
 		return typeof body.user_id === "string" ? body.user_id : undefined;
 	}
+}
+
+/** Everything a person sees in a message, as text: its own text, and what
+ * apps put in attachments and blocks (a bot's post often has no text of its
+ * own: its title, link and fields are all in an attachment). Links keep
+ * their address, as Slack writes them (`<url|label>`). */
+export function messageText(message: Record<string, unknown>): string {
+	const parts: string[] = [];
+	const add = (value: unknown) => {
+		if (typeof value !== "string") return;
+		const text = value.trim();
+		if (text && !parts.some((part) => part.includes(text))) parts.push(text);
+	};
+	const record = (value: unknown): Record<string, unknown> | undefined =>
+		typeof value === "object" && value !== null && !Array.isArray(value)
+			? (value as Record<string, unknown>)
+			: undefined;
+	const list = (value: unknown): unknown[] =>
+		Array.isArray(value) ? value : [];
+	const textOf = (value: unknown) => add(record(value)?.text);
+	/** Rich text: runs of text, links (with their address), mentions. */
+	const rich = (value: unknown): string => {
+		const item = record(value);
+		if (!item) return "";
+		if (item.type === "text") return String(item.text ?? "");
+		if (item.type === "link")
+			return item.text
+				? `<${String(item.url ?? "")}|${String(item.text)}>`
+				: `<${String(item.url ?? "")}>`;
+		if (item.type === "user") return `<@${String(item.user_id ?? "")}>`;
+		if (item.type === "channel") return `<#${String(item.channel_id ?? "")}>`;
+		if (item.type === "emoji") return `:${String(item.name ?? "")}:`;
+		const inner = list(item.elements).map(rich).join("");
+		return item.type === "rich_text_list" ||
+			item.type === "rich_text_section" ||
+			item.type === "rich_text_preformatted" ||
+			item.type === "rich_text_quote"
+			? `${inner}\n`
+			: inner;
+	};
+	const blocks = (value: unknown) => {
+		for (const raw of list(value)) {
+			const block = record(raw);
+			if (!block) continue;
+			if (block.type === "rich_text") add(rich(block));
+			textOf(block.text);
+			for (const field of list(block.fields)) textOf(field);
+			if (block.type === "context")
+				for (const element of list(block.elements)) textOf(element);
+			if (block.type === "header") textOf(block.text);
+		}
+	};
+	add(message.text);
+	blocks(message.blocks);
+	for (const raw of list(message.attachments)) {
+		const attachment = record(raw);
+		if (!attachment) continue;
+		add(attachment.pretext);
+		add(attachment.author_name);
+		const title = typeof attachment.title === "string" ? attachment.title : "";
+		const link =
+			typeof attachment.title_link === "string" ? attachment.title_link : "";
+		add(link ? `<${link}|${title || link}>` : title);
+		add(attachment.text);
+		for (const rawField of list(attachment.fields)) {
+			const field = record(rawField);
+			if (field)
+				add(
+					[field.title, field.value]
+						.filter((part) => typeof part === "string" && part)
+						.join(": "),
+				);
+		}
+		blocks(attachment.blocks);
+		add(attachment.footer);
+		if (parts.length === 0) add(attachment.fallback);
+	}
+	return parts.join("\n");
+}
+
+/** What the thread got after the app's own last reply, before this
+ * message, each with who wrote it: what a chat that answered there earlier
+ * has not seen. Empty when the app never replied in it. */
+export function sinceLastReply(
+	thread: SlackMessage[],
+	ts: string,
+	botUser: string | undefined,
+): string[] {
+	const before = thread.filter((message) => message.ts !== ts);
+	let last = -1;
+	before.forEach((message, index) => {
+		if (botUser && message.user === botUser) last = index;
+	});
+	if (last < 0) return [];
+	return before
+		.slice(last + 1)
+		.slice(-THREAD_MESSAGES)
+		.filter((message) => message.text.trim())
+		.map((message) =>
+			message.user ? `<@${message.user}>: ${message.text}` : message.text,
+		);
 }
 
 export type SlackMessage = {
@@ -682,10 +822,18 @@ export function registerSlackRoutes(
 				}))
 			)
 				return;
+			let unread: string | undefined;
 			const [asker, thread] = await Promise.all([
 				client.user(user).catch((): SlackUser => ({ id: user, name: user })),
 				threadTs !== ts
-					? client.thread(channel, threadTs).catch((): SlackMessage[] => [])
+					? client.thread(channel, threadTs).catch((error): SlackMessage[] => {
+							unread = error instanceof Error ? error.message : String(error);
+							deps.log.error(
+								{ error: unread, channel },
+								"could not read the slack thread",
+							);
+							return [];
+						})
 					: Promise.resolve([] as SlackMessage[]),
 			]);
 			await deps.hub.onMention({
@@ -699,6 +847,8 @@ export function registerSlackRoutes(
 					.slice(-THREAD_MESSAGES)
 					.map((message) => message.text)
 					.filter(Boolean),
+				since: sinceLastReply(thread, ts, botUser),
+				...(unread ? { threadUnread: unread } : {}),
 				...(asker.name ? { name: asker.name } : {}),
 			});
 			return;

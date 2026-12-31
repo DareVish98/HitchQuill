@@ -777,6 +777,16 @@ suite("PostgreSQL usage, guardrails, and bump workflow", () => {
 				.denials;
 		expect(await denials("user-1")).toBe("1");
 		expect(await denials()).toBe("3");
+		// "This month" from the page: the asker's own month start, sent.
+		const monthStart = new Date(Date.now() - 86_400_000).toISOString();
+		const thisMonth = async (userId?: string) =>
+			(
+				(await store.dashboard(tenantId, userId, undefined, monthStart)) as {
+					denials: string;
+				}
+			).denials;
+		expect(await thisMonth("user-1")).toBe("1");
+		expect(await thisMonth()).toBe("3");
 	});
 
 	it("reconciliation asks for a call again when the server never got its time", async () => {

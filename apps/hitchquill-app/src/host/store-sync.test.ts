@@ -1,14 +1,22 @@
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { EXPORT_PART_CHARS, HitchQuillClient } from "@hitchquill/client";
 import {
 	createChatFolder,
+	moveChatSession,
 	readChatFolders,
 	writeChatFolders,
 } from "@shell/chatFolders";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setChatCopiesDeps } from "./chat-copies.js";
-import { startStoreSync, syncOnce } from "./store-sync.js";
+import {
+	BLOB_PART_CHARS,
+	partsOf,
+	startStoreSync,
+	syncOnce,
+} from "./store-sync.js";
 import type { HostContext } from "./types.js";
 import { forgetCities } from "./workspace.js";
 
@@ -102,7 +110,12 @@ type Chat = {
 	parentSessionId?: string;
 };
 
-function contextFor(home: string, chats: Chat[]) {
+function contextFor(
+	home: string,
+	chats: Chat[],
+	/** Stands in for the client's own (a real client, say). */
+	overrides: Record<string, unknown> = {},
+) {
 	const values = new Map<string, unknown>();
 	const synced: string[] = [];
 	const deleted: string[] = [];
@@ -116,10 +129,12 @@ function contextFor(home: string, chats: Chat[]) {
 				? []
 				: [
 						...chats,
-						...synced.map((id) => ({
-							...chat(id, "Brought in"),
-							updatedAt: "2026-12-22T10:00:00.000Z",
-						})),
+						...synced
+							.filter((id) => !chats.some((item) => item.id === id))
+							.map((id) => ({
+								...chat(id, "Brought in"),
+								updatedAt: "2026-12-22T10:00:00.000Z",
+							})),
 					];
 		},
 		async exportSession({ sessionId }: { sessionId: string }) {
@@ -132,7 +147,11 @@ function contextFor(home: string, chats: Chat[]) {
 					id: sessionId,
 					messages: [],
 					runs: [],
-					...(found ? { updatedAt: found.updatedAt } : {}),
+					...(found
+						? { updatedAt: found.updatedAt }
+						: synced.includes(sessionId)
+							? { updatedAt: "2026-12-22T10:00:00.000Z" }
+							: {}),
 				}),
 			};
 		},
@@ -154,6 +173,7 @@ function contextFor(home: string, chats: Chat[]) {
 			deleted.push(sessionId);
 			return {};
 		},
+		...overrides,
 	};
 	const context = {
 		client: async () => client as never,
@@ -220,12 +240,13 @@ describe("the one store, from a computer", () => {
 		const stop = startStoreSync(context, {
 			everyMs: 20,
 			firstMs: 0,
-			limitMs: 100,
+			// Room for a real pass on a slow machine; only the stuck one runs over.
+			limitMs: 1_000,
 			log: (line) => lines.push(line),
 		});
 		try {
 			await expect
-				.poll(() => store.records.has("chat/a"), { timeout: 4_000 })
+				.poll(() => store.records.has("chat/a"), { timeout: 10_000 })
 				.toBe(true);
 		} finally {
 			stop();
@@ -233,7 +254,7 @@ describe("the one store, from a computer", () => {
 			await new Promise((resolve) => setTimeout(resolve, 300));
 		}
 		expect(lines.some((line) => line.includes("ran over"))).toBe(true);
-	});
+	}, 15_000);
 
 	it("does nothing at all without a team server", async () => {
 		const store = fakeStore();
@@ -395,6 +416,183 @@ describe("the one store, from a computer", () => {
 		expect(store.records.get(`folder/${folder.id}`)?.deleted).toBe(true);
 		await rm(cloudHome, { recursive: true, force: true });
 	});
+
+	it("one folder made in two places is one folder, its chats filed and archived the same in both", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		// As a brought-in chat is listed on the other side (the fake's way).
+		const mac = contextFor(home, [
+			{
+				...chat("s1", "Brought in"),
+				updatedAt: "2026-12-22T10:00:00.000Z",
+			},
+		]);
+		const cloudHome = await mkdtemp(join(tmpdir(), "hq-store-cloud-"));
+		const cloud = contextFor(cloudHome, []);
+		(cloud.context as { cloud?: boolean }).cloud = true;
+		// Each place made its own "From Slack".
+		const here = createChatFolder(home, "From Slack");
+		const there = createChatFolder(cloudHome, "From Slack");
+		moveChatSession(home, "s1", here.id);
+		const at = "2026-12-21T11:00:00.000Z";
+		mac.values.set("workspace.archived", { s1: at });
+		const round = async () => {
+			await syncOnce(mac.context);
+			await syncOnce(cloud.context);
+		};
+		for (let n = 0; n < 4; n++) await round();
+		const kept = [here.id, there.id].sort()[0];
+		for (const root of [home, cloudHome]) {
+			const layout = readChatFolders(root);
+			expect(
+				layout.folders.filter((item) => item.name === "From Slack"),
+			).toEqual([expect.objectContaining({ id: kept })]);
+		}
+		expect(readChatFolders(cloudHome).membership.s1).toBe(kept);
+		expect(readChatFolders(home).membership.s1).toBe(kept);
+		expect(
+			(cloud.values.get("workspace.archived") as Record<string, string>).s1,
+		).toBe(at);
+		// Settled: nothing goes to and fro.
+		const seqs = new Map(
+			[...store.records].map(([key, value]) => [key, value.seq]),
+		);
+		for (let n = 0; n < 3; n++) await round();
+		const moved = [...store.records]
+			.filter(([key, value]) => seqs.get(key) !== value.seq)
+			.map(([key]) => key);
+		expect(moved).toEqual([]);
+		// Unarchived in the browser: unarchived on the computer too.
+		cloud.values.set("workspace.archived", {});
+		for (let n = 0; n < 2; n++) await round();
+		expect(
+			(mac.values.get("workspace.archived") as Record<string, string>).s1,
+		).toBeUndefined();
+		await rm(cloudHome, { recursive: true, force: true });
+	});
+
+	it("brings in a chat kept in parts, whole", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const here = contextFor(home, []);
+		const whole = JSON.stringify({
+			session: JSON.stringify({
+				id: "big",
+				messages: [{ role: "user", content: "x".repeat(BLOB_PART_CHARS) }],
+			}),
+		});
+		const parts = Math.ceil(whole.length / BLOB_PART_CHARS);
+		for (let index = 0; index < parts; index++)
+			store.blobs.set(
+				`chat/big.part${index}`,
+				whole.slice(index * BLOB_PART_CHARS, (index + 1) * BLOB_PART_CHARS),
+			);
+		const list = JSON.stringify({
+			parts,
+			sha: createHash("sha256").update(whole).digest("hex"),
+		});
+		expect(partsOf(list)).toEqual({ parts, sha: expect.any(String) });
+		expect(partsOf(whole)).toBeUndefined();
+		store.blobs.set("chat/big", list);
+		store.write({
+			kind: "chat",
+			id: "big",
+			body: {
+				title: "A long one",
+				project: "personal",
+				projectName: "Personal",
+				createdAt: "2026-12-22T10:00:00.000Z",
+				updatedAt: "2026-12-22T10:00:00.000Z",
+				blob: "chat/big",
+				hash: "h-big",
+			},
+			deleted: false,
+			by: "cloud",
+		});
+		await syncOnce(here.context);
+		expect(here.synced).toEqual(["big"]);
+	});
+
+	it("sends a 30 MB chat whole, read from its daemon in parts", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const big = chat("big", "A long one");
+		const messages: Array<{ role: string; content: string }> = [];
+		for (let size = 0; size < 30 * 1024 * 1024; size += 1_100)
+			messages.push({
+				role: "assistant",
+				content: `"step" ${messages.length} ${"x".repeat(1_080)}`,
+			});
+		const content = JSON.stringify({
+			id: "big",
+			updatedAt: big.updatedAt,
+			messages,
+			runs: [],
+		});
+		messages.length = 0;
+		// A daemon that answers an export in parts, as one does now: one
+		// reply with all of it is more than a daemon sends at once.
+		const replies: number[] = [];
+		const listeners = new Set<(message: unknown) => void>();
+		const client = new HitchQuillClient({
+			send(message) {
+				const { id, params } = message as {
+					id: number;
+					params: { limit?: number; offset?: number };
+				};
+				const limit = params.limit ?? content.length;
+				const offset = params.offset ?? 0;
+				const end = Math.min(offset + limit, content.length);
+				const reply = JSON.stringify({
+					jsonrpc: "2.0",
+					id,
+					result: {
+						sessionId: "big",
+						format: "json",
+						shareSafe: false,
+						content: content.slice(offset, end),
+						exportId: "e1",
+						total: content.length,
+						...(end < content.length ? { next: end } : {}),
+					},
+				});
+				replies.push(reply.length);
+				queueMicrotask(() => {
+					for (const listener of listeners) listener(JSON.parse(reply));
+				});
+			},
+			onMessage(listener) {
+				listeners.add(listener);
+				return () => listeners.delete(listener);
+			},
+		});
+		const { context } = contextFor(home, [big], {
+			exportSession: (params: never) => client.exportSession(params),
+		});
+		await syncOnce(context);
+		expect(replies.length).toBeGreaterThan(5);
+		expect(Math.max(...replies)).toBeLessThan(2 * EXPORT_PART_CHARS);
+		const list = partsOf(store.blobs.get("chat/big") ?? "");
+		expect(list?.parts).toBeGreaterThan(5);
+		const pieces: string[] = [];
+		for (let index = 0; index < (list?.parts ?? 0); index++)
+			pieces.push(store.blobs.get(`chat/big.part${index}`) ?? "");
+		const whole = pieces.join("");
+		expect(createHash("sha256").update(whole).digest("hex")).toBe(list?.sha);
+		expect((JSON.parse(whole) as { session: string }).session).toBe(content);
+		expect(store.records.get("chat/big")?.body).toMatchObject({
+			blob: "chat/big",
+		});
+	}, 60_000);
 
 	it("a chat whose time moved but not its history is not sent again", async () => {
 		const store = fakeStore();
@@ -876,8 +1074,73 @@ describe("the one store, from a computer", () => {
 		// Not here yet: never taken for deleted.
 		expect(store.records.get("chat/cloud-1")?.deleted).toBe(false);
 		here.failSyncs(false);
+		// Not asked for again straight away: a minute later.
 		await syncOnce(here.context);
+		expect(here.synced).toEqual([]);
+		const later = Date.now() + 61_000;
+		const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+		try {
+			await syncOnce(here.context);
+		} finally {
+			clock.mockRestore();
+		}
 		expect(here.synced).toEqual(["cloud-1"]);
 		expect(store.records.get("chat/cloud-1")?.deleted).toBe(false);
+	});
+
+	it("asks for failed records a few at a time, less often each time", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const here = contextFor(home, []);
+		for (let index = 0; index < 30; index++) {
+			store.blobs.set(
+				`chat/cloud-${index}`,
+				JSON.stringify({ session: JSON.stringify({ id: "x", messages: [] }) }),
+			);
+			store.write({
+				kind: "chat",
+				id: `cloud-${index}`,
+				body: {
+					title: `From the browser ${index}`,
+					project: "personal",
+					projectName: "Personal",
+					createdAt: "2026-12-22T10:00:00.000Z",
+					updatedAt: "2026-12-22T10:00:00.000Z",
+					blob: `chat/cloud-${index}`,
+					hash: `h${index}`,
+				},
+				deleted: false,
+				by: "cloud",
+			});
+		}
+		here.failSyncs(true);
+		await syncOnce(here.context);
+		const reads = (from: number) =>
+			store.requests
+				.slice(from)
+				.filter((url) => url.includes("/v1/sync/record")).length;
+		// Straight away: none asked for again.
+		let from = store.requests.length;
+		await syncOnce(here.context);
+		expect(reads(from)).toBe(0);
+		// A minute on: 20 of the 30 this pass, the other 10 the next.
+		const start = Date.now();
+		let clock = vi.spyOn(Date, "now").mockReturnValue(start + 61_000);
+		from = store.requests.length;
+		await syncOnce(here.context);
+		expect(reads(from)).toBe(20);
+		from = store.requests.length;
+		await syncOnce(here.context);
+		expect(reads(from)).toBe(10);
+		clock.mockRestore();
+		// They failed again: now two minutes, not one.
+		clock = vi.spyOn(Date, "now").mockReturnValue(start + 125_000);
+		from = store.requests.length;
+		await syncOnce(here.context);
+		expect(reads(from)).toBe(0);
+		clock.mockRestore();
 	});
 });

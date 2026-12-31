@@ -68,7 +68,11 @@ const SHARED_SETTINGS = [
 export const SYNCED_SUBAGENTS = join(".hitchquill", "synced-subagents");
 /** Big tool results' files: brought with the chat, up to this many chars. */
 const MAX_RESULT_FILES_CHARS = 2 * 1024 * 1024;
-const MAX_BLOB_CHARS = 12 * 1024 * 1024;
+/** A chat that could not be sent is tried again this often, and whenever
+ * it changes. */
+const UNSENDABLE_RETRY_MS = 60 * 60_000;
+/** The chats archived, and since when (workspace.ts). */
+const ARCHIVED_SETTING = "workspace.archived";
 const PAGE = 200;
 
 type Kind = "project" | "chat" | "folder" | "task" | "task-run" | "setting";
@@ -94,6 +98,13 @@ type Known = {
 	from?: { project: string; name: string };
 };
 
+/** At most this many records asked for again in one pass. */
+const RETRY_PER_PASS = 20;
+/** A record that failed is asked for again after this, then twice as long
+ * each time, up to RETRY_MAX_MS. */
+const RETRY_FIRST_MS = 60_000;
+const RETRY_MAX_MS = 6 * 3_600_000;
+
 /** Kept in the store, not yet applied where they arrive (one-store.md, step 3). */
 const OWN_CHANGES_ONLY = new Set<Kind>(["task", "task-run", "setting"]);
 type State = {
@@ -101,6 +112,9 @@ type State = {
 	known: Record<string, Known>;
 	/** Records to ask for again (not brought in on an earlier pass). */
 	retry: string[];
+	/** For each record that keeps failing: how often, and when it is due
+	 * again (ms), so it is asked for less and less often. */
+	retryAt?: Record<string, { n: number; at: number }>;
 	/** Cloud: a folder made for another place's project, and that project. */
 	aliases: Record<string, string>;
 	/** Chats whose history can't be read here (a lost history key, say),
@@ -108,6 +122,10 @@ type State = {
 	unsendable?: Record<string, string>;
 	/** Cloud: chats brought in were checked to be in their project's place. */
 	placesChecked?: number;
+	/** A sidebar folder another place made under the same name as one here
+	 * (each made its own "From Slack", say): its id, and the one here that
+	 * stands for it. */
+	folderAliases?: Record<string, string>;
 };
 
 type RecordView = {
@@ -130,6 +148,8 @@ export type ChatBody = {
 	sideChat?: boolean;
 	folderId?: string;
 	pinned?: boolean;
+	/** Archived since then (until something new happens in it). */
+	archivedAt?: string;
 	blob: string;
 	hash: string;
 };
@@ -198,6 +218,10 @@ function mergedState(context: HostContext, state: State): State {
 		...state,
 		known,
 		aliases: { ...(saved.aliases ?? {}), ...state.aliases },
+		folderAliases: {
+			...(saved.folderAliases ?? {}),
+			...(state.folderAliases ?? {}),
+		},
 	};
 }
 
@@ -207,9 +231,11 @@ function stateOf(context: HostContext): State {
 		cursor: saved?.cursor ?? 0,
 		known: { ...(saved?.known ?? {}) },
 		retry: [...(saved?.retry ?? [])],
+		retryAt: { ...(saved?.retryAt ?? {}) },
 		aliases: { ...(saved?.aliases ?? {}) },
 		unsendable: { ...(saved?.unsendable ?? {}) },
 		placesChecked: saved?.placesChecked,
+		folderAliases: { ...(saved?.folderAliases ?? {}) },
 	};
 }
 
@@ -410,6 +436,9 @@ async function localRecords(
 	const pinned = new Set(
 		context.settings.get<string[]>("workspace.pinned") ?? [],
 	);
+	// When each chat was archived (workspace.ts), the same in every place.
+	const archived =
+		context.settings.get<Record<string, string>>(ARCHIVED_SETTING) ?? {};
 	const places = await cityPlaces(context, true);
 	for (const city of places) {
 		const project = projectOf(city, aliases);
@@ -492,6 +521,7 @@ async function localRecords(
 								? { folderId: layout.membership[chat.id] }
 								: {}),
 							...(pinned.has(chat.id) ? { pinned: true } : {}),
+							...(archived[chat.id] ? { archivedAt: archived[chat.id] } : {}),
 						},
 						chat: { root, updatedAt: chat.updatedAt },
 					});
@@ -519,15 +549,15 @@ async function localRecords(
 	return { records: out, complete, unreadable, standIns };
 }
 
-/** Chats this run has tried to send, per host. */
-const tried = new WeakMap<HostContext, Set<string>>();
-function triedThisRun(context: HostContext): Set<string> {
-	let set = tried.get(context);
-	if (!set) {
-		set = new Set();
-		tried.set(context, set);
+/** When this run last tried to send each chat, per host. */
+const tried = new WeakMap<HostContext, Map<string, number>>();
+function triedThisRun(context: HostContext): Map<string, number> {
+	let map = tried.get(context);
+	if (!map) {
+		map = new Map();
+		tried.set(context, map);
 	}
-	return set;
+	return map;
 }
 
 async function sendAll(
@@ -591,12 +621,12 @@ async function sendAll(
 				const tried = triedThisRun(context);
 				if (
 					state.unsendable?.[record.id] === updatedAt &&
-					tried.has(record.id)
+					Date.now() - (tried.get(record.id) ?? 0) < UNSENDABLE_RETRY_MS
 				) {
 					unsendable[record.id] = updatedAt;
 					continue;
 				}
-				tried.add(record.id);
+				tried.set(record.id, Date.now());
 				const sent = await sendChatBlob(
 					context,
 					record.chat.root,
@@ -607,6 +637,9 @@ async function sendAll(
 					unsendable[record.id] = updatedAt;
 					unreadableCount += 1;
 					firstProblem ||= `${record.id}: ${String(error)}`;
+					log?.(
+						`[store] chat ${record.id} could not be sent: ${String(error)}`,
+					);
 					return undefined;
 				});
 				if (!sent) continue;
@@ -684,7 +717,7 @@ async function sendAll(
 	state.unsendable = unsendable;
 	if (unreadableCount)
 		log?.(
-			`[store] ${unreadableCount} chat(s) not sent, tried again once they change; first: ${firstProblem}`,
+			`[store] ${unreadableCount} chat(s) not sent, tried again hourly and once they change; first: ${firstProblem}`,
 		);
 	// Gone from here since it was last sent or brought in: deleted.
 	for (const [key, known] of Object.entries(state.known)) {
@@ -770,11 +803,23 @@ async function sendChatBlob(
 ): Promise<{ made?: string; c?: string; same?: boolean }> {
 	const client = await context.client(root);
 	// A big history takes a while; one that never comes stops nothing else.
+	let failure: unknown;
 	const exported = await within(
 		4 * FOLDER_WAIT_MS,
-		client.exportSession({ sessionId, format: "json", shareSafe: false }),
+		client
+			.exportSession({ sessionId, format: "json", shareSafe: false })
+			.catch((error: unknown) => {
+				failure = error;
+				return undefined;
+			}),
 	);
-	if (!exported) throw new Error("its folder's HitchQuill did not answer");
+	// What went wrong, as it was: a timeout and a refusal need different fixes.
+	if (!exported)
+		throw failure
+			? new Error(
+					`its history could not be read: ${failure instanceof Error ? failure.message : String(failure)}`,
+				)
+			: new Error("its folder's HitchQuill did not answer in 2 minutes");
 	const c = contentOf(exported.content);
 	if (c && c === last) return { c, same: true };
 	return {
@@ -800,28 +845,82 @@ async function uploadChatBlob(
 		...(subagents.length ? { subagents } : {}),
 		...(files ? { files } : {}),
 	};
-	const content = JSON.stringify(blob);
-	if (content.length > MAX_BLOB_CHARS) {
-		// Too long to keep with its extras: its history alone.
-		const bare = JSON.stringify({ session: exported.content });
-		if (bare.length > MAX_BLOB_CHARS) return undefined;
-		return putBlob(context, `chat/${sessionId}`, bare, by);
-	}
-	return putBlob(context, `chat/${sessionId}`, content, by);
+	return putBlob(context, `chat/${sessionId}`, JSON.stringify(blob), by);
 }
 
+/** One request's worth of a blob: under the server's limit for one, and
+ * small enough for a gateway in front of it. A longer one goes in parts. */
+export const BLOB_PART_CHARS = 4 * 1024 * 1024;
+
+/** Keeps a blob; one longer than a part goes as numbered parts, with a short
+ * list of them under its own name. Returns the hash of the whole. */
 async function putBlob(
 	context: HostContext,
 	name: string,
 	content: string,
 	by: string,
 ): Promise<string> {
-	await ownServer(context, `/v1/sync/blob?${new URLSearchParams({ name })}`, {
-		method: "PUT",
-		body: { by, content },
-		timeoutMs: 120_000,
-	});
-	return sha(content);
+	const put = (key: string, text: string) =>
+		ownServer(context, `/v1/sync/blob?${new URLSearchParams({ name: key })}`, {
+			method: "PUT",
+			body: { by, content: text },
+			timeoutMs: 120_000,
+		});
+	const whole = sha(content);
+	if (content.length <= BLOB_PART_CHARS) {
+		await put(name, content);
+		return whole;
+	}
+	const parts = Math.ceil(content.length / BLOB_PART_CHARS);
+	for (let index = 0; index < parts; index++)
+		await put(
+			`${name}.part${index}`,
+			content.slice(index * BLOB_PART_CHARS, (index + 1) * BLOB_PART_CHARS),
+		);
+	// Last, so a reader never finds the list before its parts.
+	await put(name, JSON.stringify({ parts, sha: whole }));
+	return whole;
+}
+
+/** A blob as putBlob kept it, its parts put back together. */
+async function getBlob(context: HostContext, name: string): Promise<string> {
+	const get = async (key: string) =>
+		(
+			await ownServer<{ content: string }>(
+				context,
+				`/v1/sync/blob?${new URLSearchParams({ name: key })}`,
+				{ timeoutMs: 120_000 },
+			)
+		).content;
+	const content = await get(name);
+	const list = partsOf(content);
+	if (!list) return content;
+	const pieces: string[] = [];
+	for (let index = 0; index < list.parts; index++)
+		pieces.push(await get(`${name}.part${index}`));
+	const whole = pieces.join("");
+	if (sha(whole) !== list.sha)
+		throw new Error(`${name}: its parts are not all the same version yet`);
+	return whole;
+}
+
+/** The list of a blob kept in parts, or undefined for a whole one. */
+export function partsOf(
+	content: string,
+): { parts: number; sha: string } | undefined {
+	if (content.length > 200 || !content.startsWith('{"parts":'))
+		return undefined;
+	try {
+		const list = JSON.parse(content) as { parts?: unknown; sha?: unknown };
+		return typeof list.parts === "number" &&
+			Number.isInteger(list.parts) &&
+			list.parts > 0 &&
+			typeof list.sha === "string"
+			? { parts: list.parts, sha: list.sha }
+			: undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 // ---------------------------------------------------------------- bring in
@@ -848,9 +947,17 @@ async function bringInAll(
 				state.retry.push(key);
 		state.placesChecked = 1;
 	}
-	// What could not be brought in before, asked for again.
-	const retry = state.retry.splice(0);
-	for (const key of retry) {
+	// What could not be brought in before, asked for again: a few a pass, and
+	// one that keeps failing less and less often. Each is a request, and
+	// hundreds every pass used up the person's request limit.
+	const now = Date.now();
+	state.retryAt ??= {};
+	const retryAt = state.retryAt;
+	const due = state.retry
+		.filter((key) => (retryAt[key]?.at ?? 0) <= now)
+		.slice(0, RETRY_PER_PASS);
+	state.retry = state.retry.filter((key) => !due.includes(key));
+	for (const key of due) {
 		const [kind, ...rest] = key.split("/");
 		const record = await ownServer<RecordView>(
 			context,
@@ -895,14 +1002,22 @@ async function bringInAll(
 	for (const record of later) {
 		try {
 			if (await apply(context, record, projects, state)) brought += 1;
+			delete retryAt[keyOf(record.kind, record.id)];
 		} catch (error) {
 			log?.(
 				`[store] ${record.kind} ${record.id} not brought in: ${String(error)}`,
 			);
-			// Asked again on a later pass.
+			// Asked again on a later pass, after a wait that doubles each time.
 			const key = keyOf(record.kind, record.id);
-			if (!state.retry.includes(key) && state.retry.length < 500)
+			if (!state.retry.includes(key) && state.retry.length < 500) {
 				state.retry.push(key);
+				const n = (retryAt[key]?.n ?? 0) + 1;
+				retryAt[key] = {
+					n,
+					at:
+						Date.now() + Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** (n - 1)),
+				};
+			}
 		}
 	}
 	if (brought) context.send("hosts", {});
@@ -969,6 +1084,18 @@ async function indexSize(root: string): Promise<number | undefined> {
 	}
 }
 
+/** Two sidebar folders that are the same one, made in two places. */
+export function sameFolder(
+	a: Pick<ChatFolder, "name" | "kind">,
+	b: Pick<ChatFolder, "name" | "kind">,
+): boolean {
+	return (
+		(a.kind ?? "") === (b.kind ?? "") &&
+		a.kind !== "orchestration" &&
+		a.name.trim().toLowerCase() === b.name.trim().toLowerCase()
+	);
+}
+
 /** A chat taken out of a folder here, if that folder holds it. */
 async function deleteChatIn(
 	context: HostContext,
@@ -977,14 +1104,25 @@ async function deleteChatIn(
 ): Promise<boolean> {
 	const listed = await indexHas(root, sessionId);
 	if (listed === false) return false;
+	// Not reached: thrown, so it is tried again on a later pass rather than
+	// taken for done (the chat would stay here, deleted everywhere else).
+	const unreached = () =>
+		new Error(`its folder's HitchQuill did not answer (${root})`);
 	const client = await within(FOLDER_WAIT_MS, context.client(root));
-	if (!client) return false;
+	if (!client) {
+		if (listed === undefined) return false;
+		throw unreached();
+	}
 	if (
 		listed === undefined &&
 		!(await within(FOLDER_WAIT_MS, client.getSession(sessionId)))
 	)
 		return false;
-	await within(FOLDER_WAIT_MS, client.deleteSession({ sessionId }));
+	const done = await within(
+		FOLDER_WAIT_MS,
+		client.deleteSession({ sessionId }).then(() => true),
+	);
+	if (!done) throw unreached();
 	return true;
 }
 
@@ -1138,7 +1276,38 @@ async function apply(
 				: {}),
 			...(body.createdAt ? { createdAt: body.createdAt } : {}),
 		};
+		if (!state.folderAliases) state.folderAliases = {};
+		const aliases = state.folderAliases;
+		const parentHere = (id: string | undefined) =>
+			id ? (aliases[id] ?? id) : undefined;
+		if (folder.parentId) folder.parentId = parentHere(folder.parentId);
 		const at = layout.folders.findIndex((item) => item.id === record.id);
+		// The same folder made in two places (each made its own "From Slack"):
+		// both keep the one with the smaller id, so chats filed in either are
+		// in one folder everywhere, and neither is sent back and forth.
+		const twin =
+			at >= 0
+				? undefined
+				: layout.folders.find(
+						(item) =>
+							item.id !== record.id &&
+							sameFolder(item, folder) &&
+							(item.parentId ?? "") === (folder.parentId ?? ""),
+					);
+		if (twin && twin.id < record.id) {
+			aliases[record.id] = twin.id;
+			remember(sha(stable(body)));
+			return true;
+		}
+		if (twin) {
+			// This one stands for both: the one here takes its id.
+			aliases[twin.id] = record.id;
+			for (const item of layout.folders)
+				if (item.parentId === twin.id) item.parentId = record.id;
+			for (const [sessionId, id] of Object.entries(layout.membership))
+				if (id === twin.id) layout.membership[sessionId] = record.id;
+			layout.folders = layout.folders.filter((item) => item !== twin);
+		}
 		if (at >= 0) layout.folders[at] = folder;
 		else layout.folders.push(folder);
 		writeChatFolders(place.layoutRoot, layout);
@@ -1191,11 +1360,7 @@ async function apply(
 		const haveIt = sameHistory && !misplaced;
 		let brought: string | undefined;
 		if (!haveIt) {
-			const { content } = await ownServer<{ content: string }>(
-				context,
-				`/v1/sync/blob?${new URLSearchParams({ name: body.blob })}`,
-				{ timeoutMs: 120_000 },
-			);
+			const content = await getBlob(context, body.blob);
 			const blob = JSON.parse(content) as Blob;
 			brought = contentOf(blob.session);
 			const client = await clientHere();
@@ -1237,12 +1402,15 @@ async function apply(
 			context.send("chat.synced", { folder: place.root, sessionId: record.id });
 		}
 		const layout = readChatFolders(place.layoutRoot);
-		if (
-			body.folderId &&
-			layout.folders.some((item) => item.id === body.folderId)
-		)
-			moveChatSession(place.layoutRoot, record.id, body.folderId);
-		else if (!body.folderId && layout.membership[record.id])
+		const folderId = body.folderId
+			? layout.folders.some((item) => item.id === body.folderId)
+				? body.folderId
+				: state.folderAliases?.[body.folderId]
+			: undefined;
+		if (folderId && layout.folders.some((item) => item.id === folderId)) {
+			if (layout.membership[record.id] !== folderId)
+				moveChatSession(place.layoutRoot, record.id, folderId);
+		} else if (!body.folderId && layout.membership[record.id])
 			moveChatSession(place.layoutRoot, record.id, undefined);
 		const pinned = context.settings.get<string[]>("workspace.pinned") ?? [];
 		const isPinned = pinned.includes(record.id);
@@ -1253,9 +1421,24 @@ async function apply(
 				"workspace.pinned",
 				pinned.filter((id) => id !== record.id),
 			);
+		const archivedHere =
+			context.settings.get<Record<string, string>>(ARCHIVED_SETTING) ?? {};
+		if ((archivedHere[record.id] ?? "") !== (body.archivedAt ?? "")) {
+			const next = { ...archivedHere };
+			if (body.archivedAt) next[record.id] = body.archivedAt;
+			else delete next[record.id];
+			await context.settings.set(ARCHIVED_SETTING, next);
+		}
 		// What it is here now, so the next send leaves it be.
 		const { blob: _blob, hash: _hash, ...rest } = body;
-		const sentBody = { ...rest, blob: body.blob, hash: blobHash };
+		const filedHere = readChatFolders(place.layoutRoot).membership[record.id];
+		const sentBody = {
+			...rest,
+			...(filedHere ? { folderId: filedHere } : {}),
+			blob: body.blob,
+			hash: blobHash,
+		};
+		if (!filedHere) delete sentBody.folderId;
 		remember(
 			`${sha(stable(sentBody))}:${blobHash}`,
 			body.updatedAt,
@@ -1501,6 +1684,10 @@ export async function pullChat(
 	const now = state.known[key];
 	if (now) fresh.known[key] = now;
 	fresh.aliases = { ...fresh.aliases, ...state.aliases };
+	fresh.folderAliases = {
+		...(fresh.folderAliases ?? {}),
+		...(state.folderAliases ?? {}),
+	};
 	await context.settings.set(STATE, fresh);
 	return true;
 }

@@ -9,7 +9,12 @@
 import { oneOf, RequestError, record, text } from "./check.js";
 import { errorText, serverUrl } from "./library-common.js";
 import { serverFetch, signedIn } from "./library-server.js";
-import { type Handlers, type HostContext, handler } from "./types.js";
+import {
+	type Handlers,
+	type HostContext,
+	handler,
+	partialHandler,
+} from "./types.js";
 
 export const START_WHERE = [
 	"computer",
@@ -33,7 +38,23 @@ export type SlackPrefs = {
 	approvals: boolean;
 	remoteControl: boolean;
 	startWhere: (typeof START_WHERE)[number];
+	/** The model chats from Slack run on; "" is as new chats do. */
+	model: string;
+	/** Its effort, when the model takes one; "" is the model's own. */
+	effort: string;
 };
+
+/** A model's id, as chat.models gives it. */
+const MODEL_ID = /^[\w.:/@+-]{0,200}$/;
+export const SLACK_EFFORTS = [
+	"",
+	"none",
+	"low",
+	"medium",
+	"high",
+	"xhigh",
+	"max",
+] as const;
 
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ZONE = /^[A-Za-z0-9_+\-/]{1,64}$/;
@@ -76,7 +97,19 @@ export function slackPrefs(value: unknown): SlackPrefs {
 		approvals: yes(prefs.approvals, "prefs.approvals"),
 		remoteControl: yes(prefs.remoteControl, "prefs.remoteControl"),
 		startWhere: oneOf(prefs.startWhere, "prefs.startWhere", START_WHERE),
+		model: modelId(prefs.model),
+		effort:
+			prefs.effort === undefined
+				? ""
+				: oneOf(prefs.effort, "prefs.effort", SLACK_EFFORTS),
 	};
+}
+
+function modelId(value: unknown): string {
+	if (value === undefined) return "";
+	const id = text(value, "prefs.model", { max: 200, empty: true });
+	if (!MODEL_ID.test(id)) throw new RequestError("prefs.model is not a model");
+	return id;
 }
 
 /** The server's own words for a refusal ({ error }), or plain ones. */
@@ -159,8 +192,15 @@ export const slackHandlers: Handlers = {
 		() => ({}),
 		(_params, context) => call(context, "/v1/slack/link", "DELETE"),
 	),
-	"library.slack.setPrefs": handler(
+	"library.slack.setPrefs": partialHandler(
+		async (context) => {
+			const state = (await slackState(context)) as { prefs?: unknown };
+			return state.prefs && typeof state.prefs === "object"
+				? { prefs: state.prefs as Record<string, unknown> }
+				: undefined;
+		},
 		(input) => ({ prefs: slackPrefs(input.prefs) }),
 		({ prefs }, context) => call(context, "/v1/slack/prefs", "PUT", { prefs }),
+		"prefs",
 	),
 };

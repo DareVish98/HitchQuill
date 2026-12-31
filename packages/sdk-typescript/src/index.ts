@@ -122,7 +122,7 @@ export type CloudTaskInput = {
 /** A sign-in the server holds for the person's cloud tasks (no tokens). */
 export type CloudConnection = {
 	id: string;
-	kind: "databricks" | "slack";
+	kind: "databricks" | "slack" | "gitlab" | "custom";
 	name: string;
 	host: string;
 	status: "active" | "needs_sign_in";
@@ -130,7 +130,35 @@ export type CloudConnection = {
 	lastRefreshedAt?: string;
 	lastUsedAt?: string;
 	problem?: string;
+	/** A sign-in the person defined: how it signs in, and the variable its
+	 * token is set as for chats' and tasks' commands. */
+	custom?: CustomSigninConfig;
 	createdAt: string;
+};
+
+export type CustomSigninAuth = "bearer" | "basic" | "header" | "oauth";
+
+export type CustomSigninConfig = {
+	auth: CustomSigninAuth;
+	env: string;
+	header?: string;
+	username?: string;
+	authorizeUrl?: string;
+	tokenUrl?: string;
+	scopes?: string;
+};
+
+/** What the server says about adding sign-ins, beside the list. */
+export type CloudConnectionsInfo = {
+	connections: CloudConnection[];
+	consent: string;
+	/** Where an OAuth sign-in the person defines comes back to: they
+	 * register it with the service. */
+	oauthRedirectUri?: string;
+	/** Opens the server's own GitLab sign-in, when it has one. */
+	gitlabSignInUrl?: string;
+	/** The GitLab hosts a GitLab sign-in may be for. */
+	gitHosts?: string[];
 };
 
 /** A Databricks sign-in made for one cloud task. */
@@ -885,11 +913,68 @@ export class HitchQuillAgent {
 	// ---- sign-ins and secrets for cloud tasks -----------------------------------
 
 	/** The person's sign-ins, and the sentence they agree to when a task uses one. */
-	async listCloudConnections(): Promise<{
-		connections: CloudConnection[];
-		consent: string;
-	}> {
+	async listCloudConnections(): Promise<CloudConnectionsInfo> {
 		return this.json("/v1/cloud-connections");
+	}
+
+	/** A sign-in the person defines for any service, with a token they
+	 * paste: sent as a bearer token, as basic auth's password, or in a header
+	 * of its own. The server keeps it sealed. */
+	async addCustomSignin(input: {
+		name: string;
+		host: string;
+		auth: "bearer" | "basic" | "header";
+		env: string;
+		header?: string;
+		username?: string;
+		token: string;
+	}): Promise<CloudConnection> {
+		return (
+			await this.json<{ connection: CloudConnection }>(
+				"/v1/cloud-connections",
+				{
+					method: "POST",
+					body: JSON.stringify({ kind: "custom", ...input }),
+				},
+			)
+		).connection;
+	}
+
+	/** Starts an OAuth sign-in the person defines (or `{ id }` to sign an
+	 * existing one in again): the address to open in the browser, and the
+	 * callback the service must know. */
+	async startCustomOauth(
+		input:
+			| {
+					name: string;
+					host: string;
+					env: string;
+					authorizeUrl: string;
+					tokenUrl: string;
+					clientId: string;
+					clientSecret?: string;
+					scopes?: string;
+					returnTo?: string;
+			  }
+			| { id: string; returnTo?: string },
+	): Promise<{ url: string; redirectUri: string }> {
+		return this.json("/v1/cloud-connections/oauth/start", {
+			method: "POST",
+			body: JSON.stringify(input),
+		});
+	}
+
+	/** A GitLab personal access token, for a cloud workspace's Git. */
+	async addGitlabToken(host: string, token: string): Promise<CloudConnection> {
+		return (
+			await this.json<{ connection: CloudConnection }>(
+				"/v1/cloud-connections",
+				{
+					method: "POST",
+					body: JSON.stringify({ kind: "gitlab", host, token }),
+				},
+			)
+		).connection;
 	}
 
 	/** Hands the server a sign-in: a Databricks one (from `signInToDatabricks`)
@@ -919,6 +1004,29 @@ export class HitchQuillAgent {
 			await this.json<{ connection: CloudConnection }>(
 				`/v1/cloud-connections/${encodeURIComponent(id)}/sign-in`,
 				{ method: "POST", body: JSON.stringify({ refreshToken }) },
+			)
+		).connection;
+	}
+
+	/** Changes a sign-in the person has: its name, address, a custom
+	 * sign-in's settings, or a pasted token. The server checks a new address
+	 * or token at once and changes nothing if the service refuses it. */
+	async updateCloudConnection(
+		id: string,
+		change: {
+			name?: string;
+			host?: string;
+			token?: string;
+			env?: string;
+			header?: string;
+			username?: string;
+			scopes?: string;
+		},
+	): Promise<CloudConnection> {
+		return (
+			await this.json<{ connection: CloudConnection }>(
+				`/v1/cloud-connections/${encodeURIComponent(id)}`,
+				{ method: "PATCH", body: JSON.stringify(change) },
 			)
 		).connection;
 	}

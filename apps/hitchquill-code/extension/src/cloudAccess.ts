@@ -32,6 +32,36 @@ export type CloudAccessDeps = {
 	defaultHost(): string;
 	/** Tells the person something once. */
 	notify?(message: string): void;
+	/** Opens an address in the person's browser (an OAuth sign-in). */
+	openUrl?(url: string): Promise<void>;
+};
+
+/** A sign-in the person defines in Library, Sign-ins. */
+export type CustomSigninInput = {
+	name: string;
+	host: string;
+	auth: "bearer" | "basic" | "header" | "oauth";
+	env: string;
+	header?: string;
+	username?: string;
+	/** bearer, basic or header: the token (basic: the password). */
+	token?: string;
+	authorizeUrl?: string;
+	tokenUrl?: string;
+	clientId?: string;
+	clientSecret?: string;
+	scopes?: string;
+};
+
+/** What may change on a sign-in the person has (cloud-connection-routes.ts). */
+export type SigninChange = {
+	name?: string;
+	host?: string;
+	token?: string;
+	env?: string;
+	header?: string;
+	username?: string;
+	scopes?: string;
 };
 
 export type SignInsSnapshot = {
@@ -42,6 +72,11 @@ export type SignInsSnapshot = {
 	defaultHost: string;
 	/** The admin set Slack up, so a Slack sign-in can be made here. */
 	slackAvailable: boolean;
+	/** Where an OAuth sign-in the person defines comes back to. */
+	oauthRedirectUri?: string;
+	/** The server's own GitLab sign-in in the browser, when it has one. */
+	gitlabSignInUrl?: string;
+	gitHosts?: string[];
 	error?: string;
 };
 
@@ -91,6 +126,13 @@ export class CloudAccessService {
 				available: true,
 				connections: listed.connections,
 				consent: listed.consent,
+				...(listed.oauthRedirectUri
+					? { oauthRedirectUri: listed.oauthRedirectUri }
+					: {}),
+				...(listed.gitlabSignInUrl
+					? { gitlabSignInUrl: listed.gitlabSignInUrl }
+					: {}),
+				...(listed.gitHosts?.length ? { gitHosts: listed.gitHosts } : {}),
 				...(this.lastError ? { error: this.lastError } : {}),
 			};
 		} catch (error) {
@@ -159,12 +201,95 @@ export class CloudAccessService {
 		});
 	}
 
+	/** A sign-in the person defines for any service: a pasted token goes to
+	 * the server; an OAuth one opens the service's sign-in in the browser and
+	 * comes back to the server. */
+	async addCustom(input: CustomSigninInput): Promise<void> {
+		await this.run(async (agent) => {
+			const name = input.name.trim();
+			const env = input.env.trim().toUpperCase();
+			if (input.auth === "oauth") {
+				if (!this.deps.openUrl)
+					throw new Error("This window can't open a browser to sign in.");
+				const started = await agent.startCustomOauth({
+					name,
+					host: input.host.trim(),
+					env,
+					authorizeUrl: (input.authorizeUrl ?? "").trim(),
+					tokenUrl: (input.tokenUrl ?? "").trim(),
+					clientId: (input.clientId ?? "").trim(),
+					...(input.clientSecret?.trim()
+						? { clientSecret: input.clientSecret.trim() }
+						: {}),
+					...(input.scopes?.trim() ? { scopes: input.scopes.trim() } : {}),
+				});
+				await this.deps.openUrl(started.url);
+				this.deps.notify?.(
+					`Finish signing in to ${name} in the browser; it shows here once it's done.`,
+				);
+				return;
+			}
+			if (!input.token?.trim()) throw new Error("Paste the token.");
+			await agent.addCustomSignin({
+				name,
+				host: input.host.trim(),
+				auth: input.auth,
+				env,
+				...(input.header?.trim() ? { header: input.header.trim() } : {}),
+				...(input.username?.trim() ? { username: input.username.trim() } : {}),
+				token: input.token.trim(),
+			});
+		});
+	}
+
+	/** GitLab: the server's own sign-in in the browser, or a pasted token. */
+	async addGitlab(host: string, token?: string): Promise<void> {
+		await this.run(async (agent) => {
+			if (token?.trim()) {
+				await agent.addGitlabToken(host.trim(), token.trim());
+				return;
+			}
+			const listed = await agent.listCloudConnections();
+			if (!listed.gitlabSignInUrl || !this.deps.openUrl)
+				throw new Error(
+					"Paste a GitLab personal access token: this server has no GitLab sign-in.",
+				);
+			await this.deps.openUrl(listed.gitlabSignInUrl);
+			this.deps.notify?.(
+				"Finish signing in to GitLab in the browser; it shows here once it's done.",
+			);
+		});
+	}
+
+	/** A pasted token, to replace the one a custom sign-in has. */
+	async replaceToken(id: string, token: string): Promise<void> {
+		await this.run(async (agent) => {
+			if (!token.trim()) throw new Error("Paste the token.");
+			await agent.signInCloudConnectionAgain(id, token.trim());
+			this.told.delete(id);
+		});
+	}
+
 	async again(id: string): Promise<void> {
 		await this.run(async (agent) => {
 			const existing = (await agent.listCloudConnections()).connections.find(
 				(item) => item.id === id,
 			);
 			if (!existing) throw new Error("That sign-in is gone.");
+			if (existing.kind === "custom" || existing.kind === "gitlab") {
+				if (existing.custom?.auth !== "oauth")
+					throw new Error(
+						existing.kind === "gitlab"
+							? "Add GitLab again to sign in again."
+							: "Paste a new token for it.",
+					);
+				if (!this.deps.openUrl)
+					throw new Error("This window can't open a browser to sign in.");
+				const started = await agent.startCustomOauth({ id });
+				await this.deps.openUrl(started.url);
+				this.told.delete(id);
+				return;
+			}
 			if (existing.kind === "slack") {
 				if (!this.deps.signInSlack)
 					throw new Error("Your admin has not set Slack up for HitchQuill.");
@@ -176,6 +301,20 @@ export class CloudAccessService {
 			const signedIn = await this.deps.signIn(existing.host);
 			await agent.signInCloudConnectionAgain(id, signedIn.refreshToken);
 			this.told.delete(id);
+		});
+	}
+
+	/** Changes a sign-in the person has: only the fields given, trimmed;
+	 * empty ones are left as they are. */
+	async update(id: string, change: SigninChange): Promise<void> {
+		await this.run(async (agent) => {
+			const clean: SigninChange = {};
+			for (const [key, value] of Object.entries(change))
+				if (typeof value === "string" && value.trim())
+					clean[key as keyof SigninChange] = value.trim();
+			if (!Object.keys(clean).length) throw new Error("Nothing to change.");
+			await agent.updateCloudConnection(id, clean);
+			if (clean.token || clean.host) this.told.delete(id);
 		});
 	}
 

@@ -6,7 +6,7 @@ import { chatPhase, isRunning, needsYou } from "@media/multi-chat-ui.mjs";
 /** @typedef {{ key: string, name: string, accent: string, personal: boolean, folder: string, live: boolean, locked?: boolean, more: number, added?: boolean }} City */
 /** @typedef {{ id: string, sessionId: string, title: string, city: string, folder: string, status: string, ask?: string, error?: string, needsAction?: boolean, activityAt: string, updatedAt: string, createdAt: string, parentSessionId?: string, sideChat?: boolean, folderId?: string, preview?: string, pendingApprovals?: number, dismissed?: boolean }} Chat */
 /** @typedef {{ id: string, name: string, parentId?: string, city: string, pending?: boolean }} Folder */
-/** @typedef {{ cities: City[], chats: Chat[], folders: Folder[], pinned: string[], connection: string, detail?: string }} ListData */
+/** @typedef {{ cities: City[], chats: Chat[], folders: Folder[], pinned: string[], archived?: string[], connection: string, detail?: string }} ListData */
 
 export function parseTime(value) {
 	if (typeof value === "number") return value;

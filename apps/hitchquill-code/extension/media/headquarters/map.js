@@ -89,7 +89,9 @@ export function createMap(canvas, live) {
 		c.shadowColor = col;
 		c.shadowBlur = glow;
 		c.beginPath();
-		c.ellipse(x, y, r, ry, 0, 0, TAU);
+		// A size that shrinks past zero (zoomed far out, a pulse at its low)
+		// draws nothing rather than stopping the whole picture.
+		c.ellipse(x, y, Math.max(0, r), Math.max(0, ry), 0, 0, TAU);
 		c.fill();
 		c.shadowBlur = 0;
 	}
@@ -399,7 +401,7 @@ export function createMap(canvas, live) {
 			c.strokeStyle = "#74ffbe";
 			c.lineWidth = 2;
 			c.beginPath();
-			c.ellipse(u, v, 95 * r, 44 * r, 0, 0, TAU);
+			c.ellipse(u, v, Math.max(0, 95 * r), Math.max(0, 44 * r), 0, 0, TAU);
 			c.stroke();
 		}
 		const [u, v] = P(x, y);

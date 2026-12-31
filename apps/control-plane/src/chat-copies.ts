@@ -19,7 +19,8 @@ export const MAX_BUNDLE_CHARS = 12 * 1024 * 1024;
 /** Copies a person keeps; past this the least recently updated go. */
 export const MAX_COPIES_PER_PERSON = 2_000;
 /** Characters of one Library item. */
-export const MAX_ITEM_CHARS = 1024 * 1024;
+/** A skill with its files (a big one has JSON data of a few MB). */
+export const MAX_ITEM_CHARS = 6 * 1024 * 1024;
 /** Library items a person keeps. */
 export const MAX_ITEMS_PER_PERSON = 2_000;
 

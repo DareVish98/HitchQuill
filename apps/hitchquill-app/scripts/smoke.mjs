@@ -4,7 +4,7 @@
 //   node scripts/smoke.mjs <HitchQuill.app> <version>
 // Run it with HOME set to an empty folder (scripts/release-mac-app.sh does),
 // so it never touches the person's own chats or daemons.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -146,6 +146,16 @@ try {
 		`[...document.querySelectorAll(".toast")].map((toast) => toast.textContent).filter((text) => /error|failed|couldn't/i.test(text))`,
 	);
 	if (errors?.length) throw new Error(`The app showed: ${errors.join(" | ")}`);
+	// The hqai CLI inside the app runs on the app's own binary.
+	const cli = spawnSync(
+		join(app, "Contents/Resources/app/dist/hqai"),
+		["--version", "--json"],
+		{ encoding: "utf8", timeout: 30_000 },
+	);
+	if (cli.status !== 0 || !cli.stdout.includes(`"${version}"`))
+		throw new Error(
+			`hqai --version did not answer ${version}: ${cli.stderr || cli.stdout}`,
+		);
 	console.log(
 		`HitchQuill ${version} opened, drew every screen and its daemon answered.`,
 	);

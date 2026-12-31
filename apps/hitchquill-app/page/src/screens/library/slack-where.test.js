@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { whereNote } from "./slack-where.js";
 
-describe("New chats run on", () => {
+describe("Chats from Slack run on", () => {
 	it("says why it cannot be chosen while Slack may not use HitchQuill", () => {
 		expect(whereNote({ remoteControl: false }, undefined)).toMatch(
 			/Turn on “Use HitchQuill from Slack”/,

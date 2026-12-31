@@ -9606,26 +9606,151 @@ function scheduledFilters(tasks) {
 	);
 }
 
-// ---- Sign-ins for cloud tasks ------------------------------------------------
+// ---- Sign-ins ---------------------------------------------------------------
 
 const signinsUi = {
 	adding: false,
+	/** gitlab | databricks | slack | custom */
+	service: "custom",
 	name: "",
 	host: "",
+	/** custom: bearer | basic | header | oauth; gitlab: browser | token */
+	how: "bearer",
+	env: "",
+	envTouched: false,
+	header: "",
+	username: "",
+	token: "",
+	authorizeUrl: "",
+	tokenUrl: "",
+	clientId: "",
+	clientSecret: "",
+	scopes: "",
+	/** The sign-in being changed, and what its fields say now. */
+	editFor: "",
+	edit: {},
 	busy: false,
 	seen: null,
 };
+
+/** A variable name offered from the sign-in's name: jira → JIRA_TOKEN. */
+function suggestSigninEnv(name) {
+	const base = String(name || "")
+		.toUpperCase()
+		.replace(/[^A-Z0-9]+/g, "_")
+		.replace(/^_+|_+$/g, "")
+		.replace(/^[^A-Z]+/, "");
+	return base ? `${base.slice(0, 56)}_TOKEN` : "";
+}
+
+/** What a sign-in's row says it is. */
+function signinTitle(item) {
+	if (item.kind === "slack") return "Slack";
+	if (item.kind === "gitlab") return `GitLab · ${item.host}`;
+	if (item.kind === "custom") {
+		const how =
+			{
+				bearer: "token",
+				basic: "basic auth",
+				header: `header ${item.custom?.header ?? ""}`.trim(),
+				oauth: "OAuth",
+			}[item.custom?.auth] ?? "token";
+		return `${item.name} · ${item.host} · ${how} · $${item.custom?.env ?? ""}`;
+	}
+	return `${item.name} · ${item.host}`;
+}
+
+/** The fields a sign-in's Edit form shows, by kind. */
+function signinEditFields(item) {
+	const fields = [];
+	if (item.kind === "databricks" || item.kind === "custom")
+		fields.push({
+			field: "name",
+			label: "Name",
+			hint:
+				item.kind === "databricks"
+					? "The profile name a task uses, like prod in databricks auth token -p prod."
+					: undefined,
+		});
+	if (item.kind !== "slack")
+		fields.push({
+			field: "host",
+			label: item.kind === "databricks" ? "Workspace address" : "Address",
+			hint:
+				item.kind === "databricks"
+					? "A new address must accept this sign-in; otherwise sign in again."
+					: undefined,
+		});
+	if (item.kind === "custom") {
+		fields.push({
+			field: "env",
+			label: "Variable",
+			hint: "The environment variable commands find the token in.",
+		});
+		if (item.custom?.auth === "header")
+			fields.push({ field: "header", label: "Header" });
+		if (item.custom?.auth === "basic")
+			fields.push({ field: "username", label: "User name" });
+		if (item.custom?.auth === "oauth")
+			fields.push({ field: "scopes", label: "Scopes" });
+	}
+	if (
+		(item.kind === "custom" && item.custom?.auth !== "oauth") ||
+		item.kind === "gitlab"
+	)
+		fields.push({
+			field: "token",
+			label: "Token",
+			secret: true,
+			hint:
+				item.kind === "gitlab"
+					? "A personal access token with the api, read_repository and write_repository scopes."
+					: undefined,
+		});
+	return fields;
+}
+
+/** What a sign-in's Edit form starts with. */
+function signinEditValues(item) {
+	return {
+		name: item.name ?? "",
+		host: item.host ?? "",
+		env: item.custom?.env ?? "",
+		header: item.custom?.header ?? "",
+		username: item.custom?.username ?? "",
+		scopes: item.custom?.scopes ?? "",
+		token: "",
+	};
+}
+
+/** Only what the person changed, trimmed; an empty token keeps the old one. */
+function signinChange(item, values) {
+	const before = signinEditValues(item);
+	const change = {};
+	for (const { field } of signinEditFields(item)) {
+		const value = String(values[field] ?? "").trim();
+		if (field === "token" ? value : value && value !== before[field])
+			change[field] = value;
+	}
+	return change;
+}
 
 function renderSignins(data) {
 	// The host answered the last action by sending the tab data again.
 	if (signinsUi.busy && data !== signinsUi.seen) {
 		signinsUi.busy = false;
-		if (!data.error) signinsUi.adding = false;
+		if (!data.error) {
+			signinsUi.adding = false;
+			signinsUi.editFor = "";
+			signinsUi.edit = {};
+			signinsUi.token = "";
+			signinsUi.clientSecret = "";
+		}
 	}
 	if (!data.available)
 		return [
 			section(
-				"Sign-ins for cloud tasks",
+				"Sign-ins",
 				undefined,
 				[],
 				h("p", {
@@ -9634,23 +9759,321 @@ function renderSignins(data) {
 				}),
 			),
 		];
+	const ui = signinsUi;
+	const send = (type, fields) => {
+		if (ui.busy) return;
+		ui.busy = true;
+		ui.seen = state.data.signins;
+		act(type, fields);
+		renderPanel();
+	};
 	const startAdding = () => {
-		signinsUi.adding = true;
-		signinsUi.host = data.defaultHost || "";
-		signinsUi.name = suggestSigninName(
-			signinsUi.host,
-			data.connections.map((item) => item.name),
+		ui.adding = true;
+		ui.service = "custom";
+		ui.how = "bearer";
+		ui.name = "";
+		ui.host = "";
+		ui.env = "";
+		ui.envTouched = false;
+		ui.token = "";
+		renderPanel();
+		focusKey("signin-service");
+	};
+	const pickService = (service) => {
+		ui.service = service;
+		if (service === "databricks") {
+			ui.host = data.defaultHost || "";
+			ui.name = suggestSigninName(
+				ui.host,
+				data.connections.map((item) => item.name),
+			);
+		} else if (service === "gitlab") {
+			ui.host = data.gitHosts?.[0] ? `https://${data.gitHosts[0]}` : "";
+			ui.how = data.gitlabSignInUrl ? "browser" : "token";
+		} else if (service === "custom") {
+			ui.host = "";
+			ui.name = "";
+			ui.how = "bearer";
+		}
+		renderPanel();
+	};
+	const input = (key, field, props = {}) =>
+		h("input", {
+			id: key,
+			class: "lib-input",
+			"data-key": key,
+			value: ui[field],
+			oninput: (event) => {
+				ui[field] = event.target.value;
+				if (field === "name" && ui.service === "custom" && !ui.envTouched) {
+					ui.env = suggestSigninEnv(event.target.value);
+					const env = document.getElementById("signin-env");
+					if (env) env.value = ui.env;
+				}
+				if (field === "env") ui.envTouched = true;
+			},
+			...props,
+		});
+	const dropdown = (key, field, options, onPick) =>
+		h(
+			"select",
+			{
+				id: key,
+				class: "lib-input",
+				"data-key": key,
+				onchange: (event) => {
+					if (onPick) onPick(event.target.value);
+					else ui[field] = event.target.value;
+				},
+			},
+			options.map((option) =>
+				h("option", {
+					value: option.value,
+					text: option.label,
+					selected: option.value === ui[field],
+					...(option.disabled ? { disabled: "" } : {}),
+				}),
+			),
 		);
-		renderPanel();
-		focusKey("signin-name");
-	};
-	const act2 = (type, id) => {
-		signinsUi.busy = true;
-		signinsUi.seen = state.data.signins;
-		act(type, { id });
-		renderPanel();
-	};
-	const form = signinsUi.adding
+	const secret = (key, field, props = {}) =>
+		input(key, field, { type: "password", autocomplete: "off", ...props });
+
+	const services = [
+		{ value: "gitlab", label: "GitLab" },
+		{
+			value: "databricks",
+			label: REFUSED.has("signinAdd")
+				? `Databricks (${REFUSED_REASON.toLowerCase()})`
+				: "Databricks",
+			disabled: REFUSED.has("signinAdd"),
+		},
+		...(data.slackAvailable &&
+		!data.connections.some((item) => item.kind === "slack")
+			? [
+					{
+						value: "slack",
+						label: REFUSED.has("signinAddSlack")
+							? `Slack (${REFUSED_REASON.toLowerCase()})`
+							: "Slack",
+						disabled: REFUSED.has("signinAddSlack"),
+					},
+				]
+			: []),
+		{ value: "custom", label: "Other service" },
+	];
+
+	const fields = [];
+	let hint = "";
+	let submit = () => {};
+	let goLabel = "Add";
+	if (ui.service === "databricks") {
+		hint =
+			"HitchQuill opens your browser to sign in once, then keeps this sign-in fresh on its server, so tasks that run while you're away still work.";
+		fields.push(
+			schedField(
+				"Workspace address",
+				input("signin-host", "host", {
+					placeholder: "https://your-workspace.cloud.databricks.com",
+				}),
+				{ id: "signin-host" },
+			),
+			schedField("Name", input("signin-name", "name", { maxlength: "32" }), {
+				id: "signin-name",
+				hint: "The profile name a task uses, like prod in databricks auth token -p prod.",
+			}),
+		);
+		goLabel = "Sign in";
+		submit = () =>
+			send("signinAdd", { name: ui.name.trim(), host: ui.host.trim() });
+	} else if (ui.service === "slack") {
+		hint =
+			"HitchQuill opens your browser to sign in to Slack once, for cloud tasks to read Slack (and post, only for tasks you allow to).";
+		goLabel = "Sign in";
+		submit = () => send("signinAddSlack", {});
+	} else if (ui.service === "gitlab") {
+		hint =
+			"Your cloud workspace and cloud tasks clone, push and use glab with this.";
+		const hosts = data.gitHosts ?? [];
+		fields.push(
+			schedField(
+				"GitLab",
+				hosts.length > 1
+					? dropdown(
+							"signin-host",
+							"host",
+							hosts.map((host) => ({
+								value: `https://${host}`,
+								label: host,
+							})),
+						)
+					: input("signin-host", "host", {
+							placeholder: "https://gitlab.example.com",
+						}),
+				{ id: "signin-host" },
+			),
+			schedField(
+				"How",
+				dropdown(
+					"signin-how",
+					"how",
+					[
+						...(data.gitlabSignInUrl
+							? [
+									{
+										value: "browser",
+										label: "Sign in with GitLab in the browser",
+									},
+								]
+							: []),
+						{ value: "token", label: "Personal access token" },
+					],
+					(value) => {
+						ui.how = value;
+						renderPanel();
+					},
+				),
+				{ id: "signin-how" },
+			),
+		);
+		if (ui.how === "token")
+			fields.push(
+				schedField("Token", secret("signin-token", "token"), {
+					id: "signin-token",
+					hint: "A personal access token with the api, read_repository and write_repository scopes.",
+				}),
+			);
+		goLabel = ui.how === "token" ? "Add" : "Sign in";
+		submit = () =>
+			send("signinAddGitlab", {
+				host: ui.host.trim(),
+				...(ui.how === "token" ? { token: ui.token } : {}),
+			});
+	} else {
+		hint =
+			"Any service your chats and cloud tasks should reach as you. HitchQuill keeps the token encrypted on its server and sets it as the variable you name for commands, so nothing asks you for it again.";
+		fields.push(
+			schedField(
+				"Name",
+				input("signin-name", "name", {
+					maxlength: "32",
+					placeholder: "jira",
+				}),
+				{ id: "signin-name" },
+			),
+			schedField(
+				"Address",
+				input("signin-host", "host", {
+					placeholder: "https://jira.example.com",
+				}),
+				{ id: "signin-host" },
+			),
+			schedField(
+				"How it signs in",
+				dropdown(
+					"signin-how",
+					"how",
+					[
+						{ value: "bearer", label: "Token (Authorization: Bearer)" },
+						{ value: "basic", label: "User name and token (basic auth)" },
+						{ value: "header", label: "Token in a header of its own" },
+						{ value: "oauth", label: "OAuth sign-in in the browser" },
+					],
+					(value) => {
+						ui.how = value;
+						renderPanel();
+					},
+				),
+				{ id: "signin-how" },
+			),
+			schedField(
+				"Variable",
+				input("signin-env", "env", {
+					maxlength: "64",
+					placeholder: "JIRA_TOKEN",
+					style: "text-transform: uppercase",
+				}),
+				{
+					id: "signin-env",
+					hint: "Commands find the token in this environment variable.",
+				},
+			),
+		);
+		if (ui.how === "basic")
+			fields.push(
+				schedField("User name", input("signin-username", "username"), {
+					id: "signin-username",
+				}),
+			);
+		if (ui.how === "header")
+			fields.push(
+				schedField(
+					"Header",
+					input("signin-header", "header", { placeholder: "X-Api-Key" }),
+					{ id: "signin-header" },
+				),
+			);
+		if (ui.how === "oauth") {
+			fields.push(
+				schedField(
+					"Sign-in address",
+					input("signin-authorize", "authorizeUrl", {
+						placeholder: "https://auth.example.com/oauth/authorize",
+					}),
+					{ id: "signin-authorize" },
+				),
+				schedField(
+					"Token address",
+					input("signin-tokenurl", "tokenUrl", {
+						placeholder: "https://auth.example.com/oauth/token",
+					}),
+					{ id: "signin-tokenurl" },
+				),
+				schedField("Client ID", input("signin-client", "clientId"), {
+					id: "signin-client",
+					hint: data.oauthRedirectUri
+						? `Register this callback with the service: ${data.oauthRedirectUri}`
+						: undefined,
+				}),
+				schedField(
+					"Client secret (if it has one)",
+					secret("signin-secret", "clientSecret"),
+					{ id: "signin-secret" },
+				),
+				schedField(
+					"Scopes (optional)",
+					input("signin-scopes", "scopes", { placeholder: "read write" }),
+					{ id: "signin-scopes" },
+				),
+			);
+			goLabel = "Sign in";
+		} else
+			fields.push(
+				schedField(
+					ui.how === "basic" ? "Token or password" : "Token",
+					secret("signin-token", "token"),
+					{ id: "signin-token" },
+				),
+			);
+		submit = () =>
+			send("signinAddCustom", {
+				name: ui.name.trim(),
+				host: ui.host.trim(),
+				auth: ui.how,
+				env: ui.env.trim().toUpperCase(),
+				...(ui.how === "header" ? { header: ui.header.trim() } : {}),
+				...(ui.how === "basic" ? { username: ui.username.trim() } : {}),
+				...(ui.how === "oauth"
+					? {
+							authorizeUrl: ui.authorizeUrl.trim(),
+							tokenUrl: ui.tokenUrl.trim(),
+							clientId: ui.clientId.trim(),
+							clientSecret: ui.clientSecret,
+							scopes: ui.scopes.trim(),
+						}
+					: { token: ui.token }),
+			});
+	}
+	const form = ui.adding
 		? h(
 				"form",
 				{
@@ -9658,71 +10081,36 @@ function renderSignins(data) {
 					novalidate: "",
 					onsubmit: (event) => {
 						event.preventDefault();
-						if (signinsUi.busy) return;
-						signinsUi.busy = true;
-						signinsUi.seen = state.data.signins;
-						act("signinAdd", {
-							name: signinsUi.name.trim(),
-							host: signinsUi.host.trim(),
-						});
-						renderPanel();
+						submit();
 					},
 				},
-				h("h2", { class: "lib-section-title", text: "Sign in to Databricks" }),
-				h("p", {
-					class: "lib-field-hint",
-					text: "HitchQuill opens your browser to sign in once, then keeps this sign-in fresh on its server so cloud tasks that run while you are away still work. It is stored encrypted; a task only ever gets a short-lived token.",
-				}),
+				h("h2", { class: "lib-section-title", text: "Add a sign-in" }),
 				schedField(
-					"Workspace address",
-					h("input", {
-						id: "signin-host",
-						class: "lib-input",
-						"data-key": "signin-host",
-						placeholder: "https://your-workspace.cloud.databricks.com",
-						value: signinsUi.host,
-						oninput: (event) => {
-							signinsUi.host = event.target.value;
-						},
-					}),
-					{ id: "signin-host" },
+					"Service",
+					dropdown("signin-service", "service", services, pickService),
+					{ id: "signin-service" },
 				),
-				schedField(
-					"Name",
-					h("input", {
-						id: "signin-name",
-						class: "lib-input",
-						"data-key": "signin-name",
-						maxlength: "32",
-						value: signinsUi.name,
-						oninput: (event) => {
-							signinsUi.name = event.target.value;
-						},
-					}),
-					{
-						id: "signin-name",
-						hint: "The profile name a task uses, like prod in databricks auth token -p prod.",
-					},
-				),
+				hint ? h("p", { class: "lib-field-hint", text: hint }) : null,
+				...fields,
 				h(
 					"div",
 					{ class: "lib-sched-actions" },
 					button(
-						signinsUi.busy ? "Waiting for the browser…" : "Sign in",
+						ui.busy
+							? goLabel === "Sign in"
+								? "Waiting for the browser…"
+								: "Adding…"
+							: goLabel,
 						() => form.requestSubmit(),
-						{
-							kind: "t-primary",
-							key: "signin-go",
-							disabled: signinsUi.busy,
-						},
+						{ kind: "t-primary", key: "signin-go", disabled: ui.busy },
 					),
 					button(
 						"Cancel",
 						() => {
-							signinsUi.adding = false;
+							ui.adding = false;
 							renderPanel();
 						},
-						{ kind: "t-ghost", key: "signin-cancel", disabled: signinsUi.busy },
+						{ kind: "t-ghost", key: "signin-cancel", disabled: ui.busy },
 					),
 				),
 			)
@@ -9730,38 +10118,144 @@ function renderSignins(data) {
 	const now = new Date();
 	const cards = data.connections.map((item) => {
 		const words = signinWords(item, now);
+		const pasted =
+			(item.kind === "custom" && item.custom?.auth !== "oauth") ||
+			item.kind === "gitlab";
+		const oauthCustom = item.kind === "custom" && item.custom?.auth === "oauth";
+		const editing = ui.editFor === item.id;
+		const editFields = signinEditFields(item);
+		const editInput = (field, props = {}) =>
+			h("input", {
+				id: `signin-edit-${field}:${item.id}`,
+				class: "lib-input",
+				"data-key": `signin-edit-${field}:${item.id}`,
+				value: ui.edit[field] ?? "",
+				oninput: (event) => {
+					ui.edit[field] = event.target.value;
+				},
+				...props,
+			});
+		const startEditing = () => {
+			if (editing) {
+				ui.editFor = "";
+				ui.edit = {};
+			} else {
+				ui.editFor = item.id;
+				ui.edit = signinEditValues(item);
+			}
+			renderPanel();
+			if (!editing)
+				focusKey(
+					`signin-edit-${item.status === "needs_sign_in" && pasted ? "token" : editFields[0]?.field}:${item.id}`,
+				);
+		};
+		const editForm = editing
+			? h(
+					"form",
+					{
+						class: "lib-sched-editor",
+						novalidate: "",
+						onsubmit: (event) => {
+							event.preventDefault();
+							const change = signinChange(item, ui.edit);
+							if (!Object.keys(change).length) {
+								ui.editFor = "";
+								ui.edit = {};
+								renderPanel();
+								return;
+							}
+							send("signinEdit", { id: item.id, ...change });
+						},
+					},
+					...editFields.map(({ field, label, hint, secret: hidden }) =>
+						schedField(
+							label,
+							editInput(
+								field,
+								hidden
+									? {
+											type: "password",
+											autocomplete: "off",
+											placeholder: "Leave empty to keep the one it has",
+										}
+									: {},
+							),
+							{ id: `signin-edit-${field}:${item.id}`, hint },
+						),
+					),
+					h(
+						"div",
+						{ class: "lib-sched-actions" },
+						button(ui.busy ? "Saving…" : "Save", () => undefined, {
+							kind: "t-primary",
+							key: `signin-edit-save:${item.id}`,
+							attrs: { type: "submit" },
+							disabled: ui.busy,
+						}),
+						button(
+							"Cancel",
+							() => {
+								ui.editFor = "";
+								ui.edit = {};
+								renderPanel();
+							},
+							{
+								kind: "t-ghost",
+								key: `signin-edit-cancel:${item.id}`,
+								disabled: ui.busy,
+							},
+						),
+					),
+				)
+			: null;
 		return h(
 			"div",
 			{ class: "lib-row" },
 			h(
 				"div",
 				{ class: "lib-row-main" },
-				h("div", {
-					class: "lib-row-title",
-					text: item.kind === "slack" ? "Slack" : `${item.name} · ${item.host}`,
-				}),
+				h("div", { class: "lib-row-title", text: signinTitle(item) }),
 				h("div", {
 					class: "lib-row-sub",
 					text: `${words.label}. ${words.detail}`,
 				}),
+				editForm,
 			),
 			h(
 				"div",
 				{ class: "lib-row-actions" },
-				button(
-					item.status === "needs_sign_in" ? "Sign in again" : "Sign in again",
-					() => act2("signinAgain", item.id),
-					{
-						kind: item.status === "needs_sign_in" ? "t-primary" : "t-ghost",
-						key: `signin-again:${item.id}`,
-						...allowedHere("signinAgain"),
-						disabled: signinsUi.busy,
-					},
-				),
-				button("Remove", () => act2("signinRemove", item.id), {
+				editFields.length
+					? button(editing ? "Close" : "Edit", startEditing, {
+							kind:
+								item.status === "needs_sign_in" && pasted
+									? "t-primary"
+									: "t-ghost",
+							key: `signin-edit:${item.id}`,
+							disabled: ui.busy,
+							...allowedHere("signinEdit"),
+						})
+					: null,
+				pasted
+					? null
+					: button(
+							"Sign in again",
+							() =>
+								send(oauthCustom ? "signinOauthAgain" : "signinAgain", {
+									id: item.id,
+								}),
+							{
+								kind: item.status === "needs_sign_in" ? "t-primary" : "t-ghost",
+								key: `signin-again:${item.id}`,
+								...allowedHere(
+									oauthCustom ? "signinOauthAgain" : "signinAgain",
+								),
+								disabled: ui.busy,
+							},
+						),
+				button("Remove", () => send("signinRemove", { id: item.id }), {
 					kind: "t-ghost",
 					key: `signin-remove:${item.id}`,
-					disabled: signinsUi.busy,
+					disabled: ui.busy,
 					...allowedHere("signinRemove"),
 				}),
 			),
@@ -9769,34 +10263,16 @@ function renderSignins(data) {
 	});
 	return [
 		section(
-			"Sign-ins for cloud tasks",
+			"Sign-ins",
 			data.connections.length,
 			[
-				button("Sign in to Databricks…", () => startAdding(), {
+				button("Add a sign-in…", () => startAdding(), {
 					kind: "t-primary",
 					iconName: "plus",
 					key: "signin-new",
-					...allowedHere("signinAdd"),
+					disabled: ui.busy,
+					...allowedHere("signinAddCustom"),
 				}),
-				data.slackAvailable &&
-				!data.connections.some((item) => item.kind === "slack")
-					? button(
-							"Sign in to Slack…",
-							() => {
-								signinsUi.busy = true;
-								signinsUi.seen = state.data.signins;
-								act("signinAddSlack", {});
-								renderPanel();
-							},
-							{
-								kind: "t-ghost",
-								iconName: "plus",
-								key: "signin-new-slack",
-								disabled: signinsUi.busy,
-								...allowedHere("signinAddSlack"),
-							},
-						)
-					: null,
 			],
 			h("p", {
 				class: "lib-row-sub",
@@ -9809,7 +10285,7 @@ function renderSignins(data) {
 				: [
 						h("p", {
 							class: "lib-row-sub",
-							text: "No sign-ins yet. A cloud task has none of your computer's logins; sign in here once and tasks you choose can use it.",
+							text: "No sign-ins yet. Your cloud workspace and cloud tasks have none of your computer's logins; add one here once and they use it without asking you again.",
 						}),
 					]),
 		),

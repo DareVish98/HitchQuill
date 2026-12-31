@@ -30,6 +30,16 @@ import { refuseOnComputer } from "./remote.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
 const PINNED = "workspace.pinned";
+const ARCHIVED = "workspace.archived";
+/** The chat folders whose chats archive themselves, and how long a chat
+ * there stays in the list with nothing new in it. Chats from Slack never
+ * show in the list (0: archived at once, running or not); they are in
+ * Archived, and a message in Slack carries the same chat on, with all it
+ * knew. A scheduled task's runs stay a week. */
+export const AUTO_ARCHIVE_FOLDERS: Record<string, number> = {
+	"From Slack": 0,
+	"Scheduled tasks": 7 * 86_400_000,
+};
 const DISMISSED = "workspace.dismissed";
 const ADDED = "folders";
 /** Chats read per folder; past this the city says there are more. */
@@ -94,9 +104,89 @@ export type WorkspaceList = {
 	chats: WorkspaceChat[];
 	folders: WorkspaceFolder[];
 	pinned: string[];
+	/** Out of the list until something new happens in them. */
+	archived: string[];
 	connection: "connected" | "disconnected";
 	detail?: string;
 };
+
+/** The folders (and their subfolders) whose chats archive themselves, each
+ * with how long its chats stay listed when quiet. */
+export function autoArchiveFolderIds(
+	folders: Array<{ id: string; name: string; parentId?: string }>,
+): Map<string, number> {
+	const out = new Map<string, number>();
+	for (const folder of folders) {
+		const name = folder.name.trim();
+		if (Object.hasOwn(AUTO_ARCHIVE_FOLDERS, name))
+			out.set(folder.id, AUTO_ARCHIVE_FOLDERS[name] as number);
+	}
+	let grew = true;
+	while (grew) {
+		grew = false;
+		for (const folder of folders) {
+			const parent = folder.parentId ? out.get(folder.parentId) : undefined;
+			if (parent !== undefined && !out.has(folder.id)) {
+				out.set(folder.id, parent);
+				grew = true;
+			}
+		}
+	}
+	return out;
+}
+
+/**
+ * Which chats are archived now: the ones archived at or after their last
+ * activity (something new brings a chat back), and, in the folders chats
+ * started for you go to, the ones quiet for their folder's time that are not
+ * running or waiting on you. Returns the record to keep, and whether it
+ * changed.
+ */
+export function archivedNow(
+	record: Record<string, string>,
+	chats: Array<{
+		id: string;
+		updatedAt: string;
+		status: string;
+		folderId?: string;
+		city: string;
+	}>,
+	autoFolders: Map<string, Map<string, number>>,
+	now = Date.now(),
+): { record: Record<string, string>; changed: boolean } {
+	const next: Record<string, string> = {};
+	let changed = false;
+	const listed = new Set(chats.map((chat) => chat.id));
+	for (const chat of chats) {
+		const at = record[chat.id];
+		const last = Date.parse(chat.updatedAt) || 0;
+		const after = chat.folderId
+			? autoFolders.get(chat.city)?.get(chat.folderId)
+			: undefined;
+		// Kept out of the list whatever happens in it.
+		if (after === 0) {
+			next[chat.id] = at ?? new Date(now).toISOString();
+			if (!at) changed = true;
+			continue;
+		}
+		if (at) {
+			if (Date.parse(at) >= last) next[chat.id] = at;
+			else changed = true;
+			continue;
+		}
+		const idle = !["running", "waiting_approval", "needs_input"].includes(
+			chat.status,
+		);
+		if (after !== undefined && now - last >= after && idle) {
+			next[chat.id] = new Date(now).toISOString();
+			changed = true;
+		}
+	}
+	// A chat that is not listed right now (its computer is off) keeps its mark.
+	for (const [id, at] of Object.entries(record))
+		if (!listed.has(id) && !(id in next)) next[id] = at;
+	return { record: next, changed };
+}
 
 /** A city with the folders the app may use in it. */
 export type CityPlace = {
@@ -337,6 +427,9 @@ export function approvalAsk(approval: ApprovalLike): string {
 	return command ? `Approve: ${command}` : approval.reason;
 }
 
+/** How long a run the daemon no longer runs may still say "running". */
+export const STALE_RUN_MS = 10 * 60_000;
+
 /**
  * What one chat is doing, from the approvals its daemon waits on and its
  * newest run: waiting on you, running, failed (until dismissed), done or idle.
@@ -346,6 +439,7 @@ export function chatStatus(
 	approvals: readonly ApprovalLike[],
 	latest: RunLike | undefined,
 	dismissedAt: string | undefined,
+	now = Date.now(),
 ): Pick<WorkspaceChat, "status" | "ask" | "error" | "needsAction"> {
 	const waiting = approvals.filter((item) => item.sessionId === summary.id);
 	if (waiting.length)
@@ -353,8 +447,14 @@ export function chatStatus(
 	const status = latest?.status;
 	if (status === "waiting")
 		return { status: "needs_input", ask: "Asked you a question" };
-	if (status === "running" || status === "queued" || status === "recovering")
+	if (status === "running" || status === "queued" || status === "recovering") {
+		// A run that never wrote its end (the app quit, the daemon died) says
+		// "running" for ever. When the daemon says nothing runs in this chat
+		// and the run has not moved for a while, it is not running.
+		const quiet = now - Date.parse(latest?.updatedAt ?? "") > STALE_RUN_MS;
+		if (summary.isRunning === false && quiet) return { status: "idle" };
 		return { status: "running" };
+	}
 	if (summary.isRunning) return { status: "running" };
 	if (status === "failed") {
 		const dismissed =
@@ -548,8 +648,10 @@ async function listWorkspace(
 		chats: [],
 		folders: [],
 		pinned: context.settings.get<string[]>(PINNED) ?? [],
+		archived: [],
 		connection: "connected",
 	};
+	const autoFolders = new Map<string, Map<string, number>>();
 	const seen = new Set<string>();
 	const perCity = await Promise.all(
 		places.map(async (city) => ({
@@ -635,6 +737,7 @@ async function listWorkspace(
 				});
 			}
 		}
+		autoFolders.set(city.key, autoArchiveFolderIds(layout.folders));
 		for (const folder of layout.folders)
 			if (folder.kind !== "orchestration")
 				out.folders.push({
@@ -656,7 +759,25 @@ async function listWorkspace(
 			...(city.roots.some((root) => added.has(root)) ? { added: true } : {}),
 		});
 	}
+	const archived = archivedNow(
+		context.settings.get<Record<string, string>>(ARCHIVED) ?? {},
+		out.chats,
+		autoFolders,
+	);
+	if (archived.changed)
+		await context.settings.set(ARCHIVED, trimArchived(archived.record));
+	const pinned = new Set(out.pinned);
+	out.archived = Object.keys(archived.record).filter((id) => !pinned.has(id));
 	return out;
+}
+
+/** Keeps the newest marks: a record of chats long deleted stays small. */
+function trimArchived(record: Record<string, string>): Record<string, string> {
+	const entries = Object.entries(record);
+	if (entries.length <= 5000) return record;
+	return Object.fromEntries(
+		entries.sort((a, b) => b[1].localeCompare(a[1])).slice(0, 5000),
+	);
 }
 
 /** The ids of a city's chats, read fresh. */
@@ -784,6 +905,23 @@ export const workspaceHandlers: Handlers = {
 			const next = (pinned ? [sessionId, ...rest] : rest).slice(0, 200);
 			await context.settings.set(PINNED, next);
 			return { pinned: next };
+		},
+	),
+	"workspace.archive": handler(
+		(input) => ({
+			sessionIds: ids(input.sessionIds),
+			archived: flag(input.archived, "archived"),
+		}),
+		async ({ sessionIds, archived }, context) => {
+			const record = {
+				...(context.settings.get<Record<string, string>>(ARCHIVED) ?? {}),
+			};
+			const at = new Date().toISOString();
+			for (const sessionId of sessionIds)
+				if (archived) record[sessionId] = at;
+				else delete record[sessionId];
+			await context.settings.set(ARCHIVED, trimArchived(record));
+			return { archived: Object.keys(record) };
 		},
 	),
 	"workspace.dismissFailure": handler(

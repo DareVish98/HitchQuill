@@ -118,6 +118,10 @@ export type CloudActKind = (typeof CLOUD_ACT_KINDS)[number];
  * (`useScheduledCloud`); without one the screen says cloud tasks are not
  * available, as HitchQuill Code does.
  */
+/** How far back the runs of a cloud task with no choice on this computer
+ * are brought into chats, the first time it is seen. */
+export const UNCHOSEN_BACK_MS = 7 * 86_400_000;
+
 export interface ScheduledCloud {
 	availability(): Promise<{ ok: boolean; reason?: string }>;
 	list(more?: { id: string; limit: number }): Promise<
@@ -291,6 +295,29 @@ export function checkAccess(value: unknown): AccessChange | undefined {
 }
 
 /** The form the page sends, every field checked. */
+/** A task's fields an edit keeps when it does not name them. */
+const KEPT_ON_EDIT = [
+	"name",
+	"prompt",
+	"folder",
+	"place",
+	"schedule",
+	"permissions",
+	"postMessages",
+	"model",
+	"effort",
+	"chatMode",
+	"chatId",
+	"filingFolderId",
+	"notify",
+	"enabled",
+	"spendCapUsd",
+	"webhook",
+	"webhookFilter",
+	"onDemand",
+	"slackAsk",
+] as const;
+
 export function checkForm(value: unknown): ScheduledForm {
 	const form = record(value, "form");
 	const cap = form.spendCapUsd;
@@ -1393,7 +1420,8 @@ export class ScheduledService {
 				),
 				task: {
 					...row.task,
-					chatMode: choice?.chatMode ?? "none",
+					// Saved somewhere else: a new chat a run, as delivery does.
+					chatMode: choice?.chatMode ?? "new",
 					...(choice?.chatId ? { chatId: choice.chatId } : {}),
 					...(choice?.filingFolderId
 						? { filingFolderId: choice.filingFolderId }
@@ -1616,6 +1644,26 @@ export class ScheduledService {
 	}
 
 	/** The cloud task an action is about, or undefined for one on this computer. */
+	/**
+	 * An edit that names only what changes: every field it left out is the
+	 * task's own, so a partial edit never turns a task read-only, moves it off
+	 * the cloud, switches its link off or drops its files.
+	 */
+	async filled(raw: Record<string, unknown>): Promise<Record<string, unknown>> {
+		const id = typeof raw.id === "string" ? raw.id : "";
+		const before = id
+			? ((await this.localTask(id)) ??
+				(await this.cloudTask(id).catch(() => undefined)))
+			: undefined;
+		if (!before) return raw;
+		const saved = before as unknown as Record<string, unknown>;
+		const out: Record<string, unknown> = {};
+		for (const key of KEPT_ON_EDIT)
+			if (saved[key] !== undefined) out[key] = saved[key];
+		if (before.place === "cloud") out.files = "keep";
+		return { ...out, ...raw };
+	}
+
 	private async cloudTask(taskId: string): Promise<ScheduledTask | undefined> {
 		const cloud = this.cloud();
 		if (!cloud) return undefined;
@@ -2055,6 +2103,19 @@ export class ScheduledService {
 				return;
 			}
 			await this.tellCloudRuns(rows, chosen).catch(() => undefined);
+			// A task saved somewhere else (the browser, another computer) has
+			// no choice here: its runs come into a new chat each, as a task
+			// saved here would by default, from a week back.
+			for (const row of rows)
+				if (!Object.hasOwn(chosen, row.task.id)) {
+					const since = new Date(
+						this.now().getTime() - UNCHOSEN_BACK_MS,
+					).toISOString();
+					await store
+						.setCloudChat(row.task.id, { chatMode: "new", since })
+						.catch(() => undefined);
+					chosen[row.task.id] = { chatMode: "new", since };
+				}
 			for (const [taskId, choice] of Object.entries(chosen)) {
 				if (choice.chatMode === "none") continue;
 				const row = rows.find((entry) => entry.task.id === taskId);
@@ -2267,13 +2328,20 @@ export const scheduledHandlers: Handlers = {
 			scheduledService(context).chats(folder || undefined),
 	),
 	"scheduled.save": handler(
-		(input) => ({
-			form: checkForm(input.form),
-			allowChanges: flag(input.allowChanges, "allowChanges"),
-			allowPosting: flag(input.allowPosting, "allowPosting"),
-		}),
-		async ({ form, ...consent }, context) => {
+		(input) => {
+			const raw = record(input.form, "form");
+			return {
+				// An edit may name only what changes: it is checked once the
+				// rest is filled in from the task (run below).
+				form: raw.id === undefined ? checkForm(raw) : undefined,
+				raw,
+				allowChanges: flag(input.allowChanges, "allowChanges"),
+				allowPosting: flag(input.allowPosting, "allowPosting"),
+			};
+		},
+		async ({ form: whole, raw, ...consent }, context) => {
 			const service = scheduledService(context);
+			const form = whole ?? checkForm(await service.filled(raw ?? {}));
 			if (!isRemoteOnComputer()) return service.save(form, consent);
 			// From a browser tab a task is saved paused, new or edited: only
 			// the person at the computer turns it on (scheduled.setEnabled).

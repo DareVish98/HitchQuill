@@ -1,5 +1,5 @@
 // Which app this copy of the CLI ships in. The CLI is bundled in the HitchQuill
-// app (<app>/Contents/Resources/app/dist/cli/) and in HitchQuill Code
+// app (<app>/Contents/Resources/app/dist/cli.js or dist/cli/) and in HitchQuill Code
 // (<app>/Contents/Resources/app/extensions/hitchquill/cli/); either way it is
 // replaced together with the app, and its version is the app's.
 import { readFileSync } from "node:fs";
@@ -16,6 +16,7 @@ export interface BundledApp {
 }
 
 const BUNDLED = [
+	/\/Contents\/Resources\/app\/dist\/cli\.js$/,
 	/\/Contents\/Resources\/app\/dist\/cli\/[^/]+$/,
 	/\/Contents\/Resources\/app\/extensions\/hitchquill\/cli\/[^/]+$/,
 ];

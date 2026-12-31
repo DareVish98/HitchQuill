@@ -6,15 +6,18 @@
  */
 
 import { execFile, spawn } from "node:child_process";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { registerAdminScheme, serveAdmin } from "./admin-protocol.js";
 import { repairBundle } from "./bundle-repair.js";
 import { accountService } from "./host/account.js";
+import { AppActions } from "./host/app-actions.js";
 import { browserRequest, isBrowserRequest } from "./host/browser.js";
+import { linkCliCommands } from "./host/cli-command.js";
 import { watchMcpTokens } from "./host/connector-auth.js";
 import { dispatch } from "./host/dispatch.js";
+import { fileLog } from "./host/file-log.js";
 import { Folders } from "./host/folders.js";
 import { allHandlers } from "./host/index.js";
 import { keepConnectors } from "./host/library-server.js";
@@ -49,6 +52,8 @@ if (app.isPackaged && process.platform === "darwin") {
 }
 registerAdminScheme();
 const handlers = allHandlers();
+/** Chats use the app as the person does (host/app-actions.ts). */
+const appActions = new AppActions(handlers, () => context);
 let slack: SlackBridge | undefined;
 const settings = new Settings(
 	resolve(app.getPath("userData"), "settings.json"),
@@ -115,7 +120,10 @@ const context: HostContext = {
 		// And to the browser tabs using this computer, if any.
 		remote.event({ topic, ...payload });
 		// And what the person chose to hear about in Slack.
-		if (topic === "run") slack?.onRun(payload);
+		if (topic === "run") {
+			slack?.onRun(payload);
+			appActions.onRun(payload);
+		}
 	},
 	environment: { kind: "computer", name: computerName() },
 	settings,
@@ -275,7 +283,11 @@ slack = new SlackBridge({
 		BrowserWindow.getAllWindows().some(
 			(window) => !window.isDestroyed() && window.isFocused(),
 		),
-	log: (message) => console.log(`[slack] ${message}`),
+	// Kept on disk too: why a message from Slack went unanswered can be read
+	// after the fact.
+	log: fileLog(join(app.getPath("userData"), "logs", "slack.log"), (line) =>
+		console.log(`[slack] ${line}`),
+	),
 });
 slack.start();
 
@@ -332,6 +344,15 @@ app.whenReady().then(async () => {
 	await settleUpdate();
 	openWindow();
 	watchForUpdates();
+	// `hqai` in a terminal runs this app's CLI (host/cli-command.ts).
+	if (app.isPackaged && process.platform === "darwin")
+		void linkCliCommands(resolve(here, "hqai")).then((results) => {
+			for (const result of results)
+				if (result.status !== "current")
+					console.log(
+						`[cli] ${result.name}: ${result.status}${result.detail ? ` (${result.detail})` : ""}`,
+					);
+		});
 	// The browser uses the cloud workspace, never this computer: the line
 	// for browser tabs is not opened.
 	// The installer stopped the folders' agents to update them: their chats
@@ -352,9 +373,14 @@ app.whenReady().then(async () => {
 	useScheduledCloud(appScheduledCloud(context));
 	// The one store, only with a team server (docs/design/one-store.md), and
 	// the Library kept the same in every place.
-	startStoreSync(context, { log: (message) => console.log(message) });
+	// On disk too: why a chat differs between places can be read afterwards.
+	const syncLog = fileLog(
+		join(app.getPath("userData"), "logs", "sync.log"),
+		(line) => console.log(line),
+	);
+	startStoreSync(context, { log: syncLog });
 	watchServerModels(context);
-	startLibrarySync(context, { log: (message) => console.log(message) });
+	startLibrarySync(context, { log: syncLog });
 	// Scheduled tasks run from launch, not from when the screen first opens.
 	void startScheduled(context).catch((error) =>
 		console.log(`[scheduled] not started: ${String(error)}`),

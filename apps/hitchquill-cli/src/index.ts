@@ -70,7 +70,10 @@ import { supervisedTransport } from "./daemon.js";
 import { redactForLog, secureApiUrl } from "./safety.js";
 import { runPersistentTui } from "./tui.js";
 
-export const CLI_VERSION = "0.1.0";
+/** The app's version when built into it (hitchquill-app scripts/build.mjs). */
+declare const HITCHQUILL_CLI_VERSION: string | undefined;
+export const CLI_VERSION =
+	typeof HITCHQUILL_CLI_VERSION === "string" ? HITCHQUILL_CLI_VERSION : "0.1.0";
 
 export const ExitCode = {
 	success: 0,
@@ -163,8 +166,8 @@ export function applyClaudeStyleArguments(
 
 /**
  * What `hqai update` says. The CLI does not update itself: the copy bundled
- * in HitchQuill Code is replaced together with the app, and the `hqai` command
- * HitchQuill Code keeps in ~/.local/bin always runs that copy.
+ * in the HitchQuill app is replaced together with the app, and the `hqai`
+ * command the app keeps in ~/.local/bin always runs that copy.
  */
 export function updateReport(
 	entryUrl: string,
@@ -189,7 +192,7 @@ export function updateReport(
 		: "This hitchquill is not a copy bundled with a HitchQuill app, so it does not follow app updates";
 	const message = app
 		? `hitchquill ${version} is bundled with ${name}${app.version ? ` ${app.version}` : ""} and updates with the app.\nTo update, use ${updater}; nothing to update here.`
-		: `hqai ${version} is a separate install, not the copy bundled with a HitchQuill app, so it does not follow app updates.\nTo use the bundled one, choose "Install 'hqai' Command" in the HitchQuill app's HitchQuill menu, or run "HitchQuill: Install 'hqai' Command in PATH" in HitchQuill Code (and remove this install, for example npm uninstall -g @hitchquill/cli).`;
+		: `hqai ${version} is a separate install, not the copy bundled with the HitchQuill app, so it does not follow app updates.\nOpen the HitchQuill app once: it points hqai at its own copy (and remove this install, for example npm uninstall -g @hitchquill/cli).`;
 	return { supported: false, version, bundledWithApp, reason, message };
 }
 

@@ -176,6 +176,51 @@ export function appToolsOffered(): boolean {
 	);
 }
 
+/** The HitchQuill app (apps/hitchquill-app) answers hitchquill_app: it says
+ * so with HITCHQUILL_APP_ACTIONS=on. Its requests are the window's own. */
+/**
+ * A hitchquill_app call's fields, however the model sent them: as the args
+ * object, as that object written out as JSON text, or loose beside action and
+ * request. Models do all three; dropping the fields made every call reach the
+ * app empty and be refused as "not a valid id".
+ */
+export function appActionFields(
+	args: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+	let given: unknown = args.args;
+	if (typeof given === "string" && given.trim()) {
+		try {
+			given = JSON.parse(given);
+		} catch {
+			given = undefined;
+		}
+	}
+	const fields: Record<string, unknown> =
+		given && typeof given === "object" && !Array.isArray(given)
+			? { ...(given as Record<string, unknown>) }
+			: {};
+	for (const [key, value] of Object.entries(args))
+		if (
+			!["action", "request", "args", "query"].includes(key) &&
+			!(key in fields)
+		)
+			fields[key] = value;
+	// A list written out as text ("[\"a\",\"b\"]") is a list.
+	for (const [key, value] of Object.entries(fields))
+		if (typeof value === "string" && /^\s*\[.*\]\s*$/s.test(value))
+			try {
+				const parsed = JSON.parse(value);
+				if (Array.isArray(parsed)) fields[key] = parsed;
+			} catch {
+				// Text that only looks like a list stays text.
+			}
+	return Object.keys(fields).length ? fields : undefined;
+}
+
+export function appActionsOffered(): boolean {
+	return process.env.HITCHQUILL_APP_ACTIONS === "on";
+}
+
 /** The model-facing names that all become one `appData` request. */
 const APP_DATA_FUNCTIONS = new Set([
 	"usage_summary",
@@ -1729,6 +1774,8 @@ function toolFunctionName(
 			return "read_cloud_task_log";
 		case "appView":
 			return "app_view";
+		case "appAction":
+			return "hitchquill_app";
 		case "appData":
 			// One request kind, five model-facing functions: the name is in its arguments.
 			return typeof args?.name === "string" ? args.name : "app_status";
@@ -3910,7 +3957,44 @@ export type PromptEnvironment = {
 	date: string;
 	platform: string;
 	workspace?: string;
+	/** Sign-ins the person defined (HITCHQUILL_SIGNINS): no tokens. */
+	signins?: string;
 };
+
+/** The sign-ins a cloud workspace's commands have, in one line, from the
+ * list the host set (headless.ts). Names and variables only. */
+export function signinsNote(raw: string | undefined): string {
+	if (!raw) return "";
+	let list: unknown;
+	try {
+		list = JSON.parse(raw);
+	} catch {
+		return "";
+	}
+	if (!Array.isArray(list)) return "";
+	const word = (value: unknown) =>
+		typeof value === "string"
+			? value.replace(/[^\w.:/@ -]/g, "").slice(0, 200)
+			: "";
+	const items = (list as Array<Record<string, unknown>>)
+		.filter((item) => item && typeof item === "object" && word(item.env))
+		.slice(0, 20)
+		.map((item) => {
+			const env = word(item.env);
+			const how =
+				item.auth === "basic"
+					? `basic auth, user $${env}_USER and password $${env}`
+					: item.auth === "header"
+						? `header ${word(item.header)}: $${env}`
+						: `Authorization: Bearer $${env}`;
+			return `${word(item.name)} (${word(item.host)}): ${how}${
+				item.error ? ` [needs signing in again: ${word(item.error)}]` : ""
+			}`;
+		});
+	return items.length
+		? ` The person's own sign-ins are set for your commands; use them for those services instead of asking for a token, and never print one: ${items.join("; ")}. When a token may have run out, hq-signin <name> prints a current one.`
+		: "";
+}
 
 export type SystemPromptOptions = {
 	/** Defaults to the HITCHQUILL_EDITION the daemon was told (developer if unset). */
@@ -3931,6 +4015,9 @@ export function promptEnvironment(now = new Date()): PromptEnvironment {
 		date: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
 		platform: process.platform,
 		workspace: process.cwd(),
+		...(process.env.HITCHQUILL_SIGNINS
+			? { signins: process.env.HITCHQUILL_SIGNINS }
+			: {}),
 	};
 }
 
@@ -3948,7 +4035,7 @@ export function environmentBlock(environment: PromptEnvironment): string {
 					: environment.platform;
 	return `Environment: ${environment.date ? `today is ${environment.date}; ` : ""}the computer runs ${platform}${
 		environment.workspace ? `; the workspace is ${environment.workspace}` : ""
-	}.`;
+	}.${signinsNote(environment.signins)}`;
 }
 
 function modeInstruction(mode: string | undefined): string {
@@ -4538,6 +4625,36 @@ const TOOL_DEFINITIONS: Array<{
 					},
 				},
 				required: [],
+			},
+		},
+	},
+	{
+		type: "function",
+		function: {
+			name: "hitchquill_app",
+			description:
+				'Use HitchQuill itself, as the person does from its window: everything they can do there is a request the window sends, and this sends the same ones. Start chats in any project, send to, rename, fork, archive, pin or move chats, look at every chat and what is running, waiting on them, finished or failed (across all projects, not only this one), start or steer orchestrations, read usage and spend, manage scheduled tasks, cloud tasks, the Library (skills, connectors, memory, agents, artifacts) and settings. action "list" gives the requests with what each does and its fields; pass query to narrow it (for example "chat", "usage", "scheduled"). action "call" runs one: request is its name from list, args its fields. A request that only reads runs at once; one that changes something asks the person first unless the chat may act freely, and a read-only mode (ask, plan) may only read. Every request the window can send is here: sign-ins (they open in the person\'s browser), settings, updates, admin, Slack, connectors and the rest. Raising permissions, quitting, restarting, signing out, admin and remote control always ask the person, even in a chat that may act freely. Only answering approvals or questions meant for the person, and typing tokens, are refused. Prefer this over guessing what the app shows, and over the screen tool for HitchQuill\'s own windows.',
+			parameters: {
+				type: "object",
+				properties: {
+					action: { type: "string", enum: ["list", "call"] },
+					request: {
+						type: "string",
+						description:
+							"For call: the request's name, as list gives it (for example workspace.list or chat.rename).",
+					},
+					args: {
+						type: "object",
+						description:
+							"For call: the request's fields, as list describes them.",
+					},
+					query: {
+						type: "string",
+						description:
+							"For list: only requests whose name or description contains this.",
+					},
+				},
+				required: ["action"],
 			},
 		},
 	},
@@ -6031,6 +6148,8 @@ function selectTools(
 		// Looking at HitchQuill's own interface is read only (opening a view is
 		// refused in read-only modes when it is called); never for a sub-agent.
 		if (name === "app_view") return !subagent && appViewToolOffered();
+		// Using the app as the person does: their own chats only, never a worker.
+		if (name === "hitchquill_app") return !subagent && appActionsOffered();
 		// The data tools only read, so a read-only answer may use them; never a
 		// sub-agent, and never a pod (no app to answer).
 		if (APP_DATA_FUNCTIONS.has(name)) return !subagent && appToolsOffered();
@@ -6879,6 +6998,19 @@ export function buildToolRequest(
 				? { schedule: args.schedule }
 				: {}),
 			...scheduledTaskFields(args),
+		});
+	if (name === "hitchquill_app")
+		return ProtocolToolRequest.parse({
+			id,
+			tool: "appAction" as const,
+			action: args.action === "call" ? "call" : "list",
+			...(typeof args.request === "string" && args.request.trim()
+				? { request: args.request.trim() }
+				: {}),
+			...(appActionFields(args) ? { args: appActionFields(args) } : {}),
+			...(typeof args.query === "string" && args.query.trim()
+				? { query: args.query.trim().slice(0, 200) }
+				: {}),
 		});
 	if (APP_DATA_FUNCTIONS.has(name))
 		return ProtocolToolRequest.parse({

@@ -374,13 +374,13 @@ app.whenReady().then(async () => {
 	// The one store, only with a team server (docs/design/one-store.md), and
 	// the Library kept the same in every place.
 	// On disk too: why a chat differs between places can be read afterwards.
-	startStoreSync(context, {
-		log: fileLog(join(app.getPath("userData"), "logs", "sync.log"), (line) =>
-			console.log(line),
-		),
-	});
+	const syncLog = fileLog(
+		join(app.getPath("userData"), "logs", "sync.log"),
+		(line) => console.log(line),
+	);
+	startStoreSync(context, { log: syncLog });
 	watchServerModels(context);
-	startLibrarySync(context, { log: (message) => console.log(message) });
+	startLibrarySync(context, { log: syncLog });
 	// Scheduled tasks run from launch, not from when the screen first opens.
 	void startScheduled(context).catch((error) =>
 		console.log(`[scheduled] not started: ${String(error)}`),

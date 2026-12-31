@@ -149,4 +149,44 @@ describe("chat copies in the app", () => {
 		});
 		expect(after.json().copies).toEqual([]);
 	});
+
+	it("keeps which team connectors are on (@team) and a big skill whole", async () => {
+		const app = await server();
+		const big = "x".repeat(3 * 1024 * 1024);
+		const put = await app.inject({
+			method: "PUT",
+			url: "/v1/library-items",
+			headers: signed("alice"),
+			payload: {
+				from: MAC,
+				items: [
+					{
+						kind: "connector",
+						name: "@team",
+						content: '["atlassian"]',
+						updatedAt: "2026-12-31T09:00:00Z",
+					},
+					{
+						kind: "skill",
+						name: "taste",
+						content: big,
+						updatedAt: "2026-12-31T09:00:00Z",
+					},
+				],
+			},
+		});
+		expect(put.statusCode, put.body).toBe(200);
+		const got = await app.inject({
+			method: "GET",
+			url: "/v1/library-items",
+			headers: signed("alice"),
+		});
+		const items = got.json().items as Array<{ name: string; content: string }>;
+		expect(items.find((item) => item.name === "@team")?.content).toBe(
+			'["atlassian"]',
+		);
+		expect(items.find((item) => item.name === "taste")?.content.length).toBe(
+			big.length,
+		);
+	});
 });

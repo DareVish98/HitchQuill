@@ -306,6 +306,8 @@ export const REFUSED_REMOTELY: ReadonlySet<string> = new Set([
  * workspace's only keyboard. */
 const CLOUD_ONLY = [
 	"connectors.oauthComplete",
+	// By name and address (the page asks): no file to open in an editor.
+	"library.addMcp",
 	"library.manageCustomAgents",
 	"library.manageMcp",
 	"library.setConnector",

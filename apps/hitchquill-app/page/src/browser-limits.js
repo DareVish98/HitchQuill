@@ -53,7 +53,6 @@ export const LIBRARY_REFUSED = {
 	],
 	cloud: [
 		...DESKTOP,
-		"addMcp",
 		"signIn",
 		"signInArtifacts",
 		"signInDatabricks",

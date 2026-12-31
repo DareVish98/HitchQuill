@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { moveChatSession } from "@shell/chatFolders";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -435,6 +435,17 @@ describe("cloud workspaces, end to end", () => {
 				sessionId: kept.id,
 				prompt: "Write down the plan",
 			});
+			// One of the person's own servers, and a team connector switched on.
+			const macMcp = resolve(mac, ".hitchquill", ".hitchquill", "mcp.json");
+			await mkdir(dirname(macMcp), { recursive: true });
+			await writeFile(
+				macMcp,
+				JSON.stringify({
+					mcpServers: { docs: { url: "https://docs.example.test/mcp" } },
+				}),
+			);
+			await computer.context.settings.set("connectors.enabled", ["team-jira"]);
+			await macLine.request({ kind: "library.syncNow" });
 			// Its Library reached the server too (sign-ins never do).
 			await wait(async () =>
 				(await api("/v1/library-items")).items.some(
@@ -459,6 +470,17 @@ describe("cloud workspaces, end to end", () => {
 				await cloudLine.request({ kind: "library.syncNow" }),
 			).toMatchObject({ on: true });
 			expect(await readFile(cloudMemory, "utf8")).toContain("CHANGELOG");
+			// The same connectors: the team's switched on, and the person's own
+			// server, which the workspace's daemon is given (not left on
+			// "Connecting…").
+			expect(cloud.context.settings.get("connectors.enabled")).toEqual([
+				"team-jira",
+			]);
+			await wait(async () =>
+				(await (await cloud.context.client(undefined)).listMcp()).some(
+					(server) => server.id === "docs",
+				),
+			);
 			// ...and a change made in the workspace reaches the Mac the same way.
 			await writeFile(
 				cloudMemory,

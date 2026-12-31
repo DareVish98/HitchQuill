@@ -32,6 +32,7 @@ type Stored = {
 /** The team server's Library items: last change wins per item. */
 function fakeServer() {
 	const items = new Map<string, Stored>();
+	const puts: number[] = [];
 	let seq = 0;
 	const fetch = (async (url: string, init: RequestInit = {}) => {
 		const { pathname, searchParams } = new URL(url);
@@ -47,10 +48,24 @@ function fakeServer() {
 				now: String(seq),
 			});
 		}
+		// As the team server takes them (chat-copy-routes.ts): its body
+		// limit, its item size and its names, or the whole request fails.
+		if (String(init.body).length > 16 * 1024 * 1024)
+			return new Response("{}", { status: 413 });
 		const body = JSON.parse(String(init.body)) as {
 			from: string;
 			items: Array<Omit<Stored, "seq" | "updatedBy">>;
 		};
+		puts.push(body.items.length);
+		if (
+			body.items.length > 200 ||
+			body.items.some(
+				(item) =>
+					!/^[A-Za-z0-9._\- /@]+$/.test(item.name) ||
+					(item.content?.length ?? 0) > 6 * 1024 * 1024,
+			)
+		)
+			return new Response("{}", { status: 400 });
 		const applied: unknown[] = [];
 		const stale: unknown[] = [];
 		for (const item of body.items) {
@@ -71,7 +86,7 @@ function fakeServer() {
 		}
 		return json({ applied, stale });
 	}) as typeof globalThis.fetch;
-	return { items, fetch };
+	return { items, fetch, puts };
 }
 
 async function place(name: string) {
@@ -192,6 +207,36 @@ describe("keeping the Library the same in every place", () => {
 			pulled: 0,
 			pushed: 0,
 		});
+	});
+
+	it("sends a big skill whole, in requests the server takes", async () => {
+		const mac = await place("mac");
+		const cloud = await place("cloud");
+		made.push(mac.root, cloud.root);
+		// Like a design skill with its data: files of a few MB each.
+		const data = "d".repeat(3 * 1024 * 1024);
+		for (const name of ["one", "two", "three", "four"]) {
+			await put(mac.file("skills", name, "SKILL.md"), `# ${name}\n`);
+			await put(mac.file("skills", name, "library", "sites.json"), data);
+		}
+		mac.values.set("connectors.enabled", ["atlassian"]);
+		expect(await syncOnce(mac.context, mac.roots)).toMatchObject({
+			pushed: 5,
+		});
+		// More than one request: together they are past the body limit.
+		expect(server.puts.length).toBeGreaterThan(1);
+		expect(await syncOnce(cloud.context, cloud.roots)).toMatchObject({
+			pulled: 5,
+		});
+		expect(
+			(
+				await readFile(
+					cloud.file("skills", "four", "library", "sites.json"),
+					"utf8",
+				)
+			).length,
+		).toBe(data.length);
+		expect(cloud.values.get("connectors.enabled")).toEqual(["atlassian"]);
 	});
 
 	it("carries a change and a deletion back, keeping each place's own sign-ins", async () => {

@@ -350,6 +350,14 @@ export async function checkHealthyServers(
 }
 
 const watched = new WeakSet<HitchQuillClient>();
+/** Each watched daemon's sync, so a change here reaches them at once. */
+const runners = new Set<() => void>();
+
+/** The MCP config changed here (a connector switched, a server added): every
+ * daemon gets its servers now, not at the next minute. */
+export function refreshMcpServers(): void {
+	for (const run of runners) run();
+}
 const SYNC_EVERY_MS = 60_000;
 
 /**
@@ -389,6 +397,7 @@ export function watchMcpTokens(
 				running = false;
 			});
 	};
+	runners.add(run);
 	run();
 	setInterval(run, SYNC_EVERY_MS).unref?.();
 }

@@ -524,6 +524,7 @@ function harness(options: { slack?: boolean; socket?: boolean } = {}) {
 		threadError: undefined as string | undefined,
 		model: '{"action":"none"}' as string | Error,
 		posted: 0,
+		eyes: new Set<string>(),
 	};
 	const slackFetch = (async (
 		input: string | URL | Request,
@@ -538,6 +539,16 @@ function harness(options: { slack?: boolean; socket?: boolean } = {}) {
 		slackCalls.push({ method, body });
 		const answer: Record<string, unknown> = { ok: true };
 		if (method === "auth.test") answer.user_id = "UBOT";
+		// Reactions as Slack keeps them: on a message, listed with it.
+		if (method === "reactions.add") state.eyes.add(String(body.timestamp));
+		if (method === "reactions.remove")
+			state.eyes.delete(String(body.timestamp));
+		if (method === "conversations.history")
+			answer.messages = [...state.eyes].map((ts) => ({
+				ts,
+				text: "",
+				reactions: [{ name: "eyes", users: ["UBOT"], count: 1 }],
+			}));
 		if (method === "users.info")
 			answer.user = {
 				profile: { display_name: "Pat", email: "pat@example.test" },
@@ -1194,6 +1205,19 @@ describe("HitchQuill in a person's Slack", () => {
 		).toBe(true);
 		await answer(h, String(say?.id), { ok: true, result: {} });
 		expect(h.posts()).toHaveLength(before);
+		// Answered: the 👀 comes off.
+		await notify(h, {
+			sessionId: "s9",
+			title: "HitchQuill in Slack",
+			answer: "Renamed it to Docs.",
+		});
+		expect(
+			h.slackCalls.some(
+				(call) =>
+					call.method === "reactions.remove" &&
+					(call.body as { timestamp?: string }).timestamp === "300.2",
+			),
+		).toBe(true);
 		// The chat is gone: a new one takes the message.
 		await dm("300.3", "and what failed?");
 		const [lost] = await inbox(h);

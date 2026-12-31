@@ -850,6 +850,7 @@ export function registerSlackHub(
 				fail(error, "slack thread answer failed");
 				return { sent: false, reason: "slack failed" };
 			}
+			await eyesOff(asked.channel, undefined, asked.threadTs);
 			return { sent: true };
 		}
 		if (!prefs.notify[input.kind]) return { sent: false, reason: "not chosen" };
@@ -1031,6 +1032,31 @@ export function registerSlackHub(
 		},
 	);
 
+	/** The 👀 comes off once the person has their answer: from the one
+	 * message, or from those in the DM (or thread) still carrying ours. Only
+	 * ours can be taken off, so a 👀 the person put on stays. */
+	const eyesOff = async (channel: string, ts?: string, threadTs?: string) => {
+		if (!client) return;
+		const marked = ts
+			? [ts]
+			: await client
+					.reacted(
+						channel,
+						"eyes",
+						threadTs && threadTs !== DM_CHAT_THREAD ? threadTs : undefined,
+					)
+					.catch((): string[] => []);
+		await Promise.all(
+			marked.map((at) =>
+				client.unreact(channel, at, "eyes").catch(() => undefined),
+			),
+		);
+	};
+	const eyesOffFor = (command: SlackCommandRow) =>
+		typeof command.input.messageTs === "string" && command.reply.channel
+			? eyesOff(command.reply.channel, command.input.messageTs)
+			: Promise.resolve();
+
 	const placeName = async (command: SlackCommandRow) =>
 		(await store.places(command)).find(
 			(place) => place.placeId === command.placeId,
@@ -1094,6 +1120,7 @@ export function registerSlackHub(
 				0,
 				400,
 			);
+			await eyesOffFor(command);
 			return post(
 				command.reply,
 				command.kind === "decide" && command.input.requestId
@@ -1217,6 +1244,7 @@ export function registerSlackHub(
 		const gone = await store.expire(deps.now(), 50);
 		for (const command of gone) {
 			const where = await placeName(command);
+			await eyesOffFor(command);
 			await post(
 				command.reply,
 				command.kind === "decide" && command.input.requestId

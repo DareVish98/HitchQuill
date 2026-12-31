@@ -174,3 +174,78 @@ describe("a chat too long to copy whole", () => {
 		expect(fits.includes("more characters were left out")).toBe(false);
 	});
 });
+
+describe("a chat that can't be copied whole even cut", () => {
+	it("is copied as its newest messages, after a note of what was left out", async () => {
+		const root = await mkdtemp(join(tmpdir(), "hitchquill-window-"));
+		const store = new SessionStore(join(root, "sessions.json"), {
+			encryptionKey: "window-key",
+			historyChunkBytes: 20_000,
+			activeSessionTargetBytes: 40_000,
+		});
+		await store.beginRun("atlas", "run-1", "Start");
+		for (let index = 0; index < 400; index++)
+			await store.addMessage("atlas", {
+				role: "assistant",
+				content: `step ${index} ${"y".repeat(900)}`,
+				runId: "run-1",
+			});
+		const copy = (
+			await store.exportPieces("atlas", "json", false, 60_000)
+		).join("");
+		expect(copy.length).toBeLessThanOrEqual(60_000);
+		const messages = (
+			JSON.parse(copy) as { messages: Array<{ id: string; content: string }> }
+		).messages;
+		expect(messages[0]?.content).toMatch(
+			/^\[[\d,]+ earlier messages were left out of this copy/,
+		);
+		expect(messages.at(-1)?.content).toMatch(/^step 399 /);
+		// Sent back with one new message: the chat here keeps all of its own.
+		const back = JSON.parse(copy) as {
+			messages: Array<Record<string, unknown>>;
+		};
+		back.messages.push({ ...back.messages[1], id: "new-one", content: "new" });
+		await store.syncSession("atlas", back);
+		const after = JSON.parse(
+			(await store.exportPieces("atlas", "json", false)).join(""),
+		) as { messages: Array<{ id: string; content: string }> };
+		expect(after.messages).toHaveLength(402);
+		expect(after.messages.some((m) => m.id.startsWith("left-out-"))).toBe(
+			false,
+		);
+		expect(after.messages.at(-1)?.content).toBe("new");
+	});
+
+	it("copies what is left of a chat whose stored history is gone", async () => {
+		const root = await mkdtemp(join(tmpdir(), "hitchquill-gone-"));
+		const store = new SessionStore(join(root, "sessions.json"), {
+			encryptionKey: "gone-key",
+			historyChunkBytes: 2_000,
+			activeSessionTargetBytes: 4_000,
+		});
+		await store.beginRun("atlas", "run-1", "Start");
+		for (let index = 0; index < 40; index++)
+			await store.addMessage("atlas", {
+				role: "assistant",
+				content: `step ${index} ${"z".repeat(300)}`,
+				runId: "run-1",
+			});
+		const { rm, readdir } = await import("node:fs/promises");
+		const sessions = join(root, "sessions");
+		const history = (await readdir(sessions)).find((name) =>
+			name.endsWith(".history"),
+		);
+		expect(history).toBeDefined();
+		await rm(join(sessions, history as string), { recursive: true });
+		const copy = JSON.parse(
+			(
+				await new SessionStore(join(root, "sessions.json"), {
+					encryptionKey: "gone-key",
+				}).exportPieces("atlas", "json", false)
+			).join(""),
+		) as { messages: Array<{ content: string }> };
+		expect(copy.messages.length).toBeGreaterThan(0);
+		expect(copy.messages.at(-1)?.content).toMatch(/^step 39 /);
+	});
+});

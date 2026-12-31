@@ -1500,9 +1500,16 @@ export class SessionStore {
 		session: SessionRecord,
 		messages: unknown[],
 	): Promise<unknown[] | undefined> {
+		const isNote = (message: unknown) => {
+			const id = (message as { id?: unknown }).id;
+			return typeof id === "string" && id.startsWith(LEFT_OUT_ID);
+		};
 		const cut = messages.some((message) => {
 			const content = (message as { content?: unknown }).content;
-			return typeof content === "string" && CUT_NOTE.test(content);
+			return (
+				isNote(message) ||
+				(typeof content === "string" && CUT_NOTE.test(content))
+			);
 		});
 		if (!cut) return undefined;
 		const here = new Set(session.messages.map((message) => message.id));
@@ -1514,7 +1521,7 @@ export class SessionStore {
 				here.add(message.id);
 		const added = messages.filter((message) => {
 			const id = (message as { id?: unknown }).id;
-			return typeof id === "string" && !here.has(id);
+			return typeof id === "string" && !here.has(id) && !isNote(message);
 		});
 		return [...structuredClone(session.messages), ...structuredClone(added)];
 	}
@@ -3206,8 +3213,15 @@ export class SessionStore {
 			} catch (error) {
 				if (!(error instanceof ExportOverBudget)) throw error;
 			}
-		throw new Error(
-			"This chat is too long to copy, even with its longest messages cut.",
+		// Still too long (a great many messages): its newest messages, as
+		// many as fit, after a note of how many earlier ones were left out.
+		return this.exportPiecesWithin(
+			sessionId,
+			format,
+			shareSafe,
+			budget,
+			EXPORT_MESSAGE_CAPS.at(-1),
+			true,
 		);
 	}
 
@@ -3217,6 +3231,8 @@ export class SessionStore {
 		shareSafe: boolean,
 		budget?: number,
 		cap?: number,
+		/** Keep the newest messages that fit, rather than give up. */
+		newestOnly = false,
 	): Promise<string[]> {
 		const redact = <T>(value: T): T =>
 			shareSafe ? (redactUnknown(value) as T) : value;
@@ -3226,6 +3242,13 @@ export class SessionStore {
 			if (budget !== undefined && length > budget) throw new ExportOverBudget();
 			return piece;
 		};
+		// newestOnly: the messages kept so far, oldest first, dropped from the
+		// front once they come to more than the budget leaves.
+		const window: string[] = [];
+		let windowStart = 0;
+		let windowLength = 0;
+		let leftOut = 0;
+		let firstKept: Message | undefined;
 		const pieces = await this.readOne(sessionId, async (active) => {
 			if (!active) return undefined;
 			// Opening/resuming a chat reads only its active tail. Export is the
@@ -3233,9 +3256,8 @@ export class SessionStore {
 			// chronological order without changing the writable session file.
 			const compactions = new Map<string, CompactionRecord>();
 			for (const segment of active.compactionSegments ?? []) {
-				for (const record of await this.loadCompactionSegmentUnsafe(
-					active.id,
-					segment.sequence,
+				for (const record of await orMissing(
+					this.loadCompactionSegmentUnsafe(active.id, segment.sequence),
 				)) {
 					compactions.set(record.id, record);
 				}
@@ -3246,6 +3268,26 @@ export class SessionStore {
 			let count = 0;
 			const add = (message: Message) => {
 				const safe = redact(message);
+				if (format === "json" && newestOnly) {
+					const text = JSON.stringify(
+						cap === undefined ? safe : cutMessage(safe, cap),
+					);
+					window.push(text);
+					windowLength += text.length + 1;
+					const room = (budget ?? Number.POSITIVE_INFINITY) - length - 1_024;
+					while (windowLength > room && windowStart < window.length - 1) {
+						windowLength -= (window[windowStart]?.length ?? 0) + 1;
+						window[windowStart] = "";
+						windowStart += 1;
+						leftOut += 1;
+					}
+					if (windowStart > 4_096) {
+						window.splice(0, windowStart);
+						windowStart = 0;
+					}
+					firstKept = safe;
+					return;
+				}
 				if (format === "json") {
 					out.push(
 						kept(
@@ -3265,8 +3307,19 @@ export class SessionStore {
 			};
 			if (format === "json") {
 				const { messages: _messages, ...rest } = active;
+				const all = [...compactions.values()];
 				const head = JSON.stringify(
-					redact({ ...rest, compactions: [...compactions.values()] }),
+					redact(
+						newestOnly
+							? // Its latest runs and summaries: the rest are about
+								// messages this copy leaves out.
+								{
+									...rest,
+									runs: (rest.runs ?? []).slice(-200),
+									compactions: all.slice(-20),
+								}
+							: { ...rest, compactions: all },
+					),
 				);
 				out.push(
 					kept(
@@ -3278,15 +3331,31 @@ export class SessionStore {
 			} else {
 				out.push(`# ${redact(active.title)}\n`);
 			}
+			// A stored piece of its history that is gone (lost from the disk)
+			// leaves the rest of the chat to copy, rather than none of it.
 			for (const segment of active.historySegments ?? []) {
-				for (const message of await this.loadHistorySegmentUnsafe(
-					active.id,
-					segment.sequence,
+				for (const message of await orMissing(
+					this.loadHistorySegmentUnsafe(active.id, segment.sequence),
 				))
 					add(message);
 			}
 			for (const message of active.messages)
 				if (!message.metadata?.archivedContent) add(message);
+			if (newestOnly) {
+				const kept = window.slice(windowStart);
+				if (leftOut && firstKept)
+					kept.unshift(
+						JSON.stringify({
+							...firstKept,
+							id: `${LEFT_OUT_ID}${active.id}`,
+							role: "system",
+							content: `[${leftOut.toLocaleString("en-US")} earlier messages were left out of this copy; the whole chat is on the computer it came from.]`,
+							toolRequest: undefined,
+							metadata: undefined,
+						}),
+					);
+				out.push(kept.join(","));
+			}
 			if (format === "json") out.push("]}");
 			return out;
 		});
@@ -5346,6 +5415,19 @@ function followUpMetadata(
 export const EXPORT_MESSAGE_CAPS = [32_768, 4_096, 512] as const;
 
 class ExportOverBudget extends Error {}
+
+/** The id of the note a copy of a chat's newest messages starts with. */
+const LEFT_OUT_ID = "left-out-of-copy-";
+
+/** A stored piece read, or nothing when its file is gone. */
+async function orMissing<T>(read: Promise<T[]>): Promise<T[]> {
+	try {
+		return await read;
+	} catch (error) {
+		if ((error as { code?: string }).code === "ENOENT") return [];
+		throw error;
+	}
+}
 
 /** The note cutMessage leaves, as syncSession finds it. */
 const CUT_NOTE =

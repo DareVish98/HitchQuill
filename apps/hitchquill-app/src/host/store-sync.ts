@@ -645,6 +645,8 @@ async function sendAll(
 					known?.c,
 				).catch((error) => {
 					unsendable[record.id] = updatedAt;
+					// A draft never started has no history to send: not a problem.
+					if (/unknown session/i.test(String(error))) return undefined;
 					unreadableCount += 1;
 					firstProblem ||= `${record.id}: ${String(error)}`;
 					log?.(

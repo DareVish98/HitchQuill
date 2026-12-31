@@ -486,7 +486,7 @@ export class ScheduledTaskStore {
 						: {}),
 					since: same
 						? before.since
-						: (choice.since ?? this.now().toISOString()),
+						: new Date(choice.since ?? this.now()).toISOString(),
 				};
 			}
 			contents.cloudChats = all;

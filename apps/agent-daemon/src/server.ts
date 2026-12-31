@@ -309,6 +309,7 @@ import {
 	SessionSetSummaryParams,
 	SessionSyncParams,
 	SessionUpdate,
+	SessionUploadParams,
 	SessionWakeParams,
 	SessionWorkLocationGetParams,
 	SessionWorkLocationListParams,
@@ -439,7 +440,7 @@ import {
 	InTabOff,
 	isBrowserApp,
 } from "./existing-browser.js";
-import { ExportParts } from "./export-parts.js";
+import { ExportParts, UploadParts } from "./export-parts.js";
 import {
 	assertEditablePath,
 	makeDirectory,
@@ -1073,6 +1074,7 @@ function isTerminalTaskStatus(status: string): boolean {
 export class AgentServer {
 	/** Big chats' exports being read in parts (`session/export` with limit). */
 	private readonly exportParts = new ExportParts();
+	private readonly uploadParts = new UploadParts();
 	private readonly sessionListsInFlight = new Map<
 		string,
 		Promise<ReturnType<typeof slimSessionForList>[]>
@@ -4956,11 +4958,22 @@ export class AgentServer {
 					);
 					break;
 				}
+				case "session/upload": {
+					const params = SessionUploadParams.parse(request.params);
+					this.respond(
+						request.id,
+						this.uploadParts.add(params.uploadId, params.part),
+					);
+					break;
+				}
 				case "session/import": {
 					const params = SessionImportParams.parse(request.params);
 					let exported: unknown;
 					try {
-						exported = JSON.parse(params.session);
+						exported = JSON.parse(
+							params.session ??
+								this.uploadParts.take(params.uploadId as string),
+						);
 					} catch {
 						throw new Error("That is not an exported chat");
 					}
@@ -4979,8 +4992,10 @@ export class AgentServer {
 							"This chat is running here; its copy is brought in after the turn.",
 						);
 					let exported: unknown;
+					const text =
+						params.session ?? this.uploadParts.take(params.uploadId as string);
 					try {
-						exported = JSON.parse(params.session);
+						exported = JSON.parse(text);
 					} catch {
 						throw new Error("That is not an exported chat");
 					}

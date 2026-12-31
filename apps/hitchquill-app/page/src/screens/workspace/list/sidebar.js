@@ -2027,11 +2027,23 @@ export class ChatList {
 		});
 		header.querySelector(".group-trail")?.append(toggle);
 		section.append(header);
-		if (open)
+		if (open) {
+			// Scrolls on its own past a few rows, so hundreds of archived
+			// chats do not make the whole list (and its scrollbar) huge.
+			const list = element("div", "archived-list");
+			const before = this.archivedScroll ?? 0;
+			list.addEventListener("scroll", () => {
+				this.archivedScroll = list.scrollTop;
+			});
 			for (const item of [...chats].sort(
 				(a, b) => parseTime(b.updatedAt) - parseTime(a.updatedAt),
 			))
-				section.append(this.makeSession(item, { showCity: "always" }));
+				list.append(this.makeSession(item, { showCity: "always" }));
+			section.append(list);
+			requestAnimationFrame(() => {
+				list.scrollTop = before;
+			});
+		}
 		this.tree.append(section);
 	}
 

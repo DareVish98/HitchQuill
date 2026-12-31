@@ -719,7 +719,7 @@ describe("cloud tasks, with a server", () => {
 		expect(snapshot.canCloud).toBe(true);
 		expect(snapshot.tasks[0]).toMatchObject({
 			place: "cloud",
-			chatMode: "none",
+			chatMode: "new",
 			last: { result: "It is all fine." },
 		});
 		expect(await tasks.cloudLog("ct-1", { stream: "activity" })).toMatchObject({
@@ -735,6 +735,19 @@ describe("cloud tasks, with a server", () => {
 			{ id: "ct-1", kind: "approve", requestId: "ap-9" },
 			{ id: "ct-1", kind: "model", modelId: "b" },
 		]);
+	});
+
+	it("brings the runs of a task saved elsewhere into a new chat", async () => {
+		const tasks = service(cloud());
+		// Nothing chosen on this computer (the task was made in a browser).
+		await tasks.deliverCloudResults();
+		const delivered = client.prompts.filter((prompt) =>
+			String(prompt.prompt).startsWith("[Scheduled task result]"),
+		);
+		expect(delivered).toHaveLength(1);
+		expect(String(delivered[0]?.prompt)).toContain("It is all fine.");
+		const store = await tasks.storeOf();
+		expect((await store.cloudChats())["cloud-1"]?.chatMode).toBe("new");
 	});
 
 	it("brings a finished run into a new chat once", async () => {

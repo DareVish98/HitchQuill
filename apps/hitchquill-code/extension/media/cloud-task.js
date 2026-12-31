@@ -757,12 +757,22 @@ function fillSubAgent(node, row) {
 	node.el.dataset.state = row.state;
 	node.glyph.textContent =
 		row.state === "done" ? "✓" : row.state === "failed" ? "✕" : "●";
+	const kids = row.children ?? [];
+	const thoughts = kids.filter((child) => child.kind === "thinking").length;
+	const steps = kids.length - thoughts;
+	// What opening it shows, so the row reads as one that opens.
+	const inside = [
+		thoughts ? `${thoughts} thought${thoughts === 1 ? "" : "s"}` : "",
+		steps ? `${steps} step${steps === 1 ? "" : "s"}` : "",
+	]
+		.filter(Boolean)
+		.join(", ");
 	node.state.textContent =
-		row.state === "running"
+		(row.state === "running"
 			? " · running"
 			: row.state === "done"
 				? " · done"
-				: " · failed";
+				: " · failed") + (inside ? ` · ${inside}` : "");
 	node.now.textContent =
 		row.state === "running"
 			? row.latest

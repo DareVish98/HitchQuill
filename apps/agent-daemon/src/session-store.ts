@@ -3135,12 +3135,26 @@ export class SessionStore {
 		format: "json" | "markdown",
 		shareSafe = true,
 	): Promise<string> {
-		// Opening/resuming a chat reads only its active tail. Export is the
-		// explicit full-history path and reassembles archived checkpoints in
-		// chronological order without changing the writable session file.
-		const session = await this.readOne(sessionId, async (active) => {
+		return (await this.exportPieces(sessionId, format, shareSafe)).join("");
+	}
+
+	/** The export as consecutive pieces of text, which joined are the whole
+	 * export. A chat of tens of megabytes is never held twice: there is no
+	 * copy of it, each archived part is turned into text as it is read and
+	 * then let go, and no single string of the whole is made here (the
+	 * daemon sends a big one in parts). */
+	async exportPieces(
+		sessionId: string,
+		format: "json" | "markdown",
+		shareSafe = true,
+	): Promise<string[]> {
+		const redact = <T>(value: T): T =>
+			shareSafe ? (redactUnknown(value) as T) : value;
+		const pieces = await this.readOne(sessionId, async (active) => {
 			if (!active) return undefined;
-			const messages: Message[] = [];
+			// Opening/resuming a chat reads only its active tail. Export is the
+			// explicit full-history path and reassembles archived checkpoints in
+			// chronological order without changing the writable session file.
 			const compactions = new Map<string, CompactionRecord>();
 			for (const segment of active.compactionSegments ?? []) {
 				for (const record of await this.loadCompactionSegmentUnsafe(
@@ -3152,36 +3166,48 @@ export class SessionStore {
 			}
 			for (const record of active.compactions)
 				compactions.set(record.id, record);
-			for (const segment of active.historySegments ?? []) {
-				messages.push(
-					...(await this.loadHistorySegmentUnsafe(active.id, segment.sequence)),
-				);
-			}
-			return {
-				...structuredClone(active),
-				compactions: [...compactions.values()],
-				messages: [
-					...messages,
-					...active.messages.filter(
-						(message) => !message.metadata?.archivedContent,
-					),
-				],
+			const out: string[] = [];
+			let count = 0;
+			const add = (message: Message) => {
+				const safe = redact(message);
+				if (format === "json") {
+					out.push(`${count ? "," : ""}${JSON.stringify(safe)}`);
+				} else {
+					const lines = [`## ${safe.role}`, "", safe.content, ""];
+					if (safe.toolRequest)
+						lines.push(
+							`Tool request: \`${safe.toolRequest.tool}\` \`${JSON.stringify(safe.toolRequest.arguments)}\``,
+							"",
+						);
+					out.push(lines.map((line) => `\n${line}`).join(""));
+				}
+				count += 1;
 			};
-		});
-		if (!session) throw new Error(`unknown session: ${sessionId}`);
-		const exported = shareSafe ? (redactUnknown(session) as Session) : session;
-		if (format === "json") return JSON.stringify(exported, null, 2);
-		const lines = [`# ${exported.title}`, ""];
-		for (const message of exported.messages) {
-			lines.push(`## ${message.role}`, "", message.content, "");
-			if (message.toolRequest) {
-				lines.push(
-					`Tool request: \`${message.toolRequest.tool}\` \`${JSON.stringify(message.toolRequest.arguments)}\``,
-					"",
+			if (format === "json") {
+				const { messages: _messages, ...rest } = active;
+				const head = JSON.stringify(
+					redact({ ...rest, compactions: [...compactions.values()] }),
 				);
+				out.push(
+					head === "{}" ? '{"messages":[' : `${head.slice(0, -1)},"messages":[`,
+				);
+			} else {
+				out.push(`# ${redact(active.title)}\n`);
 			}
-		}
-		return lines.join("\n");
+			for (const segment of active.historySegments ?? []) {
+				for (const message of await this.loadHistorySegmentUnsafe(
+					active.id,
+					segment.sequence,
+				))
+					add(message);
+			}
+			for (const message of active.messages)
+				if (!message.metadata?.archivedContent) add(message);
+			if (format === "json") out.push("]}");
+			return out;
+		});
+		if (!pieces) throw new Error(`unknown session: ${sessionId}`);
+		return pieces;
 	}
 
 	// -- Single-session primitives --------------------------------------

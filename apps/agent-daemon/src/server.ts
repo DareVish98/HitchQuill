@@ -439,6 +439,7 @@ import {
 	InTabOff,
 	isBrowserApp,
 } from "./existing-browser.js";
+import { ExportParts } from "./export-parts.js";
 import {
 	assertEditablePath,
 	makeDirectory,
@@ -1070,6 +1071,8 @@ function isTerminalTaskStatus(status: string): boolean {
 }
 
 export class AgentServer {
+	/** Big chats' exports being read in parts (`session/export` with limit). */
+	private readonly exportParts = new ExportParts();
 	private readonly sessionListsInFlight = new Map<
 		string,
 		Promise<ReturnType<typeof slimSessionForList>[]>
@@ -5075,15 +5078,45 @@ export class AgentServer {
 				}
 				case "session/export": {
 					const params = SessionExportParams.parse(request.params);
-					this.respond(request.id, {
+					const about = {
 						sessionId: params.sessionId,
 						format: params.format,
 						shareSafe: params.shareSafe,
-						content: await this.sessions.export(
-							params.sessionId,
-							params.format,
-							params.shareSafe,
-						),
+					};
+					if (params.limit === undefined) {
+						this.respond(request.id, {
+							...about,
+							content: await this.sessions.export(
+								params.sessionId,
+								params.format,
+								params.shareSafe,
+							),
+						});
+						break;
+					}
+					// In parts: a big chat in one reply is more than the daemon
+					// sends at once. It is made on the first part and kept for
+					// the rest.
+					const exportId =
+						params.exportId ??
+						this.exportParts.keep(
+							await this.sessions.exportPieces(
+								params.sessionId,
+								params.format,
+								params.shareSafe,
+							),
+						);
+					const part = this.exportParts.read(
+						exportId,
+						params.offset ?? 0,
+						params.limit,
+					);
+					this.respond(request.id, {
+						...about,
+						content: part.content,
+						exportId,
+						total: part.total,
+						...(part.next === undefined ? {} : { next: part.next }),
 					});
 					break;
 				}

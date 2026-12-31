@@ -1226,12 +1226,24 @@ export const SessionExportParams = z.object({
 	sessionId: z.string().min(1),
 	format: z.enum(["json", "markdown"]).default("json"),
 	shareSafe: z.boolean().default(true),
+	/** Asks for the export in parts of at most this many characters: one
+	 * reply with a whole big chat is more than the daemon sends at once. */
+	limit: z.number().int().positive().optional(),
+	/** The export a later part comes from (the first part's `exportId`). */
+	exportId: z.string().min(1).optional(),
+	/** Where the part starts, in characters (the last part's `next`). */
+	offset: z.number().int().nonnegative().optional(),
 });
 export const SessionExportResult = z.object({
 	sessionId: z.string(),
 	format: z.enum(["json", "markdown"]),
 	shareSafe: z.boolean(),
 	content: z.string(),
+	/** With `limit`: the export the parts come from, its whole length, and
+	 * where the next part starts (absent on the last part). */
+	exportId: z.string().optional(),
+	total: z.number().int().nonnegative().optional(),
+	next: z.number().int().nonnegative().optional(),
 });
 export const ContextLimitsGetParams = z.object({
 	sessionId: z.string().min(1).optional(),

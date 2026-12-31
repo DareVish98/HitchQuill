@@ -4,7 +4,12 @@
  * details, updates, the team dashboard and desktop notifications. Every
  * field is checked here; tokens and keys never go back to the page.
  */
-import { ACCENTS, GREYS } from "@shell/themeColors";
+import {
+	ACCENTS,
+	DEFAULT_ACCENT,
+	DEFAULT_GREY,
+	GREYS,
+} from "@shell/themeColors";
 import {
 	DATABRICKS_AUTHS,
 	isLoopbackUrl,
@@ -26,7 +31,12 @@ import {
 	text,
 } from "./check.js";
 import { isRemote } from "./remote.js";
-import { type Handlers, type HostContext, handler } from "./types.js";
+import {
+	type Handlers,
+	type HostContext,
+	handler,
+	partialHandler,
+} from "./types.js";
 
 let makeDeps: () => Promise<AccountDeps> = async () =>
 	(await import("./account-electron.js")).electronAccountDeps();
@@ -151,6 +161,29 @@ export function checkProvider(input: Record<string, unknown>): {
 }
 
 const service = (context: HostContext) => accountService(context);
+
+/** The saved provider as account.provider.save's fields: a change that
+ * names one field keeps the rest, and the stored key unless it names one. */
+export function providerFields(
+	provider: ProviderSettings,
+): Record<string, unknown> {
+	return {
+		...(provider.kind ? { provider: provider.kind } : {}),
+		...(provider.baseUrl ? { baseUrl: provider.baseUrl } : {}),
+		...(provider.localServer ? { localServer: provider.localServer } : {}),
+		...(provider.allowExternal ? { allowExternal: true } : {}),
+		...(provider.databricksHost
+			? { databricksHost: provider.databricksHost }
+			: {}),
+		...(provider.databricksAuth
+			? { databricksAuth: provider.databricksAuth }
+			: {}),
+		...(provider.databricksCliProfile
+			? { databricksCliProfile: provider.databricksCliProfile }
+			: {}),
+		keepKey: true,
+	};
+}
 const done = { ok: true } as const;
 
 export const accountHandlers: Handlers = {
@@ -193,13 +226,18 @@ export const accountHandlers: Handlers = {
 			return done;
 		},
 	),
-	"account.provider.save": handler(checkProvider, async (params, context) => {
-		const account = await service(context);
-		await account.saveProvider(params.settings, params.apiKey);
-		// Settings reach a daemon when it starts.
-		const restart = await account.restartDaemons();
-		return { ok: true, restarted: restart.restarted, failed: restart.failed };
-	}),
+	"account.provider.save": partialHandler(
+		async (context) =>
+			providerFields((await service(context)).config().provider),
+		checkProvider,
+		async (params, context) => {
+			const account = await service(context);
+			await account.saveProvider(params.settings, params.apiKey);
+			// Settings reach a daemon when it starts.
+			const restart = await account.restartDaemons();
+			return { ok: true, restarted: restart.restarted, failed: restart.failed };
+		},
+	),
 	"account.provider.test": handler(
 		() => ({}),
 		async (_params, context) => (await service(context)).testProvider(),
@@ -297,7 +335,12 @@ export const accountHandlers: Handlers = {
 		async ({ test, ...notice }, context) =>
 			(await service(context)).notify(notice, test),
 	),
-	"account.setThemeColours": handler(
+	"account.setThemeColours": partialHandler(
+		(context) => ({
+			accent: DEFAULT_ACCENT,
+			grey: DEFAULT_GREY,
+			...(context.settings.get<Record<string, unknown>>("themeColours") ?? {}),
+		}),
 		(input) => ({
 			accent: oneOf(input.accent, "accent", Object.keys(ACCENTS)),
 			grey: oneOf(input.grey, "grey", Object.keys(GREYS)),

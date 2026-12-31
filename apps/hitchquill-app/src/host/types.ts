@@ -1,4 +1,5 @@
 import type { HitchQuillClient } from "@hitchquill/client";
+import { RequestError } from "./check.js";
 
 /** A folder the app works in: one daemon each, as a city in Workspace. */
 export type Folder = {
@@ -84,6 +85,65 @@ export function handler<P>(
 	run: (params: P, context: HostContext) => Promise<unknown> | unknown,
 ): Handler<never> {
 	return { check, run } as unknown as Handler<never>;
+}
+
+/** Plain objects merged key by key; anything else, the newer one wins. */
+export function mergeFields(
+	base: Record<string, unknown>,
+	over: Record<string, unknown>,
+): Record<string, unknown> {
+	const plain = (value: unknown): value is Record<string, unknown> =>
+		typeof value === "object" && value !== null && !Array.isArray(value);
+	const out: Record<string, unknown> = { ...base };
+	for (const [key, value] of Object.entries(over))
+		out[key] =
+			plain(value) && plain(base[key])
+				? mergeFields(base[key] as Record<string, unknown>, value)
+				: value;
+	return out;
+}
+
+/**
+ * A request that saves a whole settings object, made to take only what
+ * changes: a field the caller leaves out is the one saved now (`current`),
+ * so a person, the browser or an agent can change one setting without
+ * sending, or resetting, all the others. A complete request is checked at
+ * once as before; a partial one once the rest is filled in. `wraps` names
+ * the field the settings sit in (prefs), so they may also come loose.
+ */
+export function partialHandler<P>(
+	current: (
+		context: HostContext,
+		input: Record<string, unknown>,
+	) =>
+		| Promise<Record<string, unknown> | undefined>
+		| Record<string, unknown>
+		| undefined,
+	check: (input: Record<string, unknown>) => P,
+	run: (params: P, context: HostContext) => Promise<unknown> | unknown,
+	wraps?: string,
+): Handler<never> {
+	type Checked = { whole: P } | { part: Record<string, unknown> };
+	const shaped = (input: Record<string, unknown>) =>
+		wraps && !Object.hasOwn(input, wraps) && Object.keys(input).length
+			? { [wraps]: input }
+			: input;
+	return {
+		check(input: Record<string, unknown>): Checked {
+			const given = shaped(input);
+			try {
+				return { whole: check(given) };
+			} catch (error) {
+				if (error instanceof RequestError) return { part: given };
+				throw error;
+			}
+		},
+		async run(params: Checked, context: HostContext) {
+			if ("whole" in params) return run(params.whole, context);
+			const saved = (await current(context, params.part)) ?? {};
+			return run(check(mergeFields(saved, params.part)), context);
+		},
+	} as unknown as Handler<never>;
 }
 
 export type RemoteControlState = {

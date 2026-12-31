@@ -436,6 +436,36 @@ describe("the scheduled service", () => {
 		});
 	});
 
+	it("changes only what an edit names, the rest as the task has it", async () => {
+		const tasks = service();
+		const made = await tasks.save(
+			checkForm(form({ permissions: "trusted", model: "m-1", effort: "high" })),
+			consent({ allowChanges: true }),
+		);
+		const id = made.id as string;
+		const filled = await tasks.filled({ id, name: "Renamed" });
+		expect(filled).toMatchObject({
+			id,
+			name: "Renamed",
+			prompt: "Summarise last week.",
+			permissions: "trusted",
+			place: "computer",
+			model: "m-1",
+			effort: "high",
+		});
+		expect(
+			await tasks.save(checkForm(filled), consent({ allowChanges: true })),
+		).toHaveProperty("id", id);
+		expect((await tasks.snapshot()).tasks[0]).toMatchObject({
+			name: "Renamed",
+			permissions: "trusted",
+			model: "m-1",
+		});
+		// A new task has nothing to fill from.
+		expect(await tasks.filled({ name: "x" })).toEqual({ name: "x" });
+		tasks.shutdown();
+	});
+
 	it("refuses a project the app does not work in, and a cloud task", async () => {
 		const tasks = service();
 		expect(

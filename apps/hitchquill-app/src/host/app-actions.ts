@@ -109,7 +109,41 @@ const DESCRIBED: Record<string, Described> = {
 		what: "How full a chat's context is.",
 		fields: "sessionId, folder?",
 	},
-	"chat.models": { kind: "read", what: "The models a chat can use." },
+	"chat.models": {
+		kind: "read",
+		what: "The models a chat can use: the ids every model field takes.",
+	},
+	"chat.preferences": {
+		kind: "act",
+		what: "Set one chat's model or effort.",
+		fields: "sessionId, model? (an id from chat.models), effort?, folder?",
+	},
+	"chat.setDefaults": {
+		kind: "act",
+		what: "The model and effort new chats start on. Send only what changes.",
+		fields: "model? (an id from chat.models), effort?",
+	},
+	"library.slack.state": {
+		kind: "read",
+		what: "Slack: linked or not, and its settings (notifications, quiet hours, approvals, where chats start, model, effort).",
+	},
+	"library.slack.setPrefs": {
+		kind: "act",
+		what: "Change Slack settings, such as the model and effort Slack chats run on. Send only what changes; the rest stay as they are.",
+		fields:
+			'model? (an id from chat.models; "" for the usual one), effort? ("" | none | low | medium | high | xhigh | max), notify?, onlyWhenAway?, quiet?, approvals?, remoteControl?, startWhere?',
+	},
+	"account.setThemeColours": {
+		kind: "act",
+		what: "The app's theme colours. Send only what changes.",
+		fields: "accent?, grey?",
+	},
+	"account.provider.save": {
+		kind: "act",
+		what: "Where models come from (Databricks, an OpenAI-compatible server or a local one). Send only what changes; the stored key is kept.",
+		fields:
+			"provider?, databricksHost?, databricksAuth?, databricksCliProfile?, baseUrl?, localServer?, allowExternal?",
+	},
 	"workspace.archive": {
 		kind: "act",
 		what: "Archive or unarchive chats (they leave the main list).",
@@ -168,8 +202,9 @@ const DESCRIBED: Record<string, Described> = {
 	},
 	"scheduled.save": {
 		kind: "act",
-		what: "Make or change a scheduled task.",
-		fields: "form (as scheduled.snapshot shows a task)",
+		what: "Make or change a scheduled task. To change one, send form with its id and only the fields that change; the rest stay as they are.",
+		fields:
+			"form (as scheduled.snapshot shows a task; for a change: id plus what changes)",
 	},
 	"scheduled.runNow": {
 		kind: "act",

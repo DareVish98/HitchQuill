@@ -9,7 +9,12 @@
 import { oneOf, RequestError, record, text } from "./check.js";
 import { errorText, serverUrl } from "./library-common.js";
 import { serverFetch, signedIn } from "./library-server.js";
-import { type Handlers, type HostContext, handler } from "./types.js";
+import {
+	type Handlers,
+	type HostContext,
+	handler,
+	partialHandler,
+} from "./types.js";
 
 export const START_WHERE = [
 	"computer",
@@ -187,8 +192,15 @@ export const slackHandlers: Handlers = {
 		() => ({}),
 		(_params, context) => call(context, "/v1/slack/link", "DELETE"),
 	),
-	"library.slack.setPrefs": handler(
+	"library.slack.setPrefs": partialHandler(
+		async (context) => {
+			const state = (await slackState(context)) as { prefs?: unknown };
+			return state.prefs && typeof state.prefs === "object"
+				? { prefs: state.prefs as Record<string, unknown> }
+				: undefined;
+		},
 		(input) => ({ prefs: slackPrefs(input.prefs) }),
 		({ prefs }, context) => call(context, "/v1/slack/prefs", "PUT", { prefs }),
+		"prefs",
 	),
 };

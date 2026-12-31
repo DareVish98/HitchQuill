@@ -72,6 +72,12 @@ import { scheduleCommand } from "./commands/schedule.js";
 import { sessionsRewindCompact } from "./commands/sessions.js";
 import { skillsCommand } from "./commands/skills.js";
 import { supervisedTransport } from "./daemon.js";
+import {
+	loadReviewInstructions,
+	type ReviewMode,
+	type ReviewScope,
+	reviewPrompt,
+} from "./review.js";
 import { redactForLog, secureApiUrl } from "./safety.js";
 import { runPersistentTui } from "./tui.js";
 
@@ -651,8 +657,13 @@ async function localCommand(
 					throw new UsageError(
 						"review --scope must be branch, staged, or uncommitted",
 					);
-				const reviewRules = await loadReviewInstructions(context.workspace);
-				prompt = `Perform a ${reviewMode} agent review of the ${scope} diff${scope === "branch" ? ` against ${String(context.flags.base ?? "HEAD~1")}` : ""}. Report only actionable findings on changed lines. For every finding include path, changed-line number, severity, title, explanation, stable surrounding code context, and a proposed fix. Deduplicate repeated root causes and mark anchors that became stale. Do not mutate files or publish remote comments.${reviewRules ? `\n\nRepository review instructions:\n${reviewRules}` : ""}\n\nAdditional review objective: ${prompt}`;
+				prompt = reviewPrompt({
+					mode: reviewMode as ReviewMode,
+					scope: scope as ReviewScope,
+					base: String(context.flags.base ?? "HEAD~1"),
+					rules: await loadReviewInstructions(context.workspace),
+					objective: prompt,
+				});
 			}
 			return await runPrompt(
 				client,
@@ -2793,32 +2804,6 @@ async function collectAttachments(
 	return attachments;
 }
 
-async function loadReviewInstructions(workspace: string): Promise<string> {
-	const root = await realpath(workspace);
-	const sections: string[] = [];
-	let remaining = 12_000;
-	for (const path of [
-		"HITCHQUILL_REVIEW.md",
-		".hitchquill/review.md",
-		"BUGBOT.md",
-	]) {
-		try {
-			const actual = await realpath(resolve(root, path));
-			if (actual !== root && !actual.startsWith(`${root}${sep}`)) continue;
-			const info = await stat(actual);
-			if (!info.isFile()) continue;
-			const content = (await readFile(actual, "utf8")).slice(0, remaining);
-			if (!content) continue;
-			sections.push(`### ${path}\n${content}`);
-			remaining -= content.length;
-			if (remaining <= 0) break;
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-		}
-	}
-	return sections.join("\n\n");
-}
-
 /** Every command, for shell completion. Keep it in step with helpText(). */
 export const COMMANDS = [
 	// Chats
@@ -2902,6 +2887,7 @@ Chats
                              a new chat gets a worktree of its own; --here works in this folder
   chat commands: /changes /undo /worktree /bg /image /open /cloud /schedule /usage /model
                  /rename /search /rewind [N [--code]] /fork /compact /mode /perm /attach FILE /skill NAME
+                 /config /vim /statusline /hooks /plugins /init /review
   sessions list|search|open|fork|rewind|compact|delete|export
   memory list|add TEXT [--project]|rm ID   what HitchQuill remembers about you and the project
 

@@ -6,6 +6,7 @@ import { dirname, resolve } from "node:path";
 import { emitKeypressEvents, type Interface } from "node:readline";
 import { createInterface } from "node:readline/promises";
 import type { HitchQuillClient, RunHandle } from "@hitchquill/client";
+import { discoverRuntimeHooks } from "@hitchquill/core/hook-runtime";
 import {
 	acceptEntry,
 	dismissEntry,
@@ -28,6 +29,11 @@ import {
 } from "./commands/chat.js";
 import { addMemory, listMemory } from "./commands/memory.js";
 import {
+	loadReviewInstructions,
+	parseReviewArgs,
+	reviewPrompt,
+} from "./review.js";
+import {
 	chatChanges,
 	clipboardImage,
 	type FileChange,
@@ -45,6 +51,13 @@ import { LineEditor } from "./tui/editor.js";
 import { inline } from "./tui/markdown.js";
 import { besideMascot, MASCOT_WIDTH } from "./tui/mascot.js";
 import { LiveScreen } from "./tui/screen.js";
+import {
+	type CliSettings,
+	loadSettings,
+	runStatusLine,
+	saveSettings,
+	settingsPath,
+} from "./tui/settings.js";
 import {
 	fileSuggestions,
 	SLASH_COMMANDS,
@@ -72,6 +85,7 @@ import {
 	type TodoItem,
 	todoText,
 } from "./tui/view.js";
+import { type VimState, vimKey } from "./tui/vim.js";
 
 export { LineEditor } from "./tui/editor.js";
 
@@ -261,7 +275,7 @@ type WorkPlace = {
 };
 
 export async function runPersistentTui(options: Options): Promise<number> {
-	const chat = new Chat(options);
+	const chat = new Chat(options, await loadSettings());
 	return chat.run();
 }
 
@@ -323,7 +337,20 @@ class Chat {
 	private madeItems: MadeItem[] = [];
 	private unsubscribe: Array<() => void> = [];
 
-	constructor(private readonly options: Options) {
+	/** What /config saves (~/.hitchquill/cli-settings.json). */
+	private settings: CliSettings;
+	/** Vim mode's state, while /vim is on. */
+	private vim?: VimState;
+	/** The status line command's last output, and whether one is running. */
+	private statusLine?: string;
+	private statusLineRunning = false;
+	private statusLineAgain = false;
+
+	constructor(
+		private readonly options: Options,
+		settings: CliSettings = {},
+	) {
+		this.settings = settings;
 		const flat =
 			options.screenReader ||
 			process.env.HITCHQUILL_SCREEN_READER === "true" ||
@@ -333,7 +360,8 @@ class Chat {
 			color: !options.noColor && !process.env.NO_COLOR,
 			reducedMotion:
 				Boolean(options.reducedMotion) ||
-				process.env.HITCHQUILL_REDUCED_MOTION === "true",
+				process.env.HITCHQUILL_REDUCED_MOTION === "true" ||
+				settings.reducedMotion === true,
 			columns: process.stdout.columns ?? 80,
 			rows: process.stdout.rows ?? 24,
 		};
@@ -354,7 +382,8 @@ class Chat {
 		};
 		this.editor = new LineEditor(this.history);
 		this.worktree = options.worktree ?? "new";
-		this.notify = options.notify ?? true;
+		this.notify = (options.notify ?? true) && settings.notify !== false;
+		if (settings.vim) this.vim = { mode: "insert" };
 	}
 
 	/** Where this chat works: its worktree once it has one. */
@@ -410,6 +439,7 @@ class Chat {
 		);
 		if (this.options.resume) await this.load(this.state.sessionId, false);
 		else await this.loadWorkPlace();
+		this.refreshStatusLine();
 		const done = new Promise<void>((resolveDone) => {
 			this.finish = resolveDone;
 		});
@@ -684,9 +714,10 @@ class Chat {
 				: undefined,
 			shortcuts: this.shortcuts,
 			notice: this.notice,
-			footerLeft: `${mode === "review" ? "? for shortcuts" : `⏵⏵ ${label.toLowerCase()} on`} (shift+tab to cycle)${attached}`,
+			footerLeft: `${this.vim ? `-- ${this.vim.mode.toUpperCase()} -- · ` : ""}${mode === "review" ? "? for shortcuts" : `⏵⏵ ${label.toLowerCase()} on`} (shift+tab to cycle)${attached}`,
 			footerRight: right,
 			footerWarning: mode === "unrestricted",
+			...(this.statusLine ? { statusLine: this.statusLine } : {}),
 			frame: this.frame,
 		};
 	}
@@ -799,6 +830,24 @@ class Chat {
 		}
 		if (this.search) {
 			this.searchKey(text, key);
+			return;
+		}
+		// Vim mode: Esc goes to normal mode, where keys move and edit. With a
+		// menu open, or nothing typed while a run works, Esc keeps its usual
+		// meaning (close the menu, interrupt).
+		if (
+			this.vim &&
+			!this.suggestions &&
+			!this.shortcuts &&
+			!(
+				key.name === "escape" &&
+				this.vim.mode === "insert" &&
+				!this.editor.value &&
+				this.active.size
+			) &&
+			vimKey(this.editor, this.vim, text, key) === "handled"
+		) {
+			this.refreshSuggestions();
 			return;
 		}
 		if (key.name === "escape") {
@@ -1268,7 +1317,10 @@ class Chat {
 		this.render();
 	}
 
-	private async send(prompt: string): Promise<void> {
+	private async send(
+		prompt: string,
+		as: { shown?: string; mode?: string } = {},
+	): Promise<void> {
 		const { client } = this.options;
 		const attachments = [
 			...(this.state.attachments ?? []),
@@ -1290,12 +1342,12 @@ class Chat {
 		this.lastPrompt = prompt;
 		if (!followUp)
 			this.say(
-				`you: ${prompt}${images.length ? `\n${images.map((image) => `[image: ${image.name ?? "pasted"}]`).join(" ")}` : ""}`,
+				`you: ${as.shown ?? prompt}${images.length ? `\n${images.map((image) => `[image: ${image.name ?? "pasted"}]`).join(" ")}` : ""}`,
 			);
 		const handle = await client.prompt({
 			sessionId: this.state.sessionId,
 			prompt,
-			mode: this.state.mode,
+			mode: as.mode ?? this.state.mode,
 			model: this.state.model,
 			...(this.state.effort &&
 			(EFFORTS as readonly string[]).includes(this.state.effort)
@@ -1392,9 +1444,71 @@ class Chat {
 		);
 	}
 
+	/** Runs the status line command (`/statusline`) and shows its first line
+	 * under the footer. One at a time; a refresh asked for meanwhile runs once
+	 * after it. */
+	private refreshStatusLine(): void {
+		const command = this.settings.statusLine?.command;
+		if (!command || this.prefs.flat) {
+			this.statusLine = undefined;
+			return;
+		}
+		if (this.statusLineRunning) {
+			this.statusLineAgain = true;
+			return;
+		}
+		this.statusLineRunning = true;
+		void runStatusLine(
+			command,
+			{
+				session_id: this.state.sessionId,
+				cwd: this.cwd,
+				model: {
+					id: this.state.model ?? "auto",
+					display_name: this.state.model ?? "Auto",
+				},
+				workspace: {
+					current_dir: this.cwd,
+					project_dir: this.options.workspace,
+				},
+				cost: { total_cost_usd: this.spentUsd ?? 0 },
+				mode: this.state.mode,
+				...(this.state.permissionMode
+					? { permission_mode: this.state.permissionMode }
+					: {}),
+				version: this.state.version ?? "",
+			},
+			{ cwd: this.cwd },
+		).then((line) => {
+			this.statusLineRunning = false;
+			if (line !== this.statusLine) {
+				this.statusLine = line;
+				if (!this.closed) this.render();
+			}
+			if (this.statusLineAgain) {
+				this.statusLineAgain = false;
+				this.refreshStatusLine();
+			}
+		});
+	}
+
+	/** Saves /config's settings; says so when the file cannot be written. */
+	private async saveSettings(change: Partial<CliSettings>): Promise<void> {
+		this.settings = { ...this.settings, ...change };
+		for (const [key, value] of Object.entries(change))
+			if (value === undefined)
+				delete (this.settings as Record<string, unknown>)[key];
+		await saveSettings(this.settings).catch((error: unknown) =>
+			this.say(
+				`error: Couldn't save ${displayPath(settingsPath())}: ${error instanceof Error ? error.message : String(error)}`,
+			),
+		);
+	}
+
 	private stopBusy(): void {
 		clearInterval(this.ticker);
 		this.ticker = undefined;
+		this.refreshStatusLine();
 		this.closeStream();
 		if (this.todos?.length) this.say(`todo:\n${todoText(this.todos)}`);
 		const took = this.busy ? Date.now() - this.busy.since : 0;
@@ -3343,6 +3457,147 @@ class Chat {
 		});
 	}
 
+	/** /config: what hqai chat remembers, each choice saved at once. */
+	private configDialog(selected = 0): void {
+		const onOff = (value: boolean) => (value ? "on" : "off");
+		const items = [
+			{
+				label: `Vim mode: ${onOff(Boolean(this.vim))}`,
+				detail: "Esc for normal mode, i to type",
+			},
+			{
+				label: `Desktop notifications: ${onOff(this.notify)}`,
+				detail: "When a long run ends or waits for you",
+			},
+			{
+				label: `Reduced motion: ${onOff(this.prefs.reducedMotion)}`,
+				detail: "A still mascot and a slower spinner",
+			},
+			{
+				label: `Status line: ${this.settings.statusLine?.command ?? "off"}`,
+				detail: "Type a command whose first line shows under the prompt",
+			},
+			{
+				label: `Model: ${this.state.model ?? "Auto"}`,
+				detail: "Choose the model",
+			},
+		];
+		this.openDialog({
+			title: "Settings",
+			body: [this.paint.dim(`Saved in ${displayPath(settingsPath())}`)],
+			items,
+			selected,
+			typeItem: 3,
+			hint: "enter to change · esc to close",
+			choose: async (index) => {
+				if (index === 0) {
+					this.vim = this.vim ? undefined : { mode: "insert" };
+					await this.saveSettings({ vim: Boolean(this.vim) });
+				} else if (index === 1) {
+					this.notify = !this.notify;
+					await this.saveSettings({ notify: this.notify });
+				} else if (index === 2) {
+					this.prefs.reducedMotion = !this.prefs.reducedMotion;
+					await this.saveSettings({
+						reducedMotion: this.prefs.reducedMotion,
+					});
+				} else if (index === 4) {
+					await this.modelPicker();
+					return;
+				}
+				this.configDialog(index);
+			},
+			type: async (text) => {
+				const command = text.trim();
+				await this.saveSettings({
+					statusLine:
+						command && command !== "off"
+							? { type: "command", command }
+							: undefined,
+				});
+				this.refreshStatusLine();
+				this.configDialog(3);
+			},
+			cancel: () => undefined,
+		});
+	}
+
+	/** /hooks: the project's hooks (.hitchquill/hooks/*.json) and any that
+	 * did not load. Team hooks come from enabled plugins (/plugins). */
+	private async showHooks(): Promise<void> {
+		const found = await discoverRuntimeHooks({ workspaceRoot: this.cwd }).catch(
+			(error: unknown) => ({
+				hooks: [],
+				diagnostics: [
+					{
+						path: ".hitchquill/hooks",
+						severity: "error" as const,
+						message: error instanceof Error ? error.message : String(error),
+					},
+				],
+			}),
+		);
+		const rows = found.hooks.map(
+			(hook) =>
+				`  ${hook.config.stage.padEnd(15)} ${hook.config.id}${hook.config.enabled ? "" : " (off)"} · ${[hook.config.command, ...hook.config.args].join(" ")} · ${hook.provenance.trust}`,
+		);
+		this.say(
+			found.hooks.length
+				? `notice: ${plural(found.hooks.length, "hook")} in .hitchquill/hooks:`
+				: 'notice: No hooks in .hitchquill/hooks. A hook is a JSON file there: { "schemaVersion": 1, "id": "lint", "stage": "edit", "priority": 0, "enabled": true, "trust": "untrusted", "command": "npm", "args": ["run", "lint"], "timeoutMs": 30000, "maxOutputBytes": 65536 }. Stages: prompt, read, edit, terminal, mcp, subagent, compaction, completion, workspace-open.',
+			...rows,
+			...found.diagnostics.map(
+				(item) => `error: ${item.path}: ${item.message}`,
+			),
+		);
+	}
+
+	/** /plugins [enable|disable ID]: installed plugins, and turning one on or
+	 * off. */
+	private async plugins(args: string[]): Promise<void> {
+		const { client } = this.options;
+		const [action, id] = args;
+		if ((action === "enable" || action === "disable") && id) {
+			try {
+				await client.setPluginState({ id, enabled: action === "enable" });
+				this.say(
+					`notice: ${id} ${action === "enable" ? "on" : "off"} · new chats load it ${action === "enable" ? "" : "no more"}`.trim(),
+				);
+			} catch (error) {
+				this.say(
+					`error: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+			return;
+		}
+		const list = await client.listPlugins().catch((error: unknown) => {
+			this.say(
+				`error: Couldn't list plugins: ${error instanceof Error ? error.message : String(error)}`,
+			);
+			return undefined;
+		});
+		if (!list) return;
+		if (!list.length) {
+			this.say(
+				"notice: No plugins installed. Plugins add skills and hooks; your team's marketplace lists them in the app's Library.",
+			);
+			return;
+		}
+		this.say(
+			`notice: ${plural(list.length, "plugin")} · /plugins enable|disable ID`,
+			...list.map((plugin) => {
+				const active = (
+					plugin.versions as
+						| Array<{ manifest?: { version?: string; description?: string } }>
+						| undefined
+				)?.find(
+					(version) => version.manifest?.version === plugin.activeVersion,
+				)?.manifest;
+				return `  ${plugin.enabled ? "●" : "○"} ${String(plugin.id)} ${String(plugin.activeVersion ?? "")}${active?.description ? ` · ${active.description}` : ""}`;
+			}),
+		);
+	}
+
 	// -------------------------------------------------------------------
 	// Slash commands
 
@@ -3391,6 +3646,56 @@ class Chat {
 					return;
 				}
 				break;
+			case "/config":
+			case "/settings":
+				this.configDialog();
+				return;
+			case "/vim":
+				this.vim = this.vim ? undefined : { mode: "insert" };
+				await this.saveSettings({ vim: Boolean(this.vim) });
+				this.say(
+					`notice: Vim mode ${this.vim ? "on: esc for normal mode, i to type" : "off"}`,
+				);
+				return;
+			case "/statusline":
+				if (!rest) {
+					this.say(
+						this.settings.statusLine
+							? `notice: Status line: ${this.settings.statusLine.command} · /statusline off removes it`
+							: "notice: /statusline COMMAND shows the first line a command prints under the prompt. It reads the session as JSON on stdin (model, cwd, cost), like Claude Code's.",
+					);
+					return;
+				}
+				await this.saveSettings({
+					statusLine:
+						rest === "off" ? undefined : { type: "command", command: rest },
+				});
+				this.refreshStatusLine();
+				this.say(
+					rest === "off"
+						? "notice: Status line off"
+						: `notice: Status line: ${rest}`,
+				);
+				return;
+			case "/hooks":
+				await this.showHooks();
+				return;
+			case "/plugins":
+			case "/plugin":
+				await this.plugins(args);
+				return;
+			case "/init":
+				await this.send(INIT_PROMPT, { shown: "/init" });
+				return;
+			case "/review": {
+				const review = parseReviewArgs(args);
+				const prompt = reviewPrompt({
+					...review,
+					rules: await loadReviewInstructions(workspace).catch(() => ""),
+				});
+				await this.send(prompt, { shown: input, mode: "ask" });
+				return;
+			}
 			case "/plan":
 				if (this.pendingPlan) {
 					const plan = this.pendingPlan;
@@ -3738,6 +4043,10 @@ export function summarizeToolResult(
 			: "";
 	return `Saved ${named}${checkpoint}`;
 }
+
+/** What /init asks for: the project's AGENTS.md, which every chat reads. */
+export const INIT_PROMPT =
+	"Look through this repository and write AGENTS.md at its root: the instructions every HitchQuill chat here reads first. Cover how to build, test and lint (the exact commands), how the code is laid out, the conventions the code already follows, and anything easy to get wrong. Keep it short and specific to this repository; no generic advice. If AGENTS.md (or CLAUDE.md) already exists, improve it instead of starting over, and keep what is still right.";
 
 export function approvalTitle(effect: string): string {
 	switch (effect) {

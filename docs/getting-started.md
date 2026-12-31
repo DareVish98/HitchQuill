@@ -33,12 +33,14 @@ There are no Windows release builds yet. To build the app yourself, see
 
 ### The `hqai` CLI
 
-HitchQuill Code ships with the CLI. On start it writes a small `hqai` launcher
-to `~/.local/bin` (plus `hitchquill`, `hitchq` and `hquill`, which run the same
-CLI), skipping any name another program already uses. If `~/.local/bin` is not
-on your `PATH`, add it, or run **HitchQuill: Install 'hqai' Command in PATH**.
-The command always runs the CLI bundled with the installed app, so it updates
-with the app.
+Both apps ship with the CLI: the HitchQuill app and HitchQuill Code. On start
+each writes the same small `hqai` launcher to `~/.local/bin` (plus
+`hitchquill`, `hitchq` and `hquill`, which run the same CLI), skipping any name
+another program already uses. The launcher runs the HitchQuill app's copy, or
+HitchQuill Code's when the app is not installed, so it updates with the app.
+If `~/.local/bin` is not on your `PATH`, add it, or choose **Install 'hqai'
+command** in the app's search (in HitchQuill Code: **HitchQuill: Install 'hqai'
+Command in PATH**). `hqai --version` says which app's copy is running.
 
 Without the app, build the CLI from a checkout (Node.js 22 or newer):
 
@@ -117,11 +119,15 @@ to the team's server, for example `https://hitchquill.example.com`. Sign in
 from the Library. Local chats and memory stay where they are. Clearing the
 setting goes back to working on your own.
 
-If your team publishes an installer, macOS users can install or update with:
+If your team publishes an installer, macOS users can install or update the
+HitchQuill app with:
 
 ```sh
-curl -fsSL https://<your-hitchquill-server>/install | bash
+curl -fsSL https://<your-hitchquill-server>/install-app | bash
 ```
+
+and HitchQuill Code with `/install` in place of `/install-app`. Either puts the
+`hqai` command on the `PATH`. The website's **Install** button shows both.
 
 To run a server yourself, see [Self-hosting](self-hosting.md).
 

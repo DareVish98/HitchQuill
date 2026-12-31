@@ -17,23 +17,24 @@ import test from "node:test";
 import { transformSync } from "esbuild";
 
 const require = createRequire(import.meta.url);
-const compile = (name) => {
+const compile = (url) => {
 	const module = { exports: {} };
 	new Function(
 		"require",
 		"module",
 		"exports",
-		transformSync(
-			readFileSync(
-				new URL(`../extension/src/${name}.ts`, import.meta.url),
-				"utf8",
-			),
-			{ loader: "ts", format: "cjs", target: "node20" },
-		).code,
+		transformSync(readFileSync(url, "utf8"), {
+			loader: "ts",
+			format: "cjs",
+			target: "node20",
+		}).code,
 	)(require, module, module.exports);
 	return module.exports;
 };
-const s = compile("shellCommand");
+// Shared with the HitchQuill app, which writes the same command.
+const s = compile(
+	new URL("../../../packages/core/src/shell-command.ts", import.meta.url),
+);
 
 function fixture() {
 	const root = mkdtempSync(join(tmpdir(), "hitchquill-shim-"));
@@ -51,6 +52,8 @@ function fixture() {
 		shim: join(binDir, "hqai"),
 		env: { PATH: `${binDir}:/usr/bin` },
 		home: join(root, "home"),
+		// Not the real /Applications: an app installed on this Mac would win.
+		applications: join(root, "Applications"),
 	};
 }
 
@@ -120,6 +123,78 @@ test("a link to some other hitchquill (an npm install) is left alone", async () 
 			readlinkSync(f.shim),
 			"../lib/node_modules/@hitchquill/cli/dist/index.js",
 		);
+	} finally {
+		rmSync(f.root, { recursive: true, force: true });
+	}
+});
+
+test("both apps write the same command, which tries the HitchQuill app first", async () => {
+	const f = fixture();
+	try {
+		const app = join(
+			f.root,
+			"Elsewhere/HitchQuill.app/Contents/Resources/app/dist/cli/hqai",
+		);
+		mkdirSync(join(app, ".."), { recursive: true });
+		writeFileSync(app, "#!/bin/sh\necho app\n", { mode: 0o755 });
+		// HitchQuill Code writes it, then the app, then HitchQuill Code again.
+		assert.equal((await s.installShim(f)).status, "installed");
+		assert.equal((await s.installShim({ ...f, cli: app })).status, "updated");
+		const text = readFileSync(f.shim, "utf8");
+		assert.equal((await s.installShim(f)).status, "current");
+		assert.equal((await s.installShim({ ...f, cli: app })).status, "current");
+		assert.deepEqual(s.shimTargets(text), [
+			join(
+				f.applications,
+				"HitchQuill.app/Contents/Resources/app/dist/cli/hqai",
+			),
+			join(
+				f.home,
+				"Applications/HitchQuill.app/Contents/Resources/app/dist/cli/hqai",
+			),
+			app,
+			join(
+				f.applications,
+				"HitchQuill Code.app/Contents/Resources/app/extensions/hitchquill/cli/hqai",
+			),
+			join(
+				f.home,
+				"Applications/HitchQuill Code.app/Contents/Resources/app/extensions/hitchquill/cli/hqai",
+			),
+			f.cli,
+		]);
+	} finally {
+		rmSync(f.root, { recursive: true, force: true });
+	}
+});
+
+test("the command runs the first app that is installed, and says so when none is", async () => {
+	const f = fixture();
+	try {
+		const { execFileSync } = await import("node:child_process");
+		await s.installShim(f);
+		assert.equal(execFileSync(f.shim, { encoding: "utf8" }), "bundled\n");
+		rmSync(f.cli);
+		assert.throws(
+			() => execFileSync(f.shim, { encoding: "utf8", stdio: "pipe" }),
+			/no HitchQuill app was found/,
+		);
+	} finally {
+		rmSync(f.root, { recursive: true, force: true });
+	}
+});
+
+test("a version 1 shim, which ran one app only, becomes the shared one", async () => {
+	const f = fixture();
+	try {
+		mkdirSync(f.binDir, { recursive: true });
+		writeFileSync(
+			f.shim,
+			`#!/bin/sh\n# hitchquill-shim-version: 1\nCLI='${f.cli}'\nexec "$CLI" "$@"\n`,
+			{ mode: 0o755 },
+		);
+		assert.equal((await s.installShim(f)).status, "updated");
+		assert.ok(readFileSync(f.shim, "utf8").includes("for CLI in"));
 	} finally {
 		rmSync(f.root, { recursive: true, force: true });
 	}

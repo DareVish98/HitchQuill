@@ -7,6 +7,7 @@ import {
 	chooseThemeColours,
 	copySupportDetails,
 	gettingStarted,
+	installShellCommand,
 	openDashboard,
 	reconcileUsage,
 	setupProvider,
@@ -44,6 +45,7 @@ export const COMMANDS = {
 		context.navigate("library", { tab: "feedback" }),
 	"hitchquill.copySupportDetails": (context) => copySupportDetails(context),
 	"hitchquill.checkForUpdates": (context) => checkForUpdates(context),
+	"hitchquill.installShellCommand": (context) => installShellCommand(context),
 	"hitchquill.signInArtifacts": () => {
 		void signIn();
 	},
@@ -59,6 +61,7 @@ export const COMPUTER_ONLY = new Set([
 	"hitchquill.signOut",
 	"hitchquill.checkForUpdates",
 	"hitchquill.setupProvider",
+	"hitchquill.installShellCommand",
 ]);
 
 /** @param {{ command: string }} item */

@@ -13,7 +13,9 @@
 		"./schedule": "./src/schedule.ts",
 		"./usage-audit": "./src/usage-audit.ts",
 		"./support": "./src/support.ts",
-		"./task-bundle": "./src/task-bundle.ts"
+		"./task-bundle": "./src/task-bundle.ts",
+		"./shell-command": "./src/shell-command.ts",
+		"./hook-runtime": "./src/hook-runtime.ts"
 	},
 	"types": "./src/index.ts",
 	"scripts": {

@@ -4,7 +4,7 @@ import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import {
@@ -13,6 +13,11 @@ import {
 	type RunHandle,
 	StdioDaemonTransport,
 } from "@hitchquill/client";
+import {
+	installShim,
+	pathAdvice,
+	removeOldNpmCli,
+} from "@hitchquill/core/shell-command";
 import type {
 	AgentEvent,
 	ContextLimits,
@@ -67,6 +72,12 @@ import { scheduleCommand } from "./commands/schedule.js";
 import { sessionsRewindCompact } from "./commands/sessions.js";
 import { skillsCommand } from "./commands/skills.js";
 import { supervisedTransport } from "./daemon.js";
+import {
+	loadReviewInstructions,
+	type ReviewMode,
+	type ReviewScope,
+	reviewPrompt,
+} from "./review.js";
 import { redactForLog, secureApiUrl } from "./safety.js";
 import { runPersistentTui } from "./tui.js";
 
@@ -183,7 +194,7 @@ export function updateReport(
 	const updater =
 		name === "HitchQuill Code"
 			? '"HitchQuill: Check for Updates" in HitchQuill Code'
-			: "HitchQuill > Check for Updates in the HitchQuill app";
+			: "Check for updates in the HitchQuill app's profile menu";
 	const reason = app
 		? `This hitchquill is bundled with ${name} and updates with the app`
 		: "This hitchquill is not a copy bundled with a HitchQuill app, so it does not follow app updates";
@@ -423,6 +434,37 @@ async function localCommand(
 		);
 		return ExitCode.success;
 	}
+	if (command === "install-command") {
+		// What the apps' installer scripts run, and what someone can run to
+		// repair the command: the same shim the apps keep, which runs the
+		// HitchQuill app's copy first, then HitchQuill Code's.
+		const app = bundledApp(import.meta.url);
+		if (!app) {
+			write(
+				"Only the copy of hqai bundled with a HitchQuill app can install the hqai command.",
+				context.flags,
+			);
+			return ExitCode.unavailable;
+		}
+		const npm = await removeOldNpmCli();
+		for (const root of npm.removed)
+			write(`Removed the old npm install of hqai (${root}).`, context.flags);
+		const result = await installShim({
+			cli: join(dirname(fileURLToPath(import.meta.url)), "hqai"),
+		});
+		const advice = pathAdvice(result);
+		write(
+			context.json || context.jsonl
+				? { ...result, advice: advice ?? null }
+				: result.status === "foreign" || result.status === "error"
+					? `Couldn't install the hqai command: ${result.detail ?? result.path}`
+					: `The hqai command is ${result.status === "current" ? "already set up" : "installed"} in ${dirname(result.path)} (also: hitchquill, hitchq, hquill).${advice ? `\n${advice}` : ""}`,
+			context.flags,
+		);
+		return result.status === "foreign" || result.status === "error"
+			? ExitCode.unavailable
+			: ExitCode.success;
+	}
 	if (command === "update") {
 		const report = updateReport(import.meta.url, CLI_VERSION);
 		write(
@@ -615,8 +657,13 @@ async function localCommand(
 					throw new UsageError(
 						"review --scope must be branch, staged, or uncommitted",
 					);
-				const reviewRules = await loadReviewInstructions(context.workspace);
-				prompt = `Perform a ${reviewMode} agent review of the ${scope} diff${scope === "branch" ? ` against ${String(context.flags.base ?? "HEAD~1")}` : ""}. Report only actionable findings on changed lines. For every finding include path, changed-line number, severity, title, explanation, stable surrounding code context, and a proposed fix. Deduplicate repeated root causes and mark anchors that became stale. Do not mutate files or publish remote comments.${reviewRules ? `\n\nRepository review instructions:\n${reviewRules}` : ""}\n\nAdditional review objective: ${prompt}`;
+				prompt = reviewPrompt({
+					mode: reviewMode as ReviewMode,
+					scope: scope as ReviewScope,
+					base: String(context.flags.base ?? "HEAD~1"),
+					rules: await loadReviewInstructions(context.workspace),
+					objective: prompt,
+				});
 			}
 			return await runPrompt(
 				client,
@@ -2757,32 +2804,6 @@ async function collectAttachments(
 	return attachments;
 }
 
-async function loadReviewInstructions(workspace: string): Promise<string> {
-	const root = await realpath(workspace);
-	const sections: string[] = [];
-	let remaining = 12_000;
-	for (const path of [
-		"HITCHQUILL_REVIEW.md",
-		".hitchquill/review.md",
-		"BUGBOT.md",
-	]) {
-		try {
-			const actual = await realpath(resolve(root, path));
-			if (actual !== root && !actual.startsWith(`${root}${sep}`)) continue;
-			const info = await stat(actual);
-			if (!info.isFile()) continue;
-			const content = (await readFile(actual, "utf8")).slice(0, remaining);
-			if (!content) continue;
-			sections.push(`### ${path}\n${content}`);
-			remaining -= content.length;
-			if (remaining <= 0) break;
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-		}
-	}
-	return sections.join("\n\n");
-}
-
 /** Every command, for shell completion. Keep it in step with helpText(). */
 export const COMMANDS = [
 	// Chats
@@ -2825,6 +2846,7 @@ export const COMMANDS = [
 	"config",
 	"doctor",
 	"update",
+	"install-command",
 	// Money
 	"budget",
 	"usage",
@@ -2865,6 +2887,7 @@ Chats
                              a new chat gets a worktree of its own; --here works in this folder
   chat commands: /changes /undo /worktree /bg /image /open /cloud /schedule /usage /model
                  /rename /search /rewind [N [--code]] /fork /compact /mode /perm /attach FILE /skill NAME
+                 /config /vim /statusline /hooks /plugins /init /review
   sessions list|search|open|fork|rewind|compact|delete|export
   memory list|add TEXT [--project]|rm ID   what HitchQuill remembers about you and the project
 
@@ -2888,8 +2911,10 @@ Setup
   skills list|enable|disable NAME [--trust]; connectors list|enable|disable|sign-in [NAME]; mcp
   effort [none|low|medium|high|xhigh|max|default]   default reasoning effort; --effort LEVEL for one run
   context; config; doctor
-  update                     says which hitchquill this is; the one bundled with HitchQuill Code
+  update                     says which hitchquill this is; the one bundled with an app
                              updates with the app (exits 4: nothing is updated here)
+  install-command            puts hqai on the PATH (~/.local/bin), running the HitchQuill
+                             app's copy first, then HitchQuill Code's
 
 Money
   budget list; budget request --amount-micros N --scope-type user --scope-id ID --reason TEXT

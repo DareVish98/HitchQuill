@@ -5,6 +5,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	readlinkSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -18,6 +19,7 @@ import {
 	assertBudgetScopeAccess,
 	budgetWorkflowConfigFromEnvironment,
 	createApp,
+	hqaiCommandScript,
 	macAppInstallScript,
 	matchAutoApprovalRule,
 } from "./app.js";
@@ -781,9 +783,60 @@ describe("control plane", () => {
 		// Only a command that resolves into the @hitchquill/cli package is touched.
 		expect(script).toContain("*/node_modules/@hitchquill/cli/*");
 		expect(script.indexOf("remove_old_npm_cli ||")).toBeLessThan(
-			script.indexOf('ln -sf "$CLI"'),
+			script.indexOf('"$CLI" install-command'),
 		);
 	});
+
+	// Both installers have the app's own CLI write the shared command, and
+	// link the launcher the old way only for a build that cannot.
+	for (const [name, launcher] of [
+		[
+			"HitchQuill Code",
+			"Contents/Resources/app/extensions/hitchquill/cli/hqai",
+		],
+		["the HitchQuill app", "Contents/Resources/app/dist/cli/hqai"],
+	] as const)
+		it(`the ${name} installer has the bundled CLI write the hqai command`, () => {
+			const fragment = hqaiCommandScript(launcher);
+			const root = mkdtempSync(join(tmpdir(), "hitchquill-hqai-command-"));
+			try {
+				const dest = join(root, "Applications");
+				const home = join(root, "home");
+				mkdirSync(home, { recursive: true });
+				const cli = join(dest, "Some.app", launcher);
+				mkdirSync(join(cli, ".."), { recursive: true });
+				const run = (body: string) => {
+					writeFileSync(cli, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+					return spawnSync(
+						"bash",
+						[
+							"-c",
+							`set -euo pipefail\nAPP_NAME=Some.app\nDEST=${dest}\n${fragment}`,
+						],
+						{ env: { PATH: "/usr/bin:/bin", HOME: home }, encoding: "utf8" },
+					);
+				};
+				const bin = join(home, ".local/bin");
+				// A current build writes the command itself.
+				const current = run(
+					`[ "$1" = install-command ] && echo wrote > "$HOME/wrote" && exit 0; exit 9`,
+				);
+				expect(current.status).toBe(0);
+				expect(readFileSync(join(home, "wrote"), "utf8")).toBe("wrote\n");
+				expect(existsSync(join(bin, "hqai"))).toBe(false);
+				expect(readFileSync(join(home, ".zshrc"), "utf8")).toContain(
+					'export PATH="$HOME/.local/bin:$PATH"'.replace("$HOME", home),
+				);
+				// An older build says "unknown command": the launcher is linked.
+				const older = run('echo "hqai: unknown command: $1" >&2; exit 2');
+				expect(older.status).toBe(0);
+				expect(older.stdout).toContain("Installed the hqai command");
+				expect(readlinkSync(join(bin, "hqai"))).toBe(cli);
+				expect(readlinkSync(join(bin, "hquill"))).toBe(cli);
+			} finally {
+				rmSync(root, { recursive: true, force: true });
+			}
+		});
 
 	it("the npm cleanup in the installer removes an nvm install and leaves other commands alone", async () => {
 		const script = (await app.inject({ method: "GET", url: "/install" })).body;

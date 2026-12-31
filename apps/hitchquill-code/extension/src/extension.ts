@@ -4,6 +4,11 @@ import { chmod, open, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import {
+	installShim,
+	pathAdvice,
+	removeOldNpmCli,
+} from "@hitchquill/core/shell-command";
+import {
 	type CloudMcpChoice,
 	chooseCloudMcpServers,
 	type McpConfigFile,
@@ -155,7 +160,6 @@ import { ScheduledTaskStore } from "./scheduledTasks";
 import { appSecrets } from "./secretFile";
 import { type ChatFolderNode, type SessionNode, SessionTree } from "./sessions";
 import { registerShell } from "./shell";
-import { installShim, pathAdvice, removeOldNpmCli } from "./shellCommand";
 import { waitForSignedIn } from "./signInWait";
 import { SkillNode, SkillsTree } from "./skills";
 import { statusName } from "./statusName";
@@ -2937,7 +2941,7 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 				);
 			else if (result.status === "foreign")
 				void vscode.window.showWarningMessage(
-					`${result.detail ?? result.path} HitchQuill Code did not create it, so it was left alone. Remove it, then run this command again.`,
+					`${result.detail ?? result.path} No HitchQuill app created it, so it was left alone. Remove it, then run this command again.`,
 				);
 			else if (result.status === "error")
 				void vscode.window.showWarningMessage(
@@ -4208,7 +4212,9 @@ async function manageHarnesses(
 }
 
 function bundledCliPath(context: vscode.ExtensionContext): string {
-	return vscode.Uri.joinPath(context.extensionUri, "cli", "hitchquill").fsPath;
+	// The launcher scripts/bundle-cli.mjs writes. (It named `cli/hitchquill`
+	// before, which is not there, so the command was never kept current.)
+	return vscode.Uri.joinPath(context.extensionUri, "cli", "hqai").fsPath;
 }
 
 /** The launcher inside a packaged app, as opposed to a development checkout. */
@@ -4247,7 +4253,7 @@ async function keepHitchQuillCommandCurrent(
 		output.info(`hqai command: ${result.status} ${result.path}`);
 		if (result.status === "foreign")
 			output.warn(
-				`hqai command: ${result.detail ?? result.path} It was not created by HitchQuill Code, so it was left alone.`,
+				`hqai command: ${result.detail ?? result.path} No HitchQuill app created it, so it was left alone.`,
 			);
 		const advice = pathAdvice(result);
 		if (

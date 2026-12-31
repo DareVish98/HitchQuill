@@ -8158,32 +8158,7 @@ remove_old_npm_cli() {
   done
 }
 remove_old_npm_cli || true
-# Put a \`hqai\` command on the PATH, like \`claude\`. It runs the CLI that ships
-# inside the app, so updating the app updates it.
-CLI="$DEST/$APP_NAME/Contents/Resources/app/extensions/hitchquill/cli/hqai"
-if [ -x "$CLI" ]; then
-  if [ -d /usr/local/bin ] && [ -w /usr/local/bin ]; then BIN=/usr/local/bin; else BIN="$HOME/.local/bin"; mkdir -p "$BIN"; fi
-  if ln -sf "$CLI" "$BIN/hqai" 2>/dev/null; then
-    # The same CLI under its other names, where nothing else has taken them.
-    for NAME in hitchquill hitchq hquill; do
-      if [ ! -e "$BIN/$NAME" ] || [ "$(readlink "$BIN/$NAME" 2>/dev/null)" = "$CLI" ]; then ln -sf "$CLI" "$BIN/$NAME" 2>/dev/null || true; fi
-    done
-    echo "Installed the hqai command in $BIN (also: hitchquill, hitchq, hquill)."
-    case ":$PATH:" in
-      *":$BIN:"*) ;;
-      *)
-        LINE="export PATH=\\"$BIN:\\$PATH\\""
-        for RC in "$HOME/.zshrc" "$HOME/.bash_profile"; do
-          if [ -f "$RC" ] || [ "$RC" = "$HOME/.zshrc" ]; then
-            if ! grep -qsF "$LINE" "$RC"; then printf '\\n# Added by the HitchQuill installer\\n%s\\n' "$LINE" >> "$RC"; fi
-          fi
-        done
-        echo "Added $BIN to your PATH in ~/.zshrc. Open a new terminal tab, then run: hqai" ;;
-    esac
-  else
-    echo "Couldn't create the hqai command in $BIN. Run the app's \\"Install 'hqai' command\\" action instead." >&2
-  fi
-fi
+${hqaiCommandScript("Contents/Resources/app/extensions/hitchquill/cli/hqai")}
 echo "Installed HitchQuill Code in $DEST. Opening it..."
 open "$DEST/$APP_NAME"
 `;
@@ -8377,9 +8352,61 @@ xattr -dr com.apple.quarantine "$DEST/$APP_NAME" 2>/dev/null || true
 # its plists can be read (a helper left at 0600 quits the app at once).
 chmod -R u+rw,go+r "$DEST/$APP_NAME" 2>/dev/null || true
 find "$DEST/$APP_NAME" -path "*/Contents/MacOS/*" -type f -exec chmod 755 {} + 2>/dev/null || true
+${hqaiCommandScript("Contents/Resources/app/dist/cli/hqai")}
 echo "Installed HitchQuill in $DEST. Opening it..."
 open "$DEST/$APP_NAME"
 `;
+}
+
+/** The installers' last step: the \`hqai\` command, written by the CLI bundled
+ * in the app just installed (\`hqai install-command\`). Both apps write the
+ * same shim in ~/.local/bin, which runs the HitchQuill app's copy first and
+ * the other app's when it is not installed (packages/core/src/shell-command.ts),
+ * so updating either app updates the command. \`launcher\` is the CLI's path
+ * inside the app. */
+export function hqaiCommandScript(launcher: string): string {
+	return `# Put the hqai command on the PATH, like claude.
+CLI="$DEST/$APP_NAME/${launcher}"
+if [ -x "$CLI" ]; then
+  # Older installers linked the command in /usr/local/bin, which comes first
+  # on the PATH: take away the links that point into a HitchQuill app.
+  for NAME in hqai hitchquill hitchq hquill; do
+    OLD="/usr/local/bin/$NAME"
+    if [ -L "$OLD" ]; then
+      case "$(readlink "$OLD")" in */Contents/Resources/app/*/cli/hqai) rm -f "$OLD" 2>/dev/null || true ;; esac
+    fi
+  done
+  BIN="$HOME/.local/bin"
+  case ":$PATH:" in
+    *":$BIN:"*) ;;
+    *)
+      LINE="export PATH=\\"$BIN:\\$PATH\\""
+      for RC in "$HOME/.zshrc" "$HOME/.bash_profile"; do
+        if [ -f "$RC" ] || [ "$RC" = "$HOME/.zshrc" ]; then
+          if ! grep -qsF "$LINE" "$RC"; then printf '\\n# Added by the HitchQuill installer\\n%s\\n' "$LINE" >> "$RC"; fi
+        fi
+      done
+      echo "Added $BIN to your PATH in ~/.zshrc. Open a new terminal tab, then run: hqai" ;;
+  esac
+  if ! PATH="$BIN:$PATH" "$CLI" install-command </dev/null 2>/dev/null; then
+    # A build from before install-command: link its launcher, as installers
+    # used to. The app replaces the link with the shared shim when it opens.
+    mkdir -p "$BIN"
+    if [ -f "$BIN/hqai" ] && [ ! -L "$BIN/hqai" ] && grep -qs "hitchquill-shim-version" "$BIN/hqai"; then
+      echo "The hqai command in $BIN is already set up."
+    elif ln -sf "$CLI" "$BIN/hqai" 2>/dev/null; then
+      for NAME in hitchquill hitchq hquill; do
+        case "$(readlink "$BIN/$NAME" 2>/dev/null)" in
+          */cli/hqai) ln -sf "$CLI" "$BIN/$NAME" 2>/dev/null || true ;;
+          *) [ -e "$BIN/$NAME" ] || ln -sf "$CLI" "$BIN/$NAME" 2>/dev/null || true ;;
+        esac
+      done
+      echo "Installed the hqai command in $BIN (also: hitchquill, hitchq, hquill)."
+    else
+      echo "Couldn't create the hqai command. Use \\"Install 'hqai' command\\" in the app's search instead." >&2
+    fi
+  fi
+fi`;
 }
 
 /** Remote tasks as the environment configures them, or undefined when they

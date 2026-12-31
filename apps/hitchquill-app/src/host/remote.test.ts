@@ -287,6 +287,17 @@ describe("what a browser tab may ask for", () => {
 		);
 	});
 
+	it("changes Slack settings, kept by the team server, as the app does", () => {
+		for (const kind of [
+			"library.slack.state",
+			"library.slack.setPrefs",
+			"library.slack.link",
+			"library.slack.confirm",
+			"library.slack.unlink",
+		])
+			expect(ALLOWED_REMOTELY.has(kind), kind).toBe(true);
+	});
+
 	it("never makes a chat unrestricted, approves for longer than once, or sets up a trusted task", async () => {
 		const context = contextFor();
 		const refused = async (input: Record<string, unknown>) => {

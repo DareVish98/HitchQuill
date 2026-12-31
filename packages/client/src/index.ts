@@ -171,6 +171,7 @@ import {
 	SessionSetSummaryParams,
 	SessionSyncParams,
 	SessionUpdate,
+	SessionUploadResult,
 	SessionWakeParams,
 	SessionWorkLocationGetParams,
 	SessionWorkLocationListParams,
@@ -1743,20 +1744,55 @@ export class HitchQuillClient {
 
 	/** A chat exported from another HitchQuill (`exportSession`, json), as a
 	 * new chat in this daemon. */
-	importSession(
-		params: Parameters<typeof SessionImportParams.parse>[0],
-	): Promise<Session> {
+	async importSession(params: {
+		session?: string;
+		uploadId?: string;
+		title?: string;
+	}): Promise<Session> {
 		return this.rpc.request(
 			"session/import",
-			SessionImportParams.parse(params),
+			SessionImportParams.parse(await this.uploaded(params)),
 		);
 	}
 
 	/** Another place's newer copy of this chat replaces its history here. */
-	syncSession(
-		params: Parameters<typeof SessionSyncParams.parse>[0],
-	): Promise<Session> {
-		return this.rpc.request("session/sync", SessionSyncParams.parse(params));
+	async syncSession(params: {
+		sessionId: string;
+		session?: string;
+		uploadId?: string;
+		create?: boolean;
+	}): Promise<Session> {
+		return this.rpc.request(
+			"session/sync",
+			SessionSyncParams.parse(await this.uploaded(params)),
+		);
+	}
+
+	/** A big chat goes to the daemon in parts first (`session/upload`): in one
+	 * message it is more than the daemon takes. A small one goes as it is. */
+	private async uploaded<T extends { session?: string; uploadId?: string }>(
+		params: T,
+	): Promise<T> {
+		const session = params.session;
+		if (session === undefined || session.length <= EXPORT_PART_CHARS)
+			return params;
+		let uploadId: string | undefined;
+		for (let start = 0; start < session.length; ) {
+			let end = Math.min(start + EXPORT_PART_CHARS, session.length);
+			// Never split a character made of two UTF-16 units across parts.
+			const last = session.charCodeAt(end - 1);
+			if (end < session.length && last >= 0xd800 && last <= 0xdbff) end -= 1;
+			const answer = SessionUploadResult.parse(
+				await this.rpc.request<unknown>("session/upload", {
+					...(uploadId ? { uploadId } : {}),
+					part: session.slice(start, end),
+				}),
+			);
+			uploadId = answer.uploadId;
+			start = end;
+		}
+		const { session: _whole, ...rest } = params;
+		return { ...rest, uploadId } as T;
 	}
 
 	/** Truncate the chat in place to just before `toMessageId` (optionally

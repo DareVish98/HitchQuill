@@ -21,6 +21,23 @@ import type { RemoteJobConfig } from "./remote-job.js";
 import { RemoteRunLauncher, StaticGitCredentials } from "./run-launcher.js";
 
 describe("classifyModelRequest", () => {
+	it("lets through the models only the AI gateway offers", () => {
+		expect(classifyModelRequest("GET", "/ai-gateway/mlflow/v1/models")).toEqual(
+			{ kind: "list" },
+		);
+		expect(
+			classifyModelRequest("POST", "/ai-gateway/mlflow/v1/chat/completions"),
+		).toEqual({ kind: "invoke" });
+		expect(
+			classifyModelRequest("POST", "/ai-gateway/mlflow/v1/responses"),
+		).toEqual({ kind: "invoke" });
+		expect(
+			classifyModelRequest("POST", "/ai-gateway/mlflow/v1/models"),
+		).toBeUndefined();
+		expect(
+			classifyModelRequest("GET", "/ai-gateway/mlflow/v1/../../api/2.0/token"),
+		).toBeUndefined();
+	});
 	it("allows listing, describing and invoking serving endpoints", () => {
 		expect(classifyModelRequest("GET", "/api/2.0/serving-endpoints")).toEqual({
 			kind: "list",

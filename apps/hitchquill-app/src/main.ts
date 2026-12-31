@@ -5,6 +5,8 @@
  * itself and never sees credentials.
  */
 
+// First, before anything connects: trust the keychain (system-ca.ts).
+import "./system-ca.js";
 import { execFile, spawn } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

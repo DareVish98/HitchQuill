@@ -256,6 +256,8 @@ CONTENTS="$(cd "$DIR/../../.." && pwd)"
 APP="$(ls "$CONTENTS/MacOS" 2>/dev/null | grep -v '^\\.' | head -1)"
 if [ -n "$APP" ] && [ -x "$CONTENTS/MacOS/$APP" ]; then
   export ELECTRON_RUN_AS_NODE=1
+  # The keychain's certificates too, as the app trusts (src/system-ca.ts).
+  export NODE_USE_SYSTEM_CA="\${NODE_USE_SYSTEM_CA:-1}"
   exec "$CONTENTS/MacOS/$APP" "$DIR/cli.js" "$@"
 fi
 exec node "$DIR/cli.js" "$@"

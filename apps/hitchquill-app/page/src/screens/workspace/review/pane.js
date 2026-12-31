@@ -106,6 +106,10 @@ export class ReviewPane {
 		};
 		/** @type {any} */
 		this.snapshot = undefined;
+		/** The last reading of chats opened lately, by chat: shown at once when
+		 * one is opened again, and read afresh behind it.
+		 * @type {Map<string, { snapshot: any, text: string }>} */
+		this.readings = new Map();
 		/** @type {{ folder?: string, sessionId?: string }} */
 		this.chat = {};
 		this.error = "";
@@ -252,8 +256,9 @@ export class ReviewPane {
 		this.chat = { folder: chat?.folder, sessionId: chat?.sessionId };
 		if (!same) {
 			this.generation += 1;
-			this.snapshot = undefined;
-			this.snapshotText = "";
+			const known = this.readings.get(readingKey(this.chat));
+			this.snapshot = known?.snapshot;
+			this.snapshotText = known?.text ?? "";
 			this.error = "";
 			this.diffs.clear();
 			Object.assign(this.state, {
@@ -314,6 +319,19 @@ export class ReviewPane {
 		});
 	}
 
+	/** Keeps a chat's reading, the most recent few chats only.
+	 * @param {any} snapshot @param {string} text */
+	keepReading(snapshot, text) {
+		const key = readingKey(this.chat);
+		this.readings.delete(key);
+		this.readings.set(key, { snapshot, text });
+		while (this.readings.size > READINGS_KEPT) {
+			const oldest = this.readings.keys().next().value;
+			if (oldest === undefined) break;
+			this.readings.delete(oldest);
+		}
+	}
+
 	/** @param {unknown} error */
 	why(error) {
 		return error instanceof Error ? error.message : String(error);
@@ -349,6 +367,8 @@ export class ReviewPane {
 			this.snapshotText = text;
 			this.snapshot = snapshot;
 			this.error = "";
+			// Only the usual view is kept: another scope is read when asked for.
+			if (this.state.scope === "last turn") this.keepReading(snapshot, text);
 		} catch (error) {
 			if (generation !== this.generation) return;
 			this.error = this.why(error);
@@ -861,4 +881,12 @@ export class ReviewPane {
 				this.shadow.getElementById(focused)
 			)?.focus();
 	}
+}
+
+/** How many chats' readings the pane keeps (ReviewPane.readings). */
+const READINGS_KEPT = 30;
+
+/** @param {{ folder?: string, sessionId?: string }} chat */
+function readingKey(chat) {
+	return `${chat.folder ?? ""}\u0000${chat.sessionId ?? ""}`;
 }

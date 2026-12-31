@@ -110,3 +110,67 @@ describe("bringing in a big chat", () => {
 		expect(() => uploads.take(idle)).toThrow(/no longer kept/);
 	});
 });
+
+describe("a chat too long to copy whole", () => {
+	it("is copied within its budget, its longest messages cut and saying so", async () => {
+		const root = await mkdtemp(join(tmpdir(), "hitchquill-budget-"));
+		const store = new SessionStore(join(root, "sessions.json"), {
+			encryptionKey: "budget-key",
+		});
+		await store.beginRun("atlas", "run-1", "Start");
+		for (let index = 0; index < 20; index++)
+			await store.addMessage("atlas", {
+				role: "assistant",
+				content: `short ${index}`,
+				runId: "run-1",
+			});
+		for (let index = 0; index < 6; index++)
+			await store.addMessage("atlas", {
+				role: "tool",
+				content: `output ${index} ${"x".repeat(400_000)}`,
+				runId: "run-1",
+			});
+		const whole = (await store.exportPieces("atlas", "json", false)).join("");
+		expect(whole.length).toBeGreaterThan(2_000_000);
+		const cut = (
+			await store.exportPieces("atlas", "json", false, 500_000)
+		).join("");
+		expect(cut.length).toBeLessThanOrEqual(500_000);
+		const messages = (
+			JSON.parse(cut) as { messages: Array<{ content: string }> }
+		).messages;
+		expect(messages).toHaveLength(27);
+		expect(messages.filter((m) => m.content.startsWith("short "))).toHaveLength(
+			20,
+		);
+		expect(messages.at(-1)?.content).toMatch(
+			/^output 5 x+\n\n\[[\d,]+ more characters were left out of this copy/,
+		);
+		// The cut copy, used elsewhere and sent back, never cuts the chat
+		// here: only what was said there is added.
+		const back = JSON.parse(cut) as {
+			messages: Array<Record<string, unknown>>;
+		};
+		back.messages.push({
+			...back.messages[1],
+			id: "said-elsewhere",
+			content: "said in the cloud",
+		});
+		await store.syncSession("atlas", back);
+		const after = JSON.parse(
+			(await store.exportPieces("atlas", "json", false)).join(""),
+		) as { messages: Array<{ id: string; content: string }> };
+		expect(after.messages).toHaveLength(28);
+		expect(after.messages.at(-1)?.content).toBe("said in the cloud");
+		expect(after.messages.at(-2)?.content.length).toBeGreaterThan(400_000);
+		expect(
+			JSON.stringify(after.messages).includes("more characters were left out"),
+		).toBe(false);
+		// A chat already within its budget is copied whole.
+		const fits = (
+			await store.exportPieces("atlas", "json", false, 10_000_000)
+		).join("");
+		expect(fits.length).toBeGreaterThan(whole.length);
+		expect(fits.includes("more characters were left out")).toBe(false);
+	});
+});

@@ -296,6 +296,33 @@ describe("the one store, from a computer", () => {
 		expect((await syncOnce(context)).sent).toBe(0);
 	});
 
+	it("sends what changed here even when the list of changes can't be read", async () => {
+		const store = fakeStore();
+		let listing = 0;
+		const logs: string[] = [];
+		setChatCopiesDeps({
+			fetch: (async (url: string, init?: RequestInit) => {
+				if (/\/v1\/sync\?since=/.test(url)) {
+					listing += 1;
+					// Every size fails, like a reply cut on its way.
+					throw new TypeError("fetch failed", {
+						cause: Object.assign(new Error("other side closed"), {
+							code: "UND_ERR_SOCKET",
+						}),
+					});
+				}
+				return store.fetch(url, init);
+			}) as typeof fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const { context } = contextFor(home, [chat("p1", "Plan the release")]);
+		await syncOnce(context, (line) => logs.push(line));
+		expect(store.records.get("chat/p1")).toBeDefined();
+		// Asked for again smaller before giving up, and the reason is logged.
+		expect(listing).toBe(3);
+		expect(logs.join("\n")).toContain("UND_ERR_SOCKET");
+	});
+
 	it("tries a chat whose history can't be read once, and again only once it changes", async () => {
 		const store = fakeStore();
 		setChatCopiesDeps({

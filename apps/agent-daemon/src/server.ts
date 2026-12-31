@@ -5120,6 +5120,7 @@ export class AgentServer {
 								params.sessionId,
 								params.format,
 								params.shareSafe,
+								params.budget,
 							),
 						);
 					const part = this.exportParts.read(

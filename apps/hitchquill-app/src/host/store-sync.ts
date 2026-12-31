@@ -27,7 +27,12 @@ import {
 	writeChatFolders,
 } from "@shell/chatFolders";
 import { ensureTaskFolder } from "@shell/scheduledFiling";
-import { copiesEnabled, ownServer, registeredComputer } from "./chat-copies.js";
+import {
+	copiesEnabled,
+	ownServer,
+	registeredComputer,
+	ServerError,
+} from "./chat-copies.js";
 import { readProjectLook, rememberProjectLook } from "./project-looks.js";
 import type { HostContext } from "./types.js";
 import { type CityPlace, cityPlaces, forgetCities } from "./workspace.js";
@@ -331,7 +336,7 @@ function runPass(
 	}, limitMs);
 	(limit as { unref?: () => void }).unref?.();
 	void syncOnce(context, log)
-		.catch((error) => log?.(`[store] ${String(error)}`))
+		.catch((error) => log?.(`[store] ${errorWithCause(error)}`))
 		.finally(release);
 }
 
@@ -387,7 +392,12 @@ export async function syncOnce(
 	const by = await placeOf(context);
 	if (context.cloud) await dropOldLinks(context);
 	const state = stateOf(context);
-	const brought = await bringInAll(context, state, by, log);
+	// What could not be brought in never keeps this place's own changes
+	// (a deleted chat, say) from going out: they are sent either way.
+	const brought = await bringInAll(context, state, by, log).catch((error) => {
+		log?.(`[store] bringing in stopped: ${errorWithCause(error)}`);
+		return 0;
+	});
 	if (context.cloud && !context.settings.get<boolean>(LEFTOVERS_TIDIED)) {
 		await dropEmptyLeftovers(context, state).catch(() => undefined);
 		await context.settings.set(LEFTOVERS_TIDIED, true);
@@ -638,7 +648,7 @@ async function sendAll(
 					unreadableCount += 1;
 					firstProblem ||= `${record.id}: ${String(error)}`;
 					log?.(
-						`[store] chat ${record.id} could not be sent: ${String(error)}`,
+						`[store] chat ${record.id} could not be sent: ${errorWithCause(error)}`,
 					);
 					return undefined;
 				});
@@ -793,6 +803,15 @@ async function sendAll(
 
 /** Sends a chat's whole history, its sub-agent runs and its big tool
  * results' files; returns their hash. */
+/** The longest a chat's copy may be. A longer chat (hundreds of megabytes
+ * of tool output) is copied with its longest messages cut, each saying so:
+ * read in full where it was made, readable everywhere else. */
+export const CHAT_COPY_BUDGET = 96 * 1024 * 1024;
+
+/** How long a chat's history may take to read: a very long one is read,
+ * and cut to its budget, in a few minutes. */
+const EXPORT_WAIT_MS = 6 * 60_000;
+
 async function sendChatBlob(
 	context: HostContext,
 	root: string,
@@ -805,9 +824,14 @@ async function sendChatBlob(
 	// A big history takes a while; one that never comes stops nothing else.
 	let failure: unknown;
 	const exported = await within(
-		4 * FOLDER_WAIT_MS,
+		EXPORT_WAIT_MS,
 		client
-			.exportSession({ sessionId, format: "json", shareSafe: false })
+			.exportSession({
+				sessionId,
+				format: "json",
+				shareSafe: false,
+				budget: CHAT_COPY_BUDGET,
+			})
 			.catch((error: unknown) => {
 				failure = error;
 				return undefined;
@@ -819,7 +843,9 @@ async function sendChatBlob(
 			? new Error(
 					`its history could not be read: ${failure instanceof Error ? failure.message : String(failure)}`,
 				)
-			: new Error("its folder's HitchQuill did not answer in 2 minutes");
+			: new Error(
+					`its folder's HitchQuill did not answer in ${EXPORT_WAIT_MS / 60_000} minutes`,
+				);
 	const c = contentOf(exported.content);
 	if (c && c === last) return { c, same: true };
 	return {
@@ -925,6 +951,37 @@ export function partsOf(
 
 // ---------------------------------------------------------------- bring in
 
+type ListPage = { records: RecordView[]; next: number; more: boolean };
+
+/** One page of changes after `since`: 500, else fewer when that fails. */
+async function listPage(
+	context: HostContext,
+	since: number,
+): Promise<ListPage> {
+	let failure: unknown;
+	for (const limit of [500, 50, 5])
+		try {
+			return await ownServer<ListPage>(
+				context,
+				`/v1/sync?since=${since}&limit=${limit}`,
+				{ timeoutMs: 30_000 },
+			);
+		} catch (error) {
+			// The server's own refusal is not about size: asking smaller won't help.
+			if (error instanceof ServerError) throw error;
+			failure = error;
+		}
+	throw failure;
+}
+
+/** An error with what is under it ("fetch failed" alone says little). */
+export function errorWithCause(error: unknown): string {
+	const cause = (error as { cause?: { code?: string; message?: string } })
+		?.cause;
+	const under = cause ? cause.code || cause.message || String(cause) : "";
+	return under ? `${String(error)} (${under})` : String(error);
+}
+
 async function bringInAll(
 	context: HostContext,
 	state: State,
@@ -966,13 +1023,14 @@ async function bringInAll(
 		if (record) later.push(record);
 	}
 	for (;;) {
-		const page = await ownServer<{
-			records: RecordView[];
-			next: number;
-			more: boolean;
-		}>(context, `/v1/sync?since=${state.cursor}&limit=500`, {
-			timeoutMs: 30_000,
+		// A page that cannot be read (a reply too big for something on the
+		// way) is asked for again smaller; one that still fails ends the
+		// listing here, and what was read is brought in, its place kept.
+		const page = await listPage(context, state.cursor).catch((error) => {
+			log?.(`[store] listing changes stopped: ${errorWithCause(error)}`);
+			return undefined;
 		});
+		if (!page) break;
 		for (const record of page.records) {
 			const key = keyOf(record.kind, record.id);
 			if (record.by === by) {
@@ -1005,7 +1063,7 @@ async function bringInAll(
 			delete retryAt[keyOf(record.kind, record.id)];
 		} catch (error) {
 			log?.(
-				`[store] ${record.kind} ${record.id} not brought in: ${String(error)}`,
+				`[store] ${record.kind} ${record.id} not brought in: ${errorWithCause(error)}`,
 			);
 			// Asked again on a later pass, after a wait that doubles each time.
 			const key = keyOf(record.kind, record.id);
@@ -1374,11 +1432,14 @@ async function apply(
 			// would take the difference for a change and send it back, and the
 			// two places would pass it to and fro.
 			const kept = await within(
-				4 * FOLDER_WAIT_MS,
+				EXPORT_WAIT_MS,
 				client.exportSession({
 					sessionId: record.id,
 					format: "json",
 					shareSafe: false,
+					// As this place would send it: cut the same way, or a cut
+					// chat would look changed and go back once for nothing.
+					budget: CHAT_COPY_BUDGET,
 				}),
 			);
 			if (kept) brought = contentOf(kept.content) ?? brought;

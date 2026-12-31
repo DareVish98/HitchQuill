@@ -562,9 +562,14 @@ describe("durable session store", () => {
 		const reopened = new SessionStore(path);
 		expect((await reopened.get("kept"))?.title).toBe("Kept chat");
 		expect((await reopened.get("kept"))?.messages).toHaveLength(1);
+		// Opened again before it is saved: still one copy of the original.
+		await writeFile(file, JSON.stringify(written));
+		expect((await new SessionStore(path).get("kept"))?.title).toBe("Kept chat");
 		const names = await readdir(join(root, "sessions"));
 		expect(names.some((name) => name.includes(".corrupt-"))).toBe(false);
-		expect(names.some((name) => name.includes(".before-repair-"))).toBe(true);
+		expect(names.filter((name) => name.includes(".before-repair"))).toEqual([
+			"kept.json.before-repair",
+		]);
 	});
 
 	it("never moves aside or replaces a chat it cannot read", async () => {

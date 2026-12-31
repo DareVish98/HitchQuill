@@ -185,7 +185,36 @@ describe("Library → Slack", () => {
 				RequestError,
 			);
 		}
-		expect(seen).toEqual([]);
+		expect(seen.filter((entry) => entry.method === "PUT")).toEqual([]);
+	});
+
+	it("changes only what it is given, the rest as saved", async () => {
+		answer = (entry) =>
+			new Response(
+				JSON.stringify(
+					entry.method === "GET"
+						? { available: true, prefs: { ...PREFS, approvals: false } }
+						: { available: true },
+				),
+			);
+		await run("library.slack.setPrefs", {
+			model: "databricks-claude-sonnet",
+		});
+		await run("library.slack.setPrefs", {
+			prefs: { effort: "high", quiet: { enabled: true } },
+		});
+		const puts = seen.filter((entry) => entry.method === "PUT");
+		expect(puts[0]?.body).toEqual({
+			prefs: { ...PREFS, approvals: false, model: "databricks-claude-sonnet" },
+		});
+		expect(puts[1]?.body).toEqual({
+			prefs: {
+				...PREFS,
+				approvals: false,
+				effort: "high",
+				quiet: { ...PREFS.quiet, enabled: true },
+			},
+		});
 	});
 
 	it("unlinks and asks for a link with the right calls", async () => {

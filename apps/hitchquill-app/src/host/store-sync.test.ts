@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { EXPORT_PART_CHARS, HitchQuillClient } from "@hitchquill/client";
 import {
 	createChatFolder,
 	moveChatSession,
@@ -109,7 +110,12 @@ type Chat = {
 	parentSessionId?: string;
 };
 
-function contextFor(home: string, chats: Chat[]) {
+function contextFor(
+	home: string,
+	chats: Chat[],
+	/** Stands in for the client's own (a real client, say). */
+	overrides: Record<string, unknown> = {},
+) {
 	const values = new Map<string, unknown>();
 	const synced: string[] = [];
 	const deleted: string[] = [];
@@ -167,6 +173,7 @@ function contextFor(home: string, chats: Chat[]) {
 			deleted.push(sessionId);
 			return {};
 		},
+		...overrides,
 	};
 	const context = {
 		client: async () => client as never,
@@ -511,6 +518,81 @@ describe("the one store, from a computer", () => {
 		await syncOnce(here.context);
 		expect(here.synced).toEqual(["big"]);
 	});
+
+	it("sends a 30 MB chat whole, read from its daemon in parts", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const big = chat("big", "A long one");
+		const messages: Array<{ role: string; content: string }> = [];
+		for (let size = 0; size < 30 * 1024 * 1024; size += 1_100)
+			messages.push({
+				role: "assistant",
+				content: `"step" ${messages.length} ${"x".repeat(1_080)}`,
+			});
+		const content = JSON.stringify({
+			id: "big",
+			updatedAt: big.updatedAt,
+			messages,
+			runs: [],
+		});
+		messages.length = 0;
+		// A daemon that answers an export in parts, as one does now: one
+		// reply with all of it is more than a daemon sends at once.
+		const replies: number[] = [];
+		const listeners = new Set<(message: unknown) => void>();
+		const client = new HitchQuillClient({
+			send(message) {
+				const { id, params } = message as {
+					id: number;
+					params: { limit?: number; offset?: number };
+				};
+				const limit = params.limit ?? content.length;
+				const offset = params.offset ?? 0;
+				const end = Math.min(offset + limit, content.length);
+				const reply = JSON.stringify({
+					jsonrpc: "2.0",
+					id,
+					result: {
+						sessionId: "big",
+						format: "json",
+						shareSafe: false,
+						content: content.slice(offset, end),
+						exportId: "e1",
+						total: content.length,
+						...(end < content.length ? { next: end } : {}),
+					},
+				});
+				replies.push(reply.length);
+				queueMicrotask(() => {
+					for (const listener of listeners) listener(JSON.parse(reply));
+				});
+			},
+			onMessage(listener) {
+				listeners.add(listener);
+				return () => listeners.delete(listener);
+			},
+		});
+		const { context } = contextFor(home, [big], {
+			exportSession: (params: never) => client.exportSession(params),
+		});
+		await syncOnce(context);
+		expect(replies.length).toBeGreaterThan(5);
+		expect(Math.max(...replies)).toBeLessThan(2 * EXPORT_PART_CHARS);
+		const list = partsOf(store.blobs.get("chat/big") ?? "");
+		expect(list?.parts).toBeGreaterThan(5);
+		const pieces: string[] = [];
+		for (let index = 0; index < (list?.parts ?? 0); index++)
+			pieces.push(store.blobs.get(`chat/big.part${index}`) ?? "");
+		const whole = pieces.join("");
+		expect(createHash("sha256").update(whole).digest("hex")).toBe(list?.sha);
+		expect((JSON.parse(whole) as { session: string }).session).toBe(content);
+		expect(store.records.get("chat/big")?.body).toMatchObject({
+			blob: "chat/big",
+		});
+	}, 60_000);
 
 	it("a chat whose time moved but not its history is not sent again", async () => {
 		const store = fakeStore();

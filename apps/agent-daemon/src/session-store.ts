@@ -5,6 +5,7 @@ import {
 	randomBytes,
 	randomUUID,
 } from "node:crypto";
+import { constants as fsConstants } from "node:fs";
 import {
 	copyFile,
 	link,
@@ -1429,7 +1430,13 @@ export class SessionStore {
 			return this.createSynced(sessionId, source);
 		return this.writeExisting(
 			sessionId,
-			(session) => {
+			async (session) => {
+				// A copy cut to fit (cutMessage) never cuts the chat here: its
+				// own messages stay whole, and only what is new is added.
+				const kept = await this.keptWithNew(
+					session,
+					source.messages as unknown[],
+				);
 				const runs = (Array.isArray(source.runs) ? source.runs : []).map(
 					(run) => {
 						const record = { ...(run as Record<string, unknown>) };
@@ -1452,12 +1459,17 @@ export class SessionStore {
 					title:
 						(typeof source.title === "string" && source.title.trim()) ||
 						session.title,
-					messages: structuredClone(source.messages),
-					compactions: Array.isArray(source.compactions)
-						? structuredClone(source.compactions)
-						: [],
-					historySegments: [],
-					compactionSegments: [],
+					...(kept
+						? // Its stored history stays as it is; only what is new is added.
+							{ messages: kept }
+						: {
+								messages: structuredClone(source.messages),
+								compactions: Array.isArray(source.compactions)
+									? structuredClone(source.compactions)
+									: [],
+								historySegments: [],
+								compactionSegments: [],
+							}),
 					runs,
 				};
 				// The chat was last used when its copy was: lists sort by that.
@@ -1477,6 +1489,34 @@ export class SessionStore {
 			},
 			{ keepUpdatedAt: true },
 		);
+	}
+
+	/** From a copy cut to fit (cutMessage): this chat's own messages, all
+	 * of them whole, and after them only the copy's messages this chat does
+	 * not have (said in the other place since). Undefined for a whole copy,
+	 * which replaces the messages as before. Read under the chat's lock, one
+	 * stored piece of its history at a time. */
+	private async keptWithNew(
+		session: SessionRecord,
+		messages: unknown[],
+	): Promise<unknown[] | undefined> {
+		const cut = messages.some((message) => {
+			const content = (message as { content?: unknown }).content;
+			return typeof content === "string" && CUT_NOTE.test(content);
+		});
+		if (!cut) return undefined;
+		const here = new Set(session.messages.map((message) => message.id));
+		for (const segment of session.historySegments ?? [])
+			for (const message of await this.loadHistorySegmentUnsafe(
+				session.id,
+				segment.sequence,
+			))
+				here.add(message.id);
+		const added = messages.filter((message) => {
+			const id = (message as { id?: unknown }).id;
+			return typeof id === "string" && !here.has(id);
+		});
+		return [...structuredClone(session.messages), ...structuredClone(added)];
 	}
 
 	/** Another place's chat, made here under the same id (one store,
@@ -3147,9 +3187,45 @@ export class SessionStore {
 		sessionId: string,
 		format: "json" | "markdown",
 		shareSafe = true,
+		/** A json export longer than this has its longest messages cut. */
+		budget?: number,
+	): Promise<string[]> {
+		if (budget === undefined || format !== "json")
+			return this.exportPiecesWithin(sessionId, format, shareSafe);
+		// Whole first; over the budget, again with each message held to less,
+		// so no more than the budget is ever kept while it is made.
+		for (const cap of [undefined, ...EXPORT_MESSAGE_CAPS])
+			try {
+				return await this.exportPiecesWithin(
+					sessionId,
+					format,
+					shareSafe,
+					budget,
+					cap,
+				);
+			} catch (error) {
+				if (!(error instanceof ExportOverBudget)) throw error;
+			}
+		throw new Error(
+			"This chat is too long to copy, even with its longest messages cut.",
+		);
+	}
+
+	private async exportPiecesWithin(
+		sessionId: string,
+		format: "json" | "markdown",
+		shareSafe: boolean,
+		budget?: number,
+		cap?: number,
 	): Promise<string[]> {
 		const redact = <T>(value: T): T =>
 			shareSafe ? (redactUnknown(value) as T) : value;
+		let length = 0;
+		const kept = (piece: string): string => {
+			length += piece.length;
+			if (budget !== undefined && length > budget) throw new ExportOverBudget();
+			return piece;
+		};
 		const pieces = await this.readOne(sessionId, async (active) => {
 			if (!active) return undefined;
 			// Opening/resuming a chat reads only its active tail. Export is the
@@ -3171,7 +3247,11 @@ export class SessionStore {
 			const add = (message: Message) => {
 				const safe = redact(message);
 				if (format === "json") {
-					out.push(`${count ? "," : ""}${JSON.stringify(safe)}`);
+					out.push(
+						kept(
+							`${count ? "," : ""}${JSON.stringify(cap === undefined ? safe : cutMessage(safe, cap))}`,
+						),
+					);
 				} else {
 					const lines = [`## ${safe.role}`, "", safe.content, ""];
 					if (safe.toolRequest)
@@ -3189,7 +3269,11 @@ export class SessionStore {
 					redact({ ...rest, compactions: [...compactions.values()] }),
 				);
 				out.push(
-					head === "{}" ? '{"messages":[' : `${head.slice(0, -1)},"messages":[`,
+					kept(
+						head === "{}"
+							? '{"messages":['
+							: `${head.slice(0, -1)},"messages":[`,
+					),
 				);
 			} else {
 				out.push(`# ${redact(active.title)}\n`);
@@ -3529,10 +3613,13 @@ export class SessionStore {
 				);
 			}
 			// One untouched copy of the original, taken before the repaired chat
-			// is first saved over it.
-			await copyFile(path, `${path}.before-repair-${Date.now()}`).catch(
-				() => undefined,
-			);
+			// is first saved over it, and only one: a chat read again before it
+			// is saved (each time it was opened) once left hundreds of copies.
+			await copyFile(
+				path,
+				`${path}.before-repair`,
+				fsConstants.COPYFILE_EXCL,
+			).catch(() => undefined);
 			parsed = reparsed;
 		}
 		if (checkpointed) {
@@ -5252,4 +5339,51 @@ function followUpMetadata(
 			? { followUpReason: message.followUp.reason }
 			: {}),
 	};
+}
+
+/** How long each message may be, tried in turn, when a chat's copy must fit
+ * a budget (exportPieces). */
+export const EXPORT_MESSAGE_CAPS = [32_768, 4_096, 512] as const;
+
+class ExportOverBudget extends Error {}
+
+/** The note cutMessage leaves, as syncSession finds it. */
+const CUT_NOTE =
+	/\n\n\[[\d,]+ more characters were left out of this copy; the whole message is on the computer it came from\.\]$/;
+
+/** A message held to about `cap` characters: its text cut with a note, and
+ * a long tool request or attachment list left out, said so. */
+export function cutMessage(message: Message, cap: number): Message {
+	if (JSON.stringify(message).length <= cap) return message;
+	const note = (left: number) =>
+		`\n\n[${left.toLocaleString("en-US")} more characters were left out of this copy; the whole message is on the computer it came from.]`;
+	const content =
+		message.content.length > cap
+			? `${message.content.slice(0, cap)}${note(message.content.length - cap)}`
+			: message.content;
+	const out: Message = { ...message, content };
+	if (
+		out.toolRequest &&
+		JSON.stringify(out.toolRequest.arguments ?? {}).length > cap
+	)
+		out.toolRequest = {
+			...out.toolRequest,
+			arguments: { leftOut: "too long for this copy" },
+		};
+	if (out.metadata && JSON.stringify(out.metadata).length > cap) {
+		const { archivedContent, ...rest } = out.metadata as Record<
+			string,
+			unknown
+		>;
+		const small = Object.fromEntries(
+			Object.entries(rest).filter(
+				([, value]) => JSON.stringify(value ?? null).length <= 256,
+			),
+		);
+		out.metadata = {
+			...small,
+			...(archivedContent === undefined ? {} : { archivedContent }),
+		} as Message["metadata"];
+	}
+	return out;
 }

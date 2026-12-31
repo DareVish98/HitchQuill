@@ -1259,6 +1259,10 @@ export const SessionExportParams = z.object({
 	exportId: z.string().min(1).optional(),
 	/** Where the part starts, in characters (the last part's `next`). */
 	offset: z.number().int().nonnegative().optional(),
+	/** The most characters a json export may come to (a copy sent to
+	 * another place): a chat that would be longer has its longest messages
+	 * cut, each saying so, until it fits. Absent: the whole chat. */
+	budget: z.number().int().positive().optional(),
 });
 export const SessionExportResult = z.object({
 	sessionId: z.string(),

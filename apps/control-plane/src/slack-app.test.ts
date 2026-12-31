@@ -880,7 +880,8 @@ describe("the Slack routes", () => {
 
 describe("HitchQuill in a person's Slack", () => {
 	const PLACE = { placeId: "mac-1", name: "Mac", kind: "computer" };
-	const link = async (h: ReturnType<typeof harness>) => {
+	/** Linked, with "Use HitchQuill from Slack" on unless `on` is false. */
+	const link = async (h: ReturnType<typeof harness>, on = true) => {
 		const asked = await h.app.inject({
 			method: "POST",
 			url: "/v1/slack/link",
@@ -914,7 +915,15 @@ describe("HitchQuill in a person's Slack", () => {
 			available: true,
 			linked: { slackUserId: "U1", name: "Alice" },
 		});
-		return right.json() as { prefs: Record<string, unknown> };
+		const linked = right.json() as { prefs: Record<string, unknown> };
+		if (!on) return linked;
+		const saved = await h.app.inject({
+			method: "PUT",
+			url: "/v1/slack/prefs",
+			headers: bearer("alice"),
+			payload: { prefs: { ...linked.prefs, remoteControl: true } },
+		});
+		return { prefs: saved.json().prefs as Record<string, unknown> };
 	};
 	const inbox = async (h: ReturnType<typeof harness>) => {
 		const response = await h.app.inject({
@@ -1033,7 +1042,7 @@ describe("HitchQuill in a person's Slack", () => {
 
 	it("answers what's running from a DM, and says when the computer is away", async () => {
 		const h = harness();
-		const me = await link(h);
+		const me = await link(h, false);
 		const dm = (ts: string, text: string, threadTs?: string) =>
 			h.event(`Ev-${ts}`, {
 				type: "message",
@@ -1422,6 +1431,25 @@ describe("HitchQuill in a person's Slack", () => {
 		const [next] = await inbox(h);
 		expect(String(next?.input.prompt)).toContain(
 			"could not be read (Slack said: Slack conversations.replies: missing_scope (needs groups:history))",
+		);
+	});
+
+	it("does nothing asked in a DM or a tag while Use HitchQuill from Slack is off", async () => {
+		const h = harness();
+		await link(h, false);
+		await inbox(h); // the computer is there
+		await h.event("Ev-off1", {
+			type: "message",
+			channel_type: "im",
+			user: "U1",
+			channel: "D1",
+			ts: "500.1",
+			text: "tell me about my day",
+		});
+		await h.event("Ev-off2", mention("summarise this thread"));
+		expect(await inbox(h)).toEqual([]);
+		expect(String(h.posts().at(-1)?.body.text)).toContain(
+			"Use HitchQuill from Slack",
 		);
 	});
 

@@ -1555,6 +1555,13 @@ export function registerSlackHub(
 			await say("HitchQuill in Slack is turned off by your admin.");
 			return;
 		}
+		// "Use HitchQuill from Slack" off: nothing asked in Slack reaches a
+		// chat (a DM or a tag as much as a command).
+		const off = await remoteAllowed(link);
+		if (off) {
+			await say(`<@${message.user}> ${off}`);
+			return;
+		}
 		// In their DMs (not in a thread there), a person talks with one ongoing
 		// chat of theirs: the first message starts it, the rest go to it.
 		const dmChat = isDirectChannel(message.channel) && !message.threadTs;

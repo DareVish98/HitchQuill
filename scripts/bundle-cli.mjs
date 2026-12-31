@@ -25,6 +25,7 @@ await mkdir(path.join(out, "canvas"), { recursive: true });
 
 const pkg = (name, file) => path.join(root, "packages", name, "src", file);
 const alias = {
+	"@hitchquill/core/hook-runtime": pkg("core", "hook-runtime.ts"),
 	"@hitchquill/core/learned-memory": pkg("core", "learned-memory.ts"),
 	"@hitchquill/core/legacy": pkg("core", "legacy.ts"),
 	"@hitchquill/core/pricing": pkg("core", "pricing.ts"),

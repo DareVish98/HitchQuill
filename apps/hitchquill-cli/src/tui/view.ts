@@ -301,6 +301,9 @@ export type LiveView = {
 	footerLeft: string;
 	footerRight: string;
 	footerWarning?: boolean;
+	/** The person's status line command's output (`/statusline`), under the
+	 * footer; colours kept, other control codes already removed. */
+	statusLine?: string;
 	frame: number;
 };
 
@@ -397,6 +400,7 @@ export function liveRows(
 			rows.push(...menuRows(view.suggestions, width, paint));
 		else if (view.shortcuts) rows.push(...shortcutRows(width, paint));
 		else rows.push(footer(view, width, paint));
+		if (view.statusLine) rows.push(truncate(`  ${view.statusLine}`, width));
 	}
 	// Never taller than the terminal: the cursor could not get back up.
 	const limit = Math.max(4, height - 1);

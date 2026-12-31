@@ -492,6 +492,34 @@ export class LibraryBridge {
 			return text || undefined;
 		};
 		switch (action) {
+			case "addMcp": {
+				// In the app the settings file opens; a tab has no editor there.
+				if (policyFor() === "local") return {};
+				const form = await context.form({
+					title: "Add an MCP server",
+					prompt:
+						"A server reached over HTTPS. If it needs a sign-in or a token, its row asks for it once it's added.",
+					accept: "Add",
+					fields: [
+						{
+							id: "name",
+							label: "Name",
+							type: "text",
+							placeholder: "my-server",
+						},
+						{
+							id: "url",
+							label: "Address",
+							type: "text",
+							placeholder: "https://mcp.example.com/mcp",
+						},
+					],
+				});
+				if (!form) return undefined;
+				const name = String(form.values.name ?? "").trim();
+				const url = String(form.values.url ?? "").trim();
+				return name && url ? { name, url } : undefined;
+			}
 			case "renameConversation": {
 				const title = await input(
 					"Rename chat",

@@ -74,7 +74,8 @@ const ITEM_NAME = z
 	.string()
 	.min(1)
 	.max(200)
-	.regex(/^[A-Za-z0-9._\- /]+$/)
+	// "@team": which of the team's connectors are on (library-sync.ts).
+	.regex(/^[A-Za-z0-9._\- /@]+$/)
 	.refine(
 		(name) => !name.split("/").includes("..") && !name.startsWith("/"),
 		"not a name",

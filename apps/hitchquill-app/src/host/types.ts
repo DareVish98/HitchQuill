@@ -33,6 +33,9 @@ export type HostContext = {
 	pickFile?(options?: { title?: string }): Promise<string | undefined>;
 	/** The app's own data folder. */
 	dataDir?: string;
+	/** Where this host's `.hitchquill` state is (its MCP settings), when not
+	 * this process's HITCHQUILL_STATE_HOME or home. */
+	stateHome?: string;
 	/** Reads the folder list again at once (after one is added or removed). */
 	forgetFolders?(): void;
 	appVersion: string;

@@ -44,9 +44,10 @@ export type McpSyncClient = {
 export function mcpFiles(
 	folder: string,
 	home: string,
+	userConfig = mcpConfigPath(),
 ): Array<{ path: string; scope: Scope }> {
 	const files: Array<{ path: string; scope: Scope }> = [
-		{ path: mcpConfigPath(), scope: "user" },
+		{ path: userConfig, scope: "user" },
 	];
 	if (resolve(folder) !== resolve(home))
 		for (const relative of [".cursor/mcp.json", ".vscode/mcp.json"])
@@ -138,13 +139,15 @@ export async function syncMcpServers(
 	folder: string,
 	home: string,
 	log: (message: string) => void = () => {},
+	/** The person's own MCP settings, where this host keeps them. */
+	userConfig?: string,
 ): Promise<{
 	registered: string[];
 	removed: string[];
 	failed: string[];
 	reconnected: string[];
 }> {
-	const files = mcpFiles(folder, home);
+	const files = mcpFiles(folder, home, userConfig);
 	const desired = new Map<
 		string,
 		{ server: McpFileEntry; path: string; scope: Scope }

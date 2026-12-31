@@ -1,0 +1,259 @@
+/* The chat's model menu as a piece of its own (model-picker.js): the same
+   look as the composer's, in the shell's tokens, opening downwards. */
+.hq-model-picker {
+	position: relative;
+	display: inline-block;
+	max-width: 100%;
+}
+
+/* A row drawn lazily (content-visibility) would clip the open menu. */
+:where(*):has(.hq-model-picker[open]) {
+	content-visibility: visible;
+}
+
+.hq-mp-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	max-width: 100%;
+	box-sizing: border-box;
+	padding: 4px 10px;
+	border: 1px solid var(--t-border, rgba(127, 127, 127, 0.25));
+	border-radius: var(--t-radius-md, 6px);
+	background: var(--t-surface-1, transparent);
+	color: var(--t-fg);
+	font: inherit;
+	font-size: var(--t-text-sm, 13px);
+	white-space: nowrap;
+	list-style: none;
+	cursor: pointer;
+}
+
+.hq-mp-chip::-webkit-details-marker {
+	display: none;
+}
+
+.hq-mp-chip:hover,
+.hq-model-picker[open] > .hq-mp-chip {
+	background: var(--t-hover);
+}
+
+.hq-model-picker[data-disabled="true"] > .hq-mp-chip {
+	opacity: 0.6;
+	cursor: default;
+}
+
+.hq-mp-chip-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.hq-mp-caret {
+	flex: none;
+	width: 0;
+	height: 0;
+	border-left: 4px solid transparent;
+	border-right: 4px solid transparent;
+	border-top: 5px solid currentColor;
+	opacity: 0.7;
+}
+
+.hq-mp-menu {
+	position: absolute;
+	top: calc(100% + 4px);
+	left: 0;
+	display: grid;
+	gap: var(--t-space-2, 8px);
+	width: 320px;
+	max-width: calc(100vw - 32px);
+	box-sizing: border-box;
+	padding: var(--t-space-3, 12px);
+	border-radius: var(--t-radius-md, 6px);
+	background: var(--vscode-menu-background, var(--t-surface-1));
+	color: var(--vscode-menu-foreground, var(--t-fg));
+	box-shadow: var(--t-shadow-float, 0 8px 24px rgba(0, 0, 0, 0.25));
+	z-index: var(--t-z-menu, 50);
+	text-align: left;
+}
+
+/* Too near the bottom of the window: opens upwards. */
+.hq-model-picker[data-up="true"] > .hq-mp-menu {
+	top: auto;
+	bottom: calc(100% + 4px);
+}
+
+.hq-mp-filter {
+	width: 100%;
+	box-sizing: border-box;
+	padding: 4px 10px;
+	border: 0;
+	border-radius: var(--t-radius-md, 6px);
+	background: var(--t-surface-2);
+	color: var(--t-fg);
+	font: inherit;
+}
+
+.hq-mp-list {
+	display: grid;
+	gap: 1px;
+	max-height: min(280px, 40vh);
+	overflow-x: hidden;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.hq-mp-group {
+	display: grid;
+	gap: 1px;
+}
+
+.hq-mp-group-heading {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2, 8px);
+	padding: 4px 10px;
+	color: var(--t-muted);
+	font-size: var(--t-text-sm, 12px);
+	font-weight: var(--t-weight-medium, 500);
+	letter-spacing: 0.02em;
+	list-style: none;
+	cursor: pointer;
+	user-select: none;
+}
+
+.hq-mp-group-heading::-webkit-details-marker {
+	display: none;
+}
+
+.hq-mp-group-heading::before {
+	content: "";
+	flex: none;
+	width: 0;
+	height: 0;
+	border-top: 4px solid transparent;
+	border-bottom: 4px solid transparent;
+	border-left: 5px solid currentColor;
+	transition: transform 0.12s;
+}
+
+.hq-mp-group[open] > .hq-mp-group-heading::before {
+	transform: rotate(90deg);
+}
+
+.hq-mp-group-heading:hover {
+	color: var(--t-fg);
+}
+
+.hq-mp-group-count {
+	margin-left: auto;
+	color: var(--t-faint, var(--t-muted));
+	font-variant-numeric: tabular-nums;
+}
+
+.hq-mp-option {
+	display: flex;
+	align-items: baseline;
+	gap: var(--t-space-2, 8px);
+	width: 100%;
+	min-width: 0;
+	padding: 5px 10px;
+	border: 0;
+	border-radius: var(--t-radius-md, 6px);
+	background: transparent;
+	color: var(--t-fg);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.hq-mp-option:hover,
+.hq-mp-option:focus-visible {
+	background: var(--t-hover);
+}
+
+.hq-mp-option[aria-selected="true"] {
+	font-weight: var(--t-weight-medium, 500);
+}
+
+.hq-mp-option[aria-selected="true"]::after {
+	content: "✓";
+	flex: none;
+	margin-left: auto;
+	padding-left: var(--t-space-2, 8px);
+}
+
+.hq-mp-option-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.hq-mp-option-detail {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	color: var(--t-muted);
+	font-size: var(--t-text-sm, 12px);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.hq-mp-empty,
+.hq-mp-effort-wait {
+	padding: 6px 10px;
+	color: var(--t-muted);
+}
+
+.hq-mp-effort {
+	display: flex;
+	align-items: center;
+	gap: var(--t-space-2, 8px);
+	padding-top: var(--t-space-2, 8px);
+	border-top: 1px solid var(--t-border, rgba(127, 127, 127, 0.2));
+	color: var(--t-muted);
+	font-size: var(--t-text-sm, 12px);
+}
+
+.hq-mp-effort[hidden] {
+	display: none;
+}
+
+.hq-mp-effort-label {
+	flex: none;
+}
+
+.hq-mp-effort-choices {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px;
+	margin-left: auto;
+	padding: 2px;
+	border-radius: var(--t-radius-md, 6px);
+	background: var(--t-surface-2);
+}
+
+.hq-mp-effort-wait {
+	padding: 2px 8px;
+}
+
+.hq-mp-effort-choice {
+	padding: 2px 8px;
+	border: 0;
+	border-radius: calc(var(--t-radius-md, 6px) - 2px);
+	background: transparent;
+	color: var(--t-muted);
+	font: inherit;
+	cursor: pointer;
+}
+
+.hq-mp-effort-choice:hover {
+	color: var(--t-fg);
+}
+
+.hq-mp-effort-choice[aria-checked="true"] {
+	background: var(--t-surface-0, var(--t-bg));
+	color: var(--t-fg);
+	font-weight: var(--t-weight-medium, 500);
+}

@@ -5,9 +5,9 @@
 // hidden and this one takes its place. Every change saves at once
 // (library.slack.setPrefs, the whole settings) and draws the answer.
 
-import { groupModels, modelDisplayName } from "@media/chat-ui.mjs";
 import { icon } from "@media/icons.mjs";
 import { policyFor, reasonFor } from "../../here.js";
+import { ModelPicker } from "../../model-picker.js";
 import { slackModels } from "./slack-models.js";
 import { whereNote } from "./slack-where.js";
 
@@ -22,15 +22,24 @@ const NOTIFY = [
 	["scheduled", "A scheduled run failed"],
 ];
 
-const EFFORT_NAMES = {
-	"": "Default",
-	none: "None",
-	low: "Low",
-	medium: "Medium",
-	high: "High",
-	xhigh: "Extra high",
-	max: "Max",
-};
+/** The element and its ancestors that are scrolled, with how far.
+ * @param {HTMLElement} element @returns {Array<[Element, number]>} */
+function scrollers(element) {
+	/** @type {Array<[Element, number]>} */
+	const found = [];
+	for (
+		let node = /** @type {Element | null} */ (element);
+		node;
+		node =
+			node.parentElement ??
+			/** @type {any} */ (node.getRootNode())?.host ??
+			null
+	)
+		if (node.scrollTop > 0) found.push([node, node.scrollTop]);
+	const page = document.scrollingElement;
+	if (page && page.scrollTop > 0) found.push([page, page.scrollTop]);
+	return found;
+}
 
 const WHERE = [
 	["computer", "This computer"],
@@ -94,8 +103,8 @@ export class SlackSection {
 	saving = Promise.resolve();
 	/** @type {Array<{ id: string, label?: string }> | undefined} this computer's models */
 	models = undefined;
-	/** @type {Map<string, string[] | null>} the effort levels each model takes */
-	efforts = new Map();
+	/** @type {ModelPicker | undefined} */
+	modelPicker = undefined;
 
 	/** @param {{ request: (kind: string, fields?: Record<string, unknown>) => Promise<any>, context?: ScreenContext }} bridge */
 	constructor(bridge) {
@@ -192,6 +201,8 @@ export class SlackSection {
 			this.state = state;
 			this.models = Array.isArray(models) ? models : [];
 			this.error = undefined;
+			// Each model's efforts asked now, so picking one shows them at once.
+			this.picker().warm();
 		} catch (error) {
 			if (asked !== this.asked) return;
 			this.error = String(error?.message ?? error);
@@ -199,11 +210,12 @@ export class SlackSection {
 		this.draw();
 	}
 
-	/** One request that answers with the new state. @param {string} kind @param {Record<string, unknown>} [fields] */
-	async send(kind, fields = {}) {
+	/** One request that answers with the new state.
+	 * @param {string} kind @param {Record<string, unknown>} [fields] @param {boolean} [quiet] not drawn as busy */
+	async send(kind, fields = {}, quiet = false) {
 		this.busy = true;
 		this.asked++;
-		this.draw();
+		if (!quiet) this.draw();
 		try {
 			const answer = await this.bridge.request(kind, fields);
 			this.error = undefined;
@@ -253,133 +265,69 @@ export class SlackSection {
 		this.draw();
 	}
 
-	/** The effort levels a model takes, asked once and drawn when known.
-	 * @param {string} model @returns {string[] | null | undefined} */
-	effortsOf(model) {
-		if (!model || model === "auto") return null;
-		if (this.efforts.has(model)) return this.efforts.get(model);
-		this.efforts.set(model, null);
-		void this.bridge
-			.request("chat.modelEfforts", { model })
-			.then((answer) => {
-				const levels = Array.isArray(answer?.efforts) ? answer.efforts : null;
-				this.efforts.set(model, levels);
-				if (levels?.length) this.draw();
-			})
-			.catch(() => undefined);
-		return undefined;
+	/** The chat's own model menu, effort inside it; one for the screen, so
+	 * it stays open (and where it was) across redraws. */
+	picker() {
+		this.modelPicker ??= new ModelPicker({
+			request: (kind, fields) => this.bridge.request(kind, fields),
+			label: "Model for Slack chats",
+			models: () => this.models,
+			filter: slackModels,
+			extras: [{ id: "", label: "Same as new chats" }],
+			defaultEffort: true,
+			onChange: ({ model, effort }) =>
+				void this.save(
+					(p) => {
+						p.model = model;
+						p.effort = effort;
+					},
+					{ quiet: true },
+				),
+		});
+		return this.modelPicker;
 	}
 
-	/** The model and effort chats from Slack run on, named and grouped as
-	 * the chat's model menu shows them (one row a model, whatever endpoints
-	 * it has). @param {any} prefs */
+	/** The model and effort chats from Slack run on, in the chat's model
+	 * menu. @param {any} prefs */
 	modelRows(prefs) {
-		const chosen = typeof prefs.model === "string" ? prefs.model : "";
-		const { top, groups } = groupModels(slackModels(this.models), chosen);
-		const all = [...top, ...groups.flatMap((group) => group.items)];
-		const picked = all.find(
-			(model) => model.id === chosen || (model.aliases ?? []).includes(chosen),
+		const picker = this.picker();
+		picker.set(
+			typeof prefs.model === "string" ? prefs.model : "",
+			typeof prefs.effort === "string" ? prefs.effort : "",
 		);
-		const name = (/** @type {any} */ model) => {
-			if (model.id === "auto") return "Auto";
-			const nice = modelDisplayName(model.id);
-			return nice && nice !== model.id ? nice : model.label || model.id;
-		};
-		const option = (/** @type {any} */ model) =>
-			h("option", {
-				value: model.id,
-				text: name(model),
-				selected: model === picked,
-			});
-		const levels = picked ? this.effortsOf(picked.id) : null;
-		const effort = typeof prefs.effort === "string" ? prefs.effort : "";
-		const choose = (/** @type {string} */ level) =>
-			h("button", {
-				type: "button",
-				role: "radio",
-				class: "lib-seg-btn",
-				"aria-checked": level === effort ? "true" : "false",
-				disabled: Boolean(this.refused()),
-				text: EFFORT_NAMES[level] ?? level,
-				onclick: () => void this.save((p) => (p.effort = level)),
-			});
+		picker.disable(Boolean(this.refused()));
 		return [
 			this.row(
 				"Model for Slack chats",
-				"What chats you start or message from Slack run on.",
-				h(
-					"select",
-					{
-						class: "lib-input lib-auto-select",
-						"aria-label": "Model for Slack chats",
-						"data-key": "slack-model",
-						disabled: Boolean(this.refused()),
-						onchange: (event) => {
-							const value = event.target.value;
-							void this.save((p) => {
-								p.model = value;
-								p.effort = "";
-							});
-						},
-					},
-					h("option", {
-						value: "",
-						text: "Same as new chats",
-						selected: !chosen,
-					}),
-					chosen && !picked
-						? h("option", {
-								value: chosen,
-								// Chosen from an older, longer list, or on another computer.
-								text: (this.models ?? []).some((model) => model.id === chosen)
-									? modelDisplayName(chosen) || chosen
-									: `${modelDisplayName(chosen) || chosen} (not on this computer)`,
-								selected: true,
-							})
-						: null,
-					top.map(option),
-					groups.map((group) =>
-						h("optgroup", { label: group.group }, group.items.map(option)),
-					),
-				),
+				"What chats you start or message from Slack run on, and how hard the model thinks.",
+				picker.element,
 			),
-			levels?.length
-				? this.row(
-						"Effort",
-						"How hard the model thinks.",
-						h(
-							"div",
-							{
-								class: "lib-seg",
-								role: "radiogroup",
-								"aria-label": "Effort for Slack chats",
-								"data-key": "slack-effort",
-							},
-							choose(""),
-							levels.map(choose),
-						),
-					)
-				: null,
 		];
 	}
 
 	/** Saves the whole settings with one change in it, one save at a time.
-	 * @param {(prefs: any) => void} change */
-	save(change) {
+	 * Quiet: the control already shows the change, so the page is only
+	 * drawn again if the save is refused.
+	 * @param {(prefs: any) => void} change @param {{ quiet?: boolean }} [how] */
+	save(change, how = {}) {
 		if (!this.state?.prefs) return;
 		// Shown at once; the server's answer is drawn when it comes.
 		const shown = structuredClone(this.state.prefs);
 		change(shown);
 		this.state = { ...this.state, prefs: shown };
-		this.draw();
+		if (!how.quiet) this.draw();
 		this.saving = this.saving.then(async () => {
 			if (!this.state?.prefs) return;
 			const prefs = structuredClone(this.state.prefs);
 			change(prefs);
-			const next = await this.send("library.slack.setPrefs", { prefs });
+			const next = await this.send(
+				"library.slack.setPrefs",
+				{ prefs },
+				how.quiet,
+			);
 			if (next) {
 				this.state = next;
-				this.draw();
+				if (!how.quiet) this.draw();
 			} else {
 				// Refused: show what the server holds, with the error.
 				const error = this.error;
@@ -394,6 +342,8 @@ export class SlackSection {
 		if (!this.active) return;
 		const focused = /** @type {HTMLElement | null} */ (document.activeElement);
 		const key = this.pane.contains(focused) ? focused?.dataset.key : undefined;
+		// Emptied for a moment, the page would shrink and scroll to the top.
+		const scrolled = scrollers(this.pane);
 		this.pane.replaceChildren(
 			h(
 				"header",
@@ -426,6 +376,7 @@ export class SlackSection {
 				this.body(),
 			),
 		);
+		for (const [element, top] of scrolled) element.scrollTop = top;
 		if (key)
 			[...this.pane.querySelectorAll("[data-key]")]
 				.find((element) => element.dataset.key === key)

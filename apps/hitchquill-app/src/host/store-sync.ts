@@ -717,7 +717,7 @@ async function sendAll(
 	state.unsendable = unsendable;
 	if (unreadableCount)
 		log?.(
-			`[store] ${unreadableCount} chat(s) not sent, tried again once they change; first: ${firstProblem}`,
+			`[store] ${unreadableCount} chat(s) not sent, tried again hourly and once they change; first: ${firstProblem}`,
 		);
 	// Gone from here since it was last sent or brought in: deleted.
 	for (const [key, known] of Object.entries(state.known)) {
@@ -803,11 +803,23 @@ async function sendChatBlob(
 ): Promise<{ made?: string; c?: string; same?: boolean }> {
 	const client = await context.client(root);
 	// A big history takes a while; one that never comes stops nothing else.
+	let failure: unknown;
 	const exported = await within(
 		4 * FOLDER_WAIT_MS,
-		client.exportSession({ sessionId, format: "json", shareSafe: false }),
+		client
+			.exportSession({ sessionId, format: "json", shareSafe: false })
+			.catch((error: unknown) => {
+				failure = error;
+				return undefined;
+			}),
 	);
-	if (!exported) throw new Error("its folder's HitchQuill did not answer");
+	// What went wrong, as it was: a timeout and a refusal need different fixes.
+	if (!exported)
+		throw failure
+			? new Error(
+					`its history could not be read: ${failure instanceof Error ? failure.message : String(failure)}`,
+				)
+			: new Error("its folder's HitchQuill did not answer in 2 minutes");
 	const c = contentOf(exported.content);
 	if (c && c === last) return { c, same: true };
 	return {

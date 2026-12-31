@@ -1137,26 +1137,52 @@ export const SessionForkParams = z.object({
 });
 /** A chat exported elsewhere (`session/export`, json), made a new chat here
  * (moving a chat between a computer and a cloud workspace). */
-export const SessionImportParams = z.object({
-	/** The export's `content`: the chat as JSON. */
-	session: z
-		.string()
-		.min(2)
-		.max(12 * 1024 * 1024),
-	title: z.string().trim().min(1).max(200).optional(),
+export const SessionImportParams = z
+	.object({
+		/** The export's `content`: the chat as JSON. */
+		session: z
+			.string()
+			.min(2)
+			.max(12 * 1024 * 1024)
+			.optional(),
+		/** Or a big one sent before in parts (`session/upload`). */
+		uploadId: z.string().min(1).max(100).optional(),
+		title: z.string().trim().min(1).max(200).optional(),
+	})
+	.refine((params) => (params.session === undefined) !== !params.uploadId, {
+		message: "Give the chat, or the upload it was sent in",
+	});
+/** A big chat sent to the daemon in parts: more than one message holds.
+ * The first part makes the upload; `session/import` or `session/sync` with
+ * its `uploadId` takes it. */
+export const SessionUploadParams = z.object({
+	uploadId: z.string().min(1).max(100).optional(),
+	part: z.string().max(8 * 1024 * 1024),
+});
+export const SessionUploadResult = z.object({
+	uploadId: z.string(),
+	/** Characters received so far. */
+	size: z.number().int().nonnegative(),
 });
 /** Replace a chat's history with another place's newer copy of the same
  * chat (`exportSession`, json): its messages, compactions, steps and title,
  * keeping where it runs here. Turns made in the browser reach the app so. */
-export const SessionSyncParams = z.object({
-	sessionId: z.string().min(1).max(200),
-	session: z
-		.string()
-		.min(2)
-		.max(12 * 1024 * 1024),
-	/** Made here under this id when there is none (docs/design/one-store.md). */
-	create: z.boolean().optional(),
-});
+export const SessionSyncParams = z
+	.object({
+		sessionId: z.string().min(1).max(200),
+		session: z
+			.string()
+			.min(2)
+			.max(12 * 1024 * 1024)
+			.optional(),
+		/** Or a big one sent before in parts (`session/upload`). */
+		uploadId: z.string().min(1).max(100).optional(),
+		/** Made here under this id when there is none (docs/design/one-store.md). */
+		create: z.boolean().optional(),
+	})
+	.refine((params) => (params.session === undefined) !== !params.uploadId, {
+		message: "Give the chat, or the upload it was sent in",
+	});
 /** Truncate a conversation in place to just before `toMessageId`. The
  * dropped tail is archived in the session file (Session.rewinds). With
  * restoreCode, every checkpoint the dropped runs created is restored. */
@@ -5067,3 +5093,4 @@ export const ServerUsageResult = z.object({
 	cloudRuns: z.number().int().nonnegative().optional(),
 });
 export type ServerUsageResult = z.infer<typeof ServerUsageResult>;
+export type SessionUploadParams = z.infer<typeof SessionUploadParams>;

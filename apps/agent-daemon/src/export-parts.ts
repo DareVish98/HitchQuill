@@ -19,6 +19,70 @@ type Kept = {
  * last one. Only a few are kept, and one nobody reads for a while is dropped,
  * so a window that stops asking cannot make the daemon hold them forever.
  */
+/** A big chat coming in, kept as it arrives in parts (`session/upload`). */
+export class UploadParts {
+	private readonly kept = new Map<
+		string,
+		{ parts: string[]; size: number; usedAt: number }
+	>();
+
+	constructor(
+		private readonly maxKept = 3,
+		private readonly maxChars = 256 * 1024 * 1024,
+		private readonly idleMs = 5 * 60_000,
+		private readonly now: () => number = Date.now,
+	) {}
+
+	/** Adds a part (the first makes the upload); returns its id and size. */
+	add(
+		id: string | undefined,
+		part: string,
+	): { uploadId: string; size: number } {
+		this.dropIdle();
+		const uploadId = id ?? randomUUID();
+		let kept = this.kept.get(uploadId);
+		if (!kept) {
+			if (id)
+				throw new Error(
+					"This upload is no longer kept (finished, or not sent to for a while). Send the chat again.",
+				);
+			kept = { parts: [], size: 0, usedAt: this.now() };
+			this.kept.set(uploadId, kept);
+			while (this.kept.size > this.maxKept) {
+				const oldest = this.kept.keys().next().value;
+				if (oldest === undefined || oldest === uploadId) break;
+				this.kept.delete(oldest);
+			}
+		}
+		if (kept.size + part.length > this.maxChars) {
+			this.kept.delete(uploadId);
+			throw new Error("This chat is too big to bring in.");
+		}
+		kept.parts.push(part);
+		kept.size += part.length;
+		kept.usedAt = this.now();
+		return { uploadId, size: kept.size };
+	}
+
+	/** The whole upload, let go. */
+	take(id: string): string {
+		this.dropIdle();
+		const kept = this.kept.get(id);
+		if (!kept)
+			throw new Error(
+				"This upload is no longer kept (finished, or not sent to for a while). Send the chat again.",
+			);
+		this.kept.delete(id);
+		return kept.parts.join("");
+	}
+
+	private dropIdle(): void {
+		const now = this.now();
+		for (const [id, kept] of this.kept)
+			if (now - kept.usedAt > this.idleMs) this.kept.delete(id);
+	}
+}
+
 export class ExportParts {
 	private readonly kept = new Map<string, Kept>();
 

@@ -34,7 +34,9 @@ export type ProxyTarget =
 	| { kind: "invoke"; model?: string };
 
 /** The only upstream endpoints a task may use: list and describe serving
- * endpoints, and invoke one. Nothing else (SQL, tokens, model management). */
+ * endpoints, and invoke one, and the same for the models the workspace's AI
+ * gateway offers alone (newer ones, such as the latest Claude models). Nothing
+ * else (SQL, tokens, model management). */
 export function classifyModelRequest(
 	method: string,
 	path: string,
@@ -54,10 +56,14 @@ export function classifyModelRequest(
 	const describe = path.match(/^\/api\/2\.0\/serving-endpoints\/([^/]+)$/);
 	if (method === "GET" && describe?.[1])
 		return { kind: "describe", model: decodeURIComponent(describe[1]) };
+	if (method === "GET" && path === "/ai-gateway/mlflow/v1/models")
+		return { kind: "list" };
 	if (method !== "POST") return undefined;
 	if (
 		path === "/serving-endpoints/responses" ||
-		path === "/serving-endpoints/chat/completions"
+		path === "/serving-endpoints/chat/completions" ||
+		path === "/ai-gateway/mlflow/v1/responses" ||
+		path === "/ai-gateway/mlflow/v1/chat/completions"
 	)
 		return { kind: "invoke" };
 	const invoke = path.match(/^\/serving-endpoints\/([^/]+)\/invocations$/);

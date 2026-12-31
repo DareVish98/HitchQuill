@@ -982,6 +982,17 @@ export function registerSlackHub(
 				deps.now(),
 			);
 			const commands = await store.take(who, place.placeId, deps.now(), 5);
+			// A message someone sent: 👀 on it now the computer has it, so they
+			// know HitchQuill is on it (and, without one, that it is not).
+			for (const command of commands)
+				if (
+					client &&
+					typeof command.input.messageTs === "string" &&
+					command.reply.channel
+				)
+					void client
+						.react(command.reply.channel, command.input.messageTs, "eyes")
+						.catch(() => undefined);
 			if (commands.length || Date.now() >= deadline || closed)
 				return {
 					commands: commands.map((command) => ({
@@ -1452,12 +1463,26 @@ export function registerSlackHub(
 			bound.userId === link.userId
 		) {
 			if (!message.text.trim()) return;
+			// The chat's computer is off: said now, not after the wait.
+			const known = (await store.places(link)).find(
+				(place) => place.placeId === bound.placeId,
+			);
+			if (
+				known?.kind === "computer" &&
+				deps.now().getTime() - Date.parse(known.seenAt) >= PLACE_ONLINE_MS
+			) {
+				await say(
+					`${slackEscape(known.name)} isn't open, so this didn't reach the chat. Open HitchQuill there and send it again.`,
+				);
+				return;
+			}
 			await enqueue(
 				link,
 				bound.placeId,
 				"say",
 				{
 					sessionId: bound.sessionId,
+					messageTs: message.ts,
 					...(bound.folder ? { folder: bound.folder } : {}),
 					text: (dmChat
 						? message.text
@@ -1514,14 +1539,13 @@ export function registerSlackHub(
 			return;
 		}
 		const repository = repositoryUrlOf([message.text, ...message.earlier]);
-		await client
-			.react(message.channel, message.ts, "eyes")
-			.catch(() => undefined);
 		await enqueue(
 			link,
 			place.placeId,
 			"start",
 			{
+				// 👀 when the computer takes it (the inbox).
+				messageTs: message.ts,
 				folder: dmChat
 					? "personal"
 					: (repositoryOf([message.text, ...message.earlier]) ?? "personal"),

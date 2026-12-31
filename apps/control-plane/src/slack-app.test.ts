@@ -1184,6 +1184,14 @@ describe("HitchQuill in a person's Slack", () => {
 			kind: "say",
 			input: { sessionId: "s9", text: "rename the docs one to Docs" },
 		});
+		// 👀 on the message once the computer has it: HitchQuill is on it.
+		expect(
+			h.slackCalls.some(
+				(call) =>
+					call.method === "reactions.add" &&
+					(call.body as { timestamp?: string }).timestamp === "300.2",
+			),
+		).toBe(true);
 		await answer(h, String(say?.id), { ok: true, result: {} });
 		expect(h.posts()).toHaveLength(before);
 		// The chat is gone: a new one takes the message.
@@ -1197,6 +1205,18 @@ describe("HitchQuill in a person's Slack", () => {
 		});
 		expect(again?.input.prompt).toBe("and what failed?");
 		expect(String(again?.input.instructions)).toContain("hitchquill_app");
+
+		await answer(h, String(again?.id), {
+			ok: true,
+			result: { sessionId: "s10", title: "HitchQuill in Slack", folder: "p" },
+		});
+		// The computer goes away: the next DM says so at once, not 90 s later.
+		h.advance(61_000);
+		const queued = h.posts().length;
+		await dm("300.4", "still there?");
+		expect(String(h.posts().at(queued)?.body.text)).toContain("isn't open");
+		// Nothing was left waiting for it.
+		expect(await inbox(h)).toEqual([]);
 	});
 
 	it("does what a linked person asks in a channel, as their own HitchQuill", async () => {

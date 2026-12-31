@@ -6,7 +6,7 @@
  */
 
 import { execFile, spawn } from "node:child_process";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { registerAdminScheme, serveAdmin } from "./admin-protocol.js";
@@ -17,6 +17,7 @@ import { browserRequest, isBrowserRequest } from "./host/browser.js";
 import { linkCliCommands } from "./host/cli-command.js";
 import { watchMcpTokens } from "./host/connector-auth.js";
 import { dispatch } from "./host/dispatch.js";
+import { fileLog } from "./host/file-log.js";
 import { Folders } from "./host/folders.js";
 import { allHandlers } from "./host/index.js";
 import { keepConnectors } from "./host/library-server.js";
@@ -282,7 +283,11 @@ slack = new SlackBridge({
 		BrowserWindow.getAllWindows().some(
 			(window) => !window.isDestroyed() && window.isFocused(),
 		),
-	log: (message) => console.log(`[slack] ${message}`),
+	// Kept on disk too: why a message from Slack went unanswered can be read
+	// after the fact.
+	log: fileLog(join(app.getPath("userData"), "logs", "slack.log"), (line) =>
+		console.log(`[slack] ${line}`),
+	),
 });
 slack.start();
 

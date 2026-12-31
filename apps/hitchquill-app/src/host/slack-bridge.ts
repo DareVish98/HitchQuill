@@ -68,6 +68,13 @@ const INBOX_WAIT_SECONDS = 10;
 /** Less than this for an empty inbox means the server did not wait. */
 const MIN_WAIT_MS = 5_000;
 const RETRY_MS = 30_000;
+/** After the server could not be asked about Slack (a blip, a sign-in being
+ * renewed): asked again soon, not in CHECK_MS, which is longer than a
+ * message from Slack waits (the server's SLACK_COMMAND_SECONDS). */
+const STATE_RETRY_MS = 5_000;
+/** How long one request from Slack may take here before it is answered as
+ * failed, under the 90 s the server waits for it. */
+const WORK_MS = 70_000;
 
 /** What a chat event says in Slack, or nothing for events it doesn't tell. */
 export function slackNotice(event: Record<string, unknown>):
@@ -157,6 +164,11 @@ export type SlackBridgeOptions = {
 export class SlackBridge {
 	private me: Me | undefined;
 	private checkedAt = 0;
+	/** The last look at the Slack settings failed (not: not linked). */
+	private stateFailed = false;
+	/** Requests from Slack being done now: each on its own, so one that is
+	 * slow does not hold up the next. */
+	private readonly working = new Set<Promise<void>>();
 	private stopped = false;
 	private looping = false;
 	private readonly running = new Map<string, Running>();
@@ -216,11 +228,18 @@ export class SlackBridge {
 		try {
 			if (!this.options.fetch && !(await signedIn(this.context))) {
 				this.me = undefined;
+				this.stateFailed = false;
 				return undefined;
 			}
 			this.me = await this.call<Me>("/v1/slack/me");
-		} catch {
+			this.stateFailed = false;
+		} catch (error) {
+			if (!this.stateFailed)
+				this.options.log?.(`slack settings: ${(error as Error).message}`);
 			this.me = undefined;
+			this.stateFailed = true;
+			// Looked at again on the next turn of the loop.
+			this.checkedAt = 0;
 		}
 		return this.me;
 	}
@@ -251,7 +270,7 @@ export class SlackBridge {
 				((me.policy?.approvals && me.prefs?.approvals) ||
 					(me.policy?.remoteControl && me.prefs?.remoteControl));
 			if (!wanted) {
-				await this.sleep(CHECK_MS);
+				await this.sleep(this.stateFailed ? STATE_RETRY_MS : CHECK_MS);
 				continue;
 			}
 			const asked = Date.now();
@@ -266,7 +285,12 @@ export class SlackBridge {
 						timeoutMs: 30_000,
 					},
 				);
-				for (const command of commands ?? []) await this.work(command);
+				for (const command of commands ?? []) {
+					const doing = this.work(command).finally(() =>
+						this.working.delete(doing),
+					);
+					this.working.add(doing);
+				}
 				// The server waits for something to do; one that answers an empty
 				// inbox at once must not be asked again straight away.
 				if (!commands?.length && Date.now() - asked < MIN_WAIT_MS)
@@ -285,11 +309,35 @@ export class SlackBridge {
 			result?: Record<string, unknown>;
 			error?: string;
 		};
+		const started = Date.now();
+		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
-			answer = { ok: true, result: await this.run(command) };
+			const tooLong = new Promise<never>((_, reject) => {
+				timer = setTimeout(
+					() =>
+						reject(
+							new Error(
+								"HitchQuill on this computer took too long with this. Try again in a moment.",
+							),
+						),
+					WORK_MS,
+				);
+				timer.unref?.();
+			});
+			answer = {
+				ok: true,
+				result: await Promise.race([this.run(command), tooLong]),
+			};
 		} catch (error) {
 			answer = { ok: false, error: (error as Error).message.slice(0, 900) };
+		} finally {
+			if (timer) clearTimeout(timer);
 		}
+		const took = Date.now() - started;
+		if (!answer.ok || took > 10_000)
+			this.options.log?.(
+				`slack ${command.kind}: ${answer.ok ? "done" : `failed: ${answer.error}`} in ${Math.round(took / 1000)}s`,
+			);
 		await this.call(`/v1/slack/inbox/${command.id}`, {
 			method: "POST",
 			body: answer,

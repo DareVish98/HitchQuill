@@ -524,6 +524,7 @@ function harness(options: { slack?: boolean; socket?: boolean } = {}) {
 		threadError: undefined as string | undefined,
 		model: '{"action":"none"}' as string | Error,
 		posted: 0,
+		eyes: new Set<string>(),
 	};
 	const slackFetch = (async (
 		input: string | URL | Request,
@@ -538,6 +539,16 @@ function harness(options: { slack?: boolean; socket?: boolean } = {}) {
 		slackCalls.push({ method, body });
 		const answer: Record<string, unknown> = { ok: true };
 		if (method === "auth.test") answer.user_id = "UBOT";
+		// Reactions as Slack keeps them: on a message, listed with it.
+		if (method === "reactions.add") state.eyes.add(String(body.timestamp));
+		if (method === "reactions.remove")
+			state.eyes.delete(String(body.timestamp));
+		if (method === "conversations.history")
+			answer.messages = [...state.eyes].map((ts) => ({
+				ts,
+				text: "",
+				reactions: [{ name: "eyes", users: ["UBOT"], count: 1 }],
+			}));
 		if (method === "users.info")
 			answer.user = {
 				profile: { display_name: "Pat", email: "pat@example.test" },
@@ -1184,8 +1195,29 @@ describe("HitchQuill in a person's Slack", () => {
 			kind: "say",
 			input: { sessionId: "s9", text: "rename the docs one to Docs" },
 		});
+		// 👀 on the message once the computer has it: HitchQuill is on it.
+		expect(
+			h.slackCalls.some(
+				(call) =>
+					call.method === "reactions.add" &&
+					(call.body as { timestamp?: string }).timestamp === "300.2",
+			),
+		).toBe(true);
 		await answer(h, String(say?.id), { ok: true, result: {} });
 		expect(h.posts()).toHaveLength(before);
+		// Answered: the 👀 comes off.
+		await notify(h, {
+			sessionId: "s9",
+			title: "HitchQuill in Slack",
+			answer: "Renamed it to Docs.",
+		});
+		expect(
+			h.slackCalls.some(
+				(call) =>
+					call.method === "reactions.remove" &&
+					(call.body as { timestamp?: string }).timestamp === "300.2",
+			),
+		).toBe(true);
 		// The chat is gone: a new one takes the message.
 		await dm("300.3", "and what failed?");
 		const [lost] = await inbox(h);
@@ -1197,6 +1229,74 @@ describe("HitchQuill in a person's Slack", () => {
 		});
 		expect(again?.input.prompt).toBe("and what failed?");
 		expect(String(again?.input.instructions)).toContain("hitchquill_app");
+
+		await answer(h, String(again?.id), {
+			ok: true,
+			result: { sessionId: "s10", title: "HitchQuill in Slack", folder: "p" },
+		});
+		// The computer goes away: the next DM says so at once, not 90 s later.
+		h.advance(61_000);
+		const queued = h.posts().length;
+		await dm("300.4", "still there?");
+		expect(String(h.posts().at(queued)?.body.text)).toContain("isn't open");
+		// Nothing was left waiting for it.
+		expect(await inbox(h)).toEqual([]);
+	});
+
+	it("goes on with a DM chat in the cloud workspace when the computer is off", async () => {
+		const h = harness();
+		await link(h);
+		await inbox(h); // the computer is there
+		const dm = (ts: string, text: string) =>
+			h.event(`Ev-${ts}`, {
+				type: "message",
+				channel_type: "im",
+				user: "U1",
+				channel: "D1",
+				ts,
+				text,
+			});
+		await dm("400.1", "tell me about my day");
+		const [start] = await inbox(h);
+		expect(start?.kind).toBe("start");
+		const answered = await answer(h, String(start?.id), {
+			ok: true,
+			result: { sessionId: "s9", title: "HitchQuill in Slack", folder: "p" },
+		});
+		await notify(h, {
+			sessionId: "s9",
+			title: "HitchQuill in Slack",
+			answer: "Nothing is running.",
+		});
+		expect(answered.statusCode, answered.body).toBe(200);
+		// The computer goes away; the cloud workspace is there.
+		h.advance(61_000);
+		const cloudInbox = () =>
+			h.app
+				.inject({
+					method: "POST",
+					url: "/v1/slack/inbox",
+					headers: bearer("alice"),
+					payload: {
+						placeId: "cloud-1",
+						name: "Cloud workspace",
+						kind: "cloud",
+						waitSeconds: 0,
+					},
+				})
+				.then(
+					(response) =>
+						response.json().commands as Array<{
+							kind: string;
+							input: Record<string, unknown>;
+						}>,
+				);
+		await cloudInbox();
+		await dm("400.2", "and now?");
+		// The same chat, with what it knew: the cloud has it under the same id.
+		expect(await cloudInbox()).toMatchObject([
+			{ kind: "say", input: { sessionId: "s9", text: "and now?" } },
+		]);
 	});
 
 	it("does what a linked person asks in a channel, as their own HitchQuill", async () => {

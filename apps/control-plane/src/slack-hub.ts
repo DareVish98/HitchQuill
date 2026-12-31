@@ -850,6 +850,7 @@ export function registerSlackHub(
 				fail(error, "slack thread answer failed");
 				return { sent: false, reason: "slack failed" };
 			}
+			await eyesOff(asked.channel, undefined, asked.threadTs);
 			return { sent: true };
 		}
 		if (!prefs.notify[input.kind]) return { sent: false, reason: "not chosen" };
@@ -982,6 +983,17 @@ export function registerSlackHub(
 				deps.now(),
 			);
 			const commands = await store.take(who, place.placeId, deps.now(), 5);
+			// A message someone sent: 👀 on it now the computer has it, so they
+			// know HitchQuill is on it (and, without one, that it is not).
+			for (const command of commands)
+				if (
+					client &&
+					typeof command.input.messageTs === "string" &&
+					command.reply.channel
+				)
+					void client
+						.react(command.reply.channel, command.input.messageTs, "eyes")
+						.catch(() => undefined);
 			if (commands.length || Date.now() >= deadline || closed)
 				return {
 					commands: commands.map((command) => ({
@@ -1019,6 +1031,31 @@ export function registerSlackHub(
 			return { answered: true };
 		},
 	);
+
+	/** The 👀 comes off once the person has their answer: from the one
+	 * message, or from those in the DM (or thread) still carrying ours. Only
+	 * ours can be taken off, so a 👀 the person put on stays. */
+	const eyesOff = async (channel: string, ts?: string, threadTs?: string) => {
+		if (!client) return;
+		const marked = ts
+			? [ts]
+			: await client
+					.reacted(
+						channel,
+						"eyes",
+						threadTs && threadTs !== DM_CHAT_THREAD ? threadTs : undefined,
+					)
+					.catch((): string[] => []);
+		await Promise.all(
+			marked.map((at) =>
+				client.unreact(channel, at, "eyes").catch(() => undefined),
+			),
+		);
+	};
+	const eyesOffFor = (command: SlackCommandRow) =>
+		typeof command.input.messageTs === "string" && command.reply.channel
+			? eyesOff(command.reply.channel, command.input.messageTs)
+			: Promise.resolve();
 
 	const placeName = async (command: SlackCommandRow) =>
 		(await store.places(command)).find(
@@ -1083,6 +1120,7 @@ export function registerSlackHub(
 				0,
 				400,
 			);
+			await eyesOffFor(command);
 			return post(
 				command.reply,
 				command.kind === "decide" && command.input.requestId
@@ -1206,6 +1244,7 @@ export function registerSlackHub(
 		const gone = await store.expire(deps.now(), 50);
 		for (const command of gone) {
 			const where = await placeName(command);
+			await eyesOffFor(command);
 			await post(
 				command.reply,
 				command.kind === "decide" && command.input.requestId
@@ -1266,6 +1305,32 @@ export function registerSlackHub(
 	};
 
 	/** Works a request typed to HitchQuill; false when it is a task ask. */
+	/** Where a message to an existing chat goes: the place that has it, or,
+	 * when that is a computer that is off, the person's cloud workspace
+	 * (started if it is not running). Every place keeps the same chats under
+	 * the same ids (the one store), so the chat goes on there with all it knew. */
+	const followUpPlace = async (
+		who: Who,
+		placeId: string,
+	): Promise<{ placeId: string; seconds: number } | { refused: string }> => {
+		const places = await store.places(who);
+		const known = places.find((place) => place.placeId === placeId);
+		const fresh = (place: SlackPlaceRow) =>
+			deps.now().getTime() - Date.parse(place.seenAt) < PLACE_ONLINE_MS;
+		if (known?.kind !== "computer" || fresh(known))
+			return { placeId, seconds: SLACK_COMMAND_SECONDS };
+		const cloud = places.find((place) => place.kind === "cloud");
+		if (cloud && fresh(cloud))
+			return { placeId: cloud.placeId, seconds: SLACK_COMMAND_SECONDS };
+		if (cloud && (await deps.startWorkspace?.(who).catch(() => false)))
+			return { placeId: cloud.placeId, seconds: WORKSPACE_START_SECONDS };
+		return {
+			refused: cloud
+				? `${slackEscape(known.name)} isn't open and your cloud workspace couldn't be started, so this didn't reach the chat. Try again in a minute.`
+				: `${slackEscape(known.name)} isn't open, so this didn't reach the chat. Open HitchQuill there, or once in the browser, and send it again.`,
+		};
+	};
+
 	const act = async (
 		slackUser: string,
 		text: string,
@@ -1309,9 +1374,14 @@ export function registerSlackHub(
 					return true;
 				}
 				if (!text.trim()) return true;
+				const going = await followUpPlace(link, thread.placeId);
+				if ("refused" in going) {
+					await say(going.refused);
+					return true;
+				}
 				await enqueue(
 					link,
-					thread.placeId,
+					going.placeId,
 					"say",
 					{
 						sessionId: thread.sessionId,
@@ -1319,6 +1389,7 @@ export function registerSlackHub(
 						text: text.slice(0, 20_000),
 					},
 					target,
+					going.seconds,
 				);
 				return true;
 			}
@@ -1452,12 +1523,18 @@ export function registerSlackHub(
 			bound.userId === link.userId
 		) {
 			if (!message.text.trim()) return;
+			const going = await followUpPlace(link, bound.placeId);
+			if ("refused" in going) {
+				await say(going.refused);
+				return;
+			}
 			await enqueue(
 				link,
-				bound.placeId,
+				going.placeId,
 				"say",
 				{
 					sessionId: bound.sessionId,
+					messageTs: message.ts,
 					...(bound.folder ? { folder: bound.folder } : {}),
 					text: (dmChat
 						? message.text
@@ -1468,6 +1545,7 @@ export function registerSlackHub(
 						: {}),
 				},
 				target,
+				going.seconds,
 			);
 			return;
 		}
@@ -1514,14 +1592,13 @@ export function registerSlackHub(
 			return;
 		}
 		const repository = repositoryUrlOf([message.text, ...message.earlier]);
-		await client
-			.react(message.channel, message.ts, "eyes")
-			.catch(() => undefined);
 		await enqueue(
 			link,
 			place.placeId,
 			"start",
 			{
+				// 👀 when the computer takes it (the inbox).
+				messageTs: message.ts,
 				folder: dmChat
 					? "personal"
 					: (repositoryOf([message.text, ...message.earlier]) ?? "personal"),

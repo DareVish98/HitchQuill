@@ -1,14 +1,21 @@
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	createChatFolder,
+	moveChatSession,
 	readChatFolders,
 	writeChatFolders,
 } from "@shell/chatFolders";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setChatCopiesDeps } from "./chat-copies.js";
-import { startStoreSync, syncOnce } from "./store-sync.js";
+import {
+	BLOB_PART_CHARS,
+	partsOf,
+	startStoreSync,
+	syncOnce,
+} from "./store-sync.js";
 import type { HostContext } from "./types.js";
 import { forgetCities } from "./workspace.js";
 
@@ -116,10 +123,12 @@ function contextFor(home: string, chats: Chat[]) {
 				? []
 				: [
 						...chats,
-						...synced.map((id) => ({
-							...chat(id, "Brought in"),
-							updatedAt: "2026-12-22T10:00:00.000Z",
-						})),
+						...synced
+							.filter((id) => !chats.some((item) => item.id === id))
+							.map((id) => ({
+								...chat(id, "Brought in"),
+								updatedAt: "2026-12-22T10:00:00.000Z",
+							})),
 					];
 		},
 		async exportSession({ sessionId }: { sessionId: string }) {
@@ -132,7 +141,11 @@ function contextFor(home: string, chats: Chat[]) {
 					id: sessionId,
 					messages: [],
 					runs: [],
-					...(found ? { updatedAt: found.updatedAt } : {}),
+					...(found
+						? { updatedAt: found.updatedAt }
+						: synced.includes(sessionId)
+							? { updatedAt: "2026-12-22T10:00:00.000Z" }
+							: {}),
 				}),
 			};
 		},
@@ -395,6 +408,108 @@ describe("the one store, from a computer", () => {
 		).toBe(false);
 		expect(store.records.get(`folder/${folder.id}`)?.deleted).toBe(true);
 		await rm(cloudHome, { recursive: true, force: true });
+	});
+
+	it("one folder made in two places is one folder, its chats filed and archived the same in both", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		// As a brought-in chat is listed on the other side (the fake's way).
+		const mac = contextFor(home, [
+			{
+				...chat("s1", "Brought in"),
+				updatedAt: "2026-12-22T10:00:00.000Z",
+			},
+		]);
+		const cloudHome = await mkdtemp(join(tmpdir(), "hq-store-cloud-"));
+		const cloud = contextFor(cloudHome, []);
+		(cloud.context as { cloud?: boolean }).cloud = true;
+		// Each place made its own "From Slack".
+		const here = createChatFolder(home, "From Slack");
+		const there = createChatFolder(cloudHome, "From Slack");
+		moveChatSession(home, "s1", here.id);
+		const at = "2026-12-21T11:00:00.000Z";
+		mac.values.set("workspace.archived", { s1: at });
+		const round = async () => {
+			await syncOnce(mac.context);
+			await syncOnce(cloud.context);
+		};
+		for (let n = 0; n < 4; n++) await round();
+		const kept = [here.id, there.id].sort()[0];
+		for (const root of [home, cloudHome]) {
+			const layout = readChatFolders(root);
+			expect(
+				layout.folders.filter((item) => item.name === "From Slack"),
+			).toEqual([expect.objectContaining({ id: kept })]);
+		}
+		expect(readChatFolders(cloudHome).membership.s1).toBe(kept);
+		expect(readChatFolders(home).membership.s1).toBe(kept);
+		expect(
+			(cloud.values.get("workspace.archived") as Record<string, string>).s1,
+		).toBe(at);
+		// Settled: nothing goes to and fro.
+		const seqs = new Map(
+			[...store.records].map(([key, value]) => [key, value.seq]),
+		);
+		for (let n = 0; n < 3; n++) await round();
+		const moved = [...store.records]
+			.filter(([key, value]) => seqs.get(key) !== value.seq)
+			.map(([key]) => key);
+		expect(moved).toEqual([]);
+		// Unarchived in the browser: unarchived on the computer too.
+		cloud.values.set("workspace.archived", {});
+		for (let n = 0; n < 2; n++) await round();
+		expect(
+			(mac.values.get("workspace.archived") as Record<string, string>).s1,
+		).toBeUndefined();
+		await rm(cloudHome, { recursive: true, force: true });
+	});
+
+	it("brings in a chat kept in parts, whole", async () => {
+		const store = fakeStore();
+		setChatCopiesDeps({
+			fetch: store.fetch,
+			server: async () => ({ url: "https://hq.example.test", token: "tok" }),
+		});
+		const here = contextFor(home, []);
+		const whole = JSON.stringify({
+			session: JSON.stringify({
+				id: "big",
+				messages: [{ role: "user", content: "x".repeat(BLOB_PART_CHARS) }],
+			}),
+		});
+		const parts = Math.ceil(whole.length / BLOB_PART_CHARS);
+		for (let index = 0; index < parts; index++)
+			store.blobs.set(
+				`chat/big.part${index}`,
+				whole.slice(index * BLOB_PART_CHARS, (index + 1) * BLOB_PART_CHARS),
+			);
+		const list = JSON.stringify({
+			parts,
+			sha: createHash("sha256").update(whole).digest("hex"),
+		});
+		expect(partsOf(list)).toEqual({ parts, sha: expect.any(String) });
+		expect(partsOf(whole)).toBeUndefined();
+		store.blobs.set("chat/big", list);
+		store.write({
+			kind: "chat",
+			id: "big",
+			body: {
+				title: "A long one",
+				project: "personal",
+				projectName: "Personal",
+				createdAt: "2026-12-22T10:00:00.000Z",
+				updatedAt: "2026-12-22T10:00:00.000Z",
+				blob: "chat/big",
+				hash: "h-big",
+			},
+			deleted: false,
+			by: "cloud",
+		});
+		await syncOnce(here.context);
+		expect(here.synced).toEqual(["big"]);
 	});
 
 	it("a chat whose time moved but not its history is not sent again", async () => {

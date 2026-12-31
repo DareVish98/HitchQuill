@@ -254,6 +254,41 @@ export class SlackClient {
 		await this.call("reactions.add", { channel, timestamp: ts, name });
 	}
 
+	async unreact(channel: string, ts: string, name: string): Promise<void> {
+		await this.call("reactions.remove", { channel, timestamp: ts, name });
+	}
+
+	/** The latest messages in a DM (or a thread's) that carry this reaction. */
+	async reacted(
+		channel: string,
+		name: string,
+		threadTs?: string,
+	): Promise<string[]> {
+		const body = threadTs
+			? await this.call(
+					"conversations.replies",
+					{ channel, ts: threadTs, limit: 30 },
+					true,
+				)
+			: await this.call("conversations.history", { channel, limit: 30 }, true);
+		const messages = Array.isArray(body.messages) ? body.messages : [];
+		return messages
+			.filter(
+				(message): message is Record<string, unknown> =>
+					typeof message === "object" &&
+					message !== null &&
+					typeof message.ts === "string" &&
+					Array.isArray(message.reactions) &&
+					message.reactions.some(
+						(reaction: unknown) =>
+							typeof reaction === "object" &&
+							reaction !== null &&
+							(reaction as { name?: unknown }).name === name,
+					),
+			)
+			.map((message) => String(message.ts));
+	}
+
 	async user(id: string): Promise<SlackUser> {
 		const body = await this.call("users.info", { user: id }, true);
 		const user = (body.user ?? {}) as Record<string, unknown>;

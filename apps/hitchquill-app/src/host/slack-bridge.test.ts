@@ -515,3 +515,99 @@ describe("HitchQuill in Slack, on this computer", () => {
 		expect(calls.some((call) => call.path === "/v1/slack/notify")).toBe(false);
 	});
 });
+
+describe("HitchQuill in Slack, listening", () => {
+	it("asks again soon after a blip, and a slow request does not hold up the next", async () => {
+		const slept: number[] = [];
+		const answered: string[] = [];
+		let meCalls = 0;
+		let inboxCalls = 0;
+		const context = {
+			settings: { get: () => "place-1", set: async () => undefined },
+			environment: { kind: "computer", name: "Mac" },
+			folders: async () => [{ path: "/home", name: "Personal", home: true }],
+		} as unknown as HostContext;
+		const never = new Promise<never>(() => undefined);
+		const handlers: Handlers = {
+			"chat.list": handler(
+				(input) => input,
+				async () => [{ id: "s1", title: "Fix the flaky test" }],
+			),
+			// The stop never ends here; the status after it is answered anyway.
+			"chat.stop": handler(
+				(input) => input,
+				() => never,
+			),
+			"workspace.list": handler(
+				(input) => input,
+				async () => ({
+					cities: [{ key: "a", name: "Atlas", folder: "/home" }],
+					chats: [
+						{
+							id: "s1",
+							title: "Fix the flaky test",
+							city: "a",
+							folder: "/home",
+							status: "running",
+							activityAt: new Date().toISOString(),
+						},
+					],
+				}),
+			),
+		};
+		const bridge: SlackBridge = new SlackBridge({
+			context,
+			handlers,
+			focused: () => false,
+			fetch: (async (path: string, init?: { body?: unknown }) => {
+				if (path === "/v1/slack/me") {
+					meCalls++;
+					// The first look fails, as when a sign-in is being renewed.
+					if (meCalls === 1) throw new Error("502");
+					return {
+						available: true,
+						linked: { slackUserId: "U1" },
+						policy: { approvals: true, remoteControl: true },
+						prefs: { approvals: true, remoteControl: true },
+					};
+				}
+				if (path === "/v1/slack/inbox") {
+					inboxCalls++;
+					if (inboxCalls > 1) {
+						bridge.stop();
+						return { commands: [] };
+					}
+					return {
+						commands: [
+							{ id: "c1", kind: "stop", input: { chat: "flaky" } },
+							{ id: "c2", kind: "status", input: {} },
+						],
+					};
+				}
+				if (path.startsWith("/v1/slack/inbox/"))
+					answered.push(`${path} ${JSON.stringify(init?.body)}`);
+				return {};
+			}) as never,
+			sleep: async (ms: number) => {
+				slept.push(ms);
+			},
+		});
+		// A chat running here, for the stop to find.
+		bridge.onRun({
+			sessionId: "s1",
+			runId: "r1",
+			folder: "/home",
+			event: { type: "text" },
+		});
+		bridge.start();
+		await flush();
+		await flush();
+		// Asked again in seconds, not minutes.
+		expect(slept[0]).toBeLessThan(10_000);
+		expect(meCalls).toBeGreaterThanOrEqual(2);
+		expect(
+			answered.map((line) => line.split(" ")[0]),
+			answered.join("\n"),
+		).toEqual(["/v1/slack/inbox/c2"]);
+	});
+});

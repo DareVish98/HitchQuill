@@ -2630,7 +2630,8 @@ export class AgentServer {
 			params.model ??
 				(this.fallbackModel
 					? await this.currentEndpointName(this.fallbackModel)
-					: undefined),
+					: ((await this.sessions.get(params.sessionId))?.activeModel ??
+						(await this.listedChatModel(!isReadOnlyMode(params.mode))))),
 		);
 		// Auto picks the model for each request, so the configured default is only
 		// a preference. When the provider does not list it (the placeholder left
@@ -8180,7 +8181,17 @@ export class AgentServer {
 				autoSelected?.model ??
 				routed?.model ??
 				session?.activeModel ??
-				this.fallbackModel;
+				this.fallbackModel ??
+				// Nothing named a model (a CLI daemon with no HITCHQUILL_MODEL and
+				// Auto off): use one the provider lists rather than the "default"
+				// placeholder, which no provider has.
+				(await abortable(
+					withTimeout(
+						this.listedChatModel(!isReadOnlyMode(params.mode)),
+						10_000,
+						undefined,
+					),
+				));
 			// A model saved under an endpoint name the catalog no longer lists
 			// (an older workspace prefix, since renamed) runs on the same
 			// model's listed endpoint, whichever of these it came from.
@@ -9851,6 +9862,27 @@ export class AgentServer {
 		return (
 			fallbacks.find((model) => compatible.includes(model)) ?? compatible[0]
 		);
+	}
+
+	/** The first model the provider lists that can take this run, in the
+	 * provider's own order: what a run uses when nothing else names a model. */
+	private async listedChatModel(
+		requireTools: boolean,
+	): Promise<string | undefined> {
+		if (!this.provider.listModels) return undefined;
+		try {
+			this.availableModelsRequest ??= this.provider.listModels();
+			return (await this.availableModelsRequest).find(
+				(model) =>
+					providerModelAvailable(model.state) &&
+					model.supportsChat !== false &&
+					model.supportsStreaming !== false &&
+					(!requireTools || model.supportsTools !== false),
+			)?.id;
+		} catch {
+			this.availableModelsRequest = undefined;
+			return undefined;
+		}
 	}
 
 	private async compatibleSubagentModels(

@@ -3929,8 +3929,8 @@ describe("ACP-compatible server", () => {
 		const provider = {
 			async listModels() {
 				return [
-					{ id: "hosted-opus", source: "openai-model" as const },
 					{ id: "other", source: "openai-model" as const },
+					{ id: "hosted-opus", source: "openai-model" as const },
 				];
 			},
 			async *complete(params: { model?: string }) {
@@ -3960,7 +3960,8 @@ describe("ACP-compatible server", () => {
 			});
 		await prompt(60);
 		await waitFor(() => selectedModels.length === 1);
-		expect(selectedModels[0]).not.toBe("hosted-opus");
+		// Auto is off and nothing names a model: the first listed one.
+		expect(selectedModels[0]).toBe("other");
 		await server.receive({
 			jsonrpc: "2.0",
 			id: 61,

@@ -16,7 +16,7 @@ describe("hqai update", () => {
 	it("says the bundled copy updates with the app", () => {
 		const report = updateReport(bundled, "0.1.0");
 		expect(report.bundledWithApp).toBe(true);
-		expect(report.message).toContain("updates with it");
+		expect(report.message).toContain("updates with the app");
 		expect(
 			updateReport(
 				"file:///Applications/HitchQuill.app/Contents/Resources/app/dist/cli.js",

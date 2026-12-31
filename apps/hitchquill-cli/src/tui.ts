@@ -128,6 +128,18 @@ export function toolLine(
 	return `tool ${request.tool}${target ? `(${target})` : ""}: ${said}`;
 }
 
+/** An argument as a shell would need it typed: bare when it is plain,
+ * otherwise in single quotes, so `python3 -c 'a; b'` reads as one command. */
+export function shellArg(arg: string): string {
+	if (arg !== "" && /^[\w@%+=:,./-]+$/.test(arg)) return arg;
+	return `'${arg.replace(/'/g, `'\\''`)}'`;
+}
+
+/** A command and its arguments as one line someone could paste. */
+export function shellLine(command: string, args: readonly string[]): string {
+	return [command, ...args.map(shellArg)].join(" ");
+}
+
 /** What a tool call is about, for its title: the file, the command, the
  * search. Cut to one short line. */
 export function toolTarget(
@@ -138,7 +150,8 @@ export function toolTarget(
 	let target: string | undefined;
 	if (request.tool === "run") {
 		const args = Array.isArray(request.args) ? (request.args as string[]) : [];
-		target = [pick("command"), ...args].filter(Boolean).join(" ");
+		const command = pick("command");
+		target = command ? shellLine(command, args) : undefined;
 	} else
 		target =
 			pick("path") ??
@@ -1496,7 +1509,7 @@ class Chat {
 			case "tool_result":
 				this.outputTail = [];
 				if (this.quiet.delete(event.requestId)) return;
-				this.say(`tool result: ${event.result}`);
+				this.say(`tool result: ${summarizeToolResult(event.result, this.cwd)}`);
 				return;
 			case "edit_preview":
 				this.say(`diff ${event.preview.path}\n${event.preview.diff}`);
@@ -1740,7 +1753,7 @@ class Chat {
 				run: () => decide(false, { reason: TERMINAL_DENIAL }),
 			});
 			const command = event.command
-				? [event.command, ...(event.args ?? [])].join(" ")
+				? shellLine(event.command, event.args ?? [])
 				: undefined;
 			// Like the app: someone away from a long run hears that it waits.
 			if (this.notify && this.busy && Date.now() - this.busy.since > 30_000)
@@ -2914,8 +2927,17 @@ class Chat {
 	// Model, title, search
 
 	private async modelPicker(): Promise<void> {
-		const models = (await this.options.listModels?.().catch(() => [])) ?? [];
+		let failure: string | undefined;
+		const models =
+			(await this.options.listModels?.().catch((error: unknown) => {
+				failure = error instanceof Error ? error.message : String(error);
+				return [];
+			})) ?? [];
 		if (!models.length) {
+			// Say why there is no list: a sign-in that ran out reads the same as
+			// a provider with no models otherwise.
+			if (failure)
+				this.say(`error: Couldn't load the models: ${failure.trim()}`);
 			this.say(
 				`notice: model: ${this.state.model ?? "Auto"} · /model ID to change, /model auto for Auto`,
 			);
@@ -3678,6 +3700,43 @@ function dialogView(dialog: Dialog): DialogView {
 				}
 			: undefined,
 	};
+}
+
+/** A file change's result is the change record (checkpoint, hashes, the
+ * whole before and after): the diff was shown already, so say only what was
+ * saved and how to undo it. Any other result is shown as it came. */
+export function summarizeToolResult(
+	result: string,
+	workspace?: string,
+): string {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(result);
+	} catch {
+		return result;
+	}
+	if (!parsed || typeof parsed !== "object") return result;
+	const record = parsed as { checkpointId?: unknown; files?: unknown };
+	if (!Array.isArray(record.files) || record.files.length === 0) return result;
+	const paths = record.files
+		.map((file) =>
+			file && typeof file === "object" && typeof file.path === "string"
+				? workspace && file.path.startsWith(`${workspace}/`)
+					? file.path.slice(workspace.length + 1)
+					: file.path
+				: undefined,
+		)
+		.filter((path): path is string => Boolean(path));
+	if (paths.length === 0) return result;
+	const named =
+		paths.length <= 3
+			? paths.join(", ")
+			: `${paths.slice(0, 3).join(", ")} and ${paths.length - 3} more`;
+	const checkpoint =
+		typeof record.checkpointId === "string"
+			? ` · checkpoint ${record.checkpointId.slice(0, 8)}, /undo reverts it`
+			: "";
+	return `Saved ${named}${checkpoint}`;
 }
 
 export function approvalTitle(effect: string): string {

@@ -376,7 +376,13 @@ const FAILED = /^(failed|error|cancelled|interrupted|timed_out)$/;
 /** What the overview says, from the Workspace's own list and the rest. */
 export function overviewText(
 	listing: Listing,
-	extra: { scheduled?: unknown; orchestrations?: unknown; working?: number },
+	extra: {
+		scheduled?: unknown;
+		orchestrations?: unknown;
+		working?: number;
+		/** The chat asking: not listed. */
+		self?: string;
+	},
 	limit = 8,
 	now = Date.now(),
 ): string {
@@ -384,7 +390,16 @@ export function overviewText(
 		(listing.cities ?? []).map((city) => [city.key, city]),
 	);
 	const archived = new Set(listing.archived ?? []);
-	const chats = (listing.chats ?? []).filter((chat) => !chat.sideChat);
+	// Archived chats (Slack's own among them) are out of the person's list,
+	// so out of this too, unless they wait on the person.
+	const chats = (listing.chats ?? []).filter(
+		(chat) =>
+			!chat.sideChat &&
+			chat.id !== extra.self &&
+			(!archived.has(chat.id) ||
+				chat.needsAction ||
+				(chat.pendingApprovals ?? 0) > 0),
+	);
 	const line = (chat: Chat) => {
 		const city = cities.get(chat.city);
 		const where = city?.personal ? "Personal" : (city?.name ?? chat.city);
@@ -516,6 +531,20 @@ export async function answerAppAction(
 					kind: "refused",
 					error: `${name} changes something, and this chat is in a read-only mode.`,
 				});
+			// Fields checked before the person is asked: approving a call that
+			// cannot run only to see it refused helps nobody.
+			const own = handlers[name];
+			if (own)
+				try {
+					own.check(args);
+				} catch (error) {
+					if (error instanceof RequestError)
+						return JSON.stringify({
+							kind: "refused",
+							error: `${name} was not sent: ${error.message}. Pass its fields in args, as an object${Object.keys(args).length ? "" : " (this call had none)"}.`,
+						});
+					throw error;
+				}
 			return JSON.stringify({
 				kind,
 				summary: summaryOf(name, args),
@@ -527,7 +556,8 @@ export async function answerAppAction(
 		// Run: checked again here, so nothing but the check's verdict runs.
 		if (!known || kindOf(name) === "refused" || typesToken(name, args))
 			return `${name} was not run: it is not the agent's to do.`;
-		if (name === OVERVIEW) return cut(await overview(handlers, context, args));
+		if (name === OVERVIEW)
+			return cut(await overview(handlers, context, args, chat.sessionId));
 		if (name === START_CHAT)
 			return cut(await startChat(handlers, context, args));
 		const handler = handlers[name];
@@ -578,6 +608,8 @@ export async function overview(
 	handlers: Handlers,
 	context: HostContext,
 	args: Record<string, unknown>,
+	/** The chat asking, left out: it is the one reading this. */
+	self?: string,
 ): Promise<string> {
 	const limit =
 		typeof args.limit === "number" && args.limit > 0
@@ -595,6 +627,7 @@ export async function overview(
 			scheduled,
 			orchestrations,
 			working: (working as { count?: number } | undefined)?.count,
+			...(self ? { self } : {}),
 		},
 		limit,
 	);

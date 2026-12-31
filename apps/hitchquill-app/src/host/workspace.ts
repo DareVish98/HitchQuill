@@ -427,6 +427,9 @@ export function approvalAsk(approval: ApprovalLike): string {
 	return command ? `Approve: ${command}` : approval.reason;
 }
 
+/** How long a run the daemon no longer runs may still say "running". */
+export const STALE_RUN_MS = 10 * 60_000;
+
 /**
  * What one chat is doing, from the approvals its daemon waits on and its
  * newest run: waiting on you, running, failed (until dismissed), done or idle.
@@ -436,6 +439,7 @@ export function chatStatus(
 	approvals: readonly ApprovalLike[],
 	latest: RunLike | undefined,
 	dismissedAt: string | undefined,
+	now = Date.now(),
 ): Pick<WorkspaceChat, "status" | "ask" | "error" | "needsAction"> {
 	const waiting = approvals.filter((item) => item.sessionId === summary.id);
 	if (waiting.length)
@@ -443,8 +447,14 @@ export function chatStatus(
 	const status = latest?.status;
 	if (status === "waiting")
 		return { status: "needs_input", ask: "Asked you a question" };
-	if (status === "running" || status === "queued" || status === "recovering")
+	if (status === "running" || status === "queued" || status === "recovering") {
+		// A run that never wrote its end (the app quit, the daemon died) says
+		// "running" for ever. When the daemon says nothing runs in this chat
+		// and the run has not moved for a while, it is not running.
+		const quiet = now - Date.parse(latest?.updatedAt ?? "") > STALE_RUN_MS;
+		if (summary.isRunning === false && quiet) return { status: "idle" };
 		return { status: "running" };
+	}
 	if (summary.isRunning) return { status: "running" };
 	if (status === "failed") {
 		const dismissed =

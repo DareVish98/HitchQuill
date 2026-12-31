@@ -178,6 +178,45 @@ export function appToolsOffered(): boolean {
 
 /** The HitchQuill app (apps/hitchquill-app) answers hitchquill_app: it says
  * so with HITCHQUILL_APP_ACTIONS=on. Its requests are the window's own. */
+/**
+ * A hitchquill_app call's fields, however the model sent them: as the args
+ * object, as that object written out as JSON text, or loose beside action and
+ * request. Models do all three; dropping the fields made every call reach the
+ * app empty and be refused as "not a valid id".
+ */
+export function appActionFields(
+	args: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+	let given: unknown = args.args;
+	if (typeof given === "string" && given.trim()) {
+		try {
+			given = JSON.parse(given);
+		} catch {
+			given = undefined;
+		}
+	}
+	const fields: Record<string, unknown> =
+		given && typeof given === "object" && !Array.isArray(given)
+			? { ...(given as Record<string, unknown>) }
+			: {};
+	for (const [key, value] of Object.entries(args))
+		if (
+			!["action", "request", "args", "query"].includes(key) &&
+			!(key in fields)
+		)
+			fields[key] = value;
+	// A list written out as text ("[\"a\",\"b\"]") is a list.
+	for (const [key, value] of Object.entries(fields))
+		if (typeof value === "string" && /^\s*\[.*\]\s*$/s.test(value))
+			try {
+				const parsed = JSON.parse(value);
+				if (Array.isArray(parsed)) fields[key] = parsed;
+			} catch {
+				// Text that only looks like a list stays text.
+			}
+	return Object.keys(fields).length ? fields : undefined;
+}
+
 export function appActionsOffered(): boolean {
 	return process.env.HITCHQUILL_APP_ACTIONS === "on";
 }
@@ -6963,11 +7002,7 @@ export function buildToolRequest(
 			...(typeof args.request === "string" && args.request.trim()
 				? { request: args.request.trim() }
 				: {}),
-			...(args.args &&
-			typeof args.args === "object" &&
-			!Array.isArray(args.args)
-				? { args: args.args }
-				: {}),
+			...(appActionFields(args) ? { args: appActionFields(args) } : {}),
 			...(typeof args.query === "string" && args.query.trim()
 				? { query: args.query.trim().slice(0, 200) }
 				: {}),

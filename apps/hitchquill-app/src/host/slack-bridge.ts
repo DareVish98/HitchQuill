@@ -312,10 +312,14 @@ export class SlackBridge {
 	 * as a file: the message stays what they wrote. */
 	private async overviewFile(
 		instructions = "",
+		self?: string,
 	): Promise<Array<{ name: string; content: string }>> {
-		const now = await overview(this.options.handlers, this.context, {}).catch(
-			(error) => `(It could not be read: ${String(error)})`,
-		);
+		const now = await overview(
+			this.options.handlers,
+			this.context,
+			{},
+			self,
+		).catch((error) => `(It could not be read: ${String(error)})`);
 		return [
 			{
 				name: OVERVIEW_FILE,
@@ -562,7 +566,7 @@ export class SlackBridge {
 					sessionId: text("sessionId"),
 					prompt: text("text"),
 					...(command.input.dmChat === true
-						? { files: await this.overviewFile() }
+						? { files: await this.overviewFile("", text("sessionId")) }
 						: {}),
 					...(model ? { model } : {}),
 					...(chosen.effort ? { effort: chosen.effort } : {}),

@@ -135,6 +135,24 @@ describe("hitchquill_app: using the app as the person does", () => {
 		return { events, run, answer, approval, stop };
 	}
 
+	it("keeps the fields however the model sends them", () => {
+		const parsed = (args: Record<string, unknown>) =>
+			buildToolRequest("hitchquill_app", "t1", {
+				action: "call",
+				request: "workspace.archive",
+				...args,
+			}) as { args?: unknown };
+		const want = { sessionIds: ["c1", "c2"], archived: true };
+		expect(parsed({ args: want }).args).toEqual(want);
+		expect(parsed({ args: JSON.stringify(want) }).args).toEqual(want);
+		expect(parsed(want).args).toEqual(want);
+		expect(
+			parsed({ args: { sessionIds: '["c1","c2"]', archived: true } }).args,
+		).toEqual(want);
+		expect(parsed({}).args).toBeUndefined();
+		expect(parsed({ args: "not json" }).args).toBeUndefined();
+	});
+
 	it("checks a change, asks the person, then runs it", async () => {
 		const { events, run, answer, approval, stop } = await serverWithEvents();
 		try {

@@ -746,7 +746,7 @@ const slack = {
 		quiet: { enabled: false, from: "22:00", to: "08:00", timeZone: "UTC" },
 		approvals: true,
 		remoteControl: true,
-		startWhere: "computer",
+		startWhere: "cloud",
 		model: "",
 		effort: "",
 	},

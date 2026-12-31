@@ -27,6 +27,7 @@ import {
 	DM_THREAD,
 	type SlackCommandRow,
 	type SlackHubStore,
+	type SlackLinkRow,
 	type SlackPlaceRow,
 	type SlackReplyTarget,
 	type Who,
@@ -133,7 +134,8 @@ export const defaultSlackPrefs = (): SlackPrefs => ({
 	quiet: { enabled: false, from: "22:00", to: "08:00", timeZone: "UTC" },
 	approvals: true,
 	remoteControl: false,
-	startWhere: "computer-then-cloud",
+	// Slack is outside the app, so it needs no app: the cloud workspace.
+	startWhere: "cloud",
 	model: "",
 	effort: "",
 });
@@ -162,8 +164,9 @@ export function readSlackPrefs(stored: unknown): SlackPrefs {
 		if (typeof notify[kind] === "boolean") prefs.notify[kind] = notify[kind];
 	for (const field of ["onlyWhenAway", "approvals", "remoteControl"] as const)
 		if (typeof saved[field] === "boolean") prefs[field] = saved[field];
-	if (START_WHERE.includes(saved.startWhere as never))
-		prefs.startWhere = saved.startWhere as SlackPrefs["startWhere"];
+	// "computer-then-cloud" was the old default, saved with the rest: the
+	// cloud now. Only "computer", chosen, keeps chats on the computer.
+	if (saved.startWhere === "computer") prefs.startWhere = "computer";
 	if (typeof saved.model === "string" && MODEL_ID.test(saved.model))
 		prefs.model = saved.model;
 	if (SLACK_EFFORTS.includes(saved.effort as never))
@@ -1310,20 +1313,28 @@ export function registerSlackHub(
 	 * (started if it is not running). Every place keeps the same chats under
 	 * the same ids (the one store), so the chat goes on there with all it knew. */
 	const followUpPlace = async (
-		who: Who,
+		link: SlackLinkRow,
 		placeId: string,
 	): Promise<{ placeId: string; seconds: number } | { refused: string }> => {
-		const places = await store.places(who);
+		const places = await store.places(link);
 		const known = places.find((place) => place.placeId === placeId);
 		const fresh = (place: SlackPlaceRow) =>
 			deps.now().getTime() - Date.parse(place.seenAt) < PLACE_ONLINE_MS;
-		if (known?.kind !== "computer" || fresh(known))
+		// From Slack, the cloud workspace, whatever place the chat was on:
+		// nothing asked from outside the app waits on the app. Kept on the
+		// computer only when the person chose that (Library → Slack).
+		const onComputer = readSlackPrefs(link.prefs).startWhere === "computer";
+		if (!onComputer) {
+			const cloud = await cloudPlace(link, places);
+			if (cloud) return cloud;
+		}
+		if (!known || known.kind !== "computer" || fresh(known))
 			return { placeId, seconds: SLACK_COMMAND_SECONDS };
 		const cloud = places.find((place) => place.kind === "cloud");
-		if (cloud && fresh(cloud))
-			return { placeId: cloud.placeId, seconds: SLACK_COMMAND_SECONDS };
-		if (cloud && (await deps.startWorkspace?.(who).catch(() => false)))
-			return { placeId: cloud.placeId, seconds: WORKSPACE_START_SECONDS };
+		if (onComputer && cloud) {
+			const going = await cloudPlace(link, places);
+			if (going) return going;
+		}
 		return {
 			refused: cloud
 				? `${slackEscape(known.name)} isn't open and your cloud workspace couldn't be started, so this didn't reach the chat. Try again in a minute.`
@@ -1437,12 +1448,12 @@ export function registerSlackHub(
 			await say("That's a lot of requests. Try again in a while.");
 			return true;
 		}
-		const places = await online(link);
-		if (!places.length) {
-			await say("None of your HitchQuill places is open right now.");
-			return true;
-		}
 		if (intent.action === "status" || intent.action === "stop") {
+			const places = await online(link);
+			if (!places.length) {
+				await say("None of your HitchQuill places is open right now.");
+				return true;
+			}
 			for (const place of places)
 				await enqueue(
 					link,
@@ -1459,35 +1470,73 @@ export function registerSlackHub(
 			await say("Starting chats from Slack is turned off by your admin.");
 			return true;
 		}
-		const prefs = readSlackPrefs(link.prefs);
-		const computer = places.find((place) => place.kind === "computer");
-		const cloud = places.find((place) => place.kind === "cloud");
-		const place =
-			prefs.startWhere === "computer"
-				? computer
-				: prefs.startWhere === "cloud"
-					? cloud
-					: (computer ?? cloud);
-		if (!place) {
-			await say(
-				prefs.startWhere === "cloud"
-					? "Your cloud workspace isn't running. Start it in HitchQuill, or choose where new chats run in Library → Slack."
-					: "Your computer isn't open. Choose the cloud for new chats in Library → Slack.",
-			);
+		const going = await startPlace(link);
+		if ("refused" in going) {
+			await say(going.refused);
 			return true;
 		}
 		await enqueue(
 			link,
-			place.placeId,
+			going.placeId,
 			"start",
 			{ folder: intent.folder, prompt: intent.prompt },
 			target,
+			going.seconds,
 		);
 		return true;
 	};
 
 	/** How long a request may wait for a cloud workspace that is starting. */
 	const WORKSPACE_START_SECONDS = 300;
+
+	/** The person's cloud workspace: running, or started for this. */
+	const cloudPlace = async (
+		who: Who,
+		known?: SlackPlaceRow[],
+	): Promise<{ placeId: string; seconds: number } | undefined> => {
+		const places = known ?? (await store.places(who));
+		const cloud = places.find((place) => place.kind === "cloud");
+		if (!cloud) {
+			// Never opened in the browser: no place yet, but one can start.
+			return undefined;
+		}
+		if (deps.now().getTime() - Date.parse(cloud.seenAt) < PLACE_ONLINE_MS)
+			return { placeId: cloud.placeId, seconds: SLACK_COMMAND_SECONDS };
+		if (await deps.startWorkspace?.(who).catch(() => false))
+			return { placeId: cloud.placeId, seconds: WORKSPACE_START_SECONDS };
+		return undefined;
+	};
+
+	/** Where a new chat from Slack runs: the cloud workspace (started when
+	 * off), or the computer when the person chose that; the computer, open,
+	 * only when the cloud can't be had. */
+	const startPlace = async (
+		link: SlackLinkRow,
+	): Promise<{ placeId: string; seconds: number } | { refused: string }> => {
+		const places = await store.places(link);
+		const fresh = (place: SlackPlaceRow) =>
+			deps.now().getTime() - Date.parse(place.seenAt) < PLACE_ONLINE_MS;
+		const computer = places.find(
+			(place) => place.kind === "computer" && fresh(place),
+		);
+		const onComputer = readSlackPrefs(link.prefs).startWhere === "computer";
+		if (onComputer)
+			return computer
+				? { placeId: computer.placeId, seconds: SLACK_COMMAND_SECONDS }
+				: {
+						refused:
+							"Your computer isn't open, and new chats from Slack run only there (Library → Slack).",
+					};
+		const cloud = await cloudPlace(link, places);
+		if (cloud) return cloud;
+		if (computer)
+			return { placeId: computer.placeId, seconds: SLACK_COMMAND_SECONDS };
+		return {
+			refused: places.some((place) => place.kind === "cloud")
+				? "Your cloud workspace couldn't be started. Try again in a minute."
+				: "Open HitchQuill once in the browser, then ask again: that sets up the cloud workspace chats from Slack run in.",
+		};
+	};
 
 	const onMention: SlackHub["onMention"] = async (message) => {
 		if (!client) return;
@@ -1557,40 +1606,14 @@ export function registerSlackHub(
 			await say("That's a lot of requests. Try again in a while.");
 			return;
 		}
-		// Where the person chose new chats run (Library → Slack): an open
-		// computer of theirs, or their cloud workspace, started if it is not
-		// running; by default the computer, then the cloud.
-		const now = deps.now().getTime();
-		const places = await store.places(link);
-		const fresh = (place: SlackPlaceRow) =>
-			now - Date.parse(place.seenAt) < PLACE_ONLINE_MS;
-		const where = readSlackPrefs(link.prefs).startWhere;
-		const cloud = places.find((place) => place.kind === "cloud");
-		let place: SlackPlaceRow | undefined =
-			where === "cloud"
-				? undefined
-				: places.find((item) => item.kind === "computer" && fresh(item));
-		let seconds = SLACK_COMMAND_SECONDS;
-		if (!place && where !== "computer") {
-			if (cloud && fresh(cloud)) place = cloud;
-			else if (
-				cloud &&
-				(await deps.startWorkspace?.(link).catch(() => false))
-			) {
-				place = cloud;
-				seconds = WORKSPACE_START_SECONDS;
-			}
-		}
-		if (!place) {
-			await say(
-				where === "computer"
-					? `<@${message.user}> your computer isn't open, and new chats from Slack run only there (Library → Slack).`
-					: cloud
-						? `<@${message.user}> your cloud workspace couldn't be started. Open HitchQuill and try again.`
-						: `<@${message.user}> open HitchQuill once (in the browser or the app), then ask again.`,
-			);
+		// The cloud workspace (started when off): Slack needs no app open.
+		const going = await startPlace(link);
+		if ("refused" in going) {
+			await say(`<@${message.user}> ${going.refused}`);
 			return;
 		}
+		const place = { placeId: going.placeId };
+		const seconds = going.seconds;
 		const repository = repositoryUrlOf([message.text, ...message.earlier]);
 		await enqueue(
 			link,

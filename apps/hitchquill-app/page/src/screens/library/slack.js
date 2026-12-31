@@ -41,10 +41,10 @@ function scrollers(element) {
 	return found;
 }
 
+// Slack is outside the app, so by default it needs none: the cloud.
 const WHERE = [
-	["computer", "This computer"],
-	["cloud", "Cloud workspace"],
-	["computer-then-cloud", "This computer, or the cloud when it's off"],
+	["cloud", "Cloud workspace (needs no app open)"],
+	["computer", "This computer only"],
 ];
 
 /** An element with attributes, handlers (on…) and children. */
@@ -747,13 +747,13 @@ export class SlackSection {
 			...this.modelRows(prefs),
 			policy.startChats
 				? this.row(
-						"New chats run on",
+						"Chats from Slack run on",
 						whereNote(prefs, this.refused()),
 						h(
 							"select",
 							{
 								class: "lib-input lib-auto-select",
-								"aria-label": "New chats run on",
+								"aria-label": "Chats from Slack run on",
 								"data-key": "slack-where",
 								disabled: Boolean(whereNote(prefs, this.refused())),
 								onchange: (event) => {

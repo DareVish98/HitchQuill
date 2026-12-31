@@ -1425,19 +1425,57 @@ describe("HitchQuill in a person's Slack", () => {
 		);
 	});
 
-	it("starts where the person chose new chats run", async () => {
+	it("starts new chats from Slack in the cloud workspace, the computer only when chosen", async () => {
 		const h = harness();
 		const me = await link(h);
+		// The usual: the cloud, the old default read as it.
+		expect(me.prefs.startWhere).toBe("cloud");
+		expect(
+			(
+				await h.app.inject({
+					method: "PUT",
+					url: "/v1/slack/prefs",
+					headers: bearer("alice"),
+					payload: {
+						prefs: { ...me.prefs, startWhere: "computer-then-cloud" },
+					},
+				})
+			).json().prefs.startWhere,
+		).toBe("cloud");
 		await inbox(h); // the computer is there
-		await h.app.inject({
-			method: "PUT",
-			url: "/v1/slack/prefs",
-			headers: bearer("alice"),
-			payload: { prefs: { ...me.prefs, startWhere: "cloud" } },
-		});
+		const cloudInbox = () =>
+			h.app
+				.inject({
+					method: "POST",
+					url: "/v1/slack/inbox",
+					headers: bearer("alice"),
+					payload: {
+						placeId: "cloud-1",
+						name: "Cloud workspace",
+						kind: "cloud",
+						waitSeconds: 0,
+					},
+				})
+				.then(
+					(response) =>
+						response.json().commands as Array<{
+							kind: string;
+							input: Record<string, unknown>;
+						}>,
+				);
+		// No cloud workspace yet (never opened in the browser): the open
+		// computer rather than nothing.
+		await h.event("Ev-w0", mention("summarise this thread"));
+		expect((await inbox(h))[0]?.kind).toBe("start");
+		// With one, the cloud, though the computer is open.
+		await cloudInbox();
 		await h.event("Ev-w1", mention("summarise this thread"));
 		expect(await inbox(h)).toEqual([]);
-		expect(String(h.posts().at(-1)?.body.text)).toContain("open HitchQuill");
+		expect((await cloudInbox())[0]).toMatchObject({
+			kind: "start",
+			input: { asked: true },
+		});
+		// Chosen: the computer.
 		await h.app.inject({
 			method: "PUT",
 			url: "/v1/slack/prefs",
@@ -1445,6 +1483,7 @@ describe("HitchQuill in a person's Slack", () => {
 			payload: { prefs: { ...me.prefs, startWhere: "computer" } },
 		});
 		await h.event("Ev-w2", mention("summarise this thread"));
+		expect(await cloudInbox()).toEqual([]);
 		const [start] = await inbox(h);
 		expect(start).toMatchObject({ kind: "start", input: { asked: true } });
 	});

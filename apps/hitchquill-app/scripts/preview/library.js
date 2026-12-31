@@ -729,7 +729,35 @@ const ADMIN_PAGES = [
 	["feedback", "Feedback", "Notes people sent, and replies"],
 ];
 
+// Library → Slack, linked, with every part the policy allows.
+const slack = {
+	available: true,
+	linked: { team: "Atlas", user: "Preview person" },
+	policy: {
+		enabled: true,
+		notifications: true,
+		approvals: true,
+		remoteControl: true,
+		startChats: true,
+	},
+	prefs: {
+		notify: { input: true, plan: true, scheduled: true },
+		onlyWhenAway: false,
+		quiet: { enabled: false, from: "22:00", to: "08:00", timeZone: "UTC" },
+		approvals: true,
+		remoteControl: true,
+		startWhere: "computer",
+		model: "",
+		effort: "",
+	},
+};
+
 export const libraryHandlers = {
+	"library.slack.state": () => structuredClone(slack),
+	"library.slack.setPrefs": (/** @type {any} */ input) => {
+		slack.prefs = { ...slack.prefs, ...input.prefs };
+		return structuredClone(slack);
+	},
 	"library.open": () => ({
 		edition: "business",
 		server,

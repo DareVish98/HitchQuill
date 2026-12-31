@@ -379,7 +379,8 @@ export class SlackBridge {
 	/** The model and effort Library → Slack chose for chats from Slack, when
 	 * this computer has that model. */
 	private async slackChoice(): Promise<{ model?: string; effort?: string }> {
-		const prefs = (await this.state())?.prefs;
+		// Fresh: a model just picked in Library applies to the next message.
+		const prefs = (await this.state(true))?.prefs;
 		const model = prefs?.model?.trim();
 		if (!model) return {};
 		const models = (await this.request("chat.models", {}).catch(

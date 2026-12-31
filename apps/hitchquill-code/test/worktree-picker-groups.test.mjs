@@ -79,7 +79,7 @@ test("Codex and Claude worktrees are grouped by folder or branch prefix", () => 
 	);
 	assert.equal(
 		classifyWorktree({
-			path: "/private/tmp/claude-502/scratch/wt-permissions",
+			path: "/tmp/scratch/wt-permissions",
 			branch: "claude/stable-mac-permissions",
 		}),
 		"claude",

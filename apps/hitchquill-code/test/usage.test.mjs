@@ -939,7 +939,7 @@ test("an oversized chat does not hide other chats or present a complete monthly 
 		const startedAt = new Date().toISOString();
 		const monthId = `month:${monthKey(startedAt)}`;
 		const daemon = withPrices({
-			workspaceRoot: "/repos/automaton",
+			workspaceRoot: "/repos/atlas",
 			listSessions: async () => {
 				throw new Error("bulk session listing must not be used");
 			},

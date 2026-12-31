@@ -2614,11 +2614,19 @@ export class UsageStore implements PriceAdmin {
 			start.getTime() <= Date.now() + 86_400_000 &&
 			start.getTime() >= Date.now() - 32 * 86_400_000;
 		if (!lookback && startOk) parameters.push(start.toISOString());
-		const since = lookback
-			? `now() - interval '${lookback} days'`
-			: startOk
-				? `$${parameters.length}::timestamptz`
-				: "(date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')";
+		const sinceFor = (at: number) =>
+			lookback
+				? `now() - interval '${lookback} days'`
+				: startOk
+					? `$${at}::timestamptz`
+					: "(date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')";
+		const since = sinceFor(parameters.length);
+		// The refusals have their own parameters: the month start sent goes
+		// with them too, or the count (and the whole page) fails.
+		const denialParameters: unknown[] = userId
+			? [tenantId, userId]
+			: [tenantId];
+		if (!lookback && startOk) denialParameters.push(start.toISOString());
 		const unpriced =
 			"count(*) FILTER (WHERE price_snapshot_id IS NULL AND reported_cost_basis IS DISTINCT FROM 'table' AND NOT local_model)::text unpriced_requests";
 		const [totals, breakdown, byDay, denials] = await Promise.all([
@@ -2664,8 +2672,8 @@ export class UsageStore implements PriceAdmin {
 				`SELECT count(*)::text count FROM audit_events
 				  WHERE tenant_id=$1 AND outcome='denied'
 				    ${userId ? "AND actor_id=$2" : ""}
-				    AND occurred_at >= ${since}`,
-				userId ? [tenantId, userId] : [tenantId],
+				    AND occurred_at >= ${sinceFor(denialParameters.length)}`,
+				denialParameters,
 			),
 		]);
 		const dayRows = byDay.rows as Array<{

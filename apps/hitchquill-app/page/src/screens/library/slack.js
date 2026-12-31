@@ -6,7 +6,6 @@
 // (library.slack.setPrefs, the whole settings) and draws the answer.
 
 import { icon } from "@media/icons.mjs";
-import { policyFor, reasonFor } from "../../here.js";
 import { ModelPicker } from "../../model-picker.js";
 import { slackModels } from "./slack-models.js";
 import { whereNote } from "./slack-where.js";
@@ -432,9 +431,11 @@ export class SlackSection {
 		return [failure, note, ...this.linked()];
 	}
 
-	/** Why changes can't be made here (a browser tab), or undefined. */
+	/** Why changes can't be made here, or undefined. Slack's settings are
+	 * kept by the team server, so a browser tab changes them as the app
+	 * does: nothing here needs the computer. @returns {string | undefined} */
 	refused() {
-		return reasonFor(policyFor());
+		return undefined;
 	}
 
 	card(text) {

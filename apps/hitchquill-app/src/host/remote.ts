@@ -178,7 +178,13 @@ export const ALLOWED_REMOTELY: ReadonlySet<string> = new Set([
 	"library.setNotification",
 	"library.setAutomation",
 	"automation.defaults",
+	// Kept by the team server, with the person's own sign-in: the same from
+	// a browser tab as from the app.
+	"library.slack.confirm",
+	"library.slack.link",
+	"library.slack.setPrefs",
 	"library.slack.state",
+	"library.slack.unlink",
 	"library.startAgent",
 	"library.syncNow",
 	"library.syncStatus",

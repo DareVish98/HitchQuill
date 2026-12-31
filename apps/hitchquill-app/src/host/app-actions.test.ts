@@ -91,6 +91,39 @@ describe("the overview", () => {
 	const now = Date.parse("2026-12-30T12:00:00Z");
 	const at = (minutes: number) =>
 		new Date(now - minutes * 60_000).toISOString();
+	it("leaves out the chat asking and archived chats that wait on nobody", () => {
+		const chat = (id: string, extra = {}) => ({
+			id,
+			title: id,
+			city: "p",
+			folder: "/home/me",
+			status: "running",
+			activityAt: at(1),
+			...extra,
+		});
+		const text = overviewText(
+			{
+				cities: [
+					{ key: "p", name: "Personal", folder: "/home/me", personal: true },
+				],
+				chats: [
+					chat("asking"),
+					chat("slack-thread"),
+					chat("slack-asks", { needsAction: true, ask: "Merge it?" }),
+					chat("real"),
+				],
+				archived: ["slack-thread", "slack-asks"],
+			},
+			{ self: "asking" },
+			8,
+			now,
+		);
+		expect(text).toMatch(/Running \(1\):\n- "real"/);
+		expect(text).toContain('"slack-asks"');
+		expect(text).not.toContain('"asking"');
+		expect(text).not.toContain('"slack-thread"');
+	});
+
 	it("says what runs, waits, failed and finished, across projects", () => {
 		const text = overviewText(
 			{

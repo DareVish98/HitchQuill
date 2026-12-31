@@ -152,6 +152,25 @@ describe("chat status", () => {
 		});
 	});
 
+	it("does not call a chat running when its daemon runs nothing there", () => {
+		const at = Date.parse("2026-12-20T10:00:00.000Z");
+		const stopped = { id: "c1", isRunning: false };
+		// A run that never wrote its end, long ago: not running.
+		expect(
+			chatStatus(stopped, [], run("running"), undefined, at + 92 * 86_400_000)
+				.status,
+		).toBe("idle");
+		// One that only just started may not have reached the daemon's list yet.
+		expect(
+			chatStatus(stopped, [], run("queued"), undefined, at + 60_000).status,
+		).toBe("running");
+		// A daemon that says nothing either way is not taken as "stopped".
+		expect(
+			chatStatus(summary, [], run("running"), undefined, at + 92 * 86_400_000)
+				.status,
+		).toBe("running");
+	});
+
 	it("keeps a dismissed failure quiet until the chat fails again", () => {
 		expect(
 			chatStatus(summary, [], run("failed"), "2026-12-20T11:00:00.000Z"),

@@ -118,6 +118,10 @@ export type CloudActKind = (typeof CLOUD_ACT_KINDS)[number];
  * (`useScheduledCloud`); without one the screen says cloud tasks are not
  * available, as HitchQuill Code does.
  */
+/** How far back the runs of a cloud task with no choice on this computer
+ * are brought into chats, the first time it is seen. */
+export const UNCHOSEN_BACK_MS = 7 * 86_400_000;
+
 export interface ScheduledCloud {
 	availability(): Promise<{ ok: boolean; reason?: string }>;
 	list(more?: { id: string; limit: number }): Promise<
@@ -1416,7 +1420,8 @@ export class ScheduledService {
 				),
 				task: {
 					...row.task,
-					chatMode: choice?.chatMode ?? "none",
+					// Saved somewhere else: a new chat a run, as delivery does.
+					chatMode: choice?.chatMode ?? "new",
 					...(choice?.chatId ? { chatId: choice.chatId } : {}),
 					...(choice?.filingFolderId
 						? { filingFolderId: choice.filingFolderId }
@@ -2098,6 +2103,19 @@ export class ScheduledService {
 				return;
 			}
 			await this.tellCloudRuns(rows, chosen).catch(() => undefined);
+			// A task saved somewhere else (the browser, another computer) has
+			// no choice here: its runs come into a new chat each, as a task
+			// saved here would by default, from a week back.
+			for (const row of rows)
+				if (!Object.hasOwn(chosen, row.task.id)) {
+					const since = new Date(
+						this.now().getTime() - UNCHOSEN_BACK_MS,
+					).toISOString();
+					await store
+						.setCloudChat(row.task.id, { chatMode: "new", since })
+						.catch(() => undefined);
+					chosen[row.task.id] = { chatMode: "new", since };
+				}
 			for (const [taskId, choice] of Object.entries(chosen)) {
 				if (choice.chatMode === "none") continue;
 				const row = rows.find((entry) => entry.task.id === taskId);

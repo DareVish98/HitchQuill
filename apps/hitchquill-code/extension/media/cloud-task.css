@@ -424,6 +424,22 @@ body {
 .ct-subagent.ct-subempty .ct-subsum {
 	cursor: default;
 }
+/* A caret, as on a folded thought: it opens to the sub-agent's work. */
+.ct-subagent:not(.ct-subempty) > .ct-subsum .ct-subtitle::before {
+	content: "";
+	display: inline-block;
+	width: 0;
+	height: 0;
+	margin-right: 6px;
+	border-top: 4px solid transparent;
+	border-bottom: 4px solid transparent;
+	border-left: 5px solid currentColor;
+	vertical-align: 1px;
+	transition: transform 0.12s;
+}
+.ct-subagent[open]:not(.ct-subempty) > .ct-subsum .ct-subtitle::before {
+	transform: rotate(90deg);
+}
 .ct-subglyph {
 	color: var(--t-live);
 }

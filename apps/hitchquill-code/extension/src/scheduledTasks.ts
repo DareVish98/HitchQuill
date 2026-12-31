@@ -462,7 +462,7 @@ export class ScheduledTaskStore {
 	 * choice that did not change keeps its `since`, so runs are not skipped. */
 	async setCloudChat(
 		taskId: string,
-		choice: Omit<CloudChatChoice, "since"> | undefined,
+		choice: (Omit<CloudChatChoice, "since"> & { since?: string }) | undefined,
 	): Promise<void> {
 		await this.locked((contents) => {
 			const all = { ...(contents.cloudChats ?? {}) };
@@ -484,7 +484,9 @@ export class ScheduledTaskStore {
 					...(choice.notify && choice.notify !== "failures"
 						? { notify: choice.notify }
 						: {}),
-					since: same ? before.since : this.now().toISOString(),
+					since: same
+						? before.since
+						: new Date(choice.since ?? this.now()).toISOString(),
 				};
 			}
 			contents.cloudChats = all;

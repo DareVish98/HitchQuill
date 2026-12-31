@@ -857,6 +857,13 @@ details.new-more {
 	padding-bottom: 2px;
 }
 
+/* Archived chats scroll in their own box, about ten rows high. */
+.archived-list {
+	max-height: min(320px, 40vh);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
 /* The business Menu button and the developer menu swap on `hidden`. */
 .chats-head [hidden] {
 	display: none !important;

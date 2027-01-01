@@ -7,6 +7,10 @@ import "./account.css";
 import { accountItems, footerConnection, initials } from "@shell/shellLogic";
 import { openHitchQuillProfile } from "../context.js";
 import { element } from "../dom.js";
+import {
+	DATABRICKS_RENEWED,
+	pasteDatabricksSignIn,
+} from "./databricks-paste.js";
 import { applyThemeColours } from "./dialogs.js";
 import {
 	addNotice,
@@ -253,6 +257,20 @@ function databricksSignedIn() {
 	databricksSignedInAt = Date.now();
 }
 let askedServerModels = false;
+/** The browser's own "sign in to Databricks" notice. @type {number | undefined} */
+let browserDatabricksNotice;
+// Renewed from this tab (databricks-paste.js): the notice goes, and the next
+// lost sign-in asks again.
+globalThis.window?.addEventListener(DATABRICKS_RENEWED, () => {
+	removeNotice(browserDatabricksNotice);
+	browserDatabricksNotice = undefined;
+	askedServerModels = false;
+	databricksSignedIn();
+	addNotice("Signed in to Databricks again.", {
+		tone: "ok",
+		source: "Databricks",
+	});
+});
 /** The team server has no Databricks sign-in of this person's: the browser
  * (and cloud tasks) cannot use models. The app signs one in for it; a
  * browser tab says where that happens. */
@@ -344,10 +362,37 @@ async function browserDatabricksSignIn(needed = false) {
 	if (info.signedIn && !needed) return;
 	askedServerModels = true;
 	if (!info.available) {
-		addNotice(
-			needed || info.signedIn
-				? "Your Databricks sign-in on the server stopped working, so models can't run here. Sign in again from the HitchQuill app: Library → Sign-ins → Databricks → Sign in again. (Signing in from the browser itself needs a Databricks sign-in app set up on this server by whoever runs it.)"
-				: "Models need a Databricks sign-in on the server. Add one from the HitchQuill app: Library → Sign-ins. (Signing in from the browser itself needs a Databricks sign-in app set up on this server by whoever runs it.)",
+		removeNotice(browserDatabricksNotice);
+		// A sign-in the person has is renewed right here: Databricks opens in
+		// a new tab, and the address it ends at is pasted back.
+		if (typeof info.pasteId === "string") {
+			const signin = { id: info.pasteId, host: info.pasteHost };
+			browserDatabricksNotice = addNotice(
+				"Your Databricks sign-in stopped working, so models can't run here. Sign in again: Databricks opens in a new tab.",
+				{
+					tone: "warning",
+					source: "Databricks",
+					popup: true,
+					sticky: true,
+					actions: [
+						{
+							label: "Sign in again",
+							run: () =>
+								void pasteDatabricksSignIn(context(), signin).catch((error) =>
+									addNotice(String(error?.message ?? error), {
+										tone: "error",
+										source: "Databricks",
+										popup: true,
+									}),
+								),
+						},
+					],
+				},
+			);
+			return;
+		}
+		browserDatabricksNotice = addNotice(
+			"Models need a Databricks sign-in on the server. Add one from the HitchQuill app: Library → Sign-ins. (Signing in from the browser itself needs a Databricks sign-in app set up on this server by whoever runs it.)",
 			{ tone: "warning", source: "Databricks", popup: true, sticky: true },
 		);
 		return;

@@ -32,6 +32,12 @@ describe("browser limits", () => {
 		).toBeUndefined();
 	});
 
+	it("lets only a cloud workspace's tab sign Databricks in again itself", () => {
+		expect(LIBRARY_REFUSED.cloud).toContain("signinAgain");
+		expect(LIBRARY_REFUSED.cloud).not.toContain("signinDatabricksPaste");
+		expect(LIBRARY_REFUSED.computer).toContain("signinDatabricksPaste");
+	});
+
 	it("keeps what outlives the tab at the computer, but not in the cloud", () => {
 		for (const action of ["setConnector", "trustSkill", "signinRemove"]) {
 			expect(remoteProblem(`library.${action}`, {})).toBeTruthy();

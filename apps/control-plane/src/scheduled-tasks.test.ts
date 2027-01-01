@@ -976,6 +976,7 @@ describe("what the policy lets through", () => {
 			"/v1/scheduled-tasks/:id/run-now",
 			"/v1/scheduled-tasks/:id/runs/:runId/started",
 			"/v1/scheduled-tasks/:id/runs/:runId/cancel",
+			"/v1/scheduled-tasks/:id/runs/:runId/delivery",
 			"/v1/scheduled-tasks/:id/webhook",
 		]) {
 			expect(isUserMutationRoute(route), route).toBe(true);
@@ -993,6 +994,7 @@ describe("what the policy lets through", () => {
 			["GET", `/v1/scheduled-tasks/${id}/runs?limit=5`],
 			["POST", `/v1/scheduled-tasks/${id}/runs/${id}/started`],
 			["POST", `/v1/scheduled-tasks/${id}/runs/${id}/cancel`],
+			["POST", `/v1/scheduled-tasks/${id}/runs/${id}/delivery`],
 			["POST", `/v1/scheduled-tasks/${id}/webhook`],
 			["DELETE", `/v1/scheduled-tasks/${id}/webhook`],
 		];
@@ -1238,6 +1240,83 @@ describe("stopping a run", () => {
 			(await h.call("GET", "/v1/scheduled-tasks/waiting", "alice")).json()
 				.waiting,
 		).toEqual([]);
+	});
+});
+
+describe("bringing a run's result into a chat", () => {
+	it("lets one place claim it, keeps the chat it went to, and shows it to every place", async () => {
+		const h = harness();
+		const task = await create(h, "alice", { schedule: HOURLY });
+		h.at("2026-03-07T16:00:05.000Z");
+		await h.app.dispatchScheduledTasks(h.now());
+		const [run] = await runsOf(h, task.id);
+		const url = `/v1/scheduled-tasks/${task.id}/runs/${run?.id}/delivery`;
+		const say = (user: string, payload: unknown) =>
+			h.call("POST", url, user, payload);
+		// Someone else's run is not found.
+		expect((await say("bob", { place: "computer-1" })).statusCode).toBe(404);
+		expect((await say("alice", { place: "bad place!" })).statusCode).toBe(400);
+		const first = await say("alice", { place: "computer-1" });
+		expect(first.statusCode).toBe(200);
+		expect(first.json().claimed).toBe(true);
+		// The same place may claim again; another place may not.
+		expect((await say("alice", { place: "computer-1" })).json().claimed).toBe(
+			true,
+		);
+		expect((await say("alice", { place: "cloud" })).json().claimed).toBe(false);
+		const delivered = await say("alice", {
+			place: "computer-1",
+			sessionId: "session-atlas",
+		});
+		expect(delivered.json()).toMatchObject({
+			claimed: true,
+			run: { deliveredSessionId: "session-atlas" },
+		});
+		// Once delivered, nobody claims it again, the chat is kept, and every
+		// place's list says where it went.
+		h.advance(60 * 60_000);
+		expect((await say("alice", { place: "cloud" })).json().claimed).toBe(false);
+		expect(
+			(
+				await say("alice", { place: "cloud", sessionId: "session-other" })
+			).json().run.deliveredSessionId,
+		).toBe("session-atlas");
+		const listed = (await runsOf(h, task.id)).find(
+			(entry) => entry.id === run?.id,
+		) as unknown as { deliveredSessionId: string | null };
+		expect(listed.deliveredSessionId).toBe("session-atlas");
+	});
+
+	it("frees a released claim, and lets a stale claim with no chat be taken over", async () => {
+		const h = harness();
+		const task = await create(h, "alice", { schedule: HOURLY });
+		h.at("2026-03-07T16:00:05.000Z");
+		await h.app.dispatchScheduledTasks(h.now());
+		const [run] = await runsOf(h, task.id);
+		const url = `/v1/scheduled-tasks/${task.id}/runs/${run?.id}/delivery`;
+		const claim = async (place: string, extra: object = {}) =>
+			(await h.call("POST", url, "alice", { place, ...extra })).json();
+		expect((await claim("computer-1")).claimed).toBe(true);
+		// Only the holder releases it.
+		await claim("cloud", { release: true });
+		expect((await claim("cloud")).claimed).toBe(false);
+		await claim("computer-1", { release: true });
+		expect((await claim("cloud")).claimed).toBe(true);
+		// The cloud stopped before it made the chat: a while later, another
+		// place takes the claim over.
+		h.advance(5 * 60_000);
+		expect((await claim("computer-1")).claimed).toBe(false);
+		h.advance(6 * 60_000);
+		expect((await claim("computer-1")).claimed).toBe(true);
+		expect(
+			(
+				await h.call("POST", url, "alice", {
+					place: "computer-1",
+					sessionId: "session-atlas",
+					release: true,
+				})
+			).statusCode,
+		).toBe(400);
 	});
 });
 

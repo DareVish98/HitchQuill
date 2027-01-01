@@ -19,6 +19,9 @@ export const RUN_HISTORY_MS = 90 * 24 * 60 * 60_000;
 /** A row that says it is starting is not offered to the app until it has been
  * at it this long (the instance that claimed it has probably died). */
 export const STARTING_GRACE_MS = 10 * 60_000;
+/** How long a place's claim to bring a run's result into a chat holds before
+ * another place may take it over, when no chat was recorded for it. */
+export const DELIVERY_CLAIM_MS = 10 * 60_000;
 /** At most this many missed moments are written down after an outage. */
 const MAX_RECORDED_MISSES = 10;
 
@@ -236,6 +239,21 @@ export type ScheduledRun = {
 	mergeRequest: string | null;
 	/** Where a Slack-asked run answers, and who asked. */
 	slack: SlackRunContext | null;
+	/** The chat its result was brought into, once one place did. */
+	deliveredSessionId?: string | null;
+};
+
+/** What a place says about bringing a run's result into a chat: it is about
+ * to (claim), it did (delivered, with the chat), or it could not (release). */
+export type RunDelivery =
+	| { kind: "claim"; place: string }
+	| { kind: "delivered"; place: string; sessionId: string }
+	| { kind: "release"; place: string };
+
+export type RunDeliveryResult = {
+	/** True when this place holds the delivery (or recorded its chat). */
+	claimed: boolean;
+	run: ScheduledRun;
 };
 
 /** What a Slack request starts. */
@@ -468,6 +486,19 @@ export interface ScheduledTaskStore {
 		runRowId: string,
 		now: Date,
 	): Promise<boolean>;
+	/** One delivery of a run's result across every place: the first place to
+	 * claim it holds it (the same place may claim again), a claim with no chat
+	 * older than DELIVERY_CLAIM_MS may be taken over, the first chat recorded
+	 * is kept, and a place releases a claim it could not deliver. Undefined
+	 * when the run is not the owner's. */
+	deliverRun(
+		tenantId: string,
+		userId: string,
+		taskId: string,
+		runRowId: string,
+		delivery: RunDelivery,
+		now: Date,
+	): Promise<RunDeliveryResult | undefined>;
 }
 
 // ---- Schedule maths shared by both stores ----------------------------------
@@ -535,7 +566,7 @@ const TASK_COLUMNS = `tenant_id,id,owner_user_id,name,prompt,repository,base_ref
   owner_seen_at,created_at,updated_at,version,bundle_id,empty_workspace,effort,
   spend_cap_usd,webhook_filter,webhook_token_hash,paused_reason,on_demand,slack_ask`;
 const RUN_COLUMNS =
-	"id,task_id,slot,status,reason,run_id,created_at,updated_at,trigger,trigger_context,outcome,cost_micros,retry_at,merge_request,slack_context";
+	"id,task_id,slot,status,reason,run_id,created_at,updated_at,trigger,trigger_context,outcome,cost_micros,retry_at,merge_request,slack_context,delivered_session_id";
 /** The task's columns, each prefixed with a table alias. */
 const prefixed = (columns: string, alias: string) =>
 	columns
@@ -627,6 +658,7 @@ function runOf(row: Record<string, unknown>): ScheduledRun {
 		retryAt: row.retry_at ? iso(row.retry_at) : null,
 		mergeRequest: nullableString(row.merge_request),
 		slack: slackContextOf(row.slack_context),
+		deliveredSessionId: nullableString(row.delivered_session_id),
 	};
 }
 
@@ -1693,6 +1725,51 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 		);
 		return Boolean(done.rowCount);
 	}
+
+	async deliverRun(
+		tenantId: string,
+		userId: string,
+		taskId: string,
+		runRowId: string,
+		delivery: RunDelivery,
+		now: Date,
+	): Promise<RunDeliveryResult | undefined> {
+		const owned = `r.tenant_id=$1 AND r.id=$3 AND r.task_id=$4
+		    AND EXISTS (SELECT 1 FROM scheduled_tasks t
+		                 WHERE t.tenant_id=r.tenant_id AND t.id=r.task_id
+		                   AND t.owner_user_id=$2 AND t.deleted_at IS NULL)`;
+		const base = [tenantId, userId, runRowId, taskId, delivery.place];
+		const changed =
+			delivery.kind === "claim"
+				? await this.pool.query(
+						`UPDATE scheduled_task_runs r SET delivered_by=$5,delivered_at=$6
+						  WHERE ${owned} AND r.delivered_session_id IS NULL
+						    AND (r.delivered_by IS NULL OR r.delivered_by=$5
+						         OR r.delivered_at < $6::timestamptz - $7 * interval '1 millisecond')
+						  RETURNING ${prefixed(RUN_COLUMNS, "r")}`,
+						[...base, now, DELIVERY_CLAIM_MS],
+					)
+				: delivery.kind === "delivered"
+					? await this.pool.query(
+							`UPDATE scheduled_task_runs r
+							    SET delivered_by=$5,delivered_at=$6,delivered_session_id=$7
+							  WHERE ${owned}
+							    AND (r.delivered_session_id IS NULL OR r.delivered_session_id=$7)
+							  RETURNING ${prefixed(RUN_COLUMNS, "r")}`,
+							[...base, now, delivery.sessionId],
+						)
+					: await this.pool.query(
+							`UPDATE scheduled_task_runs r SET delivered_by=NULL,delivered_at=NULL
+							  WHERE ${owned} AND r.delivered_by=$5
+							    AND r.delivered_session_id IS NULL
+							  RETURNING ${prefixed(RUN_COLUMNS, "r")}`,
+							base,
+						);
+		const row = changed.rows[0];
+		if (row) return { claimed: delivery.kind !== "release", run: runOf(row) };
+		const run = await this.getRun(tenantId, userId, taskId, runRowId);
+		return run ? { claimed: false, run } : undefined;
+	}
 }
 
 function arrayOfStrings(value: unknown): string[] {
@@ -1748,6 +1825,8 @@ type MemoryRun = ScheduledRun & {
 	tenantId: string;
 	requestKey?: string;
 	slackRepliedAt?: string;
+	deliveredBy?: string | null;
+	deliveredAt?: string | null;
 };
 
 export class InMemoryScheduledTasks implements ScheduledTaskStore {
@@ -1802,10 +1881,13 @@ export class InMemoryScheduledTasks implements ScheduledTaskStore {
 		tenantId: _tenant,
 		requestKey: _key,
 		slackRepliedAt: _replied,
+		deliveredBy: _by,
+		deliveredAt: _at,
 		...run
 	}: MemoryRun): ScheduledRun {
 		return {
 			...run,
+			deliveredSessionId: run.deliveredSessionId ?? null,
 			slack: run.slack
 				? { ...run.slack, askedBy: { ...run.slack.askedBy } }
 				: null,
@@ -2523,5 +2605,38 @@ export class InMemoryScheduledTasks implements ScheduledTaskStore {
 		if (!run || run.slackRepliedAt) return false;
 		run.slackRepliedAt = now.toISOString();
 		return true;
+	}
+
+	async deliverRun(
+		tenantId: string,
+		userId: string,
+		taskId: string,
+		runRowId: string,
+		delivery: RunDelivery,
+		now: Date,
+	): Promise<RunDeliveryResult | undefined> {
+		const run = this.ownRun(tenantId, userId, taskId, runRowId);
+		if (!run) return undefined;
+		const session = run.deliveredSessionId ?? null;
+		let claimed = false;
+		if (delivery.kind === "claim") {
+			const stale =
+				!!run.deliveredAt &&
+				Date.parse(run.deliveredAt) < now.getTime() - DELIVERY_CLAIM_MS;
+			claimed =
+				session === null &&
+				(!run.deliveredBy || run.deliveredBy === delivery.place || stale);
+		} else if (delivery.kind === "delivered") {
+			claimed = session === null || session === delivery.sessionId;
+			if (claimed) run.deliveredSessionId = delivery.sessionId;
+		} else if (run.deliveredBy === delivery.place && session === null) {
+			run.deliveredBy = null;
+			run.deliveredAt = null;
+		}
+		if (claimed) {
+			run.deliveredBy = delivery.place;
+			run.deliveredAt = now.toISOString();
+		}
+		return { claimed, run: this.plainRun(run) };
 	}
 }

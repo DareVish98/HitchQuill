@@ -649,6 +649,66 @@ suite("scheduled tasks in PostgreSQL", () => {
 			pausedReason: "away",
 		});
 	});
+
+	it("brings a run's result into one chat across places", async () => {
+		const t0 = iso("2026-02-02T00:00:00Z");
+		const task = await store.create(tenant, owner("deliver"), fields(), t0);
+		const { run } = await store.runNow(tenant, owner("deliver"), task.id, t0);
+		const say = (
+			delivery: Parameters<typeof store.deliverRun>[4],
+			at = t0,
+			userId = "deliver",
+		) => store.deliverRun(tenant, userId, task.id, run.id, delivery, at);
+		expect(
+			await say({ kind: "claim", place: "computer-1" }, t0, "other"),
+		).toBeUndefined();
+		expect((await say({ kind: "claim", place: "computer-1" }))?.claimed).toBe(
+			true,
+		);
+		expect((await say({ kind: "claim", place: "computer-1" }))?.claimed).toBe(
+			true,
+		);
+		expect((await say({ kind: "claim", place: "cloud" }))?.claimed).toBe(false);
+		await say({ kind: "release", place: "cloud" });
+		expect((await say({ kind: "claim", place: "cloud" }))?.claimed).toBe(false);
+		// A claim with no chat that is old enough is taken over.
+		const later = new Date(t0.getTime() + 11 * 60_000);
+		expect((await say({ kind: "claim", place: "cloud" }, later))?.claimed).toBe(
+			true,
+		);
+		await say({ kind: "release", place: "cloud" }, later);
+		expect(
+			(await say({ kind: "claim", place: "computer-1" }, later))?.claimed,
+		).toBe(true);
+		const done = await say(
+			{ kind: "delivered", place: "computer-1", sessionId: "session-atlas" },
+			later,
+		);
+		expect(done).toMatchObject({
+			claimed: true,
+			run: { deliveredSessionId: "session-atlas" },
+		});
+		expect(
+			(
+				await say(
+					{ kind: "delivered", place: "cloud", sessionId: "session-other" },
+					later,
+				)
+			)?.run.deliveredSessionId,
+		).toBe("session-atlas");
+		expect(
+			(
+				await say(
+					{ kind: "claim", place: "cloud" },
+					iso("2026-03-01T00:00:00Z"),
+				)
+			)?.claimed,
+		).toBe(false);
+		expect(
+			(await store.listRuns(tenant, "deliver", task.id, 10))?.[0]
+				?.deliveredSessionId,
+		).toBe("session-atlas");
+	});
 });
 
 // ---- The whole thing: HTTP, scheduler, two instances, real database --------

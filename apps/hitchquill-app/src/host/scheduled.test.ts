@@ -772,6 +772,106 @@ describe("cloud tasks, with a server", () => {
 		expect(shown.last?.sessionId).toBeTruthy();
 		expect(shown.last?.sessionId).toBe(delivered[0]?.sessionId);
 	});
+
+	/** One server's record of who brings each run in, shared by places. */
+	function sharedServer() {
+		const claims = new Map<
+			string,
+			{ place: string | null; sessionId: string | null }
+		>();
+		const calls: string[] = [];
+		const base = cloud();
+		const runsOf = async () => {
+			const rows = await base.list();
+			return rows.map((row) => ({
+				...row,
+				runs: row.runs.map((run) => {
+					const sessionId = claims.get(run.id)?.sessionId;
+					return sessionId ? { ...run, sessionId } : run;
+				}),
+			}));
+		};
+		const server: ScheduledCloud = {
+			...base,
+			list: runsOf,
+			claimDelivery: async (_task, run, place) => {
+				calls.push(`claim ${place}`);
+				const held = claims.get(run.id);
+				if (held?.sessionId || (held?.place && held.place !== place))
+					return false;
+				claims.set(run.id, { place, sessionId: null });
+				return true;
+			},
+			deliveredTo: async (_task, run, sessionId, place) => {
+				calls.push(`delivered ${place}`);
+				claims.set(run.id, { place, sessionId });
+			},
+			releaseDelivery: async (_task, run, place) => {
+				calls.push(`release ${place}`);
+				if (claims.get(run.id)?.place === place) claims.delete(run.id);
+			},
+		};
+		return { server, claims, calls };
+	}
+
+	function placeService(server: ScheduledCloud, where: "computer" | "cloud") {
+		const here: HostContext =
+			where === "cloud"
+				? { ...context, cloud: {} as never }
+				: {
+						...context,
+						settings: {
+							get: <T>(key: string) =>
+								(key === "computerId" ? "computer-1" : undefined) as T,
+							set: async () => {},
+						},
+					};
+		return new ScheduledService(here, {
+			storePath: join(dir, where, "scheduled-tasks.json"),
+			everyMs: 0,
+			cloud: () => server,
+		});
+	}
+
+	it("brings a run in once across places, and every place opens its chat", async () => {
+		const { server, calls } = sharedServer();
+		const computer = placeService(server, "computer");
+		const workspace = placeService(server, "cloud");
+		await computer.deliverCloudResults();
+		await workspace.deliverCloudResults();
+		await computer.deliverCloudResults();
+		const delivered = client.prompts.filter((prompt) =>
+			String(prompt.prompt).startsWith("[Scheduled task result]"),
+		);
+		expect(delivered).toHaveLength(1);
+		expect(calls).toEqual(["claim computer-1", "delivered computer-1"]);
+		for (const place of [computer, workspace]) {
+			const shown = (await place.snapshot()).tasks[0] as {
+				last?: { sessionId?: string };
+			};
+			expect(shown.last?.sessionId).toBe(delivered[0]?.sessionId);
+		}
+	});
+
+	it("leaves a run another place holds, and brings it in once that place gives it back", async () => {
+		const { server, claims } = sharedServer();
+		claims.set("cr-1", { place: "cloud", sessionId: null });
+		const computer = placeService(server, "computer");
+		await computer.deliverCloudResults();
+		const results = () =>
+			client.prompts.filter((prompt) =>
+				String(prompt.prompt).startsWith("[Scheduled task result]"),
+			);
+		expect(results()).toHaveLength(0);
+		// The workspace could not bring it in and released it.
+		claims.delete("cr-1");
+		await computer.deliverCloudResults();
+		expect(results()).toHaveLength(1);
+		expect(claims.get("cr-1")).toEqual({
+			place: "computer-1",
+			sessionId: results()[0]?.sessionId,
+		});
+	});
 });
 
 describe("a task page's run history", () => {

@@ -386,6 +386,9 @@ export type CloudScheduledRun = {
 	mergeRequest?: string | null;
 	/** Who asked for it in Slack (their Slack display name). */
 	askedBy?: string | null;
+	/** The chat its result was brought into, by whichever place did (absent
+	 * from a server that predates it). */
+	deliveredSessionId?: string | null;
 	/** How the run's cloud task is doing. `branch` is the branch it works on,
 	 * which is on the remote only when `changed` (or while it runs, once it has
 	 * saved something). What the agent said is in the task's activity log. */
@@ -878,6 +881,22 @@ export class HitchQuillAgent {
 				{ method: "POST", body: "{}" },
 			)
 		).run;
+	}
+
+	/** Brings a run's result into a chat once across every place: claims it
+	 * for `place`, records the chat it went to (`sessionId`), or releases a
+	 * claim that could not be delivered (`release`). `claimed` is false when
+	 * another place holds it or it was already delivered. A server that
+	 * predates it answers 404. */
+	async scheduledRunDelivery(
+		taskId: string,
+		runId: string,
+		body: { place: string; sessionId?: string; release?: boolean },
+	): Promise<{ claimed: boolean; run: CloudScheduledRun }> {
+		return this.json<{ claimed: boolean; run: CloudScheduledRun }>(
+			`/v1/scheduled-tasks/${encodeURIComponent(taskId)}/runs/${encodeURIComponent(runId)}/delivery`,
+			{ method: "POST", body: JSON.stringify(body) },
+		);
 	}
 
 	/** Makes the task's webhook, or replaces it (the old URL stops working).

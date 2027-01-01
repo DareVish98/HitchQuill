@@ -85,6 +85,24 @@ describe("chats that archive themselves", () => {
 			archivedNow(record, [chat("still", 2, "mine")], auto, now).changed,
 		).toBe(false);
 	});
+
+	it("keeps a chat archived when it is only opened, not added to", () => {
+		// Opening it wrote the session (updatedAt is now), but its last
+		// message is older than the archive mark.
+		const opened = { ...chat("opened", 0, "mine"), activityAt: ago(5) };
+		const { record, changed } = archivedNow(
+			{ opened: ago(3) },
+			[opened],
+			auto,
+			now,
+		);
+		expect(changed).toBe(false);
+		expect(Object.keys(record)).toEqual(["opened"]);
+		const answered = { ...opened, activityAt: ago(1) };
+		expect(
+			Object.keys(archivedNow(record, [answered], auto, now).record),
+		).toEqual([]);
+	});
 });
 
 describe("filing a chat from Slack", () => {

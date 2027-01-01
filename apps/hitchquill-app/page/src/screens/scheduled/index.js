@@ -994,22 +994,23 @@ class ScheduledScreen {
 															: null,
 													)
 												: undefined,
-											actions:
-												run.cloudTaskId && line.sessionId
-													? [
-															button(
-																"Open chat",
-																() => this.openChat(line.sessionId, task),
-																{
-																	kind: "t-ghost",
-																	iconName: "chat",
-																	key: `${rowKey}:chat`,
-																	title:
-																		"The chat this run's result was brought into",
-																},
-															),
-														]
-													: undefined,
+											// Every run whose result went to a chat offers it, in
+											// every place: the chat syncs by the same id.
+											actions: line.sessionId
+												? [
+														button(
+															"Open chat",
+															() => this.openChat(line.sessionId, task),
+															{
+																kind: "t-ghost",
+																iconName: "chat",
+																key: `${rowKey}:chat`,
+																title:
+																	"The chat this run's result was brought into",
+															},
+														),
+													]
+												: undefined,
 											meta: [
 												chip(word, tone),
 												open

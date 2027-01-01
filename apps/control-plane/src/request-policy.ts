@@ -112,6 +112,7 @@ const USER_MUTATION_ROUTES = new Set([
 	"/v1/scheduled-tasks/:id/run-now",
 	"/v1/scheduled-tasks/:id/runs/:runId/started",
 	"/v1/scheduled-tasks/:id/runs/:runId/cancel",
+	"/v1/scheduled-tasks/:id/runs/:runId/delivery",
 	"/v1/scheduled-tasks/:id/webhook",
 ]);
 

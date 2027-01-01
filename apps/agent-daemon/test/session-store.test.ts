@@ -151,6 +151,21 @@ describe("durable session store", () => {
 		expect(await store.listSummaries()).toHaveLength(2);
 	});
 
+	it("lists when something last happened, apart from other writes", async () => {
+		// Opening or renaming a chat writes it; only a message or a run
+		// starting or ending is activity (an archived chat stays archived).
+		const { store } = await temporaryStore("hitchquill-summary-activity-");
+		await store.beginRun("chat", "run-1", "Hello");
+		await store.updateRun("chat", "run-1", "completed");
+		const before = (await store.listSummaries())[0];
+		expect(before?.activityAt).toBeTruthy();
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		await store.rename("chat", "Renamed");
+		const after = (await store.listSummaries())[0];
+		expect(after?.updatedAt > (before?.updatedAt ?? "")).toBe(true);
+		expect(after?.activityAt).toBe(before?.activityAt);
+	});
+
 	it("lists each chat's parent in the lightweight list", async () => {
 		// The sidebar loads only the newest chats in full; an older fork or
 		// orchestration step is filed under its parent from this list.

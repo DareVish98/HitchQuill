@@ -140,6 +140,11 @@ type ManifestEntry = {
 	title: string;
 	createdAt: string;
 	updatedAt: string;
+	/** When something last happened in it: its newest message or a run
+	 * starting or ending. Not bumped by writes that change nothing in the
+	 * conversation (opening it, settling a status), so an archived chat
+	 * stays archived until something new happens. */
+	activityAt?: string;
 	isRunning?: boolean;
 	parentSessionId?: string;
 	rootSessionId: string;
@@ -397,12 +402,30 @@ function defaultSession(id: string, now: string): Session {
 	};
 }
 
+/** The newest message or run start or end of a session (ISO), else its
+ * creation time. */
+export function sessionActivityAt(
+	session: Pick<Session, "createdAt" | "messages" | "runs">,
+): string {
+	let latest = session.createdAt;
+	const consider = (at: string | undefined) => {
+		if (at && at > latest) latest = at;
+	};
+	consider(session.messages.at(-1)?.createdAt);
+	for (const run of session.runs) {
+		consider(run.startedAt);
+		consider(run.completedAt);
+	}
+	return latest;
+}
+
 function manifestEntryFor(session: Session): ManifestEntry {
 	return {
 		id: session.id,
 		title: session.title,
 		createdAt: session.createdAt,
 		updatedAt: session.updatedAt,
+		activityAt: sessionActivityAt(session),
 		isRunning: session.runs.some((run) =>
 			["queued", "running", "waiting_approval", "waiting_input"].includes(
 				run.status,
@@ -859,6 +882,7 @@ export class SessionStore {
 			title: string;
 			createdAt: string;
 			updatedAt: string;
+			activityAt?: string;
 			isRunning: boolean;
 			parentSessionId?: string;
 			sideChat?: boolean;
@@ -901,6 +925,7 @@ export class SessionStore {
 						title,
 						createdAt,
 						updatedAt,
+						activityAt,
 						isRunning,
 						parentSessionId,
 						sideChat,
@@ -909,6 +934,7 @@ export class SessionStore {
 						title,
 						createdAt,
 						updatedAt,
+						...(activityAt ? { activityAt } : {}),
 						isRunning: isRunning ?? false,
 						...(parentSessionId ? { parentSessionId } : {}),
 						...(sideChat ? { sideChat } : {}),

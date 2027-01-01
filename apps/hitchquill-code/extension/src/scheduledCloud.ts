@@ -123,6 +123,10 @@ function toRun(taskId: string, run: CloudScheduledRun): ScheduledRun {
 		...(reason ? { reason } : {}),
 		...(result ? { result } : {}),
 		...(run.runId ? { cloudTaskId: run.runId } : {}),
+		// The chat its result went to, brought in by whichever place did.
+		...(typeof run.deliveredSessionId === "string" && run.deliveredSessionId
+			? { sessionId: run.deliveredSessionId }
+			: {}),
 		...(run.remote?.mergeRequestUrl
 			? { mergeRequestUrl: run.remote.mergeRequestUrl }
 			: {}),
@@ -496,6 +500,53 @@ export class CloudScheduleClient implements CloudSchedules {
 
 	async cancelRun(task: ScheduledTask, runId: string): Promise<void> {
 		await (await this.require()).cancelScheduledRun(task.id, runId);
+	}
+
+	/** Claims bringing a run's result into a chat for `place`, on the server,
+	 * so every place the person is signed in to brings it in once: true when
+	 * this place may, false when another has or did. Undefined when the server
+	 * does not keep claims (it predates them): the caller decides alone. */
+	async claimDelivery(
+		task: ScheduledTask,
+		run: ScheduledRun,
+		place: string,
+	): Promise<boolean | undefined> {
+		return (await this.delivery(task, run, { place }))?.claimed;
+	}
+
+	/** Records the chat a run's result was brought into. */
+	async deliveredTo(
+		task: ScheduledTask,
+		run: ScheduledRun,
+		sessionId: string,
+		place: string,
+	): Promise<void> {
+		await this.delivery(task, run, { place, sessionId });
+	}
+
+	/** Gives up a claim whose result could not be brought in. */
+	async releaseDelivery(
+		task: ScheduledTask,
+		run: ScheduledRun,
+		place: string,
+	): Promise<void> {
+		await this.delivery(task, run, { place, release: true });
+	}
+
+	private async delivery(
+		task: ScheduledTask,
+		run: ScheduledRun,
+		body: { place: string; sessionId?: string; release?: boolean },
+	): Promise<{ claimed: boolean } | undefined> {
+		const agent = await this.require();
+		if (typeof agent.scheduledRunDelivery !== "function") return undefined;
+		try {
+			return await agent.scheduledRunDelivery(task.id, run.id, body);
+		} catch (error) {
+			if ((error as { status?: unknown } | undefined)?.status === 404)
+				return undefined;
+			throw error;
+		}
 	}
 
 	async setWebhook(

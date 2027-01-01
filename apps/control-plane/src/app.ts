@@ -878,6 +878,8 @@ const scheduledRunView = (run: ScheduledRun) => ({
 	/** The merge request it was asked about, and who asked in Slack. */
 	mergeRequest: run.mergeRequest,
 	askedBy: run.slack?.askedBy.name || null,
+	/** The chat its result was brought into, by whichever place did. */
+	deliveredSessionId: run.deliveredSessionId ?? null,
 });
 
 /** What a worker pod may put in a run event. Everything else in the run's
@@ -5188,6 +5190,57 @@ export function createApp(
 				return reply.code(409).send({ error: cancelled.error });
 			await audit(owned.id);
 			return reply.code(202).send({ run: scheduledRunView(run) });
+		},
+	);
+	// Bringing a run's result into a chat, once across every place the person
+	// is signed in to (the app on each computer, the cloud workspace): a place
+	// claims it first, says which chat it went to, or releases it when it
+	// could not bring it in. The first claim wins; see deliverRun.
+	app.post(
+		"/v1/scheduled-tasks/:id/runs/:runId/delivery",
+		async (request, reply) => {
+			const context = requiredAuth(requestAuth, request);
+			const refusal = scheduledRefusal(context);
+			if (refusal || !scheduledTasks)
+				return reply.code(refusal?.code ?? 503).send({ error: refusal?.error });
+			const params = z
+				.object({ id: z.string().uuid(), runId: z.string().uuid() })
+				.safeParse(request.params);
+			if (!params.success)
+				return reply.code(404).send({ error: "run not found" });
+			const parsed = z
+				.object({
+					place: z
+						.string()
+						.min(1)
+						.max(200)
+						.regex(/^[A-Za-z0-9._:-]+$/),
+					sessionId: z
+						.string()
+						.min(1)
+						.max(200)
+						.regex(/^[A-Za-z0-9._:-]+$/)
+						.optional(),
+					release: z.boolean().optional(),
+				})
+				.safeParse(request.body);
+			if (!parsed.success || (parsed.data.sessionId && parsed.data.release))
+				return reply.code(400).send({ error: "invalid delivery" });
+			const { place, sessionId, release } = parsed.data;
+			const done = await scheduledTasks.deliverRun(
+				context.tenantId,
+				context.userId,
+				params.data.id,
+				params.data.runId,
+				sessionId
+					? { kind: "delivered", place, sessionId }
+					: release
+						? { kind: "release", place }
+						: { kind: "claim", place },
+				now(),
+			);
+			if (!done) return reply.code(404).send({ error: "run not found" });
+			return { claimed: done.claimed, run: scheduledRunView(done.run) };
 		},
 	);
 	app.post("/v1/scheduled-tasks/:id/webhook", async (request, reply) => {

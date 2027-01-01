@@ -345,7 +345,9 @@ async function browserDatabricksSignIn(needed = false) {
 	askedServerModels = true;
 	if (!info.available) {
 		addNotice(
-			"Models need a Databricks sign-in, and this server can't offer one yet. Ask whoever runs it to turn on Databricks sign-in.",
+			needed || info.signedIn
+				? "Your Databricks sign-in on the server stopped working, so models can't run here. Sign in again from the HitchQuill app: Library → Sign-ins → Databricks → Sign in again. (Signing in from the browser itself needs a Databricks sign-in app set up on this server by whoever runs it.)"
+				: "Models need a Databricks sign-in on the server. Add one from the HitchQuill app: Library → Sign-ins. (Signing in from the browser itself needs a Databricks sign-in app set up on this server by whoever runs it.)",
 			{ tone: "warning", source: "Databricks", popup: true, sticky: true },
 		);
 		return;

@@ -213,7 +213,10 @@ export type SummaryLike = {
 	updatedAt?: string;
 	/** Its newest message or run start or end (the daemon's list). */
 	activityAt?: string;
+	/** Its saved runs include one that has not finished. */
 	isRunning?: boolean;
+	/** The daemon is running a turn of it now (newer daemons). */
+	runningHere?: boolean;
 	parentSessionId?: string;
 	sideChat?: boolean;
 };
@@ -454,11 +457,15 @@ export function chatStatus(
 		// A run that never wrote its end (the app quit, the daemon died) says
 		// "running" for ever. When the daemon says nothing runs in this chat
 		// and the run has not moved for a while, it is not running.
+		// A run copied from another place mid-turn is saved as unfinished here
+		// too, so "saved as running" is not enough: what counts is the daemon
+		// running it (newer daemons say; older ones only have the saved runs).
 		const quiet = now - Date.parse(latest?.updatedAt ?? "") > STALE_RUN_MS;
-		if (summary.isRunning === false && quiet) return { status: "idle" };
+		const here = summary.runningHere ?? summary.isRunning;
+		if (here === false && quiet) return { status: "idle" };
 		return { status: "running" };
 	}
-	if (summary.isRunning) return { status: "running" };
+	if (summary.runningHere ?? summary.isRunning) return { status: "running" };
 	if (status === "failed") {
 		const dismissed =
 			dismissedAt !== undefined &&

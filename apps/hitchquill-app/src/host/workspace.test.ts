@@ -171,6 +171,33 @@ describe("chat status", () => {
 		).toBe("running");
 	});
 
+	it("does not call a copied chat running when its daemon is not running it", () => {
+		const at = Date.parse("2026-12-20T10:00:00.000Z");
+		// Saved as running (copied mid-turn from another place), run nowhere here.
+		const copied = { id: "c1", isRunning: true, runningHere: false };
+		expect(
+			chatStatus(copied, [], run("running"), undefined, at + 3_600_000).status,
+		).toBe("idle");
+		expect(
+			chatStatus(copied, [], run("completed"), undefined, at + 3_600_000)
+				.status,
+		).toBe("completed");
+		// Still moving: the other place may be in the middle of it.
+		expect(
+			chatStatus(copied, [], run("running"), undefined, at + 60_000).status,
+		).toBe("running");
+		// Running here: running, however long the run has been quiet.
+		expect(
+			chatStatus(
+				{ id: "c1", isRunning: true, runningHere: true },
+				[],
+				run("running"),
+				undefined,
+				at + 3_600_000,
+			).status,
+		).toBe("running");
+	});
+
 	it("keeps a dismissed failure quiet until the chat fails again", () => {
 		expect(
 			chatStatus(summary, [], run("failed"), "2026-12-20T11:00:00.000Z"),

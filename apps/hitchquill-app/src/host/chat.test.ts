@@ -290,6 +290,75 @@ describe("openPayload", () => {
 		expect(payload.queue).toHaveLength(1);
 	});
 
+	it("shows a run copied mid-turn from another place as stopped", () => {
+		const copied = {
+			...session,
+			runs: [
+				session.runs[0],
+				{
+					id: "r2",
+					status: "running",
+					startedAt: "2026-12-01T10:30:00.000Z",
+					updatedAt: "2026-12-01T10:31:00.000Z",
+				},
+			],
+		};
+		const later = Date.parse("2026-12-01T12:00:00.000Z");
+		const payload = openPayload(copied as never, [], {
+			running: false,
+			now: later,
+		});
+		expect(payload.activeRunId).toBeUndefined();
+		expect(payload.lastStatus).toBe("interrupted");
+		expect(payload.runs.map((run) => run.status)).toEqual([
+			"completed",
+			"interrupted",
+		]);
+		// Its half-written reply is what there is of it: shown.
+		expect(payload.messages.map((message) => message.id)).toEqual([
+			"m1",
+			"m3",
+			"m4",
+		]);
+		// Still moving, or running here: it is going.
+		const soon = Date.parse("2026-12-01T10:35:00.000Z");
+		expect(
+			openPayload(copied as never, [], { running: false, now: soon })
+				.activeRunId,
+		).toBe("r2");
+		expect(
+			openPayload(copied as never, [], { running: true, now: later })
+				.activeRunId,
+		).toBe("r2");
+	});
+
+	it("shows a sub-agent another place ran, that stopped moving, as stopped", () => {
+		const later = Date.parse("2026-12-01T12:00:00.000Z");
+		const runs = [
+			{
+				id: "a1",
+				sessionId: "s1",
+				objective: "Elsewhere",
+				status: "running",
+				updatedAt: "2026-12-01T10:31:00.000Z",
+			},
+			{
+				id: "a2",
+				sessionId: "s1",
+				objective: "Here",
+				status: "running",
+				updatedAt: "2026-12-01T10:31:00.000Z",
+			},
+		];
+		const tasks = openPayload(session as never, runs, {
+			synced: new Set(["a1"]),
+			now: later,
+		}).tasks;
+		expect(tasks[0]).toMatchObject({ status: "failed", interrupted: true });
+		// This daemon's own sub-agent: it knows how that one stands.
+		expect(tasks[1]).toMatchObject({ status: "started" });
+	});
+
 	it("keeps one divider per real compaction", () => {
 		expect(openPayload(session as never).compactions).toEqual([
 			{ createdAt: "2026-12-01T10:20:00.000Z", afterTokens: 4000 },

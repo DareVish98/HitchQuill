@@ -1094,6 +1094,17 @@ export class AgentServer {
 	private readonly projectId: string;
 	private readonly runIdentities = new Map<string, RunIdentity>();
 	private readonly startingSessions = new Set<string>();
+
+	/** The chats this daemon is running a turn of now (starting, taking in a
+	 * prompt or running). A chat whose saved run says "running" but is not
+	 * here was copied mid-turn from another place, or left by a stop. */
+	private sessionsRunningHere(): Set<string> {
+		return new Set([
+			...this.startingSessions,
+			...this.promptIntakes.keys(),
+			...[...this.active.values()].map((run) => run.sessionId),
+		]);
+	}
 	/** What happened to a chat's worktree that had gone (deleted after its
 	 * branch merged, or by hand): told in the chat when its next run starts. */
 	private readonly workLocationNotes = new Map<string, string>();
@@ -1184,11 +1195,7 @@ export class AgentServer {
 					(task.status === "queued" || task.status === "running"),
 			)
 			.map((task) => task.worktreePath as string);
-		const activeIds = new Set([
-			...this.startingSessions,
-			...this.promptIntakes.keys(),
-			...[...this.active.values()].map((run) => run.sessionId),
-		]);
+		const activeIds = this.sessionsRunningHere();
 		for (const id of activeIds) {
 			const session = await this.sessions.get(id);
 			const path =
@@ -4233,6 +4240,8 @@ export class AgentServer {
 						active:
 							this.hasForegroundSession(params.sessionId) ||
 							this.promptIntakes.has(params.sessionId),
+						// Any turn of it here, one sent to the background included.
+						runningHere: this.sessionsRunningHere().has(params.sessionId),
 					});
 					break;
 				}
@@ -4566,9 +4575,17 @@ export class AgentServer {
 				}
 				case "session/list-summaries": {
 					const params = SessionListParams.parse(request.params ?? {});
-					this.respond(request.id, await this.sessions.listSummaries(params));
+					const here = this.sessionsRunningHere();
+					this.respond(
+						request.id,
+						(await this.sessions.listSummaries(params)).map((summary) => ({
+							...summary,
+							runningHere: here.has(summary.id),
+						})),
+					);
 					break;
 				}
+
 				case "session/search": {
 					const params = SessionSearchParams.parse(request.params);
 					this.respond(request.id, await this.sessions.list(params));

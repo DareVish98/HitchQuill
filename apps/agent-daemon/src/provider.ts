@@ -319,13 +319,42 @@ const CONTENT_FILTER_RETRIES = 2;
 const CONTENT_FILTER_NUDGE =
 	"The provider's content filter blocked your last reply, so the user saw nothing. Answer again with different wording: do not quote long passages from files, prompts or tool output verbatim, describe them in your own words, and keep it short. If a tool call was what you were about to make, make a narrower one.";
 
-/** A streamed reply that goes quiet this long is treated as stalled. */
+/** A streamed reply that goes quiet this long is treated as stalled; one whose
+ * connection drops ("terminated", a reset socket) is retried the same way.
+ * Both share this many retries a turn. */
 const STREAM_STALL_RETRIES = 2;
 function streamIdleTimeoutMs(): number {
 	const set = Number(process.env.HITCHQUILL_STREAM_IDLE_TIMEOUT_MS);
 	return Number.isFinite(set) && set > 0 ? set : 180_000;
 }
 const STREAM_STALLED = Symbol("stream stalled");
+
+/** The reply's connection broke before it finished. */
+export class StreamDropped {
+	constructor(readonly error: unknown) {}
+}
+
+/** Sent after a reply that was cut off part way, so the model carries on from
+ * where the user's screen stopped instead of starting over. */
+export const CUT_OFF_NUDGE =
+	"Your last reply was cut off part way by a dropped connection; the user saw it up to where it stopped. Carry on from exactly that point, without repeating what you already wrote or apologising. If you were about to make a tool call, make it now.";
+
+/** Why the reply ended early, in a few words for the notice and the error. */
+function interruptionText(
+	dropped: StreamDropped | undefined,
+	idleMs: number,
+): string {
+	if (!dropped)
+		return `The model stopped answering for ${Math.round(idleMs / 1000)} s`;
+	const error = dropped.error;
+	const cause = error instanceof Error ? error.cause : undefined;
+	const code =
+		cause && typeof cause === "object" && "code" in cause
+			? String(cause.code)
+			: undefined;
+	const message = error instanceof Error ? error.message : String(error);
+	return `The model's connection dropped mid-reply (${code ?? message.slice(0, 80)})`;
+}
 
 /** Yields the stream's chunks, or STREAM_STALLED once none has arrived for
  * `ms` (and cancels the stream), so a request that stops answering cannot hold
@@ -334,7 +363,8 @@ const STREAM_STALLED = Symbol("stream stalled");
 async function* withIdleTimeout(
 	body: ReadableStream<Uint8Array>,
 	ms: number,
-): AsyncGenerator<Uint8Array | typeof STREAM_STALLED> {
+	signal?: AbortSignal,
+): AsyncGenerator<Uint8Array | typeof STREAM_STALLED | StreamDropped> {
 	const reader = body.getReader();
 	let finished = false;
 	try {
@@ -348,6 +378,11 @@ async function* withIdleTimeout(
 			let step: ReadableStreamReadResult<Uint8Array> | typeof STREAM_STALLED;
 			try {
 				step = await Promise.race([read, stalled]);
+			} catch (error) {
+				// Stopped by the user: that is not a dropped connection.
+				if (signal?.aborted) throw error;
+				yield new StreamDropped(error);
+				return;
 			} finally {
 				clearTimeout(timer);
 			}
@@ -8681,12 +8716,19 @@ export class OpenAICompatibleProvider implements AgentProvider {
 			>();
 			const mockupDrafts: MockupDraftState = new Map();
 			let stalled = false;
+			let dropped: StreamDropped | undefined;
 			for await (const bytes of withIdleTimeout(
 				response.body,
 				streamIdleTimeoutMs(),
+				signal,
 			)) {
 				if (bytes === STREAM_STALLED) {
 					stalled = true;
+					break;
+				}
+				if (bytes instanceof StreamDropped) {
+					stalled = true;
+					dropped = bytes;
 					break;
 				}
 				buffer += decoder.decode(bytes, { stream: true });
@@ -8875,22 +8917,27 @@ export class OpenAICompatibleProvider implements AgentProvider {
 			}
 
 			if (stalled) {
-				const seconds = Math.round(streamIdleTimeoutMs() / 1000);
-				if (
-					!assistantText &&
-					toolCalls.size === 0 &&
-					stallRetries < STREAM_STALL_RETRIES
-				) {
+				const why = interruptionText(dropped, streamIdleTimeoutMs());
+				if (stallRetries < STREAM_STALL_RETRIES) {
 					stallRetries++;
+					// What the user already saw stays: the model is shown its own
+					// unfinished text and asked to carry on. A tool call that was only
+					// part streamed is dropped, since its arguments may be cut short.
+					const partial = assistantText.trim().length > 0;
+					if (partial) {
+						messages.push({ role: "assistant", content: assistantText });
+						messages.push({ role: "user", content: CUT_OFF_NUDGE });
+					}
 					yield {
 						type: "notice",
 						level: "warning",
-						message: `The model stopped answering for ${seconds} s. Retrying (${stallRetries}/${STREAM_STALL_RETRIES})…`,
+						message: `${why}. ${partial ? "Picking up where it stopped" : "Retrying"} (${stallRetries}/${STREAM_STALL_RETRIES})…`,
 					};
+					if (dropped) await this.waitBeforeRetry(1_000 * stallRetries, signal);
 					continue;
 				}
 				throw new Error(
-					`The model stopped sending data for ${seconds} s and the reply was cut off. Resume the chat to continue.`,
+					`${why} and the reply was cut off, even after ${STREAM_STALL_RETRIES} retries. Resume the chat to continue.`,
 				);
 			}
 
@@ -9234,6 +9281,7 @@ export class OpenAICompatibleProvider implements AgentProvider {
 		let remindedMode = startMode;
 		remindMode(input, modeReminder(remindedMode));
 		let historyRepairRetries = 0;
+		let dropRetries = 0;
 		let flattenedSavedInput = false;
 
 		// See the identical comment in complete() -- each round trip bills for
@@ -9426,7 +9474,30 @@ export class OpenAICompatibleProvider implements AgentProvider {
 				};
 				historyRepairRetries = 0;
 			}
-			const value = (await response.json()) as {
+			// The whole reply is read at once here, so a connection that drops
+			// while it arrives ("terminated") has shown the user nothing yet:
+			// ask again, as for a stream that drops before its first word.
+			let text: string;
+			try {
+				text = await response.text();
+			} catch (error) {
+				if (signal?.aborted) throw error;
+				const why = interruptionText(new StreamDropped(error), 0);
+				if (dropRetries < STREAM_STALL_RETRIES) {
+					dropRetries++;
+					yield {
+						type: "notice",
+						level: "warning",
+						message: `${why}. Retrying (${dropRetries}/${STREAM_STALL_RETRIES})…`,
+					};
+					await this.waitBeforeRetry(1_000 * dropRetries, signal);
+					continue;
+				}
+				throw new Error(
+					`${why} and no reply arrived, even after ${STREAM_STALL_RETRIES} retries. Resume the chat to continue.`,
+				);
+			}
+			const value = JSON.parse(text) as {
 				error?: { message?: string } | null;
 				output?: Array<{
 					type: string;

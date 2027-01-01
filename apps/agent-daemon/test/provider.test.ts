@@ -2081,6 +2081,64 @@ describe("provider runtime", () => {
 		expect(requests).toBe(6);
 	});
 
+	it("asks again when a Databricks Responses reply drops while it arrives", async () => {
+		let requests = 0;
+		const provider = new OpenAICompatibleProvider(
+			{
+				kind: "databricks",
+				id: "responses-drop-test",
+				workspaceUrl: "https://workspace.example.com",
+				apiMode: "serving-endpoints",
+				reasoningEffortModels: [
+					{ id: "model", levels: ["none"], endpoint: "responses" },
+				],
+				auth: { type: "databricks-pat", token: "secret-token" },
+			},
+			async () => {
+				requests++;
+				if (requests === 1)
+					return new Response(
+						new ReadableStream({
+							start(controller) {
+								controller.enqueue(new TextEncoder().encode('{"output":['));
+								setTimeout(
+									() => controller.error(new TypeError("terminated")),
+									5,
+								);
+							},
+						}),
+					);
+				return jsonResponse({
+					output: [
+						{
+							type: "message",
+							content: [{ type: "output_text", text: "back" }],
+						},
+					],
+				});
+			},
+			async () => {},
+		);
+		const events = [];
+		for await (const event of provider.complete(
+			{ sessionId: "s", prompt: "hello", context: [], model: "model" },
+			new AbortController().signal,
+		))
+			events.push(event);
+		expect(requests).toBe(2);
+		expect(
+			events.some(
+				(event) =>
+					event.type === "notice" &&
+					event.message ===
+						"The model's connection dropped mid-reply (terminated). Retrying (1/2)…",
+			),
+		).toBe(true);
+		expect(
+			events.some((event) => event.type === "text" && event.text === "back"),
+		).toBe(true);
+	});
+
 	it("recovers the same turn after transient model and HTTP errors", async () => {
 		let requests = 0;
 		const provider = new OpenAICompatibleProvider(

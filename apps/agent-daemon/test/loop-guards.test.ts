@@ -34,7 +34,10 @@ const toolCallTurn = (n: number) =>
 		],
 	});
 
-function provider(fetchImpl: (n: number) => Response | Promise<Response>) {
+function provider(
+	fetchImpl: (n: number) => Response | Promise<Response>,
+	bodies?: string[],
+) {
 	let calls = 0;
 	return {
 		calls: () => calls,
@@ -46,7 +49,10 @@ function provider(fetchImpl: (n: number) => Response | Promise<Response>) {
 				defaultModel: "code-model",
 				auth: { type: "none" },
 			},
-			async () => fetchImpl(++calls),
+			async (_url, init) => {
+				bodies?.push(String(init?.body ?? ""));
+				return fetchImpl(++calls);
+			},
 			async () => undefined,
 		),
 	};
@@ -162,6 +168,114 @@ describe("a run that keeps failing", () => {
 	});
 });
 
+const encoder = new TextEncoder();
+/** A reply that sends "Let me", then does what `after` does to the stream. */
+const partialThen = (after: (c: ReadableStreamDefaultController) => void) =>
+	new Response(
+		new ReadableStream({
+			start(controller) {
+				controller.enqueue(
+					encoder.encode(
+						`data: ${JSON.stringify({ choices: [{ delta: { content: "Let me" } }] })}\n\n`,
+					),
+				);
+				setTimeout(() => after(controller), 5);
+			},
+		}),
+		{ status: 200 },
+	);
+
+describe("a streamed reply whose connection drops", () => {
+	const terminated = () =>
+		Object.assign(new TypeError("terminated"), {
+			cause: Object.assign(new Error("other side closed"), {
+				code: "UND_ERR_SOCKET",
+			}),
+		});
+
+	it("is retried when nothing had arrived yet", async () => {
+		const { provider: p, calls } = provider((n) =>
+			n === 1
+				? new Response(
+						new ReadableStream({
+							start(controller) {
+								setTimeout(() => controller.error(terminated()), 5);
+							},
+						}),
+						{ status: 200 },
+					)
+				: new Response(sse({ content: "hello" }), { status: 200 }),
+		);
+		const { events } = await run(p, "ok");
+		expect(calls()).toBe(2);
+		expect(
+			events.some(
+				(e) =>
+					e.type === "notice" &&
+					/connection dropped mid-reply \(UND_ERR_SOCKET\)\. Retrying \(1\/2\)/.test(
+						String(e.message),
+					),
+			),
+		).toBe(true);
+		expect(events.at(-1)?.type).toBe("done");
+	});
+
+	it("asks the model to carry on after what the user already saw", async () => {
+		const bodies: string[] = [];
+		const { provider: p, calls } = provider(
+			(n) =>
+				n === 1
+					? partialThen((c) => c.error(terminated()))
+					: new Response(sse({ content: " look." }), { status: 200 }),
+			bodies,
+		);
+		const { events } = await run(p, "ok");
+		expect(calls()).toBe(2);
+		const text = events
+			.filter((e) => e.type === "text")
+			.map((e) => e.text)
+			.join("");
+		expect(text).toBe("Let me look.");
+		const sent = JSON.parse(bodies[1] ?? "{}") as {
+			messages: Array<{ role: string; content: unknown }>;
+		};
+		expect(sent.messages.at(-2)).toEqual({
+			role: "assistant",
+			content: "Let me",
+		});
+		expect(String(sent.messages.at(-1)?.content)).toMatch(/cut off part way/);
+		expect(events.at(-1)?.type).toBe("done");
+	});
+
+	it("gives up after two retries", async () => {
+		const { provider: p, calls } = provider(() =>
+			partialThen((c) => c.error(terminated())),
+		);
+		await expect(run(p, "ok")).rejects.toThrow(
+			/connection dropped mid-reply.*cut off, even after 2 retries/,
+		);
+		expect(calls()).toBe(3);
+	});
+
+	it("is not retried when the user stopped the run", async () => {
+		const controller = new AbortController();
+		const { provider: p, calls } = provider(() =>
+			partialThen((c) => {
+				controller.abort();
+				c.error(new DOMException("aborted", "AbortError"));
+			}),
+		);
+		const stream = p.complete(prompt(), controller.signal);
+		await expect(
+			(async () => {
+				for (let step = await stream.next(); !step.done; )
+					step = await stream.next();
+			})(),
+		).rejects.toThrow();
+		expect(calls()).toBe(1);
+	});
+});
+
 describe("a streamed reply that stops arriving", () => {
 	afterEach(() => {
 		delete process.env.HITCHQUILL_STREAM_IDLE_TIMEOUT_MS;
@@ -189,25 +303,38 @@ describe("a streamed reply that stops arriving", () => {
 		expect(events.at(-1)?.type).toBe("done");
 	});
 
-	it("is reported as cut off when part of the reply had already arrived", async () => {
+	it("carries on from where it stopped when part of the reply had arrived", async () => {
 		process.env.HITCHQUILL_STREAM_IDLE_TIMEOUT_MS = "40";
-		const encoder = new TextEncoder();
-		const { provider: p } = provider(
-			() =>
-				new Response(
-					new ReadableStream({
-						start(controller) {
-							controller.enqueue(
-								encoder.encode(
-									`data: ${JSON.stringify({ choices: [{ delta: { content: "Let me" } }] })}\n\n`,
-								),
-							);
-						},
-					}),
-					{ status: 200 },
-				),
-		);
+		const bodies: string[] = [];
+		const { provider: p, calls } = provider(async (n) => {
+			if (n === 1) return partialThen(() => {});
+			return new Response(sse({ content: " look." }), { status: 200 });
+		}, bodies);
+		const { events } = await run(p, "ok");
+		expect(calls()).toBe(2);
+		expect(
+			events.some(
+				(e) =>
+					e.type === "notice" &&
+					String(e.message).includes("Picking up where it stopped (1/2)"),
+			),
+		).toBe(true);
+		const sent = JSON.parse(bodies[1] ?? "{}") as {
+			messages: Array<{ role: string; content: unknown }>;
+		};
+		expect(sent.messages.at(-2)).toEqual({
+			role: "assistant",
+			content: "Let me",
+		});
+		expect(String(sent.messages.at(-1)?.content)).toMatch(/cut off part way/);
+		expect(events.at(-1)?.type).toBe("done");
+	});
+
+	it("is reported as cut off when it keeps stopping part way", async () => {
+		process.env.HITCHQUILL_STREAM_IDLE_TIMEOUT_MS = "40";
+		const { provider: p, calls } = provider(() => partialThen(() => {}));
 		await expect(run(p, "ok")).rejects.toThrow(/reply was cut off/);
+		expect(calls()).toBe(3);
 	});
 
 	it("gives up after two retries", async () => {

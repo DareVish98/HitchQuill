@@ -2481,3 +2481,96 @@ export function resetReviewCaches(): void {
 	serverUp.clear();
 	jiraSessions.clear();
 }
+
+/** What this place found in a chat that another place cannot find for
+ * itself: merge requests, tickets and published pages, its older history
+ * included (a copy of a long chat comes without it). Sent with the chat's
+ * copy (store-sync.ts), so the pane lists the same everywhere. */
+export type SharedFinds = {
+	mrs: string[];
+	tickets: JiraRef[];
+	published: TranscriptReview["published"];
+};
+
+export function findsToShare(
+	context: HostContext,
+	sessionId: string,
+): SharedFinds | undefined {
+	const history = findsOf(context, sessionId);
+	const kept = keptOf(context, sessionId);
+	const mrs = [...new Set([...history.mrs, ...(kept.mrs ?? [])])].slice(0, 200);
+	const tickets = new Map<string, JiraRef>();
+	for (const ref of [...history.tickets, ...(kept.tickets ?? [])])
+		if (!tickets.has(ref.key) || ref.url) tickets.set(ref.key, ref);
+	const published = history.published.slice(-200);
+	if (!mrs.length && !tickets.size && !published.length) return undefined;
+	return { mrs, tickets: [...tickets.values()].slice(-50), published };
+}
+
+/** Another place's finds for a chat, taken into this place's: added to,
+ * never replacing, what was found here. Anything not shaped as sent is
+ * left out. */
+export async function takeSharedFinds(
+	context: HostContext,
+	sessionId: string,
+	shared: unknown,
+): Promise<void> {
+	if (!shared || typeof shared !== "object") return;
+	const input = shared as Record<string, unknown>;
+	const strings = (value: unknown) =>
+		Array.isArray(value)
+			? value.filter(
+					(item): item is string =>
+						typeof item === "string" && item.length <= 2000,
+				)
+			: [];
+	const mrs = strings(input.mrs).filter((url) => parseMergeRequestUrl(url));
+	const tickets = (Array.isArray(input.tickets) ? input.tickets : []).flatMap(
+		(item) => {
+			const ref = item as { key?: unknown; url?: unknown };
+			return typeof ref?.key === "string" &&
+				/^[A-Z][A-Z0-9]+-\d+$/.test(ref.key)
+				? [
+						{
+							key: ref.key,
+							...(typeof ref.url === "string" && ref.url.startsWith("https://")
+								? { url: ref.url }
+								: {}),
+						} as JiraRef,
+					]
+				: [];
+		},
+	);
+	const published = (
+		Array.isArray(input.published) ? input.published : []
+	).flatMap((item) => {
+		const page = item as Record<string, unknown>;
+		return typeof page?.url === "string" &&
+			page.url.startsWith("https://") &&
+			typeof page.at === "number"
+			? [
+					{
+						url: page.url,
+						at: page.at,
+						...(typeof page.title === "string" ? { title: page.title } : {}),
+					},
+				]
+			: [];
+	});
+	if (!mrs.length && !tickets.length && !published.length) return;
+	const mine = findsOf(context, sessionId);
+	const known = new Set(mine.tickets.map((ref) => ref.key));
+	const seen = new Set(mine.published.map((page) => page.url));
+	await keepFinds(context, sessionId, {
+		...mine,
+		mrs: [...new Set([...mine.mrs, ...mrs])].slice(-400),
+		tickets: [
+			...mine.tickets,
+			...tickets.filter((ref) => !known.has(ref.key)),
+		].slice(-100),
+		published: [
+			...mine.published,
+			...published.filter((page) => !seen.has(page.url)),
+		].slice(-300),
+	});
+}

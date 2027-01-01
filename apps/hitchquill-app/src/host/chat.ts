@@ -515,7 +515,18 @@ export const chatHandlers: Handlers = {
 		const session = await (await clientFor(context, folder)).getSession(
 			sessionId,
 		);
-		return session ? openPayload(session) : null;
+		if (session) return openPayload(session);
+		if (folder) return null;
+		// Asked for by id alone (as a chat reading the overview does): a chat
+		// of another project is found in its folder, not taken for missing.
+		for (const place of await context.folders()) {
+			if (place.home) continue;
+			const found = await (await clientFor(context, place.path))
+				.getSession(sessionId)
+				.catch(() => undefined);
+			if (found) return { ...openPayload(found), folder: place.path };
+		}
+		return null;
 	}),
 	/** Everything a chat shows when it opens, and what waits on the person. */
 	"chat.open": handler(where, async ({ folder, sessionId }, context) => {

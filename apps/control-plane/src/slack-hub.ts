@@ -22,7 +22,7 @@ import {
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AuthContext } from "./auth.js";
-import { type SlackClient, slackEscape } from "./slack-app.js";
+import { markdownToSlack, type SlackClient, slackEscape } from "./slack-app.js";
 import {
 	DM_THREAD,
 	type SlackCommandRow,
@@ -372,7 +372,7 @@ export const DM_CHAT_TITLE = "HitchQuill in Slack";
  * attaches it, out of the message itself), never in it. */
 export function dmChatInstructions(name?: string): string {
 	return [
-		`Sent in Slack, in ${name ? `${name}'s` : "the person's"} direct messages with HitchQuill. This chat is where they talk with you from Slack: everything they send there comes here. Each message comes with what HitchQuill shows right now. When they ask how it's going, what's running, what finished or failed, or what waits on them, answer from that, never from a guess, and look further with hitchquill_app (action "call", request hitchquill.overview, or the chats and tasks it names): what is running and for how long, what finished and what it found, what failed and why, what waits on them. You can also do anything they can do in HitchQuill with hitchquill_app: start, message, fork, rename or archive chats, orchestrations, scheduled tasks, usage and spend, settings and the rest. Your last message is posted back to them in Slack, so end with a short, plain answer.`,
+		`Sent in Slack, in ${name ? `${name}'s` : "the person's"} direct messages with HitchQuill. This chat is where they talk with you from Slack: everything they send there comes here. Each message comes with what HitchQuill shows right now. When they ask how it's going, what's running, what finished or failed, or what waits on them, answer from that, never from a guess, and look further with hitchquill_app (action "call", request hitchquill.overview, or the chats and tasks it names): what is running and for how long, what finished and what it found, what failed and why, what waits on them. You can also do anything they can do in HitchQuill with hitchquill_app: start, message, fork, rename or archive chats, orchestrations, scheduled tasks, usage and spend, settings and the rest. Your last message is posted back to them in Slack, so end with a short, plain answer. It is shown in Slack: light Markdown (bold, lists, links, code) is turned into Slack's own formatting, but tables and headings are not, so leave them out.`,
 	].join("\n");
 }
 
@@ -586,7 +586,7 @@ export function askedPrompt(input: {
 	return [
 		input.text.trim() || "Look at this thread and help with it.",
 		"",
-		`(Asked in a Slack thread${input.name ? ` by ${input.name}` : ""}. Use the skills and tools you have for it, as you would for any request: for a merge request, the review skill of its repository. Ask before anything that posts, approves, creates or changes something outside this chat. Your last message is posted back in the thread, so end with a short, plain answer.)`,
+		`(Asked in a Slack thread${input.name ? ` by ${input.name}` : ""}. Use the skills and tools you have for it, as you would for any request: for a merge request, the review skill of its repository. Ask before anything that posts, approves, creates or changes something outside this chat. Your last message is posted back in the thread, so end with a short, plain answer. It is shown in Slack: light Markdown (bold, lists, links, code) is turned into Slack's own formatting, but tables and headings are not, so leave them out.)`,
 		...(input.threadUnread
 			? [
 					"",
@@ -837,7 +837,7 @@ export function registerSlackHub(
 				return { sent: false, reason: "too many" };
 			const text =
 				input.kind === "done"
-					? slackEscape(input.answer?.trim() || "Done.")
+					? markdownToSlack(input.answer?.trim() || "Done.")
 					: input.kind === "error"
 						? `It stopped: ${slackEscape(input.text)}`
 						: `<@${link.slackUserId}> it has a question for you: answer in HitchQuill, or reply here.`;
@@ -881,7 +881,7 @@ export function registerSlackHub(
 		const text = asking
 			? `${head}\nwants your approval to:\n> ${slackEscape(asking).slice(0, 1200)}`
 			: answered
-				? `${head} finished:\n${slackEscape(answered).slice(0, 2800)}`
+				? `${head} finished:\n${markdownToSlack(answered).slice(0, 2800)}`
 				: `${head}\n${slackEscape(input.text)}`;
 		let blocks: unknown[] | undefined;
 		if (

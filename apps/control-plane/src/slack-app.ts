@@ -498,6 +498,52 @@ export const slackEscape = (text: string) =>
 
 const link = (url: string) => `<${url.replace(/[<>|]/g, "")}>`;
 
+/**
+ * A chat's answer, written in Markdown, as Slack shows it (its own "mrkdwn"):
+ * **bold** and headings become *bold*, *italic* becomes _italic_,
+ * ~~struck~~ ~struck~, [text](https://…) a link, "- " lists "• ", and
+ * Slack's special characters are made plain. Code, fenced or inline, is left
+ * as written (only made plain), since Slack shows it the same way.
+ */
+/** Holds a bold mark while single-star italics are read (never in text). */
+const BOLD = String.fromCharCode(1);
+
+export function markdownToSlack(markdown: string): string {
+	const pieces = markdown.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+	return pieces
+		.map((piece, index) => {
+			if (index % 2 === 1) return slackEscape(piece);
+			return piece
+				.split("\n")
+				.map((line) => {
+					let out = slackEscape(line);
+					// A heading, a list item, a quote (escaped ">" above).
+					out = out.replace(/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/, "**$1**");
+					out = out.replace(/^(\s*)[-*+]\s+(?=\S)/, "$1• ");
+					out = out.replace(/^&gt;\s?/, "> ");
+					// Links, then emphasis: **bold** and __bold__ hold a mark that
+					// single-star italics would otherwise take for their own.
+					out = out.replace(
+						/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,
+						(_match, text: string, url: string) =>
+							`<${url.replace(/[<>|]/g, "")}|${text.replace(/[<>|]/g, "")}>`,
+					);
+					out = out.replace(
+						/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g,
+						`${BOLD}$2${BOLD}`,
+					);
+					out = out.replace(
+						/(^|[^\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?!\w)/g,
+						"$1_$2_",
+					);
+					out = out.replace(/~~(?=\S)(.+?)(?<=\S)~~/g, "~$1~");
+					return out.replaceAll(BOLD, "*");
+				})
+				.join("\n");
+		})
+		.join("");
+}
+
 /** A stable key for a request and the merge request it is about. */
 export const requestKeyFor = (source: string, mr: string) =>
 	`${source.slice(0, 200)}:${createHash("sha256").update(mr).digest("hex").slice(0, 24)}`;

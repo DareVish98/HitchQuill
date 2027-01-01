@@ -1693,3 +1693,32 @@ describe("reading what Slack asks for", () => {
 		expect(inQuietHours(prefs, new Date("2026-03-07T12:00:00Z"))).toBe(false);
 	});
 });
+
+describe("a chat's answer in Slack", () => {
+	it("turns Markdown into what Slack shows", async () => {
+		const { markdownToSlack } = await import("./slack-app.js");
+		expect(
+			markdownToSlack(
+				[
+					"**Worth a look**",
+					"- **Cost:** about *$1.13* a run",
+					"## Next",
+					"See [the MR](https://gitlab.example.test/a/-/merge_requests/1) & ~~old~~ `a<b`",
+					"```",
+					"**kept** <as is>",
+					"```",
+				].join("\n"),
+			),
+		).toBe(
+			[
+				"*Worth a look*",
+				"• *Cost:* about _$1.13_ a run",
+				"*Next*",
+				"See <https://gitlab.example.test/a/-/merge_requests/1|the MR> &amp; ~old~ `a&lt;b`",
+				"```",
+				"**kept** &lt;as is&gt;",
+				"```",
+			].join("\n"),
+		);
+	});
+});

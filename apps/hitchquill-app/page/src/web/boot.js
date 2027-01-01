@@ -4,7 +4,13 @@
 // index.js) waits for that line: its first request is answered once it is up.
 import "./web.css";
 import { Hosts } from "../hosts.js";
-import { api, deferredBridge, Line, listComputers } from "./transport.js";
+import {
+	api,
+	deferredBridge,
+	Line,
+	listComputers,
+	startedSignIns,
+} from "./transport.js";
 
 const hq = deferredBridge();
 /** @type {any} */ (window).hq = hq;
@@ -51,6 +57,9 @@ function card(title, lines, actions = [], extra) {
 /** The cloud workspace, once it is on for this person. The browser never
  * drives a computer: the app on a computer reaches the same workspace. */
 async function start() {
+	// The icon font loads when an icon first shows, which may be after this
+	// tab's gateway sign-in ran out: it is fetched now, while it can be.
+	void document.fonts?.load?.("16px codicon").catch(() => undefined);
 	let found;
 	try {
 		found = await api("/v1/web/workspace");
@@ -178,7 +187,8 @@ function connectCloud(cloud) {
 					events: { add: (listener) => hosts.onEvent(listener) },
 				}),
 			);
-			void finishSignIn();
+			void finishSignIn(savedSignIn());
+			listenForSignIns();
 			return;
 		}
 		if (state === "connecting") return;
@@ -196,29 +206,55 @@ function connectCloud(cloud) {
 	void line.open();
 }
 
-/** A connector sign-in that came back to /app/oauth-callback.html: the
- * workspace finishes it with the verifier it kept. */
-async function finishSignIn() {
-	let saved;
+/** A connector sign-in that came back to /app/oauth-callback.html in a tab
+ * no other tab took it from (oauth-callback.js): this tab finishes it. */
+function savedSignIn() {
 	try {
-		saved = JSON.parse(sessionStorage.getItem("hq.web.oauth") ?? "null");
+		const saved = JSON.parse(sessionStorage.getItem("hq.web.oauth") ?? "null");
 		sessionStorage.removeItem("hq.web.oauth");
+		return saved;
 	} catch {
-		saved = null;
+		return null;
 	}
+}
+
+let listening = false;
+/** A sign-in this tab started came back in the tab the provider sent the
+ * browser to: this tab tells that one it has it, and finishes it. */
+function listenForSignIns() {
+	if (listening || typeof BroadcastChannel !== "function") return;
+	listening = true;
+	const channel = new BroadcastChannel("hq.web.oauth");
+	channel.onmessage = (event) => {
+		const result = event.data?.result;
+		if (typeof result?.state !== "string" || !startedSignIns.has(result.state))
+			return;
+		startedSignIns.delete(result.state);
+		channel.postMessage({ taken: result.state });
+		void finishSignIn(result);
+	};
+}
+
+/** The workspace finishes a sign-in with the verifier it kept.
+ * @param {{ state?: string, code?: string, problem?: string, error?: string } | null} saved */
+async function finishSignIn(saved) {
 	if (!saved?.state) return;
 	const note = el("div", "hq-web-banner");
 	note.setAttribute("role", "status");
 	document.body.append(note);
 	try {
-		if (saved.problem) throw new Error(saved.problem);
 		await hosts.request({
 			kind: "connectors.oauthComplete",
 			host: "cloud",
 			state: saved.state,
-			code: saved.code,
+			...(saved.code ? { code: saved.code } : {}),
+			...(saved.error && /^[a-z_]{1,40}$/.test(saved.error)
+				? { error: saved.error }
+				: {}),
 		});
-		note.textContent = "Signed in. The connector is ready in your workspace.";
+		if (saved.problem) throw new Error(saved.problem);
+		note.textContent =
+			"Signed in. The connector is connecting in your workspace.";
 	} catch (error) {
 		note.textContent = `The sign-in didn't finish: ${error?.message ?? error}`;
 	}

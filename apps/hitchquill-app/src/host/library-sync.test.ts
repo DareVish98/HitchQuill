@@ -165,13 +165,12 @@ describe("keeping the Library the same in every place", () => {
 		mac.values.set("connectors.enabled", ["team-docs"]);
 
 		expect(await syncOnce(mac.context, mac.roots)).toMatchObject({
-			pushed: 5,
+			pushed: 4,
 		});
 		const sent = JSON.stringify([...server.items.values()]);
 		expect(sent).not.toContain("secret-");
 		expect(sent).not.toContain("catalog-team-docs");
 		expect([...server.items.keys()].sort()).toEqual([
-			"connector/@team",
 			"connector/jira",
 			"connector/local",
 			"memory/MEMORY.md",
@@ -179,7 +178,7 @@ describe("keeping the Library the same in every place", () => {
 		]);
 
 		expect(await syncOnce(cloud.context, cloud.roots)).toMatchObject({
-			pulled: 5,
+			pulled: 4,
 			pushed: 0,
 		});
 		expect(await readFile(cloud.file("MEMORY.md"), "utf8")).toBe(
@@ -197,7 +196,8 @@ describe("keeping the Library the same in every place", () => {
 			args: ["server.js"],
 			env: { API_TOKEN: "", MODE: "" },
 		});
-		expect(cloud.values.get("connectors.enabled")).toEqual(["team-docs"]);
+		// Which team connectors are on stays each place's own.
+		expect(cloud.values.get("connectors.enabled")).toBeUndefined();
 		// Nothing changed since: nothing goes either way.
 		expect(await syncOnce(cloud.context, cloud.roots)).toEqual({
 			pulled: 0,
@@ -221,12 +221,12 @@ describe("keeping the Library the same in every place", () => {
 		}
 		mac.values.set("connectors.enabled", ["atlassian"]);
 		expect(await syncOnce(mac.context, mac.roots)).toMatchObject({
-			pushed: 5,
+			pushed: 4,
 		});
 		// More than one request: together they are past the body limit.
 		expect(server.puts.length).toBeGreaterThan(1);
 		expect(await syncOnce(cloud.context, cloud.roots)).toMatchObject({
-			pulled: 5,
+			pulled: 4,
 		});
 		expect(
 			(
@@ -236,7 +236,35 @@ describe("keeping the Library the same in every place", () => {
 				)
 			).length,
 		).toBe(data.length);
+		expect(cloud.values.get("connectors.enabled")).toBeUndefined();
+	});
+
+	it("leaves which team connectors are on to each place, even from an older version", async () => {
+		const mac = await place("mac");
+		const cloud = await place("cloud");
+		made.push(mac.root, cloud.root);
+		mac.values.set("connectors.enabled", ["atlassian", "slack"]);
+		cloud.values.set("connectors.enabled", ["atlassian"]);
+		// What an older version sent stays on the server, untouched.
+		server.items.set("connector/@team", {
+			kind: "connector",
+			name: "@team",
+			content: JSON.stringify(["slack"]),
+			updatedAt: new Date().toISOString(),
+			deleted: false,
+			updatedBy: "older",
+			seq: 0,
+		});
+		await syncOnce(mac.context, mac.roots);
+		await syncOnce(cloud.context, cloud.roots);
+		expect(mac.values.get("connectors.enabled")).toEqual([
+			"atlassian",
+			"slack",
+		]);
 		expect(cloud.values.get("connectors.enabled")).toEqual(["atlassian"]);
+		expect(server.items.get("connector/@team")?.content).toBe(
+			JSON.stringify(["slack"]),
+		);
 	});
 
 	it("carries a change and a deletion back, keeping each place's own sign-ins", async () => {

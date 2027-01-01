@@ -297,6 +297,23 @@ function serverModelsNeeded(host) {
 	);
 }
 
+/** This tab's sign-in at the team server's gateway ran out (its requests
+ * answer 401): said once, with the way back, instead of each request's own
+ * failure. */
+export function gatewaySignedOut() {
+	addNotice(
+		"Your HitchQuill sign-in in this tab expired. Reload the page to sign in again.",
+		{
+			tone: "warning",
+			source: "HitchQuill",
+			popup: true,
+			sticky: true,
+			key: "gateway-signed-out",
+			actions: [{ label: "Reload", run: () => location.reload() }],
+		},
+	);
+}
+
 /** In the browser the server signs in to Databricks itself: this tab goes
  * to Databricks and comes back. It never needs the app on a computer.
  * Asked on load (only when the server has no sign-in) and when a model
@@ -312,9 +329,17 @@ async function browserDatabricksSignIn(needed = false) {
 				"x-requested-with": "XMLHttpRequest",
 			},
 		});
+		// The gateway's sign-in in this tab ran out: it says nothing about
+		// Databricks, and loading the page again signs in.
+		if (response.status === 401) {
+			gatewaySignedOut();
+			return;
+		}
 		if (response.ok) info = await response.json();
+		else return;
 	} catch {
-		// Answered as "not set up" below.
+		// The server didn't answer: nothing is known about Databricks yet.
+		return;
 	}
 	if (info.signedIn && !needed) return;
 	askedServerModels = true;

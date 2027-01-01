@@ -199,6 +199,8 @@ async function json(
 					"invalid_scope",
 					"invalid_target",
 					"unauthorized_client",
+					"invalid_redirect_uri",
+					"invalid_client_metadata",
 				].includes(failure.error)
 			)
 				code = failure.error;
@@ -397,6 +399,9 @@ type SignInInput = {
 	bindResource: boolean;
 	/** Opens the sign-in page; the editor's when not given. */
 	open?: OpenBrowser;
+	/** Opens the provider's page itself, never a local hop to it: the page
+	 * opens in a browser on another computer, which cannot reach this one. */
+	direct?: boolean;
 };
 
 /** Signs in and keeps the result in this computer's secret store. */
@@ -440,9 +445,10 @@ async function exchangeSignIn(input: SignInInput): Promise<OAuthState> {
 		bindResource ? resource : undefined,
 		scopes,
 	);
-	const opened = adminSignInIsTrusted(input.id, resource, authUrl)
-		? callback.startUrl(authUrl.toString())
-		: authUrl.toString();
+	const opened =
+		!input.direct && adminSignInIsTrusted(input.id, resource, authUrl)
+			? callback.startUrl(authUrl.toString())
+			: authUrl.toString();
 	if (!(await (input.open ?? editorBrowser)(opened)))
 		throw new Error("Could not open browser for MCP sign-in");
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -563,9 +569,12 @@ export async function signInMcpOAuth(
 	 * a host with no browser of its own (a cloud workspace) has the
 	 * provider redirect to its team server, which hands the code back. */
 	relayed?: () => Promise<OAuthCallback>,
+	/** The sign-in page opens in a browser on another computer (a cloud
+	 * workspace's tab): it is opened as it is, never through a local hop. */
+	direct = false,
 ): Promise<string> {
 	const resource = httpsUrl(serverUrl);
-	const callback = relayed
+	let callback = relayed
 		? await relayed()
 		: await callbackServer({
 				service: serviceLabel(id),
@@ -584,6 +593,7 @@ export async function signInMcpOAuth(
 				secrets,
 				cancel,
 				open,
+				direct,
 				clientId: client.clientId,
 				authorization,
 				tokenEndpoint: httpsUrl(client.tokenEndpoint),
@@ -687,25 +697,41 @@ export async function signInMcpOAuth(
 			effectiveScopes.some((scope) => !supported.includes(scope))
 		)
 			throw new Error("Requested scope is not advertised by the MCP server");
-		const registered = await json(
-			registration,
-			{
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({
-					client_name: "HitchQuill Code",
-					application_type: "native",
-					redirect_uris: [callback.redirectUri],
-					grant_types: ["authorization_code", "refresh_token"],
-					response_types: ["code"],
-					token_endpoint_auth_method: "none",
-					...(effectiveScopes.length
-						? { scope: effectiveScopes.join(" ") }
-						: {}),
-				}),
-			},
-			"client registration",
-		);
+		const register = (redirectUri: string) =>
+			json(
+				registration,
+				{
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({
+						client_name: "HitchQuill Code",
+						application_type: "native",
+						redirect_uris: [redirectUri],
+						grant_types: ["authorization_code", "refresh_token"],
+						response_types: ["code"],
+						token_endpoint_auth_method: "none",
+						...(effectiveScopes.length
+							? { scope: effectiveScopes.join(" ") }
+							: {}),
+					}),
+				},
+				"client registration",
+			);
+		let registered: Record<string, unknown>;
+		try {
+			registered = await register(callback.redirectUri);
+		} catch (error) {
+			// A server that takes only loopback redirects (RFC 8252) refuses the
+			// relayed one: it gets a loopback redirect here instead, and the
+			// person pastes the address their browser lands on.
+			if (!relayed || !/HTTP 400\b/.test(String((error as Error).message)))
+				throw error;
+			callback.close();
+			void callback.code.catch(() => undefined);
+			callback = await callbackServer({ service: serviceLabel(id) });
+			callback.setIssuer(metadata.issuer as string);
+			registered = await register(callback.redirectUri);
+		}
 		if (typeof registered.client_id !== "string")
 			throw new Error("OAuth client registration returned no client ID");
 		return await completeSignIn({
@@ -715,6 +741,7 @@ export async function signInMcpOAuth(
 			secrets,
 			cancel,
 			open,
+			direct,
 			clientId: registered.client_id,
 			clientSecret:
 				typeof registered.client_secret === "string"

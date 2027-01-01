@@ -470,12 +470,10 @@ describe("cloud workspaces, end to end", () => {
 				await cloudLine.request({ kind: "library.syncNow" }),
 			).toMatchObject({ on: true });
 			expect(await readFile(cloudMemory, "utf8")).toContain("CHANGELOG");
-			// The same connectors: the team's switched on, and the person's own
-			// server, which the workspace's daemon is given (not left on
-			// "Connecting…").
-			expect(cloud.context.settings.get("connectors.enabled")).toEqual([
-				"team-jira",
-			]);
+			// The person's own server, which the workspace's daemon is given
+			// (not left on "Connecting…"). Which of the team's connectors are
+			// on is each place's own: the Mac's switch leaves the workspace's.
+			expect(cloud.context.settings.get("connectors.enabled")).toBeUndefined();
 			await wait(async () =>
 				(await (await cloud.context.client(undefined)).listMcp()).some(
 					(server) => server.id === "docs",

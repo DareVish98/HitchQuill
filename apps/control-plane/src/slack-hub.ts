@@ -370,6 +370,22 @@ export const DM_CHAT_TITLE = "HitchQuill in Slack";
 
 /** What a person's DM chat is for. Sent beside their first message (the app
  * attaches it, out of the message itself), never in it. */
+/** The DM chat's place no longer has it (deleted there), as the place's
+ * slack-bridge.ts CHAT_GONE says, or an older one's "not found". Any other
+ * failure is reported, not answered with a new, empty chat. */
+export function chatGone(error: string): boolean {
+	return /not here any more|session not found|chat not found|no such (chat|session)/i.test(
+		error,
+	);
+}
+
+/** A failure as the person can act on it. */
+export function readableFailure(error: string): string {
+	if (/model_sign_in_needed|Sign in to Databricks to use models/i.test(error))
+		return "the cloud workspace has no working Databricks sign-in, so it has no models. Sign in again in HitchQuill: Library → Sign-ins → Databricks → Sign in again, then send it again";
+	return error;
+}
+
 export function dmChatInstructions(name?: string): string {
 	return [
 		`Sent in Slack, in ${name ? `${name}'s` : "the person's"} direct messages with HitchQuill. This chat is where they talk with you from Slack: everything they send there comes here. Each message comes with what HitchQuill shows right now. When they ask how it's going, what's running, what finished or failed, or what waits on them, answer from that, never from a guess, and look further with hitchquill_app (action "call", request hitchquill.overview, or the chats and tasks it names): what is running and for how long, what finished and what it found, what failed and why, what waits on them. You can also do anything they can do in HitchQuill with hitchquill_app: start, message, fork, rename or archive chats, orchestrations, scheduled tasks, usage and spend, settings and the rest. Your last message is posted back to them in Slack, so end with a short, plain answer. It is shown in Slack: light Markdown (bold, lists, links, code) is turned into Slack's own formatting, but tables and headings are not, so leave them out.`,
@@ -1100,7 +1116,8 @@ export function registerSlackHub(
 			if (
 				command.kind === "say" &&
 				command.input.dmChat === true &&
-				typeof command.input.asked === "string"
+				typeof command.input.asked === "string" &&
+				chatGone(String(result.error ?? ""))
 			) {
 				await enqueue(
 					command,
@@ -1119,10 +1136,9 @@ export function registerSlackHub(
 				);
 				return;
 			}
-			const why = slackEscape(String(result.error ?? "it failed")).slice(
-				0,
-				400,
-			);
+			const why = slackEscape(
+				readableFailure(String(result.error ?? "it failed")),
+			).slice(0, 400);
 			await eyesOffFor(command);
 			return post(
 				command.reply,

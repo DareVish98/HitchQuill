@@ -58,7 +58,19 @@ function setup(me: Record<string, unknown> = {}) {
 		])(),
 		"chat.stop": record("chat.stop", { stopped: true })(),
 		"chat.decide": record("chat.decide")(),
-		"chat.send": record("chat.send", { runId: "r9" })(),
+		"chat.send": me.sendFails
+			? handler(
+					(input) => input,
+					async (params: Record<string, unknown>) => {
+						done.push({ kind: "chat.send", params });
+						throw new Error(String(me.sendFails));
+					},
+				)
+			: record("chat.send", { runId: "r9" })(),
+		"chat.delete": record("chat.delete", { deleted: true })(),
+		...("chatGet" in me
+			? { "chat.get": record("chat.get", me.chatGet)() }
+			: {}),
 		"chat.create": record("chat.create", { id: "s9" })(),
 		"chat.autoTitle": record("chat.autoTitle", { title: "Re-review MR 12" })(),
 		"workspace.list": record("workspace.list", {
@@ -325,6 +337,48 @@ describe("HitchQuill in Slack, on this computer", () => {
 			sessionId: "s1",
 			prompt: "also check the tests",
 			model: "chat-model",
+		});
+	});
+
+	it("leaves no empty chat behind when the first message can't be sent", async () => {
+		const { bridge, calls, done } = setup({
+			sendFails: "provider discovery returned 401",
+		});
+		await bridge.work({
+			id: "c1",
+			kind: "start",
+			input: { folder: "personal", orHome: true, prompt: "how's it going?" },
+		});
+		expect(calls.at(-1)?.body).toMatchObject({
+			ok: false,
+			error: expect.stringContaining("401"),
+		});
+		expect(done.find((call) => call.kind === "chat.delete")?.params).toEqual({
+			sessionId: "s9",
+		});
+	});
+
+	it("says a chat is gone only when it is not here", async () => {
+		const gone = setup({ chatGet: null });
+		await gone.bridge.work({
+			id: "c1",
+			kind: "say",
+			input: { sessionId: "s1", text: "hi" },
+		});
+		expect(gone.calls.at(-1)?.body).toMatchObject({
+			ok: false,
+			error: expect.stringContaining("not here any more"),
+		});
+		expect(gone.done.some((call) => call.kind === "chat.send")).toBe(false);
+		const failing = setup({ chatGet: { id: "s1" }, sendFails: "no model" });
+		await failing.bridge.work({
+			id: "c2",
+			kind: "say",
+			input: { sessionId: "s1", text: "hi" },
+		});
+		expect(failing.calls.at(-1)?.body).toMatchObject({
+			ok: false,
+			error: expect.not.stringContaining("not here any more"),
 		});
 	});
 

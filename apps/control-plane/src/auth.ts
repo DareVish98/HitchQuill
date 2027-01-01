@@ -159,7 +159,7 @@ export function clientScopeAllows(
 	// sign-ins and secrets.
 	if (
 		scopes.includes("tasks") &&
-		/^\/v1\/scheduled-tasks(?:\/waiting|\/[0-9a-f-]{36}(?:\/(?:enabled|run-now|webhook|runs|runs\/[0-9a-f-]{36}\/(?:started|cancel)|connections|secrets|secrets\/[A-Z][A-Z0-9_]{0,63}))?)?$/.test(
+		/^\/v1\/scheduled-tasks(?:\/waiting|\/[0-9a-f-]{36}(?:\/(?:enabled|run-now|webhook|runs|runs\/[0-9a-f-]{36}\/(?:started|cancel|delivery)|connections|secrets|secrets\/[A-Z][A-Z0-9_]{0,63}))?)?$/.test(
 			path,
 		) &&
 		(method === "GET" ||

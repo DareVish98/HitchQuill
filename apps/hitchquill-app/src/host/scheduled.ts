@@ -55,6 +55,7 @@ import {
 	automationSettings,
 } from "./automation-settings.js";
 import { providerModels } from "./chat.js";
+import { placeOf } from "./chat-sync.js";
 import {
 	count,
 	flag,
@@ -161,6 +162,29 @@ export interface ScheduledCloud {
 	): Promise<{ url?: string; text?: string } | undefined>;
 	/** Downloads what a run saved; the folder it went to. */
 	downloadFiles?(cloudTaskId: string): Promise<string | undefined>;
+	/** One delivery of a run's result across every place the person is
+	 * signed in to (the app on each computer, the cloud workspace), kept by
+	 * the server: true when `place` may bring it in, false when another place
+	 * has or did, undefined when the server keeps no claims (it predates
+	 * them), and each place decides alone as before. */
+	claimDelivery?(
+		task: ScheduledTask,
+		run: ScheduledRun,
+		place: string,
+	): Promise<boolean | undefined>;
+	/** Records the chat a claimed run's result was brought into. */
+	deliveredTo?(
+		task: ScheduledTask,
+		run: ScheduledRun,
+		sessionId: string,
+		place: string,
+	): Promise<void>;
+	/** Gives up a claim whose result could not be brought in. */
+	releaseDelivery?(
+		task: ScheduledTask,
+		run: ScheduledRun,
+		place: string,
+	): Promise<void>;
 }
 
 /** Why the screen shows no cloud: HitchQuill Code's words when it has none. */
@@ -2108,6 +2132,7 @@ export class ScheduledService {
 				return;
 			}
 			await this.tellCloudRuns(rows, chosen).catch(() => undefined);
+			const place = placeOf(this.context);
 			// A task saved somewhere else (the browser, another computer) has
 			// no choice here: its runs come into a new chat each, as a task
 			// saved here would by default, from a week back.
@@ -2138,8 +2163,23 @@ export class ScheduledService {
 						),
 					);
 				const due: ScheduledRun[] = [];
-				for (const run of finished)
-					if (await store.claimDelivery(run.id)) due.push(run);
+				// Runs the server holds for this place: their chat is recorded
+				// there, or their claim given back, once this pass is done.
+				const held: ScheduledRun[] = [];
+				for (const run of finished) {
+					// Another place brought it in already: its chat syncs here.
+					if (run.sessionId) continue;
+					if (!(await store.claimDelivery(run.id))) continue;
+					const server = await this.claimOnServer(cloud, row.task, run, place);
+					if (server === "no") {
+						// Another place holds it; look again next pass, in case it
+						// gives the claim back.
+						await store.releaseDelivery(run.id).catch(() => undefined);
+						continue;
+					}
+					if (server === "yes") held.push(run);
+					due.push(run);
+				}
 				if (!due.length) continue;
 				try {
 					const sessionId = await this.deliver(
@@ -2159,10 +2199,24 @@ export class ScheduledService {
 							sessionId,
 						)
 						.catch(() => undefined);
+					await Promise.all(
+						held.map((run) =>
+							cloud
+								.deliveredTo?.(row.task, run, sessionId, place)
+								.catch(() => undefined),
+						),
+					);
 				} catch (error) {
 					await Promise.all(
 						due.map((run) =>
 							store.releaseDelivery(run.id).catch(() => undefined),
+						),
+					);
+					await Promise.all(
+						held.map((run) =>
+							cloud
+								.releaseDelivery?.(row.task, run, place)
+								.catch(() => undefined),
 						),
 					);
 					this.lastError = `The result of "${row.task.name}" could not be brought into its chat: ${message(error)}`;
@@ -2173,6 +2227,25 @@ export class ScheduledService {
 			this.delivering = undefined;
 		});
 		return this.delivering;
+	}
+
+	/** The server's say on whether this place brings a run's result in:
+	 * "yes" (this place holds it), "no" (another place does, or the server
+	 * could not be asked: try again next pass), or "alone" (the server keeps no
+	 * claims, so this place's own record decides, as before). */
+	private async claimOnServer(
+		cloud: ScheduledCloud,
+		task: ScheduledTask,
+		run: ScheduledRun,
+		place: string,
+	): Promise<"yes" | "no" | "alone"> {
+		if (!cloud.claimDelivery) return "alone";
+		try {
+			const claimed = await cloud.claimDelivery(task, run, place);
+			return claimed === undefined ? "alone" : claimed ? "yes" : "no";
+		} catch {
+			return "no";
+		}
 	}
 
 	private async tellCloudRuns(

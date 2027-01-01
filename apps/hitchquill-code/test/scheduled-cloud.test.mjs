@@ -587,6 +587,57 @@ test("pause, resume, delete and run now go to the server", async () => {
 	]);
 });
 
+test("a run's delivery is claimed on the server, and its chat comes back with the run", async () => {
+	const task = serverTask();
+	const sent = [];
+	const agent = fakeAgent({
+		tasks: [task],
+		runs: {
+			[task.id]: [
+				{
+					id: "r1",
+					slot: "2026-11-21T09:00:00Z",
+					status: "started",
+					createdAt: "2026-11-21T09:00:01Z",
+					updatedAt: "2026-11-21T09:30:00Z",
+					runId: "cloud-r1",
+					remote: { status: "completed" },
+					deliveredSessionId: "session-atlas",
+				},
+			],
+		},
+	});
+	agent.scheduledRunDelivery = async (taskId, runId, body) => {
+		sent.push([taskId, runId, body]);
+		return { claimed: !body.release, run: {} };
+	};
+	const cloud = client(agent);
+	const [row] = await cloud.list();
+	assert.equal(row.runs[0].sessionId, "session-atlas");
+	const run = { id: "r1" };
+	assert.equal(await cloud.claimDelivery({ id: task.id }, run, "cloud"), true);
+	await cloud.deliveredTo({ id: task.id }, run, "session-atlas", "cloud");
+	await cloud.releaseDelivery({ id: task.id }, run, "cloud");
+	assert.deepEqual(sent, [
+		[task.id, "r1", { place: "cloud" }],
+		[task.id, "r1", { place: "cloud", sessionId: "session-atlas" }],
+		[task.id, "r1", { place: "cloud", release: true }],
+	]);
+	// A server that predates claims says 404: the app decides alone.
+	agent.scheduledRunDelivery = async () => {
+		throw Object.assign(new Error("not found"), { status: 404 });
+	};
+	assert.equal(
+		await cloud.claimDelivery({ id: task.id }, run, "cloud"),
+		undefined,
+	);
+	delete agent.scheduledRunDelivery;
+	assert.equal(
+		await cloud.claimDelivery({ id: task.id }, run, "cloud"),
+		undefined,
+	);
+});
+
 test("run now starts a run that is waiting for this computer, rather than queueing another", async () => {
 	const task = serverTask();
 	const waiting = {

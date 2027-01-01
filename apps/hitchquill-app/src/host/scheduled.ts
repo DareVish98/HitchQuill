@@ -2162,6 +2162,15 @@ export class ScheduledService {
 							b.finishedAt ?? b.startedAt,
 						),
 					);
+				if (!finished.some((run) => !run.sessionId)) continue;
+				// A place without the task's project (the cloud workspace, for a
+				// task of a folder only a computer has) leaves its runs to one
+				// that has it, rather than claiming them and giving them back.
+				const reachable = await this.clientFor(row.task).then(
+					() => true,
+					() => false,
+				);
+				if (!reachable) continue;
 				const due: ScheduledRun[] = [];
 				// Runs the server holds for this place: their chat is recorded
 				// there, or their claim given back, once this pass is done.

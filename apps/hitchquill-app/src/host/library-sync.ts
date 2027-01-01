@@ -10,8 +10,10 @@
  * - skill: each folder under `~/.hitchquill/skills/` (its text files);
  * - connector: each of the person's own servers in `mcp.json`, with every
  *   env and header value taken out (sign-ins are never copied: each place
- *   signs in on its own, and a value already set here is kept), and
- *   `@team`, which of the team's connectors are on.
+ *   signs in on its own, and a value already set here is kept).
+ * Which of the team's connectors are on is each place's own: switching one
+ * off on the computer leaves it on in the cloud workspace, and the other way
+ * round. An `@team` item another version sent is left where it is.
  * Custom agents are not synced: the daemon reads them per project only.
  *
  * Runs at launch, every two minutes, and soon after a Library change here.
@@ -31,7 +33,6 @@ import { dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import { CATALOG_SERVER_PREFIX } from "@shell/edition";
 import { hasWorkspaces, ownServer } from "./chat-copies.js";
 import { refreshMcpServers } from "./connector-auth.js";
-import { syncConnectors } from "./library-server.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
 export type ItemKind = "memory" | "skill" | "connector";
@@ -54,7 +55,6 @@ const MAX_BATCH_ITEMS = 200;
 const SKILL_NAME = /^[A-Za-z0-9._ -]{1,120}$/;
 const NAME = /^[A-Za-z0-9._\- /@]{1,200}$/;
 const TEAM = "@team";
-const TEAM_ENABLED = "connectors.enabled";
 const DELETED = "deleted";
 /** Values that look like sign-ins are never sent. */
 const SECRETISH = /token|secret|password|passwd|api[-_]?key|authorization/i;
@@ -71,8 +71,6 @@ export type SyncRoots = {
 type SyncState = {
 	lastPull?: string;
 	items: Record<string, { hash: string; updatedAt: string }>;
-	/** When the team connector list last changed here (it has no file). */
-	team?: { hash: string; at: string };
 };
 
 const keyOf = (item: { kind: string; name: string }) =>
@@ -224,21 +222,6 @@ export async function localItems(
 			updatedAt: new Date(at ?? Date.now()).toISOString(),
 		});
 	}
-	const team = context.settings.get<string[]>(TEAM_ENABLED);
-	if (Array.isArray(team)) {
-		const content = JSON.stringify([...team].sort());
-		const hash = hashOf(content);
-		// No file to date it: dated when it last changed here. A place that
-		// never synced it takes the others' (its list is only the defaults).
-		const at =
-			state.team?.hash === hash
-				? state.team.at
-				: state.team
-					? new Date().toISOString()
-					: new Date(0).toISOString();
-		state.team = { hash, at };
-		items.push({ kind: "connector", name: TEAM, content, updatedAt: at });
-	}
 	return new Map(items.map((item) => [keyOf(item), item]));
 }
 
@@ -294,18 +277,6 @@ async function applyItem(
 		await rm(root, { recursive: true, force: true });
 		for (const [path, text] of safe)
 			await atomicWrite(join(root, path), text as string);
-		return;
-	}
-	if (item.name === TEAM) {
-		if (gone) return;
-		const ids = JSON.parse(item.content as string);
-		if (!Array.isArray(ids)) return;
-		await context.settings.set(
-			TEAM_ENABLED,
-			ids.filter((id) => typeof id === "string"),
-		);
-		await syncConnectors(context).catch(() => undefined);
-		refreshMcpServers();
 		return;
 	}
 	if (item.name.startsWith(CATALOG_SERVER_PREFIX)) return;
@@ -395,6 +366,7 @@ export async function syncOnce(
 	);
 	let pulled = 0;
 	const take = async (remote: RemoteItem) => {
+		if (remote.kind === "connector" && remote.name === TEAM) return;
 		const key = keyOf(remote);
 		const remoteHash = hashOf(remote.deleted ? null : remote.content);
 		const here = local.get(key);
@@ -415,14 +387,15 @@ export async function syncOnce(
 			pulled += 1;
 		}
 		state.items[key] = { hash: remoteHash, updatedAt: remote.updatedAt };
-		if (remote.kind === "connector" && remote.name === TEAM && !remote.deleted)
-			state.team = { hash: remoteHash, at: remote.updatedAt };
 		if (remoteHash === DELETED) local.delete(key);
 		else local.set(key, { ...remote, content: remote.content });
 	};
 	for (const remote of (answer.items ?? []).filter(isItem)) await take(remote);
 	// What changed here since the last sync.
 	const changes: LibraryItem[] = [];
+	// What an older version kept of the team list is no longer this place's
+	// to send, or to delete there.
+	delete state.items[keyOf({ kind: "connector", name: TEAM })];
 	for (const key of new Set([...local.keys(), ...Object.keys(state.items)])) {
 		const here = local.get(key);
 		const hash = here ? hashOf(here.content) : DELETED;

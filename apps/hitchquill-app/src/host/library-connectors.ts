@@ -6,6 +6,7 @@
  */
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { CATALOG_SERVER_PREFIX } from "@shell/edition";
 import { flag, id, oneOf, optionalText, RequestError, text } from "./check.js";
 import {
 	checkHealthyServers,
@@ -29,6 +30,7 @@ import {
 } from "./library-common.js";
 import {
 	catalog,
+	catalogEntry,
 	mcpConfigPath,
 	setConnector,
 	startSignIn,
@@ -36,12 +38,70 @@ import {
 import { detached, remoteOpen } from "./remote.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
+/** Tells the Library page a connector changed after its request answered
+ * (a sign-in finished in another tab or in the browser): a note, and the
+ * connectors as they are now. */
+async function connectorsChanged(
+	context: HostContext,
+	text: string,
+	tone: "ok" | "error",
+): Promise<void> {
+	context.send("library", { type: "notice", text, tone });
+	try {
+		context.send("library", {
+			type: "data",
+			section: "connectors",
+			data: await connectorsData(context),
+		});
+	} catch {
+		// The page asks again when it is next shown.
+	}
+}
+
+/** A sign-in's outcome, for the page that started it. */
+function reportSignIn(
+	context: HostContext,
+	serverId: string,
+	outcome: { connected: boolean; error?: string },
+): void {
+	context.send("connectors.signIn", {
+		server: serverId,
+		connected: outcome.connected,
+		...(outcome.error ? { error: outcome.error } : {}),
+	});
+	void connectorsChanged(
+		context,
+		outcome.connected
+			? `Signed in to ${serverId}.`
+			: `${serverId} didn't connect: ${outcome.error ?? "the sign-in did not finish"}`,
+		outcome.connected ? "ok" : "error",
+	);
+}
+
+/** Whether a sign-in page sends the browser back to a loopback address (a
+ * provider that takes no other): on another computer nothing answers there,
+ * so the person pastes the address they land on. */
+export function redirectsToLoopback(url: string): boolean {
+	try {
+		const redirect = new URL(
+			new URL(url).searchParams.get("redirect_uri") ?? "",
+		);
+		return (
+			redirect.protocol === "http:" &&
+			["127.0.0.1", "localhost"].includes(redirect.hostname)
+		);
+	} catch {
+		return false;
+	}
+}
+
 /**
  * A connector sign-in in a cloud workspace: nobody is at this host, so the
  * sign-in page opens in the person's tab (the answer carries it) and the
  * sign-in carries on after this request has answered, until the redirect
- * comes back through the team server (`connectors.oauthComplete`). The
- * outcome is a `connectors.signIn` event.
+ * comes back through the team server (`connectors.oauthComplete`), or the
+ * person pastes where a loopback redirect left their browser. The outcome
+ * is a `connectors.signIn` event and fresh connectors for the page.
  */
 async function signInFromTab(
 	context: HostContext,
@@ -59,16 +119,11 @@ async function signInFromTab(
 		}),
 	).then(
 		(outcome) => {
-			context.send("connectors.signIn", {
-				server: server.id,
-				connected: outcome.connected,
-				...(outcome.error ? { error: outcome.error } : {}),
-			});
+			reportSignIn(context, server.id, outcome);
 			return undefined;
 		},
 		(error) => {
-			context.send("connectors.signIn", {
-				server: server.id,
+			reportSignIn(context, server.id, {
 				connected: false,
 				error: errorText(error),
 			});
@@ -83,10 +138,61 @@ async function signInFromTab(
 		);
 	if (!remoteOpen(first))
 		return failed(`Open this address to sign in to ${server.id}: ${first}`);
+	if (redirectsToLoopback(first))
+		return {
+			notice: {
+				text: `Sign in to ${server.id} in the new tab, then paste the address it ends on here.`,
+				tone: "ok",
+			},
+			refresh: ["connectors"],
+			pasteSignIn: server.id,
+		};
 	return ok(
 		`Finish signing in to ${server.id} in the new tab. It connects once you're done.`,
 		["connectors"],
 	);
+}
+
+/** After a connector is switched on: when it turns out to need a sign-in,
+ * the sign-in starts, since that is the person's next step anyway. Waits a
+ * few seconds for the daemon's first try; a saved sign-in that works, or a
+ * connector with a token instead, needs nothing. */
+async function signInIfNeeded(
+	context: HostContext,
+	serverId: string,
+): Promise<Reply | undefined> {
+	const client = await homeClient(context);
+	for (let tries = 0; tries < 16; tries++) {
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		let list: McpSummary[];
+		try {
+			list = (await client.listMcp()) as McpSummary[];
+			await syncMcpTokens(context, client, list);
+			list = (await client.listMcp()) as McpSummary[];
+		} catch {
+			continue;
+		}
+		const server = list.find((item) => item.id === serverId);
+		if (!server) continue;
+		const state = mcpState(server);
+		if (state === "auth-required") {
+			if ((await connectorDeps(context)).relayRedirect)
+				return signInFromTab(context, client, server);
+			// Here the browser opens on this computer; the switch answers now and
+			// the page hears when the sign-in ends.
+			void signInWithBrowser(context, client, server).then(
+				(outcome) => reportSignIn(context, serverId, outcome),
+				(error) =>
+					reportSignIn(context, serverId, {
+						connected: false,
+						error: errorText(error),
+					}),
+			);
+			return ok(`Sign in to ${serverId} in your browser.`, ["connectors"]);
+		}
+		if (state !== "connecting" && state !== "disconnected") return undefined;
+	}
+	return undefined;
 }
 
 /** A server's state in one word, as the shell's tree has it. */
@@ -290,6 +396,14 @@ export const connectorHandlers: Handlers = {
 				]);
 			// Its daemons have it (or are rid of it) now, not in a minute.
 			refreshMcpServers();
+			const kind = catalogEntry(entry)?.authType;
+			if (enabled && kind !== "token" && kind !== "databricks") {
+				const signIn = await signInIfNeeded(
+					context,
+					`${CATALOG_SERVER_PREFIX}${entry}`,
+				).catch(() => undefined);
+				if (signIn) return signIn;
+			}
 			return redraw("connectors");
 		},
 	),

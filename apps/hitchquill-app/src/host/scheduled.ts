@@ -1022,8 +1022,13 @@ export class ScheduledService {
 	}
 
 	/** Files a new chat among its project's chat folders. */
-	private async fileChat(task: ScheduledTask, sessionId: string) {
-		const project = await this.daemonFolder(task);
+	private async fileChat(
+		task: ScheduledTask,
+		sessionId: string,
+		/** The project the chat was made in, when the caller found it. */
+		found?: string,
+	) {
+		const project = found ?? (await this.daemonFolder(task));
 		if (project) {
 			fileScheduledChat(project, sessionId, task);
 			return;
@@ -2207,7 +2212,10 @@ export class ScheduledService {
 	async deliver(task: ScheduledTask, runs: ScheduledRun[]): Promise<string> {
 		const store = await this.storeOf();
 		const project = await this.daemonFolder(task);
-		const client = await this.context.client(project);
+		// A task of a project not listed just now (its daemon's registry was
+		// being rewritten) waits for the next pass: made in the home folder,
+		// its chat would land in Personal instead of among the task's runs.
+		const client = await this.clientFor(task);
 		const chat = await this.chatFor(task, client);
 		const first = runs[0] as ScheduledRun;
 		const last = runs[runs.length - 1] as ScheduledRun;
@@ -2262,7 +2270,7 @@ export class ScheduledService {
 							: `Scheduled: ${task.name} (${runs.length} runs)`.slice(0, 200),
 				})
 				.catch(() => undefined);
-			void this.fileChat(task, chat.sessionId).catch(() => undefined);
+			void this.fileChat(task, chat.sessionId, project).catch(() => undefined);
 		}
 		if (chat.keep) await store.setChatFor(task.id, chat.sessionId);
 		return chat.sessionId;

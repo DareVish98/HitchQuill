@@ -203,6 +203,7 @@ export async function signInWithBrowser(
 			deps.relayRedirect && !preRegistered?.redirectUri
 				? async () => relayedCallback(deps.relayRedirect as string)
 				: undefined,
+			Boolean(deps.relayRedirect),
 		);
 	} finally {
 		if (pendingSignIns.get(signInKey) === cancel)

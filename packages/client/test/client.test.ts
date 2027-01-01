@@ -161,6 +161,15 @@ describe("JSON-RPC client", () => {
 		await expect(second).resolves.toBe("two");
 	});
 
+	it("takes an answer of nothing (no result key) as the answer", async () => {
+		const transport = new MemoryTransport();
+		const client = new JsonRpcClient(transport);
+		const asked = client.request("session/get", { sessionId: "elsewhere" });
+		await waitFor(() => transport.sent.length === 1);
+		transport.emit({ jsonrpc: "2.0", id: 1 });
+		await expect(asked).resolves.toBeNull();
+	});
+
 	it("rejects an aborted request and ignores its late response", async () => {
 		const transport = new MemoryTransport();
 		const client = new JsonRpcClient(transport);

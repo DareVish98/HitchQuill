@@ -31,12 +31,14 @@ import { MemoryStore } from "./account-secrets.js";
 import {
 	bearerKey,
 	checkHealthyServers,
+	completePastedSignIn,
 	type McpSummary,
 	openableSignInUrl,
 	setConnectorDeps,
 	signInWithBrowser,
 	syncMcpTokens,
 } from "./connector-auth.js";
+import { redirectsToLoopback } from "./library-connectors.js";
 import type { HostContext } from "./types.js";
 
 // The cross-process refresh lock and the app's MCP file live under here.
@@ -299,5 +301,136 @@ describe("Sign in with browser", () => {
 				}),
 			),
 		).rejects.toThrow(/Trust this folder/);
+	});
+});
+
+/** A browser on another computer: it opens the page it is given and, once
+ * the provider approves, lands on the redirect, which it cannot load. The
+ * address it lands on is what the person pastes. */
+function browserElsewhere(seen: string[], landed: (address: string) => void) {
+	return async (url: string) => {
+		seen.push(url);
+		const page = new URL(url);
+		const back = new URL(page.searchParams.get("redirect_uri") ?? "");
+		back.searchParams.set("code", "the-code");
+		back.searchParams.set("state", page.searchParams.get("state") ?? "");
+		landed(back.toString());
+		return true;
+	};
+}
+
+const realFetch = globalThis.fetch;
+const jsonReply = (value: unknown, status = 200) =>
+	new Response(JSON.stringify(value), {
+		status,
+		headers: { "content-type": "application/json" },
+	});
+
+describe("Sign in from a cloud workspace's tab", () => {
+	const relay = "https://hq.example.test/app/oauth-callback.html";
+
+	it("opens the admin's sign-in page itself and finishes with the pasted address", async () => {
+		const path = mcpFile({
+			"catalog-chat": {
+				url: resource,
+				oauthClientId: "admin-app",
+				oauthAuthorizationUrl: "https://mcp.example.com/authorize",
+				oauthTokenUrl: "https://mcp.example.com/token",
+				oauthRedirectUri: "http://127.0.0.1:53987/callback",
+			},
+		});
+		const seen: string[] = [];
+		let landed = "";
+		const secrets = new MemoryStore();
+		setConnectorDeps(async () => ({
+			secrets,
+			openBrowser: async () => false,
+			relayRedirect: relay,
+		}));
+		vi.stubGlobal("fetch", async (url: URL | string, init?: RequestInit) =>
+			String(url).startsWith("http://127.0.0.1")
+				? realFetch(url, init)
+				: jsonReply({ access_token: "chat-access", expires_in: 3600 }),
+		);
+		const { client, calls } = fakeClient([]);
+		const signingIn = signInWithBrowser(
+			{} as HostContext,
+			client,
+			server("catalog-chat", path, "auth-required"),
+			browserElsewhere(seen, (address) => {
+				landed = address;
+			}),
+		);
+		await vi.waitFor(() => expect(landed).not.toBe(""));
+		// The provider's page, not a local hop the other computer can't reach.
+		expect(seen[0]).toMatch(/^https:\/\/mcp\.example\.com\/authorize\?/);
+		expect(redirectsToLoopback(seen[0] ?? "")).toBe(true);
+		expect(await completePastedSignIn(landed)).toBe(true);
+		expect(await signingIn).toEqual({ connected: true });
+		expect(calls[0]).toEqual([
+			"token",
+			{ id: "catalog-chat", token: "chat-access" },
+		]);
+	});
+
+	it("falls back to a loopback redirect when the server refuses the relayed one", async () => {
+		const path = mcpFile({ "catalog-search": { url: resource } });
+		const seen: string[] = [];
+		let landed = "";
+		const secrets = new MemoryStore();
+		setConnectorDeps(async () => ({
+			secrets,
+			openBrowser: async () => false,
+			relayRedirect: relay,
+		}));
+		const registered: string[] = [];
+		vi.stubGlobal("fetch", async (url: URL | string, init?: RequestInit) => {
+			const address = String(url);
+			if (address.startsWith("http://127.0.0.1")) return realFetch(url, init);
+			if (address === resource)
+				return new Response(null, {
+					status: 401,
+					headers: {
+						"www-authenticate": `Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp"`,
+					},
+				});
+			if (address.includes("oauth-protected-resource"))
+				return jsonReply({
+					resource,
+					authorization_servers: ["https://mcp.example.com/auth"],
+				});
+			if (address.includes("oauth-authorization-server"))
+				return jsonReply({
+					issuer: "https://mcp.example.com/auth",
+					authorization_endpoint: "https://mcp.example.com/auth/authorize",
+					token_endpoint: "https://mcp.example.com/auth/token",
+					registration_endpoint: "https://mcp.example.com/auth/register",
+				});
+			if (address.endsWith("/register")) {
+				const [redirect] = JSON.parse(String(init?.body)).redirect_uris;
+				registered.push(redirect);
+				return redirect.startsWith("http://127.0.0.1")
+					? jsonReply({ client_id: "loopback-client" }, 201)
+					: jsonReply({ error: "invalid_redirect_uri" }, 400);
+			}
+			return jsonReply({ access_token: "search-access", expires_in: 3600 });
+		});
+		const { client } = fakeClient([]);
+		const signingIn = signInWithBrowser(
+			{} as HostContext,
+			client,
+			server("catalog-search", path, "auth-required"),
+			browserElsewhere(seen, (address) => {
+				landed = address;
+			}),
+		);
+		await vi.waitFor(() => expect(landed).not.toBe(""));
+		expect(registered[0]).toBe(relay);
+		expect(registered[1]).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
+		expect(new URL(seen[0] ?? "").searchParams.get("client_id")).toBe(
+			"loopback-client",
+		);
+		expect(await completePastedSignIn(landed)).toBe(true);
+		expect(await signingIn).toEqual({ connected: true });
 	});
 });

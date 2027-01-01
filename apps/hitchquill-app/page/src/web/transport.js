@@ -377,14 +377,37 @@ export class Line {
 	}
 }
 
+/** The sign-ins this tab sent the person to, by their `state`: when the
+ * provider's redirect comes back in another tab (oauth-callback.js), this
+ * tab is the one that finishes it. */
+export const startedSignIns = new Set();
+
+/** @param {string} url */
+function noteSignIn(url) {
+	try {
+		const state = new URL(url).searchParams.get("state");
+		if (state && startedSignIns.size < 50) startedSignIns.add(state);
+	} catch {
+		// Not an address: nothing to note.
+	}
+}
+
+/** A new tab that cannot reach this one. `noopener` would make `open`
+ * answer null, which reads as a blocked pop-up.
+ * @param {string} target */
+function openTab(target) {
+	const opened = window.open(target, "_blank");
+	if (opened) opened.opener = null;
+	return opened;
+}
+
 /** Opens a link the computer handed back, in a new tab. A browser that
  * blocks it (the answer came after the click) gets a note with the link.
  * @param {string} url @param {(url: string) => Window | null} [opener] */
 export function openLink(url, opener) {
 	if (!/^https:\/\//.test(url)) return;
-	const opened = (
-		opener ?? ((target) => window.open(target, "_blank", "noopener"))
-	)(url);
+	noteSignIn(url);
+	const opened = (opener ?? openTab)(url);
 	if (opened) return;
 	const note = document.createElement("div");
 	note.className = "hq-web-link";

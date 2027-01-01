@@ -392,6 +392,24 @@ export class JsonRpcClient {
 	}
 
 	private receive(value: unknown): void {
+		// An older daemon's answer of nothing: its `result` was left out. It is
+		// still the answer to that request, not a message to wait past.
+		const bare = (value && typeof value === "object" ? value : {}) as {
+			id?: unknown;
+			method?: unknown;
+		};
+		if (
+			(typeof bare.id === "string" || typeof bare.id === "number") &&
+			!("method" in bare) &&
+			!("result" in bare) &&
+			!("error" in bare) &&
+			this.pending.has(bare.id)
+		) {
+			const pending = this.pending.get(bare.id);
+			this.pending.delete(bare.id);
+			pending?.resolve(null);
+			return;
+		}
 		const message = JsonRpcMessage.safeParse(value);
 		if (!message.success) return;
 		const data = message.data;

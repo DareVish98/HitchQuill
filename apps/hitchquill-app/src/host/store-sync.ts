@@ -34,6 +34,7 @@ import {
 	ServerError,
 } from "./chat-copies.js";
 import { readProjectLook, rememberProjectLook } from "./project-looks.js";
+import { findsToShare, type SharedFinds, takeSharedFinds } from "./review.js";
 import type { HostContext } from "./types.js";
 import { type CityPlace, cityPlaces, forgetCities } from "./workspace.js";
 
@@ -182,6 +183,9 @@ type Blob = {
 	session: string;
 	subagents?: unknown[];
 	files?: Record<string, string>;
+	/** Merge requests, tickets and pages found in it here, its older
+	 * history included, which a cut copy leaves out (review.ts). */
+	review?: SharedFinds;
 };
 
 const keyOf = (kind: Kind, id: string) => `${kind}/${id}`;
@@ -868,10 +872,12 @@ async function uploadChatBlob(
 		.filter((run) => run.sessionId === sessionId)
 		.slice(0, 200);
 	const files = await readResultFiles(root, sessionId);
+	const review = findsToShare(context, sessionId);
 	const blob: Blob = {
 		session: exported.content,
 		...(subagents.length ? { subagents } : {}),
 		...(files ? { files } : {}),
+		...(review ? { review } : {}),
 	};
 	return putBlob(context, `chat/${sessionId}`, JSON.stringify(blob), by);
 }
@@ -1453,6 +1459,10 @@ async function apply(
 					JSON.stringify(blob.subagents),
 				);
 			}
+			if (blob.review)
+				await takeSharedFinds(context, record.id, blob.review).catch(
+					() => undefined,
+				);
 			if (blob.files) {
 				const dir = resultsDir(place.root, record.id);
 				await mkdir(dir, { recursive: true });

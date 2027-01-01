@@ -138,10 +138,13 @@ export class LibraryBridge {
 			if (payload.type === "data" && typeof payload.section === "string")
 				this.data.set(payload.section, payload.data);
 			this.deliver(payload);
+			if (payload.type === "data" && payload.section === "connectors")
+				this.watchConnectors();
 		});
 	}
 
 	detach() {
+		clearTimeout(this.connectorsTimer);
 		this.unlisten?.();
 		this.unlisten = undefined;
 		this.visit++;
@@ -252,6 +255,65 @@ export class LibraryBridge {
 		await Promise.all(
 			(reply.refresh ?? []).map((section) => this.load(section, true)),
 		);
+		if (reply.refresh?.includes("connectors")) this.watchConnectors();
+		if (typeof reply.pasteSignIn === "string")
+			await this.pasteSignIn(reply.pasteSignIn);
+	}
+
+	/** A sign-in whose provider sends the browser back to a loopback
+	 * address: the tab it ends in shows an error page, and its address is
+	 * what finishes the sign-in. @param {string} server */
+	async pasteSignIn(server) {
+		const context = this.context;
+		if (!context) return;
+		const answer = await context.prompt({
+			kind: "input",
+			title: `Finish signing in to ${server}`,
+			prompt:
+				"Once you've signed in, the new tab shows a page that can't be reached. That's expected: copy its whole address from the address bar and paste it here.",
+			placeholder: "http://127.0.0.1:…/callback?code=…",
+		});
+		const address = answer && "value" in answer ? answer.value.trim() : "";
+		if (!address) return;
+		try {
+			await context.request("connectors.oauthComplete", { address });
+			this.deliver({
+				type: "notice",
+				text: `Signed in to ${server}. Connecting…`,
+				tone: "ok",
+			});
+		} catch (error) {
+			this.deliver({
+				type: "notice",
+				text: String(error?.message ?? error),
+				tone: "error",
+			});
+		}
+		this.watchConnectors();
+	}
+
+	/** While a connector is connecting (after a switch, a sign-in or a
+	 * retry), the connectors are asked for again every two seconds, so a row
+	 * shows connected without leaving the page. Stops once none is
+	 * connecting, after a minute and a half, or when the page is left. */
+	watchConnectors() {
+		clearTimeout(this.connectorsTimer);
+		const visit = this.visit;
+		let rounds = 0;
+		const tick = async () => {
+			if (visit !== this.visit || this.tab !== "connectors") return;
+			rounds += 1;
+			await this.load("connectors", true);
+			const servers = this.data.get("connectors")?.servers ?? [];
+			const busy = servers.some(
+				(server) =>
+					server?.state === "connecting" || server?.state === "starting",
+			);
+			// The first few rounds run anyway: a reconnect may not have begun.
+			if ((busy || rounds < 3) && rounds < 45)
+				this.connectorsTimer = setTimeout(tick, 2_000);
+		};
+		this.connectorsTimer = setTimeout(tick, 1_500);
 	}
 
 	/** A yes or no asked inside the page, as the shell asks it. */

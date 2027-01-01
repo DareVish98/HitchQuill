@@ -146,6 +146,11 @@ export async function keepConnectors(
 	await catalog(context).catch(() => undefined);
 }
 
+/** One of the team's connectors, as last listed. */
+export function catalogEntry(id: string): CatalogEntry | undefined {
+	return state.catalog.find((entry) => entry.id === id);
+}
+
 export async function setConnector(
 	context: HostContext,
 	id: string,

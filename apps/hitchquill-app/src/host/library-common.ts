@@ -39,6 +39,9 @@ export type Reply = {
 	memoryCount?: number;
 	signedIn?: boolean;
 	open?: { route: string; arg?: Record<string, unknown> };
+	/** A connector whose sign-in ends on a loopback address: the page asks
+	 * for the address the person's browser landed on. */
+	pasteSignIn?: string;
 };
 
 export const ok = (text: string, refresh: Section[] = []): Reply => ({

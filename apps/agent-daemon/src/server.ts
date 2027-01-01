@@ -23363,7 +23363,10 @@ export class AgentServer {
 	}
 
 	private respond(id: string | number, result: unknown): void {
-		this.send({ jsonrpc: "2.0", id, result });
+		// JSON leaves an undefined `result` out, and a reply with neither a
+		// result nor an error is no reply: the caller would wait until its
+		// timeout (a chat this daemon doesn't hold, asked for by id).
+		this.send({ jsonrpc: "2.0", id, result: result ?? null });
 	}
 
 	private error(

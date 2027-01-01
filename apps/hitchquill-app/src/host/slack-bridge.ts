@@ -620,6 +620,11 @@ export class SlackBridge {
 					...(model ? { model } : {}),
 					...(chosen.effort ? { effort: chosen.effort } : {}),
 				});
+				// Back in its "From Slack" folder, which keeps it out of the list,
+				// should that folder have been deleted or the chat moved out (or
+				// it was made before chats from Slack were filed there).
+				const root = (folder ?? folders.find((entry) => entry.home))?.path;
+				if (root) fileSlackChat(root, text("sessionId"), this.options.log);
 				return {
 					title: await this.titleOf(at.folder, text("sessionId")),
 				};

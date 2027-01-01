@@ -381,8 +381,22 @@ export class ScheduledTaskStore {
 	) {}
 
 	private async read(): Promise<Contents> {
+		// Only a missing file is an empty store. One that could not be read
+		// just now is tried again, then the caller hears of it: taken as empty,
+		// every run already brought into its chat would be brought in again.
+		let text: string | undefined;
+		for (let attempt = 0; text === undefined; attempt++) {
+			try {
+				text = await readFile(this.path, "utf8");
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "ENOENT")
+					return { version: 1, tasks: [], runs: [] };
+				if (attempt >= 2) throw error;
+				await new Promise((resolve) => setTimeout(resolve, 100));
+			}
+		}
 		try {
-			const parsed = JSON.parse(await readFile(this.path, "utf8")) as Contents;
+			const parsed = JSON.parse(text) as Contents;
 			if (parsed?.version === 1 && Array.isArray(parsed.tasks))
 				return {
 					version: 1,
@@ -399,7 +413,8 @@ export class ScheduledTaskStore {
 						: {}),
 				};
 		} catch {
-			// No file yet, or one that cannot be read: start with nothing.
+			// Not this store's shape (not JSON, another version): start with
+			// nothing, as before.
 		}
 		return { version: 1, tasks: [], runs: [] };
 	}

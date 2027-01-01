@@ -1427,7 +1427,9 @@ export class HitchQuillClient {
 	}
 
 	/** Whether the chat has a run going, without reading the chat. */
-	sessionActivity(sessionId: string): Promise<{ active: boolean }> {
+	sessionActivity(
+		sessionId: string,
+	): Promise<{ active: boolean; runningHere?: boolean }> {
 		return this.rpc.request(
 			"session/activity",
 			{ sessionId },
@@ -1563,7 +1565,12 @@ export class HitchQuillClient {
 			updatedAt: string;
 			/** Its newest message or run start or end (newer daemons). */
 			activityAt?: string;
+			/** Its saved runs include one that has not finished. */
 			isRunning: boolean;
+			/** This daemon is running a turn of it now (newer daemons). A saved
+			 * run can say "running" without it: copied mid-turn, or left by a
+			 * stop. */
+			runningHere?: boolean;
 			parentSessionId?: string;
 			sideChat?: boolean;
 		}>

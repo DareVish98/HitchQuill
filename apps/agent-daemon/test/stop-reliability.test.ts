@@ -114,9 +114,9 @@ describe("Stop never leaves a chat looking busy", () => {
 			});
 			return messages.find((message) => message.id === id)?.result;
 		};
-		expect(await ask(1)).toEqual({ active: true });
+		expect(await ask(1)).toEqual({ active: true, runningHere: true });
 		active.delete("stuck");
-		expect(await ask(2)).toEqual({ active: false });
+		expect(await ask(2)).toEqual({ active: false, runningHere: false });
 	});
 });
 
@@ -169,7 +169,7 @@ describe("what used to leave a run stuck", () => {
 			method: "session/activity",
 			params: { sessionId: "s1" },
 		});
-		expect(reply(5)?.result).toEqual({ active: true });
+		expect(reply(5)?.result).toEqual({ active: true, runningHere: true });
 		await cancel(2);
 		expect(reply(2)?.result).toEqual({ cancelled: true });
 		await sending;

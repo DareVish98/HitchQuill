@@ -41,6 +41,7 @@ import {
 	handler,
 	partialHandler,
 } from "./types.js";
+import { STALE_RUN_MS } from "./workspace.js";
 
 /** The runs this window streams, by run id. */
 const runs = new Map<string, RunHandle>();
@@ -284,20 +285,59 @@ type SubagentRun = {
 	result?: string;
 	error?: string;
 	createdAt?: string;
+	updatedAt?: string;
 	model?: string;
 };
+
+/** What this daemon knows is going on now, for telling a run that is still
+ * going from one that only says so. */
+export type LiveHere = {
+	/** This daemon is running a turn of the chat. Left out: not known (an
+	 * older daemon), and every unfinished run counts as going. */
+	running?: boolean;
+	/** Sub-agent runs another place made (store-sync.ts): this daemon never
+	 * runs them, so one that stopped moving has stopped. */
+	synced?: ReadonlySet<string>;
+	now?: number;
+};
+
+const SUBAGENT_DONE = ["completed", "failed", "cancelled", "interrupted"];
+
+/** A saved run that says "running" (or queued, or waiting) but is not: this
+ * daemon is not running the chat and the run has not moved for a while. It
+ * was copied from another place mid-turn, or that place stopped for good
+ * (quit, crashed) before it could say how the turn ended. */
+function stalled(
+	status: string | undefined,
+	updatedAt: string | undefined,
+	unfinished: readonly string[],
+	here: boolean | undefined,
+	now: number,
+): boolean {
+	if (here !== false || !unfinished.includes(String(status))) return false;
+	const at = Date.parse(updatedAt ?? "");
+	return !Number.isFinite(at) || now - at > STALE_RUN_MS;
+}
 
 const SIDE_QUESTION = "Answer the user's side question about the work";
 
 /** The chat as the page draws it: its messages (the model's own wake-ups and
  * a live run's half-written text left out), where each run stands, the
  * sub-agents it started as cards, its compactions as dividers and the queue. */
-export function openPayload(session: Session, subagents: SubagentRun[] = []) {
-	const live = new Set(
-		session.runs
-			.filter((run) => LIVE.includes(run.status))
-			.map((run) => run.id),
-	);
+export function openPayload(
+	session: Session,
+	subagents: SubagentRun[] = [],
+	here: LiveHere = {},
+) {
+	const now = here.now ?? Date.now();
+	const stopped = (run: Session["runs"][number]) =>
+		stalled(run.status, run.updatedAt, LIVE, here.running, now);
+	const going = (run: Session["runs"][number]) =>
+		LIVE.includes(run.status) && !stopped(run);
+	/** How a run shows: one that only says it is going shows as stopped. */
+	const shown = (run: Session["runs"][number]) =>
+		stopped(run) ? "interrupted" : run.status;
+	const live = new Set(session.runs.filter(going).map((run) => run.id));
 	const messages = session.messages.filter(
 		(message) =>
 			!(message.role === "user" && message.metadata?.hidden === true) &&
@@ -328,6 +368,13 @@ export function openPayload(session: Session, subagents: SubagentRun[] = []) {
 		)
 		.map((run) => {
 			const objective = String(run.objective ?? "");
+			// Made elsewhere and no longer moving: it will not finish here.
+			const status =
+				here.synced?.has(run.id) &&
+				!SUBAGENT_DONE.includes(String(run.status)) &&
+				stalled("going", run.updatedAt ?? run.createdAt, ["going"], false, now)
+					? "interrupted"
+					: run.status;
 			return {
 				taskId: run.id,
 				title:
@@ -335,14 +382,12 @@ export function openPayload(session: Session, subagents: SubagentRun[] = []) {
 					(objective.length > 70 ? `${objective.slice(0, 70)}…` : objective) ||
 					"Sub-agent",
 				status:
-					run.status === "completed"
+					status === "completed"
 						? "completed"
-						: ["failed", "cancelled", "interrupted"].includes(
-									String(run.status),
-								)
+						: ["failed", "cancelled", "interrupted"].includes(String(status))
 							? "failed"
 							: "started",
-				interrupted: run.status === "interrupted",
+				interrupted: status === "interrupted",
 				result: run.result,
 				error: run.error,
 				model: run.model,
@@ -370,7 +415,7 @@ export function openPayload(session: Session, subagents: SubagentRun[] = []) {
 	const last = session.runs.at(-1);
 	const active = [...session.runs]
 		.reverse()
-		.find((run) => LIVE.includes(run.status) && run.status !== "queued");
+		.find((run) => going(run) && run.status !== "queued");
 	return {
 		id: session.id,
 		title: session.title,
@@ -382,13 +427,13 @@ export function openPayload(session: Session, subagents: SubagentRun[] = []) {
 		messages,
 		runs: session.runs.map((run) => ({
 			id: run.id,
-			status: run.status,
+			status: shown(run),
 			startedAt: run.startedAt,
 			model: (run as { model?: string }).model,
 			plan: (run as { plan?: unknown }).plan,
 		})),
 		activeRunId: active?.id,
-		lastStatus: last?.status,
+		lastStatus: last ? shown(last) : undefined,
 		hasOlder: Boolean(session.historySegments?.length),
 		tasks,
 		compactions,
@@ -546,12 +591,27 @@ export const chatHandlers: Handlers = {
 				),
 			]).then(([own, synced]) => {
 				const ids = new Set(own.map((run) => run.id));
-				return [...own, ...synced.filter((run) => !ids.has(run.id))];
+				const others = synced.filter((run) => !ids.has(String(run.id)));
+				return {
+					all: [...own, ...others],
+					synced: new Set(others.map((run) => String(run.id))),
+				};
 			}),
 			client.pendingInputs(sessionId).catch(() => ({ items: [] })),
 			client.listApprovals().catch(() => ({ items: [] })),
 		]);
-		const payload = openPayload(session, subagents as SubagentRun[]);
+		// Whether a turn of it runs here: a run copied from another place
+		// mid-turn says "running" for ever otherwise.
+		const running = runningHere(sessionId)
+			? true
+			: await client
+					.sessionActivity(sessionId)
+					.then((activity) => activity.runningHere)
+					.catch(() => undefined);
+		const payload = openPayload(session, subagents.all as SubagentRun[], {
+			running,
+			synced: subagents.synced,
+		});
 		return {
 			...payload,
 			pending: pending.items,

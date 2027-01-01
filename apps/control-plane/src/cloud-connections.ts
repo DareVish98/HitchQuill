@@ -226,13 +226,32 @@ export function databricksRefresher(
 				reason: `could not reach Databricks (${error instanceof Error ? error.name : "error"})`,
 			};
 		}
-		if (response.status === 400 || response.status === 401)
+		if (response.status === 400 || response.status === 401) {
+			// Only a refused grant means signing in again. Anything else (a
+			// gateway, a malformed request, a busy server) is tried again later:
+			// giving up threw away a sign-in that still worked.
+			const answer = (await response
+				.clone()
+				.json()
+				.catch(() => ({}))) as { error?: unknown };
+			const code = typeof answer.error === "string" ? answer.error : "";
+			if (
+				code &&
+				!["invalid_grant", "invalid_client", "unauthorized_client"].includes(
+					code,
+				)
+			)
+				return {
+					ok: false,
+					permanent: false,
+					reason: `Databricks could not renew the sign-in (${code})`,
+				};
 			return {
 				ok: false,
 				permanent: true,
-				reason:
-					"Databricks no longer accepts this sign-in (it expired or was revoked). Sign in again.",
+				reason: `Databricks no longer accepts this sign-in (it expired or was revoked${code ? `: ${code}` : ""}). Sign in again.`,
 			};
+		}
 		if (!response.ok)
 			return {
 				ok: false,

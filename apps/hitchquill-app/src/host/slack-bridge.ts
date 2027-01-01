@@ -161,6 +161,10 @@ export type SlackBridgeOptions = {
 	sleep?: (ms: number) => Promise<void>;
 };
 
+/** What a "say" answers when its chat is not here any more (the server then
+ * starts a new one). Matched by the server: keep it in step with slack-hub.ts. */
+export const CHAT_GONE = "That chat is not here any more";
+
 export class SlackBridge {
 	private me: Me | undefined;
 	private checkedAt = 0;
@@ -605,6 +609,13 @@ export class SlackBridge {
 				const folder =
 					folders.find((entry) => entry.path === text("folder")) ?? named;
 				const at = folder && !folder.home ? { folder: folder.path } : {};
+				// Gone (deleted here): the server starts a new chat for it. Only
+				// then; a chat that is here but failed keeps its place.
+				const here = await this.request("chat.get", {
+					...at,
+					sessionId: text("sessionId"),
+				}).catch(() => undefined);
+				if (here === null) throw new Error(CHAT_GONE);
 				const chosen = await this.slackChoice();
 				const model =
 					chosen.model ??
@@ -674,14 +685,24 @@ export class SlackBridge {
 				if (!session?.id) throw new Error("The chat couldn't be made");
 				const chosen = await this.slackChoice();
 				const model = chosen.model ?? (await this.startModel());
-				await this.request("chat.send", {
-					...at,
-					sessionId: session.id,
-					prompt,
-					...(files.length ? { files } : {}),
-					...(model ? { model } : {}),
-					...(chosen.effort ? { effort: chosen.effort } : {}),
-				});
+				try {
+					await this.request("chat.send", {
+						...at,
+						sessionId: session.id,
+						prompt,
+						...(files.length ? { files } : {}),
+						...(model ? { model } : {}),
+						...(chosen.effort ? { effort: chosen.effort } : {}),
+					});
+				} catch (error) {
+					// Nothing was said in it: an empty chat left in the list helps no
+					// one, and Slack is told why.
+					await this.request("chat.delete", {
+						...at,
+						sessionId: session.id,
+					}).catch(() => undefined);
+					throw error;
+				}
 				// Out of the way of the person's own chats: its own folder, whose
 				// chats archive themselves an hour after a conversation goes quiet (workspace.ts).
 				if (command.input.asked === true && folder.path)

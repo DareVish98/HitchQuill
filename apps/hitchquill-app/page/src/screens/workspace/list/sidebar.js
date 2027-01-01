@@ -1829,12 +1829,11 @@ export class ChatList {
 				.filter(Boolean);
 			if (pinned.length) this.renderPinned(/** @type {Chat[]} */ (pinned));
 			// Archived chats wait in their own fold at the end; one that needs
-			// you, or is open, stays in the list.
+			// you stays in the list. Opening one leaves it where it is: it is
+			// only read, not brought back.
 			const archived = new Set(data.archived ?? []);
 			const isArchived = (/** @type {Chat} */ item) =>
-				archived.has(item.id) &&
-				!needsYou(item) &&
-				item.id !== this.hooks.current().sessionId;
+				archived.has(item.id) && !needsYou(item);
 			const rest = items.filter(
 				(item) => !data.pinned.includes(item.id) && !isArchived(item),
 			);

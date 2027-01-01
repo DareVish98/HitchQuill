@@ -297,6 +297,9 @@ export const REFUSED_REMOTELY: ReadonlySet<string> = new Set([
 	"library.signinAddGitlab",
 	"library.signinAddSlack",
 	"library.signinAgain",
+	// Never sent to a host: a cloud workspace's tab does it with the server
+	// itself (page/src/account/databricks-paste.js); a computer's tab may not.
+	"library.signinDatabricksPaste",
 	"library.signinEdit",
 	"library.signinOauthAgain",
 	"library.signinRemove",

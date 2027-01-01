@@ -3992,15 +3992,25 @@ export function createApp(
 	app.get("/v1/web/oauth/databricks", async (request) => {
 		const context = requiredAuth(requestAuth, request);
 		const oauth = databricksOauth();
-		const signedIn = cloudConnections
-			? (await cloudConnections.list(context.tenantId, context.userId)).some(
-					(row) => row.kind === "databricks" && row.status === "active",
+		const rows = cloudConnections
+			? (await cloudConnections.list(context.tenantId, context.userId)).filter(
+					(row) => row.kind === "databricks",
 				)
-			: false;
+			: [];
+		const signedIn = rows.some((row) => row.status === "active");
+		// Without this server's own Databricks app, a sign-in the person has
+		// is signed in again from the browser by pasting back the address
+		// Databricks' public client sends the tab to
+		// (cloud-connection-routes.ts).
+		const again =
+			!oauth && publicOrigin
+				? (rows.find((row) => row.status !== "active") ?? rows[0])
+				: undefined;
 		return {
 			available: Boolean(oauth && cloudConnections),
 			signedIn,
 			...(oauth ? { host: oauth.host } : {}),
+			...(again ? { pasteId: again.id, pasteHost: again.host } : {}),
 		};
 	});
 	app.get("/v1/web/oauth/databricks/start", async (request, reply) => {
@@ -4799,9 +4809,10 @@ export function createApp(
 			? {
 					oauth: {
 						redirectUri: `${publicOrigin}/api/v1/web/oauth/custom/callback`,
-						seal: (value) => auth.sealValue(value, "custom-oauth-state"),
-						open: <T>(value: string) =>
-							auth.openValue<T>(value, "custom-oauth-state"),
+						seal: (value, purpose) =>
+							auth.sealValue(value, purpose ?? "custom-oauth-state"),
+						open: <T>(value: string, purpose?: string) =>
+							auth.openValue<T>(value, purpose ?? "custom-oauth-state"),
 						returnTo: safeReturnTo,
 						...(options.customSigninFetch
 							? { fetch: options.customSigninFetch }

@@ -45,6 +45,7 @@ export const LIBRARY_REFUSED = {
 		"signinAddGitlab",
 		"signinAddSlack",
 		"signinAgain",
+		"signinDatabricksPaste",
 		"signinEdit",
 		"signinOauthAgain",
 		"signinRemove",

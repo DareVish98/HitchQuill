@@ -1323,4 +1323,110 @@ describe("workspace routes", () => {
 			delete process.env.HITCHQUILL_DATABRICKS_OAUTH_HOST;
 		}
 	});
+
+	it("signs Databricks in again from the browser by pasting the address it ends at", async () => {
+		const DBX = "https://dbc-test.cloud.databricks.com";
+		const exchanged: string[] = [];
+		const service = (async (
+			input: string | URL | Request,
+			init?: RequestInit,
+		) => {
+			exchanged.push(`${String(input)} ${String(init?.body)}`);
+			return new Response(
+				JSON.stringify({ access_token: "a", refresh_token: "r-new" }),
+			);
+		}) as typeof fetch;
+		const connections = new ConnectionService({
+			rows: new InMemoryConnectionRows(),
+			box: new SecretBox(
+				parseSecretKeys(`k1:${Buffer.alloc(32, 3).toString("base64")}`),
+			),
+			refresher: async (_host, _client, token) => ({
+				ok: true,
+				grant: { accessToken: `access-for-${token}`, expiresIn: 3600 },
+			}),
+			now,
+		});
+		const { app } = await server({ connections, customSigninFetch: service });
+		const { id } = await connections.create("tenant-1", "alice", {
+			name: "Databricks",
+			host: DBX,
+			clientId: "databricks-cli",
+			refreshToken: "r-old",
+		});
+		const info = await app.inject({
+			method: "GET",
+			url: "/v1/web/oauth/databricks",
+			headers: signed("alice"),
+		});
+		expect(info.json()).toMatchObject({
+			available: false,
+			pasteId: id,
+			pasteHost: DBX,
+		});
+		const nobody = await app.inject({
+			method: "POST",
+			url: `/v1/cloud-connections/${id}/databricks-sign-in/start`,
+			headers: signed("bob"),
+		});
+		expect([403, 404]).toContain(nobody.statusCode);
+		const start = await app.inject({
+			method: "POST",
+			url: `/v1/cloud-connections/${id}/databricks-sign-in/start`,
+			headers: signed("alice"),
+		});
+		expect(start.statusCode, start.body).toBe(200);
+		const url = new URL(start.json().url);
+		expect(`${url.origin}${url.pathname}`).toBe(`${DBX}/oidc/v1/authorize`);
+		expect(url.searchParams.get("client_id")).toBe("databricks-cli");
+		expect(url.searchParams.get("redirect_uri")).toBe("http://localhost:8020");
+		expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+		const state = url.searchParams.get("state") as string;
+		const address = `http://localhost:8020/?code=c-1&state=${encodeURIComponent(state)}`;
+		// The custom sign-in's callback never takes this state as its own.
+		const wrongDoor = await app.inject({
+			method: "GET",
+			url: `/v1/web/oauth/custom/callback?code=c&state=${encodeURIComponent(state)}`,
+			headers: signed("alice"),
+		});
+		expect(wrongDoor.statusCode).toBe(400);
+		for (const [who, pasted, code] of [
+			["alice", "not an address", 400],
+			["alice", "http://localhost:8020/?error=access_denied", 400],
+			["bob", address, 403],
+		] as const) {
+			const refused = await app.inject({
+				method: "POST",
+				url: "/v1/cloud-connections/databricks-sign-in/finish",
+				headers: signed(who),
+				payload: { address: pasted },
+			});
+			expect(refused.statusCode, pasted).toBe(code);
+		}
+		expect(exchanged).toHaveLength(0);
+		const done = await app.inject({
+			method: "POST",
+			url: "/v1/cloud-connections/databricks-sign-in/finish",
+			headers: signed("alice"),
+			payload: { address: `  ${address}  ` },
+		});
+		expect(done.statusCode).toBe(200);
+		expect(exchanged[0]).toContain(`${DBX}/oidc/v1/token`);
+		expect(exchanged[0]).toContain("code=c-1");
+		expect(exchanged[0]).toContain(
+			"redirect_uri=http%3A%2F%2Flocalhost%3A8020",
+		);
+		expect(exchanged[0]).toContain("code_verifier=");
+		expect(await connections.list("tenant-1", "alice")).toEqual([
+			expect.objectContaining({ id, kind: "databricks", status: "active" }),
+		]);
+		clock += 11 * 60_000;
+		const late = await app.inject({
+			method: "POST",
+			url: "/v1/cloud-connections/databricks-sign-in/finish",
+			headers: signed("alice"),
+			payload: { address },
+		});
+		expect(late.statusCode).toBe(400);
+	});
 });

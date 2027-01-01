@@ -10122,6 +10122,15 @@ function renderSignins(data) {
 			(item.kind === "custom" && item.custom?.auth !== "oauth") ||
 			item.kind === "gitlab";
 		const oauthCustom = item.kind === "custom" && item.custom?.auth === "oauth";
+		// A browser tab of the cloud workspace signs Databricks in again
+		// itself (Databricks opens in a new tab; its address is pasted back).
+		const againAction = oauthCustom
+			? "signinOauthAgain"
+			: (item.kind ?? "databricks") === "databricks" &&
+					REFUSED.has("signinAgain") &&
+					!REFUSED.has("signinDatabricksPaste")
+				? "signinDatabricksPaste"
+				: "signinAgain";
 		const editing = ui.editFor === item.id;
 		const editFields = signinEditFields(item);
 		const editInput = (field, props = {}) =>
@@ -10239,16 +10248,11 @@ function renderSignins(data) {
 					? null
 					: button(
 							"Sign in again",
-							() =>
-								send(oauthCustom ? "signinOauthAgain" : "signinAgain", {
-									id: item.id,
-								}),
+							() => send(againAction, { id: item.id, host: item.host }),
 							{
 								kind: item.status === "needs_sign_in" ? "t-primary" : "t-ghost",
 								key: `signin-again:${item.id}`,
-								...allowedHere(
-									oauthCustom ? "signinOauthAgain" : "signinAgain",
-								),
+								...allowedHere(againAction),
 								disabled: ui.busy,
 							},
 						),

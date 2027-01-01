@@ -6,6 +6,10 @@
 // that needs the person first (a question, a name) is asked here, before the
 // request goes out.
 
+import {
+	databricksToRenew,
+	pasteDatabricksSignIn,
+} from "../../account/databricks-paste.js";
 import { LIBRARY_REFUSED } from "../../browser-limits.js";
 import { policyFor, reasonFor } from "../../here.js";
 
@@ -391,6 +395,16 @@ export class LibraryBridge {
 		if (!context) return;
 		const open = (sessionId) =>
 			sessionId && context.navigate("workspace", { sessionId });
+		// A cloud workspace's tab signs Databricks in again itself
+		// (account/databricks-paste.js), not through its host.
+		const pastes =
+			this.refused?.has("signinAgain") &&
+			!this.refused.has("signinDatabricksPaste");
+		if (
+			pastes &&
+			(action === "signinDatabricksPaste" || action === "signInDatabricks")
+		)
+			return this.databricksPaste(action, fields);
 		// The page shows these disabled; should one still be asked for, say
 		// where it is done instead of letting the host refuse it.
 		if (this.refused?.has(action))
@@ -484,6 +498,37 @@ export class LibraryBridge {
 			if (busy) this.deliver({ type: "busy", action: busy, busy: false });
 			this.done(action, fields);
 		}
+	}
+
+	/** Databricks signed in again from this tab: a new tab signs in, and the
+	 * address it ends at is pasted back. @param {string} action
+	 * @param {Record<string, any>} fields */
+	async databricksPaste(action, fields) {
+		const context = this.context;
+		if (!context) return;
+		try {
+			const signin =
+				typeof fields.id === "string"
+					? { id: fields.id, host: fields.host }
+					: await databricksToRenew();
+			if (!signin)
+				return this.deliver({
+					type: "notice",
+					text: "There is no Databricks sign-in to renew here yet. Add one under Library → Sign-ins.",
+					tone: "error",
+				});
+			// A renewed sign-in says so itself (account/index.js).
+			await pasteDatabricksSignIn(context, signin);
+		} catch (error) {
+			this.deliver({
+				type: "notice",
+				text: String(error?.message ?? error),
+				tone: "error",
+			});
+		} finally {
+			this.done(action, fields);
+		}
+		await Promise.all([this.load("signins", true), this.load("usage", true)]);
 	}
 
 	/** A process's recent output, shown in a box to read and copy. */

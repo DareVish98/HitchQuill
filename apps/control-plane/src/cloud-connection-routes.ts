@@ -63,8 +63,9 @@ export type ConnectionRouteDeps = {
 	 * sign-in's state into its link (any replica can finish it). */
 	oauth?: {
 		redirectUri: string;
-		seal: (value: unknown) => string;
-		open: <T>(value: string) => T;
+		/** `purpose` keeps one kind of sign-in's state from opening as another's. */
+		seal: (value: unknown, purpose?: string) => string;
+		open: <T>(value: string, purpose?: string) => T;
 		returnTo: (value: string) => string;
 		fetch?: typeof globalThis.fetch;
 	};
@@ -87,6 +88,40 @@ type CustomOauthState = {
 	/** Signing an existing sign-in in again. */
 	replaces?: string;
 };
+
+/** Databricks' public client ("databricks auth login"): it sends the browser
+ * back only to this address. */
+const DATABRICKS_PUBLIC_CLIENT = "databricks-cli";
+export const DATABRICKS_PASTE_REDIRECT = "http://localhost:8020";
+const DATABRICKS_PASTE_PURPOSE = "databricks-paste-state";
+
+/** A Databricks sign-in again, started in a browser and finished by pasting
+ * the address Databricks sent that tab to. */
+type DatabricksPasteState = {
+	tenantId: string;
+	userId: string;
+	id: string;
+	host: string;
+	clientId: string;
+	verifier: string;
+	expiresAt: number;
+};
+
+/** The code and state in a pasted address (or in its query alone). */
+export function pastedCallback(
+	text: string,
+): { error: string } | { code: string; state: string } | undefined {
+	const value = text.trim();
+	const query = value.includes("?")
+		? value.slice(value.indexOf("?") + 1)
+		: value;
+	const params = new URLSearchParams(query.split("#")[0]);
+	const error = params.get("error");
+	if (error) return { error: error.slice(0, 80) };
+	const code = params.get("code");
+	const state = params.get("state");
+	return code && state ? { code, state } : undefined;
+}
 
 const notSetUp = (reply: FastifyReply) =>
 	reply.code(503).send({
@@ -632,6 +667,160 @@ export function registerCloudConnectionRoutes(deps: ConnectionRouteDeps) {
 			return fail(reply, error);
 		}
 	});
+
+	// Databricks sign-in again from a browser, with no app on a computer:
+	// the workspace's public client only sends the browser back to
+	// localhost:8020, where nothing answers. The tab shows that it can't
+	// reach the page, and its address (code and state) is pasted back here.
+	app.post(
+		"/v1/cloud-connections/:id/databricks-sign-in/start",
+		async (request, reply) => {
+			const context = gate(request, reply, true);
+			if (!context) return reply;
+			if (!deps.connections || !deps.oauth) return notSetUp(reply);
+			const id = idParam(request);
+			if (!id) return reply.code(404).send({ error: "sign-in not found" });
+			if (!deps.allow(`connection-create:${context.userId}`, 10, 3_600_000))
+				return reply
+					.code(429)
+					.send({ error: "too many sign-ins; try again later" });
+			const row = await deps.connections.owned(
+				context.tenantId,
+				context.userId,
+				id,
+			);
+			if (row?.kind !== "databricks")
+				return reply.code(404).send({ error: "sign-in not found" });
+			const host = row.host.replace(/\/+$/, "");
+			if (!host.startsWith("https://"))
+				return reply.code(400).send({ error: "add this sign-in again" });
+			const verifier = randomBytes(32).toString("base64url");
+			const state: DatabricksPasteState = {
+				tenantId: context.tenantId,
+				userId: context.userId,
+				id: row.id,
+				host,
+				clientId: row.clientId || DATABRICKS_PUBLIC_CLIENT,
+				verifier,
+				expiresAt: deps.now().getTime() + 10 * 60_000,
+			};
+			const url = new URL(`${host}/oidc/v1/authorize`);
+			url.searchParams.set("client_id", state.clientId);
+			url.searchParams.set("redirect_uri", DATABRICKS_PASTE_REDIRECT);
+			url.searchParams.set("response_type", "code");
+			url.searchParams.set("scope", "all-apis offline_access");
+			url.searchParams.set(
+				"state",
+				deps.oauth.seal(state, DATABRICKS_PASTE_PURPOSE),
+			);
+			url.searchParams.set(
+				"code_challenge",
+				createHash("sha256").update(verifier).digest("base64url"),
+			);
+			url.searchParams.set("code_challenge_method", "S256");
+			return { url: url.toString(), redirectUri: DATABRICKS_PASTE_REDIRECT };
+		},
+	);
+
+	app.post(
+		"/v1/cloud-connections/databricks-sign-in/finish",
+		async (request, reply) => {
+			const context = gate(request, reply, true);
+			if (!context) return reply;
+			if (!deps.connections || !deps.oauth) return notSetUp(reply);
+			const parsed = z
+				.object({ address: z.string().min(1).max(8192) })
+				.strict()
+				.safeParse(request.body);
+			if (!parsed.success)
+				return reply.code(400).send({ error: "paste the whole address" });
+			const pasted = pastedCallback(parsed.data.address);
+			if (!pasted)
+				return reply.code(400).send({
+					error:
+						"that address has no sign-in in it; paste the whole address of the tab Databricks sent you to",
+				});
+			if ("error" in pasted)
+				return reply
+					.code(400)
+					.send({ error: `Databricks did not sign you in (${pasted.error})` });
+			let state: DatabricksPasteState;
+			try {
+				state = deps.oauth.open<DatabricksPasteState>(
+					pasted.state,
+					DATABRICKS_PASTE_PURPOSE,
+				);
+			} catch {
+				return reply
+					.code(400)
+					.send({ error: "this sign-in link is not valid; start it again" });
+			}
+			if (
+				typeof state?.verifier !== "string" ||
+				typeof state.id !== "string" ||
+				typeof state.host !== "string"
+			)
+				return reply
+					.code(400)
+					.send({ error: "this sign-in link is not valid; start it again" });
+			if (state.expiresAt <= deps.now().getTime())
+				return reply
+					.code(400)
+					.send({ error: "this sign-in took too long; start it again" });
+			if (
+				state.tenantId !== context.tenantId ||
+				state.userId !== context.userId
+			)
+				return reply
+					.code(403)
+					.send({ error: "this sign-in was started by someone else" });
+			let refreshToken: string | undefined;
+			let why = "";
+			try {
+				const response = await (deps.oauth.fetch ?? fetch)(
+					`${state.host}/oidc/v1/token`,
+					{
+						method: "POST",
+						headers: { "content-type": "application/x-www-form-urlencoded" },
+						body: new URLSearchParams({
+							grant_type: "authorization_code",
+							code: pasted.code,
+							client_id: state.clientId,
+							redirect_uri: DATABRICKS_PASTE_REDIRECT,
+							code_verifier: state.verifier,
+						}),
+						signal: AbortSignal.timeout(30_000),
+					},
+				);
+				const json = (await response.json().catch(() => ({}))) as {
+					refresh_token?: unknown;
+					error?: unknown;
+				};
+				if (response.ok && typeof json.refresh_token === "string")
+					refreshToken = json.refresh_token;
+				else if (typeof json.error === "string") why = json.error.slice(0, 80);
+			} catch {
+				// Answered below.
+			}
+			if (!refreshToken)
+				return reply.code(502).send({
+					error: `Databricks did not finish the sign-in${why ? ` (${why})` : ""}; start it again`,
+				});
+			try {
+				const connection = await deps.connections.signInAgain(
+					context.tenantId,
+					context.userId,
+					state.id,
+					refreshToken,
+				);
+				if (!connection)
+					return reply.code(404).send({ error: "sign-in not found" });
+				return { connection };
+			} catch (error) {
+				return fail(reply, error);
+			}
+		},
+	);
 
 	app.patch("/v1/cloud-connections/:id", async (request, reply) => {
 		const context = gate(request, reply, true);

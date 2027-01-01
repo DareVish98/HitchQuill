@@ -2166,11 +2166,26 @@ export class ScheduledService {
 				// A place without the task's project (the cloud workspace, for a
 				// task of a folder only a computer has) leaves its runs to one
 				// that has it, rather than claiming them and giving them back.
-				const reachable = await this.clientFor(row.task).then(
-					() => true,
-					() => false,
-				);
-				if (!reachable) continue;
+				const client = await this.clientFor(row.task).catch(() => undefined);
+				if (!client) continue;
+				// Brought in here before the server kept the chat (older
+				// versions): tell it, so every place opens that chat. Only a chat
+				// still here: one deleted since is not worth pointing to.
+				if (cloud.deliveredTo) {
+					const mine = await store.deliveredTo().catch(() => ({}));
+					for (const run of finished) {
+						const sessionId = (mine as Record<string, string>)[run.id];
+						if (run.sessionId || !sessionId) continue;
+						const here = await client.getSession(sessionId).catch(() => null);
+						if (!here) continue;
+						await cloud
+							.deliveredTo(row.task, run, sessionId, place)
+							.then(() => {
+								run.sessionId = sessionId;
+							})
+							.catch(() => undefined);
+					}
+				}
 				const due: ScheduledRun[] = [];
 				// Runs the server holds for this place: their chat is recorded
 				// there, or their claim given back, once this pass is done.

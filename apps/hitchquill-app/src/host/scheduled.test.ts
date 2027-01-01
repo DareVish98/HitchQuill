@@ -853,6 +853,39 @@ describe("cloud tasks, with a server", () => {
 		}
 	});
 
+	it("tells the server the chat an older version brought a run into, if it is still here", async () => {
+		const { server, calls, claims } = sharedServer();
+		// Brought in before the server kept chats: only this computer knows.
+		const older = new ScheduledService(context, {
+			storePath: join(dir, "computer", "scheduled-tasks.json"),
+			everyMs: 0,
+			cloud: () => cloud(),
+		});
+		await older.deliverCloudResults();
+		const delivered = client.prompts.filter((prompt) =>
+			String(prompt.prompt).startsWith("[Scheduled task result]"),
+		);
+		expect(delivered).toHaveLength(1);
+		await placeService(server, "computer").deliverCloudResults();
+		expect(calls).toEqual(["delivered computer-1"]);
+		expect(claims.get("cr-1")?.sessionId).toBe(delivered[0]?.sessionId);
+		const shown = (await placeService(server, "cloud").snapshot()).tasks[0] as {
+			last?: { sessionId?: string };
+		};
+		expect(shown.last?.sessionId).toBe(delivered[0]?.sessionId);
+	});
+
+	it("does not point the server at a chat deleted since", async () => {
+		const { server, calls } = sharedServer();
+		const computer = placeService(server, "computer");
+		const store = await computer.storeOf();
+		await store.setCloudChat("cloud-1", { chatMode: "new" });
+		await store.claimDelivery("cr-1");
+		await store.setDeliveredTo(["cr-1"], "deleted-chat");
+		await computer.deliverCloudResults();
+		expect(calls).toEqual([]);
+	});
+
 	it("leaves a run another place holds, and brings it in once that place gives it back", async () => {
 		const { server, claims } = sharedServer();
 		claims.set("cr-1", { place: "cloud", sessionId: null });

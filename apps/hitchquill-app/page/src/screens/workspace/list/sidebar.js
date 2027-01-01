@@ -2297,6 +2297,16 @@ export class ChatList {
 			const depth = folderDepth(folder, byId);
 			const wrapper = element("section", "chat-folder");
 			const count = countInFolder(folders, own, folder.id);
+			// Chats from Slack are archived as they come (workspace.ts
+			// AUTO_ARCHIVE_FOLDERS), so their folder has nothing to show: it
+			// stays out of the list until a chat of it is pinned or moved.
+			if (
+				count === 0 &&
+				!folder.parentId &&
+				folder.name.trim() === "From Slack" &&
+				!folders.some((child) => child.parentId === folder.id)
+			)
+				return null;
 			const { header, collapsed } = this.groupHeader({
 				key: folder.id,
 				label: folder.name,

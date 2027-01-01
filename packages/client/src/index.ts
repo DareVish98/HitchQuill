@@ -1561,6 +1561,8 @@ export class HitchQuillClient {
 			title: string;
 			createdAt: string;
 			updatedAt: string;
+			/** Its newest message or run start or end (newer daemons). */
+			activityAt?: string;
 			isRunning: boolean;
 			parentSessionId?: string;
 			sideChat?: boolean;

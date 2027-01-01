@@ -147,6 +147,7 @@ export function archivedNow(
 	chats: Array<{
 		id: string;
 		updatedAt: string;
+		activityAt?: string;
 		status: string;
 		folderId?: string;
 		city: string;
@@ -159,7 +160,7 @@ export function archivedNow(
 	const listed = new Set(chats.map((chat) => chat.id));
 	for (const chat of chats) {
 		const at = record[chat.id];
-		const last = Date.parse(chat.updatedAt) || 0;
+		const last = Date.parse(chat.activityAt ?? chat.updatedAt) || 0;
 		const after = chat.folderId
 			? autoFolders.get(chat.city)?.get(chat.folderId)
 			: undefined;
@@ -210,6 +211,8 @@ export type SummaryLike = {
 	title?: string;
 	createdAt?: string;
 	updatedAt?: string;
+	/** Its newest message or run start or end (the daemon's list). */
+	activityAt?: string;
 	isRunning?: boolean;
 	parentSessionId?: string;
 	sideChat?: boolean;
@@ -708,7 +711,9 @@ async function listWorkspace(
 						folder.runs.get(summary.id),
 						dismissed[summary.id],
 					),
-					activityAt: at,
+					// Opening a chat writes it (so `updatedAt` moves): only a new
+					// message or run counts as something happening in it.
+					activityAt: summary.activityAt ?? at,
 					updatedAt: at,
 					createdAt: summary.createdAt ?? at,
 					...(summary.parentSessionId

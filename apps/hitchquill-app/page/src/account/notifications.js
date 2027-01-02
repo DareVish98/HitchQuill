@@ -11,6 +11,7 @@ import {
 	routeNotification,
 } from "@shell/notificationPlan";
 import { ago, element } from "../dom.js";
+import { placeNotices } from "./notice-place.js";
 
 /** @typedef {import("../context.js").ScreenContext} ScreenContext */
 /** @typedef {{ label: string, run: () => void | Promise<void> }} NoticeAction */
@@ -108,7 +109,23 @@ function showPopup(notice) {
 	const close = () => card.remove();
 	card.append(noticeRow(notice, close, true));
 	stack.append(card);
+	keepPlaced(/** @type {HTMLElement} */ (stack));
 	if (!notice.sticky) setTimeout(close, 9000);
+}
+
+/** @type {number | undefined} */
+let placing;
+
+/** Keeps the stack off the message box while a notice is up: the box grows as
+ * the person types, and screens and panes change under it.
+ * @param {HTMLElement} stack */
+function keepPlaced(stack) {
+	placeNotices(stack);
+	placing ??= window.setInterval(() => {
+		if (stack.childElementCount) return placeNotices(stack);
+		clearInterval(placing);
+		placing = undefined;
+	}, 250);
 }
 
 const ICONS = { info: "info", warning: "warning", error: "error" };

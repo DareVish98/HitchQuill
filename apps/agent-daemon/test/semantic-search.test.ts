@@ -28,8 +28,14 @@ type Update = {
 const created: string[] = [];
 
 afterEach(async () => {
+	// The daemon may still be saving its last turn in there.
 	for (const path of created.splice(0))
-		await rm(path, { recursive: true, force: true });
+		await rm(path, {
+			recursive: true,
+			force: true,
+			maxRetries: 20,
+			retryDelay: 50,
+		});
 });
 
 async function temporary(prefix: string): Promise<string> {

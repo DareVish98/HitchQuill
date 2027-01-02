@@ -2059,6 +2059,11 @@ test("a failed run is told about by default, a finished one only when asked", as
 	const f = await fixture();
 	try {
 		const notes = [];
+		// A note follows a write to disk, which can be slow on a busy machine.
+		const told = async (count) => {
+			for (let i = 0; i < 500 && notes.length < count; i++)
+				await new Promise((resolve) => setTimeout(resolve, 10));
+		};
 		// Only this service hears the chats end (not the fixture's own).
 		f.listeners.length = 0;
 		const svc = new service.ScheduledTasksService({
@@ -2081,7 +2086,7 @@ test("a failed run is told about by default, a finished one only when asked", as
 		const second = f.prompts[1][0];
 		for (const listener of f.listeners)
 			listener(second, "run-1", { type: "error", message: "out of credit" });
-		await new Promise((resolve) => setTimeout(resolve, 50));
+		await told(1);
 		assert.equal(notes.length, 1);
 		assert.equal(notes[0].warn, true);
 		assert.match(notes[0].message, /"Weekly summary" failed/);
@@ -2095,7 +2100,7 @@ test("a failed run is told about by default, a finished one only when asked", as
 		const third = f.prompts[2][0];
 		for (const listener of f.listeners)
 			listener(third, "run-1", { type: "done" });
-		await new Promise((resolve) => setTimeout(resolve, 50));
+		await told(2);
 		assert.match(notes.at(-1).message, /finished/);
 	} finally {
 		await f.cleanup();

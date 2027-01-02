@@ -150,8 +150,8 @@ importers:
         specifier: ^0.0.46-21
         version: 0.0.46-24
       electron:
-        specifier: 42.11.16
-        version: 42.11.16
+        specifier: 45.8.3
+        version: 45.8.3
 
   apps/hitchquill-cli:
     dependencies:
@@ -1113,8 +1113,8 @@ packages:
   electron-to-chromium@1.5.515:
     resolution: {integrity: sha512-WF3ablRiaduQgpJUG2CaaZE/mE9KoJJoe7vbcZ8SgxD1eo3iSEANlgo7UOl34qFxhsFjxq+/9AISR3ySEnrdqw==}
 
-  electron@42.11.16:
-    resolution: {integrity: sha512-CHCEsZbWm9zspEnYsro+g8FFllh0e82A1Jtofi/XqPs/XqlrpDPdLP0OhzfhG/IkxNXQ8iHEoYms+wVepZNzZA==}
+  electron@45.8.3:
+    resolution: {integrity: sha512-Vw6IddBVwV6xCBpdLPOl7aPUUhLI7ZWbA7733YU1TXKj16d2tJ+5/6IsRA9K37Y9JtHNDE7NRn6ufcHYH8KrtA==}
     engines: {node: '>= 22.12.0'}
     hasBin: true
 
@@ -2467,7 +2467,7 @@ snapshots:
 
   electron-to-chromium@1.5.515: {}
 
-  electron@42.11.16:
+  electron@45.8.3:
     dependencies:
       '@electron-internal/extract-zip': 1.0.11
       '@electron/get': 5.1.1

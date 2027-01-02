@@ -259,6 +259,73 @@ function databricksSignedIn() {
 let askedServerModels = false;
 /** The browser's own "sign in to Databricks" notice. @type {number | undefined} */
 let browserDatabricksNotice;
+/** The app's "use your models in the browser too" notice. @type {number | undefined} */
+let serverModelsNotice;
+const RECHECK_MS = 15_000;
+
+/** While `isUp()`, asks `signedIn()` every few seconds and when the tab
+ * comes back into view; once it says yes, `done()` runs. A sign-in can
+ * finish somewhere else (the app, another tab), so a notice never waits
+ * on this tab alone. */
+function recheckSignIn(isUp, signedIn, done) {
+	let busy = false;
+	const look = async () => {
+		if (!isUp()) return stop();
+		if (busy || document.visibilityState === "hidden") return;
+		busy = true;
+		const yes = await signedIn().catch(() => false);
+		busy = false;
+		if (yes && isUp()) {
+			stop();
+			done();
+		}
+	};
+	const timer = setInterval(() => void look(), RECHECK_MS);
+	const onShow = () => void look();
+	document.addEventListener("visibilitychange", onShow);
+	globalThis.window?.addEventListener("focus", onShow);
+	function stop() {
+		clearInterval(timer);
+		document.removeEventListener("visibilitychange", onShow);
+		globalThis.window?.removeEventListener("focus", onShow);
+	}
+}
+
+/** The server's Databricks sign-in for this person, as the browser sees it:
+ * undefined when the server didn't say. */
+async function browserDatabricksInfo() {
+	const response = await fetch("/api/v1/web/oauth/databricks", {
+		credentials: "same-origin",
+		headers: {
+			accept: "application/json",
+			"x-requested-with": "XMLHttpRequest",
+		},
+	});
+	if (response.status === 401) return { gatewayGone: true };
+	if (!response.ok) return undefined;
+	return /** @type {{ available?: boolean, signedIn?: boolean, pasteId?: string, pasteHost?: string }} */ (
+		await response.json()
+	);
+}
+
+/** The browser notice goes once the server has a sign-in again, wherever
+ * it came from. */
+function watchBrowserDatabricks(id) {
+	recheckSignIn(
+		() => browserDatabricksNotice === id,
+		async () => Boolean((await browserDatabricksInfo())?.signedIn),
+		() => {
+			removeNotice(browserDatabricksNotice);
+			browserDatabricksNotice = undefined;
+			askedServerModels = false;
+			databricksSignedIn();
+			addNotice("Signed in to Databricks. Models work here again.", {
+				tone: "ok",
+				source: "Databricks",
+			});
+		},
+	);
+}
 // Renewed from this tab (databricks-paste.js): the notice goes, and the next
 // lost sign-in asks again.
 globalThis.window?.addEventListener(DATABRICKS_RENEWED, () => {
@@ -281,7 +348,8 @@ function serverModelsNeeded(host) {
 		void browserDatabricksSignIn(true);
 		return;
 	}
-	addNotice(
+	removeNotice(serverModelsNotice);
+	const id = addNotice(
 		"Use your Databricks models in the browser too: sign in to Databricks once for the team server.",
 		{
 			tone: "warning",
@@ -304,13 +372,30 @@ function serverModelsNeeded(host) {
 								tone: "warning",
 								source: "Databricks",
 							});
-						} else
+						} else {
+							removeNotice(serverModelsNotice);
+							serverModelsNotice = undefined;
 							tell("The browser can use your models now.", {
 								source: "Databricks",
 							});
+						}
 					},
 				},
 			],
+		},
+	);
+	serverModelsNotice = id;
+	// Signed in from the browser (or anywhere else): this one goes too.
+	recheckSignIn(
+		() => serverModelsNotice === id,
+		async () => {
+			const answer = await context().request("account.serverModels", {});
+			return answer?.state === "ok";
+		},
+		() => {
+			removeNotice(serverModelsNotice);
+			serverModelsNotice = undefined;
+			askedServerModels = false;
 		},
 	);
 }
@@ -337,26 +422,19 @@ export function gatewaySignedOut() {
  * Asked on load (only when the server has no sign-in) and when a model
  * call says one is needed (`needed`). */
 async function browserDatabricksSignIn(needed = false) {
-	/** @type {{ available?: boolean, signedIn?: boolean }} */
-	let info = {};
+	/** @type {Awaited<ReturnType<typeof browserDatabricksInfo>>} */
+	let info;
 	try {
-		const response = await fetch("/api/v1/web/oauth/databricks", {
-			credentials: "same-origin",
-			headers: {
-				accept: "application/json",
-				"x-requested-with": "XMLHttpRequest",
-			},
-		});
-		// The gateway's sign-in in this tab ran out: it says nothing about
-		// Databricks, and loading the page again signs in.
-		if (response.status === 401) {
-			gatewaySignedOut();
-			return;
-		}
-		if (response.ok) info = await response.json();
-		else return;
+		info = await browserDatabricksInfo();
 	} catch {
 		// The server didn't answer: nothing is known about Databricks yet.
+		return;
+	}
+	if (!info) return;
+	// The gateway's sign-in in this tab ran out: it says nothing about
+	// Databricks, and loading the page again signs in.
+	if ("gatewayGone" in info) {
+		gatewaySignedOut();
 		return;
 	}
 	if (info.signedIn && !needed) return;
@@ -389,16 +467,19 @@ async function browserDatabricksSignIn(needed = false) {
 					],
 				},
 			);
+			if (!info.signedIn) watchBrowserDatabricks(browserDatabricksNotice);
 			return;
 		}
 		browserDatabricksNotice = addNotice(
 			"Models need a Databricks sign-in on the server. Add one from the HitchQuill app: Library → Sign-ins. (Signing in from the browser itself needs a Databricks sign-in app set up on this server by whoever runs it.)",
 			{ tone: "warning", source: "Databricks", popup: true, sticky: true },
 		);
+		if (!info.signedIn) watchBrowserDatabricks(browserDatabricksNotice);
 		return;
 	}
 	const back = `${location.pathname}${location.search}${location.hash}`;
-	addNotice(
+	removeNotice(browserDatabricksNotice);
+	browserDatabricksNotice = addNotice(
 		needed && info.signedIn
 			? "Your Databricks sign-in stopped working. Sign in again to use models here."
 			: "Sign in to Databricks to use models here.",
@@ -419,6 +500,7 @@ async function browserDatabricksSignIn(needed = false) {
 			],
 		},
 	);
+	if (!info.signedIn) watchBrowserDatabricks(browserDatabricksNotice);
 }
 
 function databricksNeeded(reason) {

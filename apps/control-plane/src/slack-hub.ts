@@ -1124,6 +1124,11 @@ export function registerSlackHub(
 					command.placeId,
 					"start",
 					{
+						// The same Slack message: its 👀 comes off however the new
+						// chat goes.
+						...(typeof command.input.messageTs === "string"
+							? { messageTs: command.input.messageTs }
+							: {}),
 						folder: "personal",
 						orHome: true,
 						asked: true,

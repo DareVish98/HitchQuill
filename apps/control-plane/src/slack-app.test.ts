@@ -1237,6 +1237,9 @@ describe("HitchQuill in a person's Slack", () => {
 			input: { title: "HitchQuill in Slack", keepTitle: true },
 		});
 		expect(again?.input.prompt).toBe("and what failed?");
+		// It stays the same message: if the new chat can't start either, the
+		// 👀 still comes off it.
+		expect(again?.input.messageTs).toBe("300.3");
 		expect(String(again?.input.instructions)).toContain("hitchquill_app");
 
 		await answer(h, String(again?.id), {

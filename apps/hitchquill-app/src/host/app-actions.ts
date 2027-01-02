@@ -18,8 +18,10 @@
  * secret never passes through the model), and the internal callbacks that
  * are not things a person does.
  */
+
 import { maskSecrets } from "@shell/uiViewsCore";
 import { RequestError } from "./check.js";
+import { type PlainNames, plainAsk } from "./plain-asks.js";
 import type { Handlers, HostContext } from "./types.js";
 
 export type ActionKind = "read" | "act" | "refused";
@@ -310,14 +312,57 @@ export function alwaysAsks(
 	);
 }
 
-function summaryOf(name: string, args: Record<string, unknown>): string {
-	const what = DESCRIBED[name]?.what ?? name;
-	const fields = Object.entries(args)
-		.filter(([, value]) => typeof value !== "object" || value === null)
-		.map(([key, value]) => `${key}: ${String(value).slice(0, 80)}`)
-		.slice(0, 6)
-		.join(", ");
-	return `${name}${fields ? ` (${fields})` : ""}: ${what}`.slice(0, 400);
+/** The names a plain approval line uses, asked of the app's own requests
+ * and given up on after a few seconds. */
+function namesFor(handlers: Handlers, context: HostContext): PlainNames {
+	const ask = async (name: string, input: Record<string, unknown>) => {
+		const handler = handlers[name];
+		if (!handler) return undefined;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			return (await Promise.race([
+				Promise.resolve(handler.run(handler.check(input) as never, context)),
+				new Promise((resolve) => {
+					timer = setTimeout(() => resolve(undefined), 4_000);
+				}),
+			])) as Record<string, unknown> | undefined;
+		} catch {
+			return undefined;
+		} finally {
+			clearTimeout(timer);
+		}
+	};
+	const named = (list: unknown, id: string, keys: string[]) => {
+		if (!Array.isArray(list)) return undefined;
+		const item = list.find(
+			(entry) =>
+				entry &&
+				typeof entry === "object" &&
+				(entry as { id?: unknown }).id === id,
+		) as Record<string, unknown> | undefined;
+		for (const key of keys)
+			if (typeof item?.[key] === "string" && item[key])
+				return String(item[key]);
+		return undefined;
+	};
+	return {
+		chat: async (sessionId, folder) => {
+			const answer = await ask("workspace.summary", {
+				sessionId,
+				...(folder ? { folder } : {}),
+			});
+			return typeof answer?.title === "string" ? answer.title : undefined;
+		},
+		task: async (id) =>
+			named((await ask("scheduled.snapshot", {}))?.tasks, id, ["name"]),
+		orchestration: async (id, folder) => {
+			const answer = await ask("orchestrations.list", folder ? { folder } : {});
+			return named(answer?.items ?? answer?.orchestrations, id, [
+				"title",
+				"objective",
+			]);
+		},
+	};
 }
 
 /** The catalogue the agent reads: described requests first, then the rest. */
@@ -582,7 +627,12 @@ export async function answerAppAction(
 				}
 			return JSON.stringify({
 				kind,
-				summary: summaryOf(name, args),
+				summary: await plainAsk(
+					name,
+					args,
+					namesFor(handlers, context),
+					DESCRIBED[name]?.what,
+				),
 				...(kind === "act" && alwaysAsks(name, args)
 					? { alwaysAsk: true }
 					: {}),

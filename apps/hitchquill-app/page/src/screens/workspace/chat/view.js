@@ -498,6 +498,24 @@ export class ChatView {
 				...item,
 			})),
 		].sort((a, b) => at(a) - at(b));
+		// How a turn that did not finish ended, after the last of its messages
+		// (a turn on an earlier page is left out).
+		for (const run of chat.runs ?? []) {
+			if (run.id === skipRun || !["failed", "cancelled"].includes(run.status))
+				continue;
+			const index = items.findLastIndex(
+				(/** @type {any} */ message) => message.runId === run.id,
+			);
+			if (index === -1) continue;
+			items.splice(index + 1, 0, {
+				kind: "ended",
+				runId: run.id,
+				outcome: run.status === "failed" ? "failed" : "stopped",
+				error: run.error,
+				createdAt: run.completedAt ?? items[index].createdAt,
+				actions: !chat.readOnly,
+			});
+		}
 		for (const item of extra) {
 			const index = items.findIndex(
 				(/** @type {any} */ message) => at(message) > at(item),
@@ -591,6 +609,7 @@ export class ChatView {
 		// Drawn from the last visit: whether a run is going is known once the
 		// fresh answer is in.
 		if (this.opening) await this.opening;
+		const fresh = !this.sessionId;
 		if (!this.sessionId) {
 			try {
 				const session = await this.context.request("chat.create", {
@@ -612,6 +631,7 @@ export class ChatView {
 				return false;
 			}
 		}
+		const sessionId = this.sessionId;
 		const clientMessageId = `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 		const during = this.running;
 		if (during) {
@@ -664,8 +684,31 @@ export class ChatView {
 					?.remove();
 			this.setBanner(`Couldn't send: ${messageOf(error)}`, "error");
 			this.setStatus("Ready");
+			if (fresh && sessionId) await this.dropEmpty(sessionId);
 			return false;
 		}
+	}
+
+	/** A chat made for a first message that could not be sent is taken away
+	 * again, so the list keeps no empty chat; the words stay in the box. One
+	 * that did take the message (the answer was lost) is kept.
+	 * @param {string} sessionId */
+	async dropEmpty(sessionId) {
+		if (this.sessionId !== sessionId || this.running) return;
+		try {
+			const chat = await this.call("chat.open");
+			if (chat?.messages?.length || chat?.runs?.length || chat?.queue?.length)
+				return;
+			if (chat) await this.call("chat.delete");
+		} catch {
+			return;
+		}
+		if (this.sessionId !== sessionId) return;
+		this.sessionId = undefined;
+		this.title.textContent = "New chat";
+		this.transcript.empty.hidden = false;
+		this.updateThreadState();
+		this.hooks.onChange();
 	}
 
 	/** @param {string} runId */
@@ -1004,6 +1047,7 @@ export class ChatView {
 						images: queued.images,
 					});
 				this.followUps.pending.delete(event.messageId);
+				this.followUps.startedOwnTurn(event.messageId);
 				this.followUps.setQueue(
 					this.followUps.queue.filter((item) => item.id !== event.messageId),
 				);
@@ -1208,16 +1252,7 @@ export class ChatView {
 		t.finishReasoning();
 		const stream = t.finishStream();
 		if (turn) turn.answerLocked = true;
-		if (outcome !== "done") {
-			const ended = t.addMessage(
-				outcome === "stopped"
-					? "Response stopped."
-					: event.message || "Unknown error",
-				outcome === "stopped" ? "notice" : "error",
-				{ actions: false },
-			);
-			if (outcome === "stopped") t.resumeAction(ended.element);
-		}
+		if (outcome !== "done") t.ended(outcome, event.message);
 		for (const [key, record] of t.approvalCards)
 			if (record.turn?.runId === runId) {
 				record.block.remove();

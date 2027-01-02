@@ -74,6 +74,7 @@ import {
 	isRemote,
 	isRemoteOnComputer,
 	refuseOnComputer,
+	remoteProblem,
 } from "./remote.js";
 import type { Folder, Handlers, HostContext } from "./types.js";
 import { handler } from "./types.js";
@@ -2448,6 +2449,10 @@ export const scheduledHandlers: Handlers = {
 			const service = scheduledService(context);
 			const form = whole ?? checkForm(await service.filled(raw ?? {}));
 			if (!isRemoteOnComputer()) return service.save(form, consent);
+			// An edit that leaves out what the task may do still edits a task
+			// that may do it: the filled-in form is held to the same rules.
+			const problem = remoteProblem("scheduled.save", { form });
+			if (problem) throw new RequestError(problem);
 			// From a browser tab a task is saved paused, new or edited: only
 			// the person at the computer turns it on (scheduled.setEnabled).
 			if (!form.id) return service.save({ ...form, enabled: false }, consent);

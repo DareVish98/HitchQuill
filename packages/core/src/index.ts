@@ -452,6 +452,16 @@ export function evidenceDigest(value: unknown): string {
 
 export function diffText(path: string, before: string, after: string): string {
 	if (before === after) return "";
+	// A new file as git shows it: nothing removed, and no blank line for the
+	// newline it ends with.
+	if (before === "") {
+		const added = after.replace(/\r\n/g, "\n");
+		const ended = added.endsWith("\n");
+		const lines = (ended ? added.slice(0, -1) : added).split("\n");
+		return `--- a/${path}\n+++ b/${path}\n@@ -0,0 +1,${lines.length} @@\n${lines
+			.map((line) => `+${line}`)
+			.join("\n")}\n${ended ? "" : "\\ No newline at end of file\n"}`;
+	}
 	const oldLines = before.replace(/\r\n/g, "\n").split("\n");
 	const newLines = after.replace(/\r\n/g, "\n").split("\n");
 	const operations = lineDiff(oldLines, newLines);

@@ -276,7 +276,8 @@ class Workspace {
 			// New chat from elsewhere (search, a command) files into no folder.
 			if (!arg.filing) this.fileNext = undefined;
 			this.showEmpty(false);
-			this.chat.newChat(arg.folder ? { folder: arg.folder } : {});
+			// Once it is the new chat: what follows reads the chat on show.
+			await this.chat.newChat(arg.folder ? { folder: arg.folder } : {});
 		} else if (arg?.sessionId) {
 			// A chat named elsewhere (search, Headquarters) opens in its own folder.
 			const folder = arg.folder ?? this.list.find(arg.sessionId)?.folder;

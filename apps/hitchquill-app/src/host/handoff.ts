@@ -14,6 +14,7 @@
  *   chat from the export.
  * - `chat.handoff.done`: the original stops taking messages (moved-chats.ts).
  */
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import type { Session } from "@hitchquill/protocol";
@@ -372,7 +373,8 @@ async function checkOut(
 			timeoutMs: 5 * 60_000,
 		});
 	const ref = repo.branch ?? repo.commit;
-	const branch = repo.branch ?? `hitchquill/handoff-${sessionId.slice(0, 8)}`;
+	const own = `hitchquill/handoff-${sessionId.slice(0, 8)}`;
+	let branch = repo.branch ?? own;
 	try {
 		await git(["fetch", "--no-tags", "origin", ref]);
 	} catch {
@@ -385,18 +387,61 @@ async function checkOut(
 	// A workspace's own clone is HitchQuill's: switch it when nothing is
 	// changed there. A computer's checkout is the person's: always a
 	// worktree beside it, so nothing of theirs moves.
-	if (environmentOf(context).kind === "cloud" && !dirty) {
-		await git(["checkout", "-B", branch, "FETCH_HEAD"]);
-		return { branch };
+	const switching = environmentOf(context).kind === "cloud" && !dirty;
+	// A branch of that name here may hold commits that were never pushed, or
+	// be checked out in another folder: the work then gets a branch of its
+	// own, and the one here stays as it is.
+	let note: string | undefined;
+	if (!(await canMove(git, branch, switching))) {
+		const taken = branch;
+		branch = own;
+		for (let n = 2; !(await canMove(git, branch, switching)); n++)
+			branch = `${own}-${n}`;
+		note = `${taken} is already in use here, so the chat's work is on ${branch}.`;
 	}
-	const worktree = resolve(
+	const placed = { branch, ...(note ? { note } : {}) };
+	if (switching) {
+		await git(["checkout", "-B", branch, "FETCH_HEAD"]);
+		return placed;
+	}
+	const base = resolve(
 		context.dataDir ?? resolve(checkout, ".."),
 		"worktrees",
 		`${basename(checkout)}-${sessionId.slice(0, 8)}`,
 	);
+	// The folder of an earlier move of this chat may still be there.
+	let worktree = base;
+	for (let n = 2; existsSync(worktree); n++) worktree = `${base}-${n}`;
 	await mkdir(resolve(worktree, ".."), { recursive: true });
 	await git(["worktree", "add", "-B", branch, worktree, "FETCH_HEAD"]);
-	return { worktree, branch };
+	return { worktree, ...placed };
+}
+
+/** Whether a branch may be pointed at what was just fetched: it does not
+ * exist here, or all its commits are in the fetch and no folder has it
+ * checked out (the folder being switched, when `switching`, may). */
+async function canMove(
+	git: (args: string[]) => Promise<string>,
+	branch: string,
+	switching: boolean,
+): Promise<boolean> {
+	const ref = `refs/heads/${branch}`;
+	const listed = await git([
+		"for-each-ref",
+		"--format=%(refname)%09%(HEAD)%09%(worktreepath)",
+		ref,
+	]);
+	const found = listed
+		.split("\n")
+		.map((line) => line.split("\t"))
+		.find(([name]) => name === ref);
+	if (!found) return true;
+	const [, head, folder] = found;
+	if (folder && !(switching && head === "*")) return false;
+	return git(["merge-base", "--is-ancestor", ref, "FETCH_HEAD"]).then(
+		() => true,
+		() => false,
+	);
 }
 
 export const handoffHandlers: Handlers = {

@@ -213,6 +213,13 @@ describe("what a chat made", () => {
 		expect(madeKindOf(page)).toBe("page");
 		expect(madeKindOf(video)).toBe("video");
 		expect(madeKindOf(shot)).toBeUndefined();
+		// A chat's own worktree lives in a tool folder, and is a repository.
+		for (const tool of [".hitchquill", ".claude"]) {
+			const tree = `/code/app/${tool}/worktrees/fix-1`;
+			expect(madeKindOf(`${tree}/report.html`)).toBe("page");
+			expect(madeKindOf(`${tree}/.hitchquill/shot.png`)).toBeUndefined();
+			expect(madeKindOf(`/code/app/${tool}/shot.png`)).toBeUndefined();
+		}
 		expect(madeKindOf(join(root, "main.py"))).toBeUndefined();
 	});
 

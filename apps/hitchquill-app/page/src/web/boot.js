@@ -111,8 +111,60 @@ async function cloudComputer() {
 /** @param {number} ms */
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** How long to wait before connecting again when the line drops before the
+ * page has loaded, longer each time. */
+const REDIAL_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
+/** Lines dropped in a row before the page loaded. */
+let drops = 0;
+/** A start under way: a second one would dial a second line. */
+let starting = false;
+
 /** Starts the workspace if it is stopped and waits for its line. */
 async function startCloud() {
+	if (starting) return;
+	starting = true;
+	try {
+		await startAndConnect();
+	} finally {
+		starting = false;
+	}
+}
+
+/** The line dropped before the page loaded: the pod may have stopped between
+ * listing and dialling, so its state is read again, after a wait that grows.
+ * @param {string} state @param {string} [detail] */
+function droppedEarly(state, detail) {
+	const again = () => {
+		drops = 0;
+		void startCloud();
+	};
+	const tryAgain = [action("Try again", again, "t-btn t-primary")];
+	if (state === "too-many") {
+		card(
+			"Too many tabs are open",
+			["Close another HitchQuill tab, then try again."],
+			tryAgain,
+		);
+		return;
+	}
+	if (state === "disconnected" || drops >= REDIAL_MS.length) {
+		drops = 0;
+		card(
+			"Can't connect to your workspace",
+			[
+				detail && detail !== "offline"
+					? detail
+					: "It may be restarting. Try again in a minute.",
+			],
+			tryAgain,
+		);
+		return;
+	}
+	const wait = REDIAL_MS[drops++];
+	setTimeout(() => void startCloud(), wait);
+}
+
+async function startAndConnect() {
 	// Running already (most reloads): only connecting, so it says no more.
 	card("Connecting…", []);
 	const began = Date.now();
@@ -165,9 +217,48 @@ function connectCloud(cloud) {
 		computer: { ...cloud, name: "Cloud" },
 		hosts,
 	};
+	/** @param {string} text @param {HTMLElement} [button] */
+	const say = (text, button) => {
+		banner.replaceChildren(el("span", undefined, text));
+		if (button) banner.append(button);
+		banner.hidden = false;
+	};
+	/** Starts a stopped workspace, then dials it. */
+	const startAgain = async () => {
+		say("Starting your workspace…");
+		try {
+			await api("/v1/web/workspace/start", { method: "POST" });
+			line.again();
+		} catch (error) {
+			if (line.state === "online") return;
+			say(
+				`Your workspace could not start: ${/** @type {any} */ (error)?.message ?? error}`,
+				action("Try again", () => void startAgain()),
+			);
+		}
+	};
+	/** What the line is waiting for. A workspace that stopped (idle, or
+	 * stopped by the person) starts again only when asked: redialling alone
+	 * would never bring it back. */
+	const explainDrop = async () => {
+		const { cloud: now } = await cloudComputer().catch(() => ({
+			cloud: undefined,
+		}));
+		if (line.state === "online" || !now || now.online) return;
+		const at = now.workspace?.state;
+		if (at === "starting") say("Your workspace is starting…");
+		else if (at === "stopped" || at === "failed")
+			say(
+				at === "failed"
+					? (now.workspace?.problem ?? "Your workspace stopped unexpectedly.")
+					: "Your workspace has stopped.",
+				action("Start it", () => void startAgain()),
+			);
+	};
 	line.watch((state, detail) => {
 		if (state === "online") {
 			banner.hidden = true;
+			drops = 0;
 			if (detail === "reconnected" && loaded) {
 				location.reload();
 				return;
@@ -193,15 +284,23 @@ function connectCloud(cloud) {
 		}
 		if (state === "connecting") return;
 		if (!loaded) {
-			// The pod stopped between listing and dialling: start it again.
-			void startCloud();
+			line.stop();
+			banner.remove();
+			droppedEarly(state, detail);
 			return;
 		}
-		banner.replaceChildren(
-			el("span", undefined, "Your workspace is reconnecting…"),
-		);
-		banner.append(action("Connect again", () => line.again()));
-		banner.hidden = false;
+		const again = () => action("Connect again", () => line.again());
+		if (state === "too-many") {
+			say("Too many HitchQuill tabs are open. Close one.", again());
+			return;
+		}
+		if (state === "disconnected") {
+			say("This tab was disconnected.", again());
+			return;
+		}
+		// Each redial that fails comes here: what it said already stays.
+		if (banner.hidden) say("Your workspace is reconnecting…", again());
+		void explainDrop();
 	});
 	void line.open();
 }

@@ -1343,7 +1343,8 @@ body[data-shell="on"] #tabOrchestrations {
 	padding: 0 6px;
 	border-radius: 999px;
 	background: color-mix(in srgb, var(--city) 16%, transparent);
-	color: var(--city);
+	/* Toward the text colour, so a pale city reads on both themes. */
+	color: color-mix(in srgb, var(--city) 40%, var(--t-fg));
 	font-size: 10.5px;
 	font-weight: 650;
 	line-height: 17px;

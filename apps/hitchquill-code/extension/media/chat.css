@@ -496,6 +496,11 @@ kbd {
 	transition: opacity var(--t-fast) var(--t-ease);
 }
 
+/* Three actions (edit, copy, fork) take more room than two. */
+.message.user > .message-actions:has(> :nth-child(3)) ~ .message-time {
+	right: 86px;
+}
+
 .message.user:hover > .message-time,
 .message.user:focus-within > .message-time {
 	opacity: 1;
@@ -1630,6 +1635,12 @@ button.diff-path:hover {
 	padding-block: 3px;
 	color: var(--t-link);
 	background: color-mix(in srgb, var(--t-link) 8%, transparent);
+}
+
+/* "\ No newline at end of file": a line of its own, not a numbered one. */
+.diff-line-meta {
+	display: block;
+	color: var(--t-faint);
 }
 
 .diff-checkpoint {

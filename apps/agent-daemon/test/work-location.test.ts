@@ -81,7 +81,13 @@ async function fixture(
 		},
 		(message) => messages.push(message as (typeof messages)[number]),
 		sessions,
-		{ workspaceRoot: root, harnesses: { defaultHarnessId: "native" } },
+		{
+			workspaceRoot: root,
+			harnesses: { defaultHarnessId: "native" },
+			// Not the memory of whoever runs the tests: a long one cuts the
+			// results short.
+			userMemoryPath: join(root, ".hitchquill", "user-memory.md"),
+		},
 	);
 	fixtures.push({ root, server });
 	let id = 0;

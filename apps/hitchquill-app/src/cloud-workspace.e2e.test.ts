@@ -473,7 +473,9 @@ describe("cloud workspaces, end to end", () => {
 			// The person's own server, which the workspace's daemon is given
 			// (not left on "Connecting…"). Which of the team's connectors are
 			// on is each place's own: the Mac's switch leaves the workspace's.
-			expect(cloud.context.settings.get("connectors.enabled")).toBeUndefined();
+			expect(
+				cloud.context.settings.get<string[]>("connectors.enabled") ?? [],
+			).not.toContain("team-jira");
 			await wait(async () =>
 				(await (await cloud.context.client(undefined)).listMcp()).some(
 					(server) => server.id === "docs",
@@ -495,10 +497,31 @@ describe("cloud workspaces, end to end", () => {
 				(await api("/v1/sync")).records.find(
 					(record: any) => record.kind === "chat" && record.id === kept.id,
 				);
-			await macLine.request({ kind: "chatCopies.syncNow" });
-			await wait(
-				async () => (await recordOf())?.body?.title === "Offline notes",
-			);
+			// The turn is over on the Mac first: a copy sent before its answer is
+			// written has only the question.
+			await wait(async () => {
+				const view = await macLine.request({
+					kind: "chat.open",
+					folder: mac,
+					sessionId: kept.id,
+				});
+				return JSON.stringify(view.messages).includes(
+					"Echo: Write down the plan",
+				);
+			});
+			// Then the copy that has it, and not one from a pass under way.
+			await wait(async () => {
+				await macLine.request({ kind: "chatCopies.syncNow" });
+				const list = await macLine.request({
+					kind: "workspace.list",
+					fresh: true,
+				});
+				const here = list.chats.find((chat: any) => chat.id === kept.id);
+				const body = (await recordOf())?.body;
+				return (
+					body?.title === "Offline notes" && body.updatedAt === here?.updatedAt
+				);
+			});
 			expect((await recordOf()).by).toBe(macRow.computerId);
 			const sent = (await recordOf()).body;
 			expect(sent).toMatchObject({ project: "personal" });

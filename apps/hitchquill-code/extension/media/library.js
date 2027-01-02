@@ -3323,7 +3323,7 @@ function renderCanvases(data) {
 						),
 						artifact.editedSincePublishing
 							? h("span", {
-									class: "t-tag",
+									class: "t-tag lib-tag-fit",
 									text: "Edited since publishing",
 									title:
 										"The file on your computer changed after this version was published.",

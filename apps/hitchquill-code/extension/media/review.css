@@ -74,7 +74,8 @@ code {
    name still shows; only narrower than that does a name get cut short. */
 @container (max-width: 440px) {
 	.rv-tab {
-		padding: 3px 5px;
+		padding: 3px 4px;
+		font-size: 12.5px;
 	}
 }
 .rv-tab:hover {
@@ -258,6 +259,8 @@ code {
 	max-width: 45%;
 	overflow: hidden;
 	text-overflow: ellipsis;
+	/* Keeps the space before its dot. */
+	white-space: pre;
 	color: var(--t-muted);
 }
 .rv-identity-kicker {

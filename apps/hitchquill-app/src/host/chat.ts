@@ -429,6 +429,8 @@ export function openPayload(
 			id: run.id,
 			status: shown(run),
 			startedAt: run.startedAt,
+			completedAt: run.completedAt,
+			error: run.error,
 			model: (run as { model?: string }).model,
 			plan: (run as { plan?: unknown }).plan,
 		})),

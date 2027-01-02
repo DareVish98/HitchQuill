@@ -57,6 +57,8 @@ function provider(
 
 async function run(
 	script: Parameters<typeof provider>[0],
+	/** How many of the sub-agent's reports the run sends. */
+	reports: number,
 ): Promise<Array<{ key: string; sub?: string; failed?: boolean }>> {
 	const root = await mkdtemp(join(tmpdir(), "hitchquill-subagent-usage-"));
 	const posted: Array<{ key: string; sub?: string; failed?: boolean }> = [];
@@ -109,6 +111,11 @@ async function run(
 			(m) => m.method === "session/update" && m.params?.event.type === "done",
 		),
 	);
+	// The last reports are sent as the run ends, not before it.
+	await waitFor(() => posted.filter((p) => p.sub).length >= reports, {
+		what: "the sub-agent's usage reports",
+	});
+	// One too many would arrive right behind them.
 	await new Promise((resolve) => setTimeout(resolve, 100));
 	return posted;
 }
@@ -127,7 +134,7 @@ describe("a sub-agent's spend in a cloud task", () => {
 			// Reported before the next call even starts.
 			yield { type: "model_usage", usage: usage("a", "b") } as ProviderEvent;
 			yield { type: "done", usage: usage("a", "b") } as ProviderEvent;
-		});
+		}, 4);
 		const keys = posted.filter((p) => p.sub).map((p) => p.key);
 		expect(new Set(keys).size).toBe(2);
 		// a and b were each sent live, then again by the final report.
@@ -138,7 +145,7 @@ describe("a sub-agent's spend in a cloud task", () => {
 		const posted = await run(async function* () {
 			yield { type: "model_usage", usage: usage("a") } as ProviderEvent;
 			throw new Error("model went away");
-		});
+		}, 2);
 		const mine = posted.filter((p) => p.sub);
 		expect(mine.length).toBeGreaterThan(0);
 		expect(new Set(mine.map((p) => p.key)).size).toBe(1);
@@ -149,7 +156,7 @@ describe("a sub-agent's spend in a cloud task", () => {
 		const posted = await run(async function* () {
 			yield { type: "model_usage", usage: usage("a") } as ProviderEvent;
 			yield { type: "done", usage: usage("a", "b") } as ProviderEvent;
-		});
+		}, 2);
 		expect(posted.filter((p) => p.sub)).toHaveLength(2);
 	}, 30_000);
 });

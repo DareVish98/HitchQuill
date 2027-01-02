@@ -189,10 +189,35 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.restoreAllMocks();
 	rmSync(dir, { recursive: true, force: true });
 });
 
 describe("scheduled tasks from a browser tab", () => {
+	it("refuses an edit that leaves out what the task may already do", async () => {
+		const save = vi
+			.spyOn(ScheduledService.prototype, "save")
+			.mockResolvedValue({ id: "t1" });
+		const filled = vi.spyOn(ScheduledService.prototype, "filled");
+		for (const kept of [
+			{ permissions: "trusted" },
+			{ postMessages: true },
+			{ place: "cloud" },
+		]) {
+			filled.mockImplementation(async (raw) => ({ ...form(kept), ...raw }));
+			const answer = await dispatchRemote(
+				scheduledHandlers,
+				{ kind: "scheduled.save", form: { id: "t1", prompt: "Delete it all" } },
+				context,
+				undefined,
+				new Set(["scheduled.save"]),
+			);
+			expect(answer.ok).toBe(false);
+			expect(!answer.ok && answer.error).toContain(ON_COMPUTER);
+		}
+		expect(save).not.toHaveBeenCalled();
+	});
+
 	it("saves a task paused, new or edited, and runs nothing on an edit", async () => {
 		const saved: Array<Record<string, unknown>> = [];
 		const paused: Array<[string, boolean]> = [];

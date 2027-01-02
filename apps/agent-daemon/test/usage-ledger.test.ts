@@ -111,7 +111,8 @@ describe("what a deleted chat spent", () => {
 			{ async *complete() {} } as never,
 			(message) => replies.push(message as (typeof replies)[number]),
 			store,
-			{ workspaceRoot: root },
+			// Nothing listens there, even where a team server runs locally.
+			{ workspaceRoot: root, artifacts: { serverUrl: "http://127.0.0.1:1" } },
 		);
 		await server.receive({
 			jsonrpc: "2.0",

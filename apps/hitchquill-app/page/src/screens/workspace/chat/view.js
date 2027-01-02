@@ -19,6 +19,7 @@ import { moveChat } from "../../../hosts.js";
 import { shown } from "../../../shown.js";
 import { Approvals } from "./approvals.js";
 import { Composer } from "./composer.js";
+import { canResume, endedOutcome } from "./ended.js";
 import { FollowUps } from "./followups.js";
 import { chatMarkup } from "./markup.js";
 import { Mockups } from "./mockups.js";
@@ -412,7 +413,7 @@ export class ChatView {
 				? "done"
 				: last?.status === "failed"
 					? "failed"
-					: last?.status === "cancelled"
+					: endedOutcome(last)
 						? "stopped"
 						: undefined;
 		this.followUps.setQueue(chat.queue);
@@ -501,8 +502,8 @@ export class ChatView {
 		// How a turn that did not finish ended, after the last of its messages
 		// (a turn on an earlier page is left out).
 		for (const run of chat.runs ?? []) {
-			if (run.id === skipRun || !["failed", "cancelled"].includes(run.status))
-				continue;
+			const outcome = endedOutcome(run);
+			if (run.id === skipRun || !outcome) continue;
 			const index = items.findLastIndex(
 				(/** @type {any} */ message) => message.runId === run.id,
 			);
@@ -510,10 +511,10 @@ export class ChatView {
 			items.splice(index + 1, 0, {
 				kind: "ended",
 				runId: run.id,
-				outcome: run.status === "failed" ? "failed" : "stopped",
+				outcome,
 				error: run.error,
 				createdAt: run.completedAt ?? items[index].createdAt,
-				actions: !chat.readOnly,
+				actions: !chat.readOnly && canResume(run),
 			});
 		}
 		for (const item of extra) {

@@ -20,6 +20,7 @@ import {
 	worktreeStepTitle,
 } from "@media/chat-ui.mjs";
 import { icon, iconSvg } from "@media/icons.mjs";
+import { endedText } from "./ended.js";
 import {
 	activitySentence,
 	commandLine,
@@ -373,11 +374,11 @@ export class Transcript {
 	}
 
 	/** How a turn that did not finish ended, with what the person can do.
-	 * @param {"failed" | "stopped"} outcome @param {string} [message] @param {boolean} [actions] */
+	 * @param {"failed" | "stopped" | "interrupted"} outcome @param {string} [message] @param {boolean} [actions] */
 	ended(outcome, message, actions = true) {
-		const stopped = outcome === "stopped";
+		const stopped = outcome !== "failed";
 		const { element } = this.addMessage(
-			stopped ? "Response stopped." : message || "Unknown error",
+			endedText(outcome, message),
 			stopped ? "notice" : "error",
 			{ actions: false },
 		);
@@ -1311,7 +1312,9 @@ export class Transcript {
 					this.historyAt = Number.isFinite(at) ? at : undefined;
 					this.eventRunId = item.runId;
 					this.ended(item.outcome, item.error, item.actions);
-					this.turnFor(item.runId).outcome = item.outcome;
+					// The work log knows done, failed and stopped.
+					this.turnFor(item.runId).outcome =
+						item.outcome === "failed" ? "failed" : "stopped";
 					continue;
 				}
 				this.replayMessage(item);

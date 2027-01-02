@@ -45,6 +45,22 @@ async function until(what, check, ms = 60_000) {
 	);
 }
 
+/** The daemons a running app started: its children that run the agent. */
+function daemonsOf(parent) {
+	const { stdout } = spawnSync("ps", ["-axo", "pid=,ppid=,command="], {
+		encoding: "utf8",
+		maxBuffer: 32 * 1024 * 1024,
+	});
+	return (stdout ?? "")
+		.split("\n")
+		.map((line) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line))
+		.filter(
+			(row) =>
+				row && Number(row[2]) === parent && /hitchquill-agent\.js/.test(row[3]),
+		)
+		.map((row) => Number(row[1]));
+}
+
 const port = await freePort();
 // Its own empty profile: macOS gives the app the person's real Application
 // Support folder whatever HOME says, and saved sign-ins there make the app
@@ -165,16 +181,18 @@ try {
 	process.exitCode = 1;
 } finally {
 	socket?.close();
+	// Daemons outlive the window on purpose; the test's own do not. Only those
+	// this app started are stopped: the same app may be open beside the test
+	// (an installed one), and its daemons are running the person's chats.
+	const daemons = daemonsOf(child.pid);
 	child.kill("SIGTERM");
 	await delay(1500);
 	if (child.exitCode === null) child.kill("SIGKILL");
-	// Daemons outlive the window on purpose; the test's own do not.
-	spawn(
-		"pkill",
-		["-f", join(app, "Contents/Resources/app/dist/hitchquill-agent.js")],
-		{
-			stdio: "ignore",
-		},
-	);
+	for (const pid of daemons)
+		try {
+			process.kill(pid, "SIGTERM");
+		} catch {
+			// It went with the app.
+		}
 	rmSync(profile, { recursive: true, force: true });
 }

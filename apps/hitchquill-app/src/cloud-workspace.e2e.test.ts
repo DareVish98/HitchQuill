@@ -1,7 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import {
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	rm,
+	writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -214,6 +221,26 @@ async function tab(sub = "alice") {
 	return { ...transport, ...hosts } as any;
 }
 
+/** Stops every daemon registered under a state home and waits for it to go:
+ * they are detached, so they would outlive the tests. */
+async function stopDaemons(stateHome: string) {
+	const { readDaemonRegistry, stopDaemonProcess } = await import(
+		"@hitchquill/client"
+	);
+	const dir = resolve(stateHome, ".hitchquill", "daemon");
+	const names = await readdir(dir).catch(() => [] as string[]);
+	await Promise.all(
+		names
+			.filter((name) => name.endsWith(".json"))
+			.map(async (name) => {
+				const entry = await readDaemonRegistry(resolve(dir, name)).catch(
+					() => undefined,
+				);
+				if (entry?.pid) await stopDaemonProcess(entry.pid);
+			}),
+	);
+}
+
 /** A Line as a router host. */
 const lineHost = (
 	id: string,
@@ -238,6 +265,8 @@ describe("cloud workspaces, end to end", () => {
 		const { startHeadless } = await import("./headless.js");
 		const { api, listComputers, Line, Hosts, moveChat } = await tab();
 		const stops: Array<() => Promise<unknown> | unknown> = [];
+		const stateHomes: string[] = [];
+		const disks: string[] = [];
 		try {
 			// The browser asks for the workspace; the server makes its pod.
 			expect(await api("/v1/web/workspace")).toMatchObject({ enabled: true });
@@ -254,6 +283,8 @@ describe("cloud workspaces, end to end", () => {
 
 			// The pod: the headless host in workspace mode, as the Job runs it.
 			const disk = await mkdtemp(resolve(tmpdir(), "hq-workspace-"));
+			disks.push(disk);
+			stateHomes.push(resolve(disk, "home"));
 			await mkdir(resolve(disk, "run"), { recursive: true });
 			const tokenFile = resolve(disk, "run", "workspace-token");
 			await writeFile(tokenFile, String(token), { mode: 0o600 });
@@ -264,6 +295,8 @@ describe("cloud workspaces, end to end", () => {
 					HITCHQUILL_HEADLESS_DIR: resolve(disk, "home/.hitchquill/headless"),
 					HITCHQUILL_APP_FOLDER: resolve(disk, "Personal"),
 					HOME: resolve(disk, "home"),
+					// Its daemons register there, not in the home of whoever runs this.
+					HITCHQUILL_STATE_HOME: resolve(disk, "home"),
 					HITCHQUILL_PROVIDER: "fake",
 					HITCHQUILL_SKIP_DEFAULT_CONFIG: "1",
 					PATH: process.env.PATH,
@@ -273,9 +306,12 @@ describe("cloud workspaces, end to end", () => {
 				log: () => {},
 			});
 			stops.push(() => cloud.remote.set(false));
+			stops.push(() => cloud.stop());
 
 			// A computer of the same person, with the relay on, and its memory.
 			const mac = resolve(await mkdtemp(resolve(tmpdir(), "hq-mac-")));
+			disks.push(mac);
+			stateHomes.push(resolve(mac, ".hitchquill"));
 			await mkdir(resolve(mac, ".hitchquill"), { recursive: true });
 			await writeFile(
 				resolve(mac, ".hitchquill", "MEMORY.md"),
@@ -313,6 +349,7 @@ describe("cloud workspaces, end to end", () => {
 				},
 			});
 			stops.push(() => computer.remote.set(false));
+			stops.push(() => computer.stop());
 
 			// Both come online; the workspace is listed as the cloud.
 			let found: any[] = [];
@@ -673,7 +710,10 @@ describe("cloud workspaces, end to end", () => {
 			expect([401, 409]).toContain(heartbeat.status);
 		} finally {
 			for (const stop of stops.reverse()) await stop();
+			await Promise.all(stateHomes.map(stopDaemons));
 			globalThis.fetch = realFetch;
+			for (const disk of disks)
+				await rm(disk, { recursive: true, force: true, maxRetries: 5 });
 		}
 	}, 60_000);
 });

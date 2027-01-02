@@ -5239,9 +5239,30 @@ function usageBranchRows(node, depth) {
 	const rows = state.usageRuns.get(node.id);
 	if (rows) return usageTree(rows, depth);
 	act("usageRun", { id: node.id });
-	return [
-		h("div", { class: "lib-tree-row", "data-usage-run": node.id }, "Loading…"),
-	];
+	return [usageRunLoading(node.id)];
+}
+
+function usageRunLoading(id) {
+	return h("div", { class: "lib-tree-row", "data-usage-run": id }, "Loading…");
+}
+
+/** The rows could not be read: the row says so and offers another go. Nothing
+ * is kept, so opening the branch again asks again too. */
+function failUsageRun(id) {
+	for (const waiting of document.querySelectorAll("[data-usage-run]")) {
+		if (waiting.dataset.usageRun !== id) continue;
+		const retry = h("button", {
+			class: "lib-link",
+			type: "button",
+			text: "Couldn't load. Try again",
+		});
+		const row = h("div", { class: "lib-tree-row" }, retry);
+		retry.addEventListener("click", () => {
+			row.replaceWith(usageRunLoading(id));
+			act("usageRun", { id });
+		});
+		waiting.replaceWith(row);
+	}
 }
 
 function fillUsageRun(id, nodes) {
@@ -10726,6 +10747,10 @@ window.addEventListener("message", (event) => {
 			renderShell();
 			post({ type: "tab", tab: state.tab });
 		}
+		return;
+	}
+	if (message.type === "usageRun" && message.failed) {
+		failUsageRun(message.id);
 		return;
 	}
 	if (message.type === "usageRun" && Array.isArray(message.nodes)) {

@@ -697,9 +697,13 @@ export class ChatView {
 		if (this.sessionId !== sessionId || this.running) return;
 		try {
 			const chat = await this.call("chat.open");
-			if (chat?.messages?.length || chat?.runs?.length || chat?.queue?.length)
+			if (chat?.messages?.length || chat?.runs?.length || chat?.pending?.length)
 				return;
-			if (chat) await this.call("chat.delete");
+			// The host has the last word: the message may still be on its way in.
+			if (chat) {
+				const result = await this.call("chat.delete", { ifEmpty: true });
+				if (!result?.deleted) return;
+			}
 		} catch {
 			return;
 		}

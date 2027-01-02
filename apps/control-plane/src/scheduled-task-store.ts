@@ -42,6 +42,8 @@ export const CATCH_UP_AFTER_MS = 90_000;
 export const RETRY_DELAY_MS = 5 * 60_000;
 /** Agent failures in a row that pause a task. */
 export const FAILED_RUNS_BEFORE_PAUSE = 3;
+/** What settling a run that never started came to. */
+export type FinishResult = { failed: boolean; paused: boolean };
 /** How long a started run is watched for how its cloud task ended. */
 export const SETTLE_WINDOW_MS = 7 * 24 * 60 * 60_000;
 /** The window the task view's spending total covers. */
@@ -377,13 +379,15 @@ export interface ScheduledTaskStore {
 	/** Takes every task that is due at `now`. Each due moment is won by exactly
 	 * one caller, across instances: the moment's row is unique. */
 	claimDue(now: Date, limit?: number): Promise<ScheduledClaim[]>;
-	/** Settles a claimed run. Only a run still "waiting" can be settled. */
+	/** Settles a claimed run. Only a run still "waiting" can be settled. Says
+	 * whether it failed for good (no retry to come) and whether that paused
+	 * the task, so the owner can be told. */
 	finishRun(
 		tenantId: string,
 		runRowId: string,
 		outcome: ScheduledOutcome,
 		now: Date,
-	): Promise<void>;
+	): Promise<FinishResult>;
 	/** The remote run id of the task's newest started run. */
 	latestStartedRunId(
 		tenantId: string,
@@ -1113,7 +1117,7 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 		runRowId: string,
 		outcome: ScheduledOutcome,
 		now: Date,
-	): Promise<void> {
+	): Promise<FinishResult> {
 		const client = await this.pool.connect();
 		try {
 			await client.query("BEGIN");
@@ -1160,9 +1164,14 @@ export class PostgresScheduledTasks implements ScheduledTaskStore {
 			// A run that could not start and will not be tried again (a sign-in
 			// that must be done again, a refused request) counts as a failure:
 			// otherwise a task keeps failing every time it is due.
-			if (row && outcome.status === "failed" && !row.retry_at)
-				await this.countFailure(client, tenantId, String(row.task_id), now);
+			const failed = Boolean(
+				row && outcome.status === "failed" && !row.retry_at,
+			);
+			const paused =
+				failed &&
+				(await this.countFailure(client, tenantId, String(row.task_id), now));
 			await client.query("COMMIT");
+			return { failed, paused };
 		} catch (error) {
 			await client.query("ROLLBACK").catch(() => undefined);
 			throw error;
@@ -2203,7 +2212,7 @@ export class InMemoryScheduledTasks implements ScheduledTaskStore {
 				candidate.id === runRowId &&
 				candidate.status === "waiting",
 		);
-		if (!run) return;
+		if (!run) return { failed: false, paused: false };
 		run.status = outcome.status;
 		run.reason = outcome.status === "started" ? null : outcome.reason;
 		run.runId = outcome.status === "started" ? outcome.runId : null;
@@ -2234,14 +2243,22 @@ export class InMemoryScheduledTasks implements ScheduledTaskStore {
 				}
 		// A run that could not start and will not be tried again counts as a
 		// failure (see the Postgres store).
-		if (outcome.status === "failed" && !run.retryAt) {
+		const failed = outcome.status === "failed" && !run.retryAt;
+		let paused = false;
+		if (failed) {
 			const task = this.tasks.get(this.key(tenantId, run.taskId));
 			if (task) {
 				task.failedStreak += 1;
 				if (task.failedStreak >= FAILED_RUNS_BEFORE_PAUSE)
-					await this.pause(tenantId, task.id, REASON_FAILED_STREAK, now);
+					paused = await this.pause(
+						tenantId,
+						task.id,
+						REASON_FAILED_STREAK,
+						now,
+					);
 			}
 		}
+		return { failed, paused };
 	}
 
 	async latestStartedRunId(tenantId: string, taskId: string) {

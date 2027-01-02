@@ -313,4 +313,67 @@ suite("multi-instance PostgreSQL operational state", () => {
 			),
 		).toBe(false);
 	});
+
+	it("lists runs, and one person's runs, oldest first in one query", async () => {
+		const owner = `runs-${randomUUID()}`;
+		const create = async (createdBy: string, createdAt: string) => {
+			const id = randomUUID();
+			await first.createRun(
+				owner,
+				{
+					idempotencyKey: id,
+					repository: "https://example.invalid/repository.git",
+					baseRef: "HEAD",
+					owner: "owner",
+					execution: "isolated-container",
+				},
+				{
+					id,
+					idempotencyKey: id,
+					objectiveHash: createHash("sha256").update(id).digest("hex"),
+					createdBy,
+					status: "queued",
+				},
+				{},
+				createdBy,
+			);
+			await database.pool.query(
+				"UPDATE agent_runs SET created_at=$3 WHERE tenant_id=$1 AND id=$2",
+				[owner, id, createdAt],
+			);
+			return id;
+		};
+		// Created out of order, so the order comes from created_at.
+		const late = await create("alice", "2026-12-03T00:00:00Z");
+		const bob = await create("bob", "2026-12-02T00:00:00Z");
+		const early = await create("alice", "2026-12-01T00:00:00Z");
+		const gone = await create("alice", "2026-12-04T00:00:00Z");
+		await database.pool.query(
+			"UPDATE agent_runs SET deleted_at=now() WHERE tenant_id=$1 AND id=$2",
+			[owner, gone],
+		);
+		await first.appendRunEvent(owner, late, "c1", "started", {}, "worker");
+
+		let queries = 0;
+		const counted = new PostgresOperationalRepository({
+			query: (...args: [string, unknown[]]) => {
+				queries += 1;
+				return database.pool.query(...args);
+			},
+		} as unknown as typeof database.pool);
+		const all = await counted.listRuns(owner);
+		expect(queries).toBe(1);
+		const alice = await counted.listRunsCreatedBy(owner, "alice");
+		expect(queries).toBe(2);
+
+		// The same records, cursor and version included, as reading each run.
+		const each = (ids: string[]) =>
+			Promise.all(ids.map((id) => first.getRun(owner, id)));
+		expect(all).toEqual(await each([early, bob, late]));
+		expect(alice).toEqual(await each([early, late]));
+		expect(alice[1]).toMatchObject({ id: late, status: "running", version: 2 });
+		expect(alice[1]?.cursor).toBeGreaterThan(alice[0]?.cursor ?? 0);
+		expect(await first.listRunsCreatedBy(owner, "nobody")).toEqual([]);
+		expect(await first.listRunsCreatedBy("elsewhere", "alice")).toEqual([]);
+	});
 });

@@ -607,6 +607,30 @@ describe("the scheduled service", () => {
 		});
 	});
 
+	it("copies and pastes a template through the app's clipboard", async () => {
+		let held = "";
+		const clipboard = {
+			writeText: async (text: string) => {
+				held = text;
+			},
+			readText: async () => held,
+		};
+		vi.doMock("electron", () => ({ clipboard, default: { clipboard } }));
+		try {
+			const tasks = service();
+			const { id } = await tasks.save(checkForm(form()), consent());
+			const { text, copied } = await tasks.copyTemplate(id as string);
+			expect(copied).toBe(true);
+			expect(held).toBe(text);
+			expect(await tasks.pasteTemplate()).toEqual({ ok: true });
+			expect((await tasks.snapshot()).template).toMatchObject({
+				name: "Weekly digest",
+			});
+		} finally {
+			vi.doUnmock("electron");
+		}
+	}, 30_000);
+
 	it("pauses, resumes, copies, pastes and deletes", async () => {
 		const tasks = service();
 		const { id } = await tasks.save(checkForm(form()), consent());

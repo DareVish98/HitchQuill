@@ -814,19 +814,21 @@ export function within<T>(
 
 const DAEMON_WAIT_MS = 8_000;
 
+/** Electron's own type: when its clipboard changes again, typecheck says so. */
+type SystemClipboard = Pick<
+	typeof import("electron").clipboard,
+	"readText" | "writeText"
+>;
+
 /** The app's clipboard (Electron's, which works whether or not the window
  * has focus); undefined outside Electron, where the page copies instead. */
-async function systemClipboard(): Promise<
-	{ writeText(text: string): void; readText(): string } | undefined
-> {
+async function systemClipboard(): Promise<SystemClipboard | undefined> {
 	// A browser tab copies and pastes in the browser.
 	if (isRemote()) return undefined;
 	try {
 		const electron = (await import("electron")) as unknown as {
-			clipboard?: { writeText(text: string): void; readText(): string };
-			default?: {
-				clipboard?: { writeText(text: string): void; readText(): string };
-			};
+			clipboard?: SystemClipboard;
+			default?: { clipboard?: SystemClipboard };
 		};
 		return electron.clipboard ?? electron.default?.clipboard;
 	} catch {
@@ -1952,14 +1954,17 @@ export class ScheduledService {
 	private async copy(text: string): Promise<boolean> {
 		const clipboard = await systemClipboard();
 		if (!clipboard) return false;
-		clipboard.writeText(text);
-		return true;
+		return clipboard.writeText(text).then(
+			() => true,
+			() => false,
+		);
 	}
 
 	/** Pasted text (or, without any, the clipboard's) as a new task's form
 	 * (sent once), or the screen's error. */
 	async pasteTemplate(source?: string): Promise<{ ok: boolean }> {
-		const pasted = source ?? (await systemClipboard())?.readText() ?? "";
+		const pasted =
+			source ?? (await (await systemClipboard())?.readText()) ?? "";
 		const template = parseTemplate(pasted);
 		if (!template) {
 			this.lastError =

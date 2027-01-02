@@ -170,7 +170,9 @@ function setup(build: Record<string, unknown> = {}) {
 			opened.push(url);
 			return true;
 		},
-		clipboard: (text) => clipboard.push(text),
+		clipboard: async (text) => {
+			clipboard.push(text);
+		},
 		focused: () => false,
 		focusWindow: () => undefined,
 		quit: () => undefined,

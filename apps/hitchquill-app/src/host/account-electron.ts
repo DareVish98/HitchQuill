@@ -65,9 +65,9 @@ export function electronAccountDeps(): AccountDeps {
 				return false;
 			}
 		},
-		clipboard: (text) => {
+		clipboard: async (text) => {
 			refuseOnComputer("The clipboard");
-			clipboard.writeText(text);
+			await clipboard.writeText(text);
 		},
 		notify(notice) {
 			if (!Notification.isSupported()) return Promise.resolve("unsupported");

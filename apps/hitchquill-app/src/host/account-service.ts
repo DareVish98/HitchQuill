@@ -59,7 +59,7 @@ export type AccountDeps = {
 	fetch: typeof fetch;
 	/** Opens a sign-in or other page in the system browser. */
 	openBrowser(url: string): Promise<boolean>;
-	clipboard(text: string): void;
+	clipboard(text: string): Promise<void>;
 	/** Shows a desktop notification; resolves true once it was clicked. */
 	notify?(notice: DesktopNotice): Promise<"clicked" | "closed" | "unsupported">;
 	focused(): boolean;
@@ -631,7 +631,7 @@ export class AccountService {
 	}
 
 	async copySupportDetails(): Promise<void> {
-		this.deps.clipboard(await this.supportDetails());
+		await this.deps.clipboard(await this.supportDetails());
 	}
 
 	/** The team server and this person's sign-in, for the computer's line

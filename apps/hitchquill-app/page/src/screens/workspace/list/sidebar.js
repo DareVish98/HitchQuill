@@ -275,9 +275,8 @@ export class ChatList {
 			if (!this.selectMode) this.picked.clear();
 			this.render(true);
 		});
-		const key = element("kbd", "", MAC ? "⌘K" : "Ctrl+K");
-		key.setAttribute("aria-hidden", "true");
-		find.append(this.search, this.selectToggle, key);
+		// No ⌘K here: outside the list that is the app's own search.
+		find.append(this.search, this.selectToggle);
 		this.selectBar = element("div", "select-bar");
 		this.selectBar.hidden = true;
 
@@ -2372,10 +2371,15 @@ export class ChatList {
 					Number.POSITIVE_INFINITY,
 				);
 				if (chats.childElementCount) children.append(chats);
-				if (!children.childElementCount)
-					children.append(
-						element("p", "folder-empty", "Drag chats here to file them."),
+				if (!children.childElementCount) {
+					const empty = element(
+						"p",
+						"folder-empty",
+						"Drag chats here to file them.",
 					);
+					empty.style.setProperty("--depth", String(depth + 1));
+					children.append(empty);
+				}
 				wrapper.append(children);
 			} else {
 				const mark = (id) => {

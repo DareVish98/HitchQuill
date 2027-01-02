@@ -268,11 +268,12 @@ function openWindow() {
 }
 
 // ---- Using this computer from the browser (docs/web-app.md) -----------
-// Off until the person turns it on; then the computer keeps a line open to
-// the team server, and browser tabs of the same person use it through there.
+// Retired: the browser uses the cloud workspace, so no line to this computer
+// opens, even for someone who had turned it on before (2.0.30).
 const remote = remoteControlService({
 	context,
 	handlers,
+	retired: true,
 	log: (message) => console.log(`[browser] ${message}`),
 });
 context.remoteControl = remote;

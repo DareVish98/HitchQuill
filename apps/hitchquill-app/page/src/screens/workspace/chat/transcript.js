@@ -61,6 +61,10 @@ export function btn(label, onClick, className = "t-btn") {
 	return node;
 }
 
+/** What the daemon gives the model for an action the person denied
+ * (agent-daemon userDenialResult). */
+const DENIED_RESULT = /^(?:Tool failed: )?User denied this action\b/;
+
 export class Transcript {
 	/** @param {ChatView} view */
 	constructor(view) {
@@ -368,6 +372,19 @@ export class Transcript {
 		element.append(actions);
 	}
 
+	/** How a turn that did not finish ended, with what the person can do.
+	 * @param {"failed" | "stopped"} outcome @param {string} [message] @param {boolean} [actions] */
+	ended(outcome, message, actions = true) {
+		const stopped = outcome === "stopped";
+		const { element } = this.addMessage(
+			stopped ? "Response stopped." : message || "Unknown error",
+			stopped ? "notice" : "error",
+			{ actions: false },
+		);
+		if (stopped && actions) this.resumeAction(element);
+		if (!actions) element.querySelector(".error-actions")?.remove();
+	}
+
 	/** Only the newest failure keeps its buttons. @param {Element} [keep] */
 	dismissErrorActions(keep) {
 		for (const actions of this.messages.querySelectorAll(".error-actions"))
@@ -504,6 +521,22 @@ export class Transcript {
 			if (slot.isConnected) slot.replaceWith(child);
 			else turn.steps.append(child);
 		}
+	}
+
+	/** What a finished turn wrote after its last step is its answer, not
+	 * narration: it comes back out of the log (a message that was waiting
+	 * there, and is gone, had put it in). @param {any} turn */
+	restoreAnswer(turn) {
+		const answer = [];
+		for (
+			let last = turn.steps.lastElementChild;
+			last?.classList.contains("narration");
+			last = last.previousElementSibling
+		)
+			answer.unshift(last);
+		for (const part of answer) part.classList.remove("narration");
+		turn.body.prepend(...answer);
+		this.updateWorklog(turn);
 	}
 
 	/** @param {any} turn */
@@ -643,8 +676,11 @@ export class Transcript {
 				edits.add(step.dataset.requestId || step);
 				const created = Number(step.dataset.created) || 0;
 				const files = Math.max(1, Number(step.dataset.files) || 1);
-				diff.added += Number(step.dataset.added) || 0;
-				diff.deleted += Number(step.dataset.deleted) || 0;
+				// An edit that was denied or failed changed no lines.
+				if (state !== "failed") {
+					diff.added += Number(step.dataset.added) || 0;
+					diff.deleted += Number(step.dataset.deleted) || 0;
+				}
 				const isNew =
 					step.dataset.added === undefined && step.dataset.tool === "writeFile"
 						? 1
@@ -686,9 +722,14 @@ export class Transcript {
 		const order = [...seen.entries()]
 			.sort((a, b) => a[1] - b[1])
 			.map(([bucket]) => bucket);
-		const failed = root.querySelectorAll(
-			'[data-step-kind][data-state="failed"]',
-		).length;
+		// A denied step is there twice, as the step and as its approval.
+		const failed = new Set(
+			[
+				.../** @type {NodeListOf<HTMLElement>} */ (
+					root.querySelectorAll('[data-step-kind][data-state="failed"]')
+				),
+			].map((step) => step.dataset.requestId || step),
+		).size;
 		return { counts, failed, activity, order, diff, names };
 	}
 
@@ -733,7 +774,7 @@ export class Transcript {
 				? turn.lastAt - turn.firstAt
 				: undefined;
 		turn.title.textContent = worklogTitle(
-			turn.state === "history" ? "done" : turn.state,
+			turn.state === "history" ? (turn.outcome ?? "done") : turn.state,
 			elapsed,
 		);
 	}
@@ -1032,7 +1073,8 @@ export class Transcript {
 	/** @param {any} record @param {string} [result] @param {number} [endedAt] @param {number} [durationMs] */
 	finishStep(record, result = "", endedAt = Date.now(), durationMs) {
 		if (!record?.details) return;
-		const failed = String(result).startsWith("Tool failed:");
+		const denied = DENIED_RESULT.test(String(result));
+		const failed = denied || String(result).startsWith("Tool failed:");
 		const startedAt =
 			record.startedAt ??
 			Number(record.details.dataset.startedAt || Number.NaN);
@@ -1045,7 +1087,11 @@ export class Transcript {
 			if (title) this.stepTitle(record.title, title.verb, title.code);
 		}
 		let summary = "";
-		if (kind === "command") summary = commandResultSummary(result, duration);
+		if (denied) {
+			summary = "denied";
+			record.meta.textContent = "Rejected";
+		} else if (kind === "command")
+			summary = commandResultSummary(result, duration);
 		else if (failed)
 			summary = [
 				"failed",
@@ -1237,6 +1283,8 @@ export class Transcript {
 	 */
 	replay(items) {
 		this.replaying = true;
+		/** @type {Set<string>} */
+		this.replayedRuns = new Set();
 		try {
 			for (const item of items) {
 				if (item.kind === "compaction") {
@@ -1256,6 +1304,14 @@ export class Transcript {
 						},
 						true,
 					);
+					continue;
+				}
+				if (item.kind === "ended") {
+					const at = Date.parse(item.createdAt || "");
+					this.historyAt = Number.isFinite(at) ? at : undefined;
+					this.eventRunId = item.runId;
+					this.ended(item.outcome, item.error, item.actions);
+					this.turnFor(item.runId).outcome = item.outcome;
 					continue;
 				}
 				this.replayMessage(item);
@@ -1323,13 +1379,18 @@ export class Transcript {
 				? meta.attachments.filter((name) => typeof name === "string")
 				: undefined,
 		});
+		// Where it went, for a message sent while a run worked. One that is the
+		// first of its run started a turn of its own in the end.
 		const route = message.role === "user" && meta.followUpRoute;
-		if (route)
+		const own = !this.replayedRuns.has(message.runId);
+		if (message.runId) this.replayedRuns.add(message.runId);
+		if (route && !(own && (route === "steer" || route === "queue")))
 			this.view.followUps.routed(
 				{
 					messageId: message.id,
 					route,
 					reason: String(meta.followUpReason || ""),
+					delivered: route === "steer",
 				},
 				true,
 			);

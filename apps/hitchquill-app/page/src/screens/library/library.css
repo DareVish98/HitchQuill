@@ -65,3 +65,29 @@
 	margin: 6px 0 10px;
 	padding-left: 1.2em;
 }
+
+/* Narrow: the section list is a row on top (media/library.css), so it is as
+ * tall as its tabs, not as the screen. */
+@media (max-width: 760px) {
+	body .hq-library .library.library {
+		grid-template-columns: minmax(0, 1fr);
+		align-content: start;
+	}
+
+	body .hq-library .lib-nav.lib-nav {
+		height: auto;
+		padding: var(--t-space-2) var(--t-space-3);
+		border-right: 0;
+		border-bottom: 1px solid var(--t-line);
+	}
+
+	/* Whole names, scrolled sideways when they do not all fit. */
+	body .hq-library .lib-tabs.lib-tabs {
+		grid-auto-columns: max-content;
+		scrollbar-width: none;
+	}
+
+	body .hq-library .lib-title.lib-title {
+		padding: 0 var(--t-space-2) 0 0;
+	}
+}

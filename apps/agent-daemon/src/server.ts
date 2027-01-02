@@ -2681,7 +2681,7 @@ export class AgentServer {
 		const reason = negotiated.issues?.find((item) => item.severity === "error");
 		if (reason && unsupported.length >= 3)
 			throw new Error(
-				`HitchQuill could not use the selected model: ${reason.message} Check Provider setup, or sign in to Databricks, then send again.`,
+				`HitchQuill could not use the selected model: ${reason.message.replace(/[\s.]+$/, "")}. Check Provider setup, or sign in to Databricks, then send again.`,
 			);
 		throw new Error(
 			`The selected provider/model does not support ${unsupported.join(", ")}. Choose a compatible model before sending this run.`,

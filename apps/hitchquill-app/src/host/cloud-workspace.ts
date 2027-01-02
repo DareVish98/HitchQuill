@@ -450,13 +450,18 @@ export async function setUpGitCredentials(options: {
 	await chmod(path, 0o600);
 	const node = options.execPath ?? process.execPath;
 	for (const host of options.gitHosts)
-		await run("git", [
-			"config",
-			"--global",
-			"--replace-all",
-			`credential.https://${host}.helper`,
-			`!${JSON.stringify(node)} ${JSON.stringify(path)}`,
-		]);
+		await run(
+			"git",
+			[
+				"config",
+				"--global",
+				"--replace-all",
+				`credential.https://${host}.helper`,
+				`!${JSON.stringify(node)} ${JSON.stringify(path)}`,
+			],
+			// The workspace's own Git settings, whoever started this process.
+			{ env: { HOME: options.home } },
+		);
 	return path;
 }
 

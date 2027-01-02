@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { applyUnifiedPatch } from "../src/editing.js";
 import {
 	authorize,
 	buildContextManifest,
@@ -31,6 +32,18 @@ describe("diff rendering", () => {
 		expect(diff).toContain("-line 25\n+changed near bottom");
 		expect(diff).not.toContain("-line 15");
 		expect(diff).not.toContain("+line 15");
+	});
+
+	it("shows a new file as added lines only, and applies back the same", () => {
+		for (const after of ["hello", "hello\n", "a\n\nb\n", "\n"]) {
+			const diff = diffText("new.txt", "", after);
+			expect(diff).toContain("@@ -0,0 +1,");
+			expect(diff).not.toMatch(/^-(?!--)/m);
+			expect(applyUnifiedPatch("", diff)).toBe(after);
+		}
+		expect(
+			diffText("new.txt", "", "hello\n").match(/^\+(?!\+\+)/gm),
+		).toHaveLength(1);
 	});
 });
 

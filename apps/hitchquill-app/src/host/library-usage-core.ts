@@ -142,6 +142,14 @@ export function databricksCost(record: AuditRecord): number | null {
 	return calls.reduce((sum, call) => sum + (call.estimatedCostUsd ?? 0), 0);
 }
 
+/** The rates saved beside a run. */
+function savedPrices(record: AuditRecord) {
+	return [
+		...(record.priceSnapshots?.map((entry) => entry.price) ?? []),
+		...(record.priceSnapshot ? [record.priceSnapshot] : []),
+	];
+}
+
 /**
  * What a run cost when its saved estimate is missing (the rate table had no row
  * when it was recorded, or the saved calls could not be priced together): the
@@ -154,10 +162,7 @@ export function fallbackRunCost(record: AuditRecord): {
 	amount: number;
 	listRate: boolean;
 } {
-	const saved = [
-		...(record.priceSnapshots?.map((entry) => entry.price) ?? []),
-		...(record.priceSnapshot ? [record.priceSnapshot] : []),
-	];
+	const saved = savedPrices(record);
 	const model = record.model ?? record.usage.model;
 	const calls = record.usage.calls ?? [];
 	if (calls.length === 0) {
@@ -581,13 +586,25 @@ export function summarizeUsageMonths(
 				const day = localDay(record.startedAt);
 				days.set(day, [...(days.get(day) ?? []), record]);
 				if (record.callEstimates?.length) {
-					for (const call of record.callEstimates)
+					// A call with no saved figure is priced again, as its run is
+					// (fallbackRunCost): the same model never shows a price in
+					// one table and none in another.
+					record.callEstimates.forEach((call, index) => {
+						const saved = call.estimatedCostUsd;
 						addModel(
 							call.model,
-							call.estimatedCostUsd,
+							saved !== null && Number.isFinite(saved)
+								? saved
+								: priceCall(
+										record.usage.calls?.[index] ?? call,
+										record.model ?? record.usage.model,
+										savedPrices(record),
+										record.startedAt,
+									).usd,
 							call.inputTokens + call.outputTokens,
 							1,
 						);
+					});
 				} else {
 					addModel(
 						record.model ?? record.selectedModel ?? "Model not recorded",

@@ -1251,12 +1251,15 @@ const VIDEO = /\.(?:mp4|mov|m4v|webm)$/i;
 /** Tool folders of HitchQuill (and Tandem, as it was called) and editors:
  * the screenshots and scratch pages a chat keeps there are its own. */
 const TOOL_FOLDER = /(?:^|\/)\.(?:hitchquill|tandem|claude)\//;
+/** A worktree kept in one of those folders is a repository: what matters is
+ * where a file is inside it. */
+const TOOL_WORKTREE = /^.*\/\.(?:hitchquill|tandem|claude)\/worktrees\/[^/]+\//;
 
 /** What a made file is: a canvas when it is one or lives in a `canvases`
  * folder, a video, or HitchQuill Code's kind for its extension. */
 export function madeKindOf(path: string): MadeKind | undefined {
 	const normal = path.replaceAll("\\", "/");
-	if (TOOL_FOLDER.test(normal)) return undefined;
+	if (TOOL_FOLDER.test(normal.replace(TOOL_WORKTREE, ""))) return undefined;
 	if (/\.canvas\.(?:tsx?|html?)$/i.test(normal)) return "canvas";
 	if (VIDEO.test(normal)) return "video";
 	const kind = kindOfPath(normal);

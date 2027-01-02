@@ -72,6 +72,23 @@ export class FollowUps {
 		this.t.addStep(element, turn);
 	}
 
+	/** A message that waited now starts a turn of its own: it leaves the log of
+	 * the run it was sent during and stands as any message of the person's.
+	 * @param {string} id */
+	startedOwnTurn(id) {
+		this.routes.delete(id);
+		const element = id ? this.messageFor(id) : null;
+		if (!element) return;
+		element.classList.remove("side-exchange", "waiting-steer");
+		for (const part of [".followup-actions", ".followup-route"])
+			element.querySelector(`:scope > ${part}`)?.remove();
+		const turn = /** @type {any} */ (element.closest(".turn"))?.turnRecord;
+		if (!turn) return;
+		delete element.dataset.stepKind;
+		this.t.messages.append(element);
+		this.t.restoreAnswer(turn);
+	}
+
 	/** @param {any} event @param {boolean} [replay] */
 	routed(event, replay = false) {
 		const id = event.messageId;
@@ -83,6 +100,7 @@ export class FollowUps {
 			subagentId: event.subagentId,
 			taskTitle: event.taskTitle,
 			...(event.route === "side_question" ? {} : { side: undefined }),
+			...(event.delivered ? { delivered: true } : {}),
 		});
 		if (replay) {
 			this.renderLine(id);

@@ -11,7 +11,7 @@
 		"test": "vitest run --exclude 'dist/**'"
 	},
 	"dependencies": {
-		"@aws-sdk/client-s3": "3.1197.0",
+		"@aws-sdk/client-s3": "3.1199.0",
 		"@hitchquill/core": "workspace:*",
 		"fastify": "^5.12.10",
 		"pg": "^8.23.1",

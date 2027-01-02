@@ -4675,7 +4675,11 @@ export function createApp(
 			);
 			if (!result.settled) continue;
 			settled += 1;
-			if (outcome === "failed" && item.run.trigger !== "slack")
+			// A start that failed for good is a failure to the person too. Who
+			// asked in Slack is answered there; the owner still hears of a pause.
+			const failed =
+				outcome === "failed" || (outcome === "startup-failed" && !result.retry);
+			if (result.paused || (failed && item.run.trigger !== "slack"))
 				await onScheduledFailed(
 					item.tenantId,
 					item.ownerUserId,
@@ -4706,6 +4710,30 @@ export function createApp(
 		}
 		return settled;
 	};
+	/** A run that could not start, for good: its owner is told why, and that
+	 * the task paused when it did. `answered`: whoever asked for the run has
+	 * the failure in front of them, so only a pause is news. */
+	const unstartedFailed = async (
+		claim: ScheduledClaim,
+		reason: string,
+		paused: boolean,
+		answered = false,
+	): Promise<void> => {
+		const { tenantId, ownerUserId, id } = claim.task;
+		if (paused)
+			await auditScheduled(
+				tenantId,
+				"service:scheduler",
+				"scheduled-task.paused",
+				id,
+				{ owner: ownerUserId, reason: "failed-runs" },
+			);
+		if (paused || !answered)
+			await onScheduledFailed(tenantId, ownerUserId, id, {
+				error: reason,
+				paused,
+			}).catch(() => undefined);
+	};
 	dispatchScheduled = async (at = now()) => {
 		if (!scheduledTasks || !remoteLauncher) return undefined;
 		return dispatchScheduledTasks(
@@ -4713,6 +4741,7 @@ export function createApp(
 				store: scheduledTasks,
 				launch: (claim) => launchScheduled(claim),
 				settle: settleScheduled,
+				onFailed: unstartedFailed,
 				onError: (error, claim) =>
 					app.log.error(
 						{
@@ -5020,12 +5049,14 @@ export function createApp(
 			request.log.error({ err: error }, "scheduled task launch failed");
 			outcome = { status: "failed", reason: "the task could not be started" };
 		}
-		await scheduledTasks.finishRun(
+		const finished = await scheduledTasks.finishRun(
 			context.tenantId,
 			claim.run.id,
 			outcome,
 			now(),
 		);
+		if (finished.failed && outcome.status === "failed")
+			await unstartedFailed(claim, outcome.reason, finished.paused, true);
 		const runs = await scheduledTasks.listRuns(
 			context.tenantId,
 			context.userId,
@@ -5369,12 +5400,14 @@ export function createApp(
 					retry: true,
 				};
 			}
-			await scheduledTasks.finishRun(
+			const finished = await scheduledTasks.finishRun(
 				task.tenantId,
 				claim.run.id,
 				outcome,
 				now(),
 			);
+			if (finished.failed && outcome.status === "failed")
+				await unstartedFailed(claim, outcome.reason, finished.paused);
 			return reply
 				.code(202)
 				.send({ runId: claim.run.id, status: outcome.status });
@@ -5498,7 +5531,14 @@ export function createApp(
 			);
 			outcome = { status: "failed", reason: "the task could not be started" };
 		}
-		await scheduledTasks.finishRun(task.tenantId, claim.run.id, outcome, now());
+		const finished = await scheduledTasks.finishRun(
+			task.tenantId,
+			claim.run.id,
+			outcome,
+			now(),
+		);
+		if (finished.failed && outcome.status === "failed")
+			await unstartedFailed(claim, outcome.reason, finished.paused, true);
 		if (outcome.status === "started")
 			return { status: "started", runId: outcome.runId };
 		if (outcome.status === "waiting")

@@ -2285,10 +2285,20 @@ export class ScheduledService {
 				...row.task,
 				...(notify ? { notify } : {}),
 			};
+			// A task that paused itself while nothing was open here has stopped
+			// until someone turns it on: its last failure is told however long
+			// ago it was.
+			const stopped =
+				!task.enabled && task.pausedReason
+					? row.runs
+							.filter((entry) => entry.status === "failed")
+							.sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]?.id
+					: undefined;
 			for (const run of row.runs.filter(
 				(entry) =>
-					(entry.status === "completed" || entry.status === "failed") &&
-					(entry.finishedAt ?? entry.startedAt) >= since,
+					entry.id === stopped ||
+					((entry.status === "completed" || entry.status === "failed") &&
+						(entry.finishedAt ?? entry.startedAt) >= since),
 			)) {
 				if (!(await store.claimDelivery(`notify:${run.id}`))) continue;
 				const previous = row.runs.find(
@@ -2297,10 +2307,8 @@ export class ScheduledService {
 						entry.status === "completed" &&
 						entry.startedAt < run.startedAt,
 				);
-				const paused =
-					run.status === "failed" && !task.enabled && task.pausedReason
-						? "paused"
-						: undefined;
+				// Only the failure that stopped it says so, not each before it.
+				const paused = run.id === stopped ? "paused" : undefined;
 				await this.tell(task, run, paused, previous);
 			}
 		}

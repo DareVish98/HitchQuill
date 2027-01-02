@@ -775,6 +775,41 @@ describe("cloud tasks, with a server", () => {
 		expect((await store.cloudChats())["cloud-1"]?.chatMode).toBe("new");
 	});
 
+	it("says a cloud task paused itself while nothing was open here, once", async () => {
+		const server = cloud();
+		const listed = await server.list();
+		const failedAt = (hour: number) => ({
+			id: `failed-${hour}`,
+			taskId: "cloud-1",
+			status: "failed" as const,
+			startedAt: `2020-01-01T0${hour}:00:00.000Z`,
+			finishedAt: `2020-01-01T0${hour}:00:01.000Z`,
+			reason: "Sign in to the model service again.",
+		});
+		server.list = async () =>
+			listed.map((row) => ({
+				...row,
+				task: {
+					...row.task,
+					enabled: false,
+					pausedReason: "Paused after 3 failed runs in a row",
+				},
+				runs: [3, 2, 1].map((hour) => ({
+					...row.runs[0],
+					...failedAt(hour),
+				})),
+			})) as typeof listed;
+		const tasks = service(server);
+		await tasks.deliverCloudResults();
+		await tasks.deliverCloudResults();
+		const notes = sent
+			.filter((entry) => entry.topic === "scheduled.note")
+			.map((entry) => (entry.payload as { message: string }).message);
+		expect(notes).toHaveLength(1);
+		expect(notes[0]).toContain("Sign in to the model service again.");
+		expect(notes[0]).toContain("paused itself after 3 failed runs in a row");
+	});
+
 	it("brings a finished run into a new chat once", async () => {
 		const tasks = service(cloud());
 		const store = await tasks.storeOf();

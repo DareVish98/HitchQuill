@@ -567,13 +567,15 @@ suite("scheduled tasks in PostgreSQL", () => {
 		const [retry] = await retriesOf("2026-03-01T09:10:00Z");
 		expect(retry?.run.trigger).toBe("retry");
 		expect(await retriesOf("2026-03-01T09:20:00Z")).toHaveLength(0);
-		// A failed retry is not retried.
-		await store.finishRun(
-			tenant,
-			String(retry?.run.id),
-			{ status: "failed", reason: "no", retry: true },
-			iso("2026-03-01T09:10:01Z"),
-		);
+		// A failed retry is not retried: it failed for good, and says so.
+		expect(
+			await store.finishRun(
+				tenant,
+				String(retry?.run.id),
+				{ status: "failed", reason: "no", retry: true },
+				iso("2026-03-01T09:10:01Z"),
+			),
+		).toEqual({ failed: true, paused: false });
 		expect(await retriesOf("2026-03-01T10:00:00Z")).toHaveLength(0);
 		// Started late after an outage: a catch-up.
 		const [late] = mineOf(await claim(iso("2026-03-02T09:20:00Z")));

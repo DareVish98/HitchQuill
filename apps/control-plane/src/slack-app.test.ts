@@ -503,6 +503,7 @@ function harness(options: { slack?: boolean; socket?: boolean } = {}) {
 			secrets.push(body);
 		},
 		async createJob(_ns, job) {
+			if (state.failJobs) throw new Error("quota exceeded");
 			jobs.push(job);
 			return { uid: "uid" };
 		},
@@ -524,6 +525,7 @@ function harness(options: { slack?: boolean; socket?: boolean } = {}) {
 		threadError: undefined as string | undefined,
 		model: '{"action":"none"}' as string | Error,
 		posted: 0,
+		failJobs: false,
 		eyes: new Set<string>(),
 	};
 	const slackFetch = (async (
@@ -1253,6 +1255,55 @@ describe("HitchQuill in a person's Slack", () => {
 		expect(String(h.posts().at(queued)?.body.text)).toContain("isn't open");
 		// Nothing was left waiting for it.
 		expect(await inbox(h)).toEqual([]);
+	});
+
+	it("tells the owner of runs that could not start, and that the task paused, whatever their settings", async () => {
+		const h = harness();
+		const { prefs } = await link(h);
+		await h.createTask({
+			onDemand: false,
+			slackAsk: undefined,
+			name: "Nightly",
+			prompt: "Look at the build.",
+			schedule: { kind: "interval", everyMinutes: 60, timezone: "UTC" },
+		});
+		h.state.failJobs = true;
+		const told = () =>
+			h
+				.posts()
+				.map((call) => String(call.body.text))
+				.filter((text) => text.startsWith("*Nightly*"));
+		// Each due run fails to start, and so does its one retry.
+		const failOnce = async () => {
+			h.advance(60 * 60_000);
+			await h.app.dispatchScheduledTasks();
+			h.advance(6 * 60_000);
+			await h.app.dispatchScheduledTasks();
+		};
+		await failOnce();
+		// Once for the run, not again for its retry, with the reason.
+		expect(told()).toHaveLength(1);
+		expect(told()[0]).toMatch(/A scheduled run failed\. \S/);
+		await h.app.inject({
+			method: "PUT",
+			url: "/v1/slack/prefs",
+			headers: bearer("alice"),
+			payload: {
+				prefs: {
+					...prefs,
+					notify: {
+						...(prefs.notify as Record<string, boolean>),
+						scheduled: false,
+					},
+				},
+			},
+		});
+		await failOnce();
+		expect(told()).toHaveLength(1);
+		await failOnce();
+		expect(told()).toHaveLength(2);
+		expect(told()[1]).toContain("paused itself after 3 failed runs in a row");
+		expect(told()[1]).toContain("The last one failed:");
 	});
 
 	it("goes on with a DM chat in the cloud workspace when the computer is off", async () => {

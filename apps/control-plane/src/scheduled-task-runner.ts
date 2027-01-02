@@ -164,6 +164,12 @@ export async function dispatchScheduledTasks(
 		 * (before retries are taken, so a startup failure seen now is planned). */
 		settle?: () => Promise<number>;
 		onError?: (error: unknown, claim: ScheduledClaim) => void;
+		/** A run that could not start and will not be tried again. */
+		onFailed?: (
+			claim: ScheduledClaim,
+			reason: string,
+			paused: boolean,
+		) => Promise<void>;
 	},
 	now: Date,
 	limit = 25,
@@ -195,8 +201,15 @@ export async function dispatchScheduledTasks(
 				retry: true,
 			};
 		}
-		await deps.store.finishRun(claim.task.tenantId, claim.run.id, outcome, now);
+		const finished = await deps.store.finishRun(
+			claim.task.tenantId,
+			claim.run.id,
+			outcome,
+			now,
+		);
 		result[outcome.status] += 1;
+		if (finished.failed && outcome.status === "failed")
+			await deps.onFailed?.(claim, outcome.reason, finished.paused);
 	}
 	return result;
 }

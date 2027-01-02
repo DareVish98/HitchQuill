@@ -11,7 +11,14 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import {
+	mkdir,
+	readdir,
+	readFile,
+	rename,
+	stat,
+	writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { usageAuditDirs } from "@hitchquill/core/usage-audit";
@@ -29,7 +36,7 @@ import {
 	type UsageRangeId,
 	type UsageSnapshot,
 } from "./library-usage-core.js";
-import { usageNodes } from "./library-usage-tree.js";
+import { usageNodes, usageRunRows } from "./library-usage-tree.js";
 import { type Handlers, type HostContext, handler } from "./types.js";
 
 export { usageNodes };
@@ -139,12 +146,48 @@ async function keep(root: string, record: AuditRecord): Promise<void> {
 	}
 }
 
-async function readRecords(dirs: string[]): Promise<{
+type KeptRecord = {
+	mtimeMs: number;
+	size: number;
+	record: AuditRecord | undefined;
+};
+
+/** Records already read, by path: a finished run's file hardly ever changes,
+ * and reading thousands of them again made every open of Usage as slow as the
+ * first. Let go after a while unused, since together they are tens of MB. */
+const keptRecords = new Map<string, KeptRecord>();
+const KEEP_RECORDS_MS = 10 * 60_000;
+let letGo: ReturnType<typeof setTimeout> | undefined;
+
+/** One record's file, read only when it changed; undefined when it is not a
+ * usage record. The record is shared: never change it. */
+async function readRecord(path: string): Promise<AuditRecord | undefined> {
+	const { mtimeMs, size } = await stat(path);
+	const kept = keptRecords.get(path);
+	if (kept && kept.mtimeMs === mtimeMs && kept.size === size)
+		return kept.record;
+	let record: AuditRecord | undefined;
+	try {
+		record = JSON.parse(await readFile(path, "utf8")) as AuditRecord;
+		if (record.version !== 1 || !record.runId || !record.usage)
+			record = undefined;
+	} catch {
+		record = undefined;
+	}
+	keptRecords.set(path, { mtimeMs, size, record });
+	return record;
+}
+
+export async function readRecords(dirs: string[]): Promise<{
 	records: Array<{ record: AuditRecord; path: string }>;
 	skipped: number;
 }> {
 	const byRun = new Map<string, { record: AuditRecord; path: string }>();
+	const present = new Set<string>();
 	let skipped = 0;
+	clearTimeout(letGo);
+	letGo = setTimeout(() => keptRecords.clear(), KEEP_RECORDS_MS);
+	(letGo as { unref?: () => void }).unref?.();
 	for (const dir of dirs) {
 		let names: string[];
 		try {
@@ -157,16 +200,9 @@ async function readRecords(dirs: string[]): Promise<{
 				.filter((name) => /^[a-f0-9]{64}\.json$/.test(name))
 				.map(async (name) => {
 					const path = join(dir, name);
-					try {
-						const record = JSON.parse(
-							await readFile(path, "utf8"),
-						) as AuditRecord;
-						if (record.version !== 1 || !record.runId || !record.usage)
-							throw new Error("not a usage record");
-						return { record, path };
-					} catch {
-						return undefined;
-					}
+					present.add(path);
+					const record = await readRecord(path).catch(() => undefined);
+					return record && { record, path };
 				}),
 		);
 		for (const item of read) {
@@ -178,6 +214,8 @@ async function readRecords(dirs: string[]): Promise<{
 			if (!byRun.has(key)) byRun.set(key, item);
 		}
 	}
+	for (const path of keptRecords.keys())
+		if (!present.has(path)) keptRecords.delete(path);
 	return { records: [...byRun.values()], skipped };
 }
 
@@ -409,7 +447,7 @@ async function countUsage(
 				},
 			]
 		: [];
-	const nodes = usageNodes(records, issues, root, now);
+	const nodes = usageNodes(records, issues, root, now, false);
 	const plain = records.map(({ record }) => record);
 	const { ranges, seriesModels } = summarizeUsageRanges(
 		plain,
@@ -498,7 +536,43 @@ async function ratesOf(context: HostContext) {
 	}
 }
 
+/** A run's record file: where the last count found it, or, before the first
+ * count since the app started, wherever a folder has it. */
+async function recordOf(
+	sessionId: string,
+	runId: string,
+): Promise<AuditRecord | undefined> {
+	const known = lastPaths.get(`${sessionId}:${runId}`);
+	const paths = known
+		? [known]
+		: auditDirs().map((dir) => auditFile(dir, sessionId, runId));
+	for (const path of paths) {
+		const record = await readRecord(path).catch(() => undefined);
+		if (record) return record;
+	}
+	return undefined;
+}
+
 export const usageHandlers: Handlers = {
+	// A run's own rows, when the person opens it.
+	"library.usageRun": handler(
+		(input) => ({ id: id(input.id, "id") }),
+		async ({ id: node }): Promise<Reply> => {
+			const match = node.match(/^run:(.+):([^:]+)$/);
+			const record = match
+				? await recordOf(match[1] as string, match[2] as string)
+				: undefined;
+			return {
+				messages: [
+					{
+						type: "usageRun",
+						id: node,
+						nodes: record ? usageRunRows(record).map(snapshotNode) : [],
+					},
+				],
+			};
+		},
+	),
 	// The rows that do something: a run's audit record and the audit folder,
 	// shown in Finder (the app has no editor to open JSON in).
 	"library.usageNode": handler(

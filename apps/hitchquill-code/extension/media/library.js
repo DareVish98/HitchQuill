@@ -298,6 +298,8 @@ const state = {
 	busy: undefined,
 	/** Artifact ids whose Publish update is running. */
 	updating: new Set(),
+	/** The rows of each run opened in the Usage tree, by its id. */
+	usageRuns: new Map(),
 };
 
 function persist() {
@@ -5230,6 +5232,30 @@ function treeHeader() {
 	);
 }
 
+/** The rows a tree branch opens to. A run's own rows (`more`) come from the
+ * host the first time it is opened; `fillUsageRun` puts them in. */
+function usageBranchRows(node, depth) {
+	if (!node.more) return usageTree(node.children, depth);
+	const rows = state.usageRuns.get(node.id);
+	if (rows) return usageTree(rows, depth);
+	act("usageRun", { id: node.id });
+	return [
+		h("div", { class: "lib-tree-row", "data-usage-run": node.id }, "Loading…"),
+	];
+}
+
+function fillUsageRun(id, nodes) {
+	const rows = nodes.length
+		? nodes
+		: [{ id: `gone:${id}`, label: "That record is gone." }];
+	state.usageRuns.set(id, rows);
+	for (const waiting of document.querySelectorAll("[data-usage-run]")) {
+		if (waiting.dataset.usageRun !== id) continue;
+		const depth = Number(waiting.closest("details")?.dataset.depth ?? 0) + 1;
+		waiting.replaceWith(...usageTree(rows, depth));
+	}
+}
+
 function usageTree(nodes, depth = 0) {
 	return nodes.map((node) => {
 		const label = h("span", { class: "lib-tree-label", text: node.label });
@@ -5267,7 +5293,7 @@ function usageTree(nodes, depth = 0) {
 			const children = h(
 				"div",
 				{ class: "lib-tree-children" },
-				open ? usageTree(node.children, depth + 1) : [],
+				open ? usageBranchRows(node, depth + 1) : [],
 			);
 			let built = open;
 			const details = h(
@@ -5286,7 +5312,7 @@ function usageTree(nodes, depth = 0) {
 			details.addEventListener("toggle", () => {
 				if (details.open && !built) {
 					built = true;
-					children.append(...usageTree(node.children, depth + 1));
+					children.append(...usageBranchRows(node, depth + 1));
 				}
 				if (details.open) state.open.add(key);
 				else state.open.delete(key);
@@ -10702,6 +10728,10 @@ window.addEventListener("message", (event) => {
 		}
 		return;
 	}
+	if (message.type === "usageRun" && Array.isArray(message.nodes)) {
+		fillUsageRun(message.id, message.nodes);
+		return;
+	}
 	if (message.type === "memoryCount") {
 		const next = Number(message.count) || 0;
 		if (next !== memoryCount) {
@@ -10795,6 +10825,7 @@ window.addEventListener("message", (event) => {
 		if (message.section === "connectors") reconcileConnecting(message.data);
 		if (message.section === "scheduled" && message.data !== undefined)
 			schedDataArrived();
+		if (message.section === "usage") state.usageRuns.clear();
 		if (message.data !== undefined) state.data[message.section] = message.data;
 		state.errors[message.section] = message.error;
 		if (state.loading === message.section) state.loading = undefined;

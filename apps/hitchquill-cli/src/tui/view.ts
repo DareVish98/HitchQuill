@@ -197,6 +197,53 @@ export function entryRows(
 	}
 }
 
+/**
+ * The rows of an answer as it streams: what `entryRows(entry, options, false)`
+ * gives, but each finished line is drawn once and only its rows are returned.
+ * Drawing the whole answer for every piece made a long one crawl.
+ */
+export class StreamedAnswer {
+	/** How much of the entry is drawn, and the end of that part. */
+	private drawn = 0;
+	private tail = "";
+	private rows = 0;
+	private fence: { fence?: string } = {};
+
+	constructor(private readonly options: RenderOptions) {}
+
+	/** Rows of the lines finished since the last call. */
+	next(entry: string): string[] {
+		const start = this.drawn || ANSWER.length;
+		const end = entry.lastIndexOf("\n");
+		if (end < start) return [];
+		const lines = entry.slice(start, end).split("\n");
+		this.drawn = end + 1;
+		this.tail = entry.slice(Math.max(0, end - 200), end + 1);
+		const { paint, width } = this.options;
+		const added = hang(
+			this.rows ? "  " : "⏺ ",
+			renderMarkdown(lines, paint, this.fence),
+			width,
+		);
+		if (!added.length) return [];
+		const opening = this.rows === 0;
+		this.rows += added.length;
+		return opening ? ["", ...added] : added;
+	}
+
+	/** Whether this is still the answer being drawn. */
+	continues(entry: string, options: RenderOptions): boolean {
+		return (
+			options.width === this.options.width &&
+			options.paint === this.options.paint &&
+			options.expanded === this.options.expanded &&
+			entry.startsWith(this.tail, this.drawn - this.tail.length)
+		);
+	}
+}
+
+const ANSWER = "assistant: ";
+
 function planBox(plan: string, options: RenderOptions): string[] {
 	const { paint } = options;
 	const inner = Math.max(10, options.width - 4);

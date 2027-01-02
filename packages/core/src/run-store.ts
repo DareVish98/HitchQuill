@@ -7,7 +7,7 @@ import {
 } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import {
 	type AgentEvent,
 	type RunArtifact,
@@ -104,6 +104,21 @@ const TERMINAL = new Set<RunLifecycleStatus>([
 	"cancelled",
 ]);
 
+/** Where a run stands after its newest event, kept so that the next append
+ * does not read, decode and validate what this store itself just wrote. */
+type RunHead = { projection: RunProjection; hash: string };
+
+const MAX_CACHED_RUNS = 64;
+
+/** A streamed piece of a reply. Losing the last few to a power cut costs
+ * nothing that matters (the transcript is saved on its own), so these do not
+ * wait for the disk; the next event of any other kind syncs them too. */
+function isStreamedText(input: RunEventInput): boolean {
+	return (
+		input.kind === "run.output" && input.payload?.agentEvent?.type === "text"
+	);
+}
+
 /**
  * Versioned, append-only canonical run store.
  *
@@ -123,6 +138,16 @@ export class RunStore {
 		(events: readonly RunLifecycleEvent[]) => void
 	>();
 	private closed = false;
+	private readonly statements = new Map<string, StatementSync>();
+	private readonly heads = new Map<string, RunHead>();
+	/** Where an agent event sits in its run's rows: the row after which event
+	 * number `index` comes, so the next page of a replay starts there. */
+	private readonly pageMarks = new Map<
+		string,
+		{ index: number; sequence: number }
+	>();
+	private dataVersion = -1;
+	private synchronous: "FULL" | "NORMAL" = "FULL";
 
 	constructor(
 		private readonly path: string,
@@ -145,6 +170,60 @@ export class RunStore {
 		this.migrate();
 		this.initializeEncryption();
 		this.secureFiles();
+	}
+
+	/** A prepared statement, prepared once. Only for a fixed SQL text. */
+	private statement(sql: string): StatementSync {
+		let statement = this.statements.get(sql);
+		if (!statement) {
+			statement = this.database.prepare(sql);
+			this.statements.set(sql, statement);
+		}
+		return statement;
+	}
+
+	/** Forgets what is remembered about runs when another connection (a second
+	 * daemon on this workspace) has written to the file since. */
+	private dropStaleCaches(): void {
+		const { data_version: version } = this.statement(
+			"PRAGMA data_version",
+		).get() as { data_version: number };
+		if (version === this.dataVersion) return;
+		this.dataVersion = version;
+		this.heads.clear();
+		this.pageMarks.clear();
+	}
+
+	private head(runId: string): RunHead | undefined {
+		this.dropStaleCaches();
+		const cached = this.heads.get(runId);
+		if (cached) return cached;
+		const row = this.statement(
+			"SELECT run_id, projection, sequence FROM run_index WHERE run_id = ?",
+		).get(runId) as IndexRow | undefined;
+		if (!row) return undefined;
+		const latest = this.latestEvent(runId);
+		const projection = RunProjectionSchema.parse(this.decode(row.projection));
+		// A projection that is not at the newest event is not a head to build on.
+		if (!latest || latest.sequence !== projection.cursor) return undefined;
+		const head = { projection, hash: latest.hash };
+		this.rememberHead(runId, head);
+		return head;
+	}
+
+	private rememberHead(runId: string, head: RunHead): void {
+		this.heads.delete(runId);
+		this.heads.set(runId, head);
+		if (this.heads.size > MAX_CACHED_RUNS) {
+			const oldest = this.heads.keys().next().value;
+			if (oldest !== undefined) this.heads.delete(oldest);
+		}
+	}
+
+	private setSynchronous(mode: "FULL" | "NORMAL"): void {
+		if (this.synchronous === mode) return;
+		this.database.exec(`PRAGMA synchronous = ${mode}`);
+		this.synchronous = mode;
 	}
 
 	get schemaVersion(): number {
@@ -198,11 +277,9 @@ export class RunStore {
 		}
 		if (!firstInput) throw new Error("run event input is required");
 
-		const prior = this.database
-			.prepare(
-				"SELECT event_ids FROM run_commands WHERE run_id = ? AND command_id = ?",
-			)
-			.get(runId, commandId) as { event_ids: string } | undefined;
+		const prior = this.statement(
+			"SELECT event_ids FROM run_commands WHERE run_id = ? AND command_id = ?",
+		).get(runId, commandId) as { event_ids: string } | undefined;
 		if (prior) {
 			const ids = JSON.parse(prior.event_ids) as string[];
 			return {
@@ -211,7 +288,10 @@ export class RunStore {
 			};
 		}
 
-		const latest = this.latestEvent(runId);
+		const head = this.head(runId);
+		const latest = head
+			? { sequence: head.projection.cursor, hash: head.hash }
+			: this.latestEvent(runId);
 		let sequence = latest?.sequence ?? 0;
 		if (
 			options.expectedSequence !== undefined &&
@@ -221,7 +301,7 @@ export class RunStore {
 				`run cursor conflict: expected ${options.expectedSequence}, actual ${sequence}`,
 			);
 		}
-		const existing = this.get(runId);
+		const existing = head?.projection ?? this.get(runId);
 		if (existing) assertSameIdentity(existing.identity, firstInput.identity);
 
 		let previousHash = latest?.hash ?? "GENESIS";
@@ -248,42 +328,50 @@ export class RunStore {
 		});
 		if (!projection) throw new Error("run projection was not created");
 
-		this.transaction(() => {
-			const insert = this.database.prepare(`
+		this.setSynchronous(inputs.every(isStreamedText) ? "NORMAL" : "FULL");
+		try {
+			this.transaction(() => {
+				const insert = this.statement(`
 				INSERT INTO run_events (
 					id, run_id, sequence, command_id, kind, project_id, thread_id,
 					run_kind, parent_run_id, task_id, legacy_session_id, recorded_at,
 					payload, previous_hash, hash
 				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			`);
-			for (const event of events) {
-				insert.run(
-					event.id,
-					event.identity.runId,
-					event.sequence,
-					event.commandId,
-					event.kind,
-					event.identity.projectId,
-					event.identity.threadId,
-					event.identity.kind,
-					event.identity.parentRunId ?? null,
-					event.identity.taskId ?? null,
-					event.identity.legacySessionId ?? null,
-					event.recordedAt,
-					this.encode(event.payload),
-					event.previousHash,
-					event.hash,
-				);
-				if (event.payload.artifact)
-					this.indexArtifact(event.payload.artifact, runId);
-			}
-			this.database
-				.prepare(
+				for (const event of events) {
+					insert.run(
+						event.id,
+						event.identity.runId,
+						event.sequence,
+						event.commandId,
+						event.kind,
+						event.identity.projectId,
+						event.identity.threadId,
+						event.identity.kind,
+						event.identity.parentRunId ?? null,
+						event.identity.taskId ?? null,
+						event.identity.legacySessionId ?? null,
+						event.recordedAt,
+						this.encode(event.payload),
+						event.previousHash,
+						event.hash,
+					);
+					if (event.payload.artifact)
+						this.indexArtifact(event.payload.artifact, runId);
+				}
+				this.statement(
 					"INSERT INTO run_commands (run_id, command_id, event_ids) VALUES (?, ?, ?)",
-				)
-				.run(runId, commandId, JSON.stringify(events.map((event) => event.id)));
-			this.upsertProjection(projection as RunProjection);
-		});
+				).run(
+					runId,
+					commandId,
+					JSON.stringify(events.map((event) => event.id)),
+				);
+				this.upsertProjection(projection as RunProjection);
+			});
+		} finally {
+			this.setSynchronous("FULL");
+		}
+		this.rememberHead(runId, { projection, hash: previousHash });
 
 		for (const listener of this.listeners) listener(events);
 		return { events, duplicate: false };
@@ -321,35 +409,68 @@ export class RunStore {
 		limit = 1_000,
 		retention = 10_000,
 	): LegacyAgentEventPage {
-		// Walk the run's rows one at a time and keep only the newest `retention`
-		// agent events: a long run no longer has every row, decrypted, in memory
-		// at once for each page request.
-		const keep = Math.max(1, retention);
-		let kept: Array<{ index: number; event: AgentEvent }> = [];
-		let total = 0;
-		const rows = this.database
-			.prepare("SELECT * FROM run_events WHERE run_id = ? ORDER BY sequence")
-			.iterate(runId) as Iterable<EventRow>;
-		for (const row of rows) {
-			const event = this.rowToEvent(row).payload.agentEvent;
-			if (!event) continue;
-			kept.push({ index: total, event: event as AgentEvent });
-			total++;
-			if (kept.length > keep * 2) kept = kept.slice(kept.length - keep);
-		}
-		const truncatedBefore = Math.max(0, total - keep);
+		// The index row already counts a run's agent events, so a page is found
+		// from whichever end is nearer and only its own rows are decoded. Reading
+		// every row for each page made a long replay quadratic, and a poll that
+		// found nothing new as dear as the whole run.
+		const head = this.head(runId);
+		const total = head?.projection.outputEventCount ?? 0;
+		const truncatedBefore = Math.max(0, total - Math.max(1, retention));
 		const start = Math.max(cursor, truncatedBefore);
-		const selected = kept
-			.filter((entry) => entry.index >= start)
-			.slice(0, Math.max(1, Math.min(limit, 10_000)));
-		return {
-			events: selected.map((entry) => ({
-				sequence: entry.index,
-				event: entry.event,
-			})),
-			nextCursor: start + selected.length,
-			truncatedBefore,
-		};
+		const wanted = Math.min(
+			Math.max(1, Math.min(limit, 10_000)),
+			Math.max(0, total - start),
+		);
+		if (!head || wanted === 0)
+			return { events: [], nextCursor: start, truncatedBefore };
+
+		let { index, sequence } = this.pageMark(runId, start);
+		if (total - start < start - index) {
+			// Nearer the end: step back over the events that follow the page start.
+			index = total;
+			const newest = this.statement(
+				"SELECT * FROM run_events WHERE run_id = ? ORDER BY sequence DESC",
+			).iterate(runId) as Iterable<EventRow>;
+			for (const row of newest) {
+				if (this.agentEventOf(row)) index--;
+				sequence = row.sequence - 1;
+				if (index === start) break;
+			}
+		}
+		const events: LegacyAgentEventPage["events"] = [];
+		const rows = this.statement(
+			"SELECT * FROM run_events WHERE run_id = ? AND sequence > ? ORDER BY sequence",
+		).iterate(runId, sequence) as Iterable<EventRow>;
+		for (const row of rows) {
+			sequence = row.sequence;
+			if (!this.agentEventOf(row)) continue;
+			if (index >= start)
+				events.push({
+					sequence: index,
+					event: this.rowToEvent(row).payload.agentEvent as AgentEvent,
+				});
+			index++;
+			if (events.length >= wanted) break;
+		}
+		this.pageMarks.delete(runId);
+		this.pageMarks.set(runId, { index, sequence });
+		if (this.pageMarks.size > MAX_CACHED_RUNS) {
+			const oldest = this.pageMarks.keys().next().value;
+			if (oldest !== undefined) this.pageMarks.delete(oldest);
+		}
+		return { events, nextCursor: start + events.length, truncatedBefore };
+	}
+
+	private pageMark(
+		runId: string,
+		start: number,
+	): { index: number; sequence: number } {
+		const mark = this.pageMarks.get(runId);
+		return mark && mark.index <= start ? mark : { index: 0, sequence: 0 };
+	}
+
+	private agentEventOf(row: EventRow): unknown {
+		return (this.decode(row.payload) as { agentEvent?: unknown }).agentEvent;
 	}
 
 	/**
@@ -360,6 +481,8 @@ export class RunStore {
 	 */
 	deleteThreads(threadIds: readonly string[]): number {
 		if (!threadIds.length) return 0;
+		this.heads.clear();
+		this.pageMarks.clear();
 		let removedEvents = 0;
 		for (let offset = 0; offset < threadIds.length; offset += 200) {
 			const chunk = threadIds.slice(offset, offset + 200);
@@ -432,11 +555,11 @@ export class RunStore {
 	}
 
 	get(runId: string): RunProjection | undefined {
-		const row = this.database
-			.prepare(
-				"SELECT run_id, projection, sequence FROM run_index WHERE run_id = ?",
-			)
-			.get(runId) as IndexRow | undefined;
+		const head = this.head(runId);
+		if (head) return structuredClone(head.projection);
+		const row = this.statement(
+			"SELECT run_id, projection, sequence FROM run_index WHERE run_id = ?",
+		).get(runId) as IndexRow | undefined;
 		return row
 			? RunProjectionSchema.parse(this.decode(row.projection))
 			: undefined;
@@ -588,11 +711,9 @@ export class RunStore {
 	}
 
 	private latestEvent(runId: string): RunLifecycleEvent | undefined {
-		const row = this.database
-			.prepare(
-				"SELECT * FROM run_events WHERE run_id = ? ORDER BY sequence DESC LIMIT 1",
-			)
-			.get(runId) as EventRow | undefined;
+		const row = this.statement(
+			"SELECT * FROM run_events WHERE run_id = ? ORDER BY sequence DESC LIMIT 1",
+		).get(runId) as EventRow | undefined;
 		return row ? this.rowToEvent(row) : undefined;
 	}
 
@@ -632,8 +753,7 @@ export class RunStore {
 
 	private upsertProjection(projection: RunProjection): void {
 		const identity = projection.identity;
-		this.database
-			.prepare(`
+		this.statement(`
 				INSERT INTO run_index (
 					run_id, project_id, thread_id, run_kind, parent_run_id, task_id,
 					status, created_at, updated_at, completed_at, sequence, projection
@@ -642,21 +762,20 @@ export class RunStore {
 					status=excluded.status, updated_at=excluded.updated_at,
 					completed_at=excluded.completed_at, sequence=excluded.sequence,
 					projection=excluded.projection
-			`)
-			.run(
-				identity.runId,
-				identity.projectId,
-				identity.threadId,
-				identity.kind,
-				identity.parentRunId ?? null,
-				identity.taskId ?? null,
-				projection.status,
-				projection.createdAt,
-				projection.updatedAt,
-				projection.completedAt ?? null,
-				projection.cursor,
-				this.encode(projection),
-			);
+			`).run(
+			identity.runId,
+			identity.projectId,
+			identity.threadId,
+			identity.kind,
+			identity.parentRunId ?? null,
+			identity.taskId ?? null,
+			projection.status,
+			projection.createdAt,
+			projection.updatedAt,
+			projection.completedAt ?? null,
+			projection.cursor,
+			this.encode(projection),
+		);
 	}
 
 	private indexArtifact(artifact: RunArtifact, runId: string): void {
@@ -906,7 +1025,8 @@ export class RunStore {
 		try {
 			const result = operation();
 			this.database.exec("COMMIT");
-			this.secureFiles();
+			// The files were made private when the store opened, and SQLite gives
+			// a new -wal or -shm the database's own mode: nothing to set here.
 			return result;
 		} catch (error) {
 			this.database.exec("ROLLBACK");

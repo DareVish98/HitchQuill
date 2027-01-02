@@ -7,9 +7,11 @@ import type { Palette } from "./text.js";
 export function renderMarkdown(
 	lines: readonly string[],
 	paint: Palette,
+	/** The open fence, carried from one part of a text to the next. */
+	state: { fence?: string } = {},
 ): string[] {
 	const out: string[] = [];
-	let fence: string | undefined;
+	let { fence } = state;
 	for (const line of lines) {
 		const opener = line.match(/^\s*(```+|~~~+)\s*([\w+-]*)/);
 		if (fence) {
@@ -27,6 +29,7 @@ export function renderMarkdown(
 		}
 		out.push(renderBlockLine(line, paint));
 	}
+	state.fence = fence;
 	return out;
 }
 

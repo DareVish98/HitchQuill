@@ -82,6 +82,7 @@ import {
 	hang,
 	type LiveView,
 	liveRows,
+	StreamedAnswer,
 	type TodoItem,
 	todoText,
 } from "./tui/view.js";
@@ -296,6 +297,7 @@ class Chat {
 	// the entry after them (an answer still streaming).
 	private committed = 0;
 	private partialRows = 0;
+	private answer?: StreamedAnswer;
 	private streamingOpen = false;
 	private streamingRun?: string;
 	private flatPrinted = 0;
@@ -617,13 +619,23 @@ class Chat {
 				this.streamingOpen &&
 				this.committed === transcript.length - 1 &&
 				entry.startsWith("assistant: ");
-			const all = entryRows(entry, options, !streaming);
-			rows.push(...all.slice(this.partialRows));
 			if (streaming) {
-				this.partialRows = all.length;
+				if (!this.partialRows || !this.answer?.continues(entry, options)) {
+					// From the top, less what is already on the screen.
+					this.answer = new StreamedAnswer(options);
+					const all = this.answer.next(entry);
+					rows.push(...all.slice(this.partialRows));
+					this.partialRows = all.length;
+				} else {
+					const added = this.answer.next(entry);
+					rows.push(...added);
+					this.partialRows += added.length;
+				}
 				break;
 			}
+			rows.push(...entryRows(entry, options).slice(this.partialRows));
 			this.partialRows = 0;
+			this.answer = undefined;
 			this.committed += 1;
 		}
 		const { rows: live, cursor } = liveRows(
@@ -652,7 +664,7 @@ class Chat {
 		const entry = this.state.transcript.at(-1);
 		let streaming: string[] | undefined;
 		if (this.streamingOpen && entry?.startsWith("assistant: ")) {
-			const tail = entry.slice(11).split("\n").at(-1) ?? "";
+			const tail = entry.slice(Math.max(11, entry.lastIndexOf("\n") + 1));
 			if (tail)
 				streaming = this.partialRows
 					? hang("  ", [inline(tail, this.paint)], this.width)

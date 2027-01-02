@@ -127,10 +127,6 @@ type StoreFile = {
 	version: typeof SESSION_STORE_VERSION;
 	sessions: Record<string, Session>;
 };
-type SessionFile = {
-	version: typeof SESSION_FILE_VERSION;
-	session: Session;
-};
 /** The subset of a `Session` cheap enough to keep resident for every
  * session at once, so listing/filtering/sorting never has to open every
  * session's own (potentially huge) file just to answer "which sessions
@@ -475,12 +471,15 @@ export class SessionStore {
 	// session no longer has to reparse anything for this one.
 	private readonly sessionCache = new Map<
 		string,
-		{ mtimeMs: number; session: Session }
+		{ mtimeMs: number; session: Session; bytes: number }
 	>();
-	// A few large chats retained here can exhaust the daemon heap even after
-	// startup recovery has deliberately skipped their transcripts.
-	private readonly maxCachedSessionBytes = 2 * 1024 * 1024;
-	private readonly maxCachedSessions = 4;
+	// What bounds the cache is how much it holds, not how many chats: a few
+	// large ones can exhaust the daemon heap. One chat at the active-file
+	// target fits (an encrypted file is a third larger than its text), because
+	// the chat in use is the one read on every step of a run, and reading it
+	// from disk each time cost more than everything else done with it.
+	private readonly maxCachedSessionBytes = 10 * 1024 * 1024;
+	private readonly maxCachedBytes = 24 * 1024 * 1024;
 	// A legacy 49 MiB chat must be readable once so it can be checkpointed.
 	// Subsequent writes keep its active encrypted file well below this ceiling.
 	private readonly maxReadableSessionBytes: number;
@@ -3949,15 +3948,30 @@ export class SessionStore {
 	}
 
 	private async saveSessionFileUnsafe(session: Session): Promise<void> {
-		await this.checkpointSessionUnsafe(session);
 		const path = this.sessionFilePath(session.id);
-		const file: SessionFile = { version: SESSION_FILE_VERSION, session };
-		const mtimeMs = await this.saveJsonAtomic(path, file);
-		this.rememberSession(path, mtimeMs, session, (await stat(path)).size);
+		try {
+			// The text measured against the size budget is the text written: a
+			// large chat is turned into JSON once per save.
+			let text = JSON.stringify(session);
+			if (await this.checkpointSessionUnsafe(session, text))
+				text = JSON.stringify(session);
+			const written = await this.saveTextAtomic(
+				path,
+				`{"version":${JSON.stringify(SESSION_FILE_VERSION)},"session":${text}}`,
+			);
+			this.rememberSession(path, written.mtimeMs, session, written.size);
+		} catch (error) {
+			// The chat in memory was changed in place and the file was not.
+			this.sessionCache.delete(path);
+			throw error;
+		}
 	}
 
-	private async checkpointSessionUnsafe(session: Session): Promise<boolean> {
-		let activeBytes = Buffer.byteLength(JSON.stringify(session), "utf8");
+	private async checkpointSessionUnsafe(
+		session: Session,
+		text = JSON.stringify(session),
+	): Promise<boolean> {
+		let activeBytes = Buffer.byteLength(text, "utf8");
 		if (activeBytes <= this.activeSessionTargetBytes) return false;
 		let changed = false;
 		// Only the messages are archived here, so judge them against what is
@@ -4152,11 +4166,13 @@ export class SessionStore {
 		}
 		this.sessionCache.delete(path);
 		if (fileBytes > this.maxCachedSessionBytes) return;
-		this.sessionCache.set(path, { mtimeMs, session });
-		while (this.sessionCache.size > this.maxCachedSessions) {
-			const oldest = this.sessionCache.keys().next().value;
-			if (oldest === undefined) break;
+		this.sessionCache.set(path, { mtimeMs, session, bytes: fileBytes });
+		let held = 0;
+		for (const entry of this.sessionCache.values()) held += entry.bytes;
+		for (const [oldest, entry] of this.sessionCache) {
+			if (held <= this.maxCachedBytes) break;
 			this.sessionCache.delete(oldest);
+			held -= entry.bytes;
 		}
 	}
 
@@ -4484,19 +4500,23 @@ export class SessionStore {
 	// -- Low-level atomic file I/O + locking --------------------------------
 
 	private async saveJsonAtomic(path: string, value: unknown): Promise<number> {
+		return (await this.saveTextAtomic(path, JSON.stringify(value))).mtimeMs;
+	}
+
+	/** Writes JSON text (encrypted when this store encrypts) in one step. */
+	private async saveTextAtomic(
+		path: string,
+		text: string,
+	): Promise<{ mtimeMs: number; size: number }> {
 		await mkdir(dirname(path), { recursive: true });
 		const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
 		const file = await open(temporary, "w", 0o600);
 		try {
 			try {
 				await file.writeFile(
-					JSON.stringify(
-						this.encryptionKey && this.encryptWrites
-							? this.encrypt(value)
-							: value,
-						null,
-						2,
-					),
+					this.encryptionKey && this.encryptWrites
+						? JSON.stringify(this.encrypt(text), null, 2)
+						: text,
 				);
 				await file.sync();
 			} finally {
@@ -4509,8 +4529,8 @@ export class SessionStore {
 			await rm(temporary, { force: true }).catch(() => undefined);
 			throw error;
 		}
-		const fileStat = await stat(path);
-		return fileStat.mtimeMs;
+		const { mtimeMs, size } = await stat(path);
+		return { mtimeMs, size };
 	}
 
 	/**
@@ -4606,7 +4626,7 @@ export class SessionStore {
 		}
 	}
 
-	private encrypt(value: unknown): EncryptedEnvelope {
+	private encrypt(text: string): EncryptedEnvelope {
 		if (!this.encryptionKey)
 			throw new SessionStoreRecoveryError(
 				this.invalidEncryptionKey
@@ -4619,7 +4639,7 @@ export class SessionStore {
 		const iv = randomBytes(12);
 		const cipher = createCipheriv("aes-256-gcm", this.encryptionKey, iv);
 		const ciphertext = Buffer.concat([
-			cipher.update(JSON.stringify(value), "utf8"),
+			cipher.update(text, "utf8"),
 			cipher.final(),
 		]);
 		this.envelopeMetadata ??= {

@@ -13,6 +13,7 @@ import {
 	monthKey,
 	runLabel,
 	runTime,
+	runTimeFormat,
 	startedMs,
 	type UsageNode,
 	usageNodeMetrics,
@@ -20,13 +21,67 @@ import {
 	usd,
 } from "./library-usage-core.js";
 
+function auditRow(record: AuditRecord): UsageNode {
+	return {
+		id: `audit:${record.sessionId}:${record.runId}`,
+		label: "Open audit record",
+		description: new Date(record.startedAt).toLocaleString(),
+		icon: "json",
+		command: { command: "reveal" },
+	};
+}
+
+/** What one run opens to: its tokens, its cache, each model call. */
+export function usageRunRows(
+	record: AuditRecord,
+	fact = usageRunFact(record, []),
+): UsageNode[] {
+	const { usage } = record;
+	return [
+		{
+			id: `tokens:${record.runId}`,
+			label: "Token breakdown",
+			description: `${usage.inputTokens.toLocaleString()} in · ${usage.outputTokens.toLocaleString()} out`,
+			icon: "symbol-number",
+		},
+		...(usage.cachedInputTokens !== undefined
+			? [
+					{
+						id: `cache:${record.runId}`,
+						label: "Prompt cache",
+						description: `${usage.inputTokens ? Math.round((usage.cachedInputTokens / usage.inputTokens) * 100) : 0}% read from cache`,
+						icon: "database",
+					},
+				]
+			: []),
+		{
+			id: `model:${record.runId}`,
+			label: "Model calls",
+			description: `${usage.modelCalls ?? "?"} · ${record.model ?? "unknown call model"}`,
+			icon: "server-process",
+		},
+		...(record.callEstimates ?? []).map((call, index) => ({
+			id: `call:${record.runId}:${index}`,
+			...callMetrics(fact.calls[index]),
+			label: `Call ${index + 1} · ${call.model}`,
+			description: `${call.estimatedCostUsd === null ? "list-rate estimate" : `~${usd(call.estimatedCostUsd)} estimated`} | ${compactTokens(call.inputTokens + call.outputTokens)} tokens`,
+			icon: "symbol-number",
+		})),
+		auditRow(record),
+	];
+}
+
 /** The shell's usage tree: months → repositories → chats → prompts. */
 export function usageNodes(
 	records: Array<{ record: AuditRecord; path: string }>,
 	issues: UsageNode[],
 	root: string,
 	now = new Date(),
+	/** False leaves out each run's own rows (one per model call, nearly all of
+	 * the tree) and marks it `more`: the page asks for them when it is opened. */
+	details = true,
 ): UsageNode[] {
+	const time = runTimeFormat();
 	const currentMonth = monthKey(now.toISOString());
 	const facts = new Map(
 		records.map(({ record }) => [record, usageRunFact(record, [])]),
@@ -133,47 +188,12 @@ export function usageNodes(
 										requests.slice(index + 1).map((item) => item.record),
 									),
 									metrics: metricsFor([{ record }]),
-									description: `${runTime(record)} · ${costDescription(costSummary([record]))} | ${compactTokens(record.usage.inputTokens + record.usage.outputTokens)} tokens`,
+									description: `${runTime(record, time)} · ${costDescription(costSummary([record]))} | ${compactTokens(record.usage.inputTokens + record.usage.outputTokens)} tokens`,
 									tooltip: `${record.prompt || "Prompt unavailable"}\nCalls: ${record.model ?? "model not recorded"}\n${record.usage.inputTokens.toLocaleString()} input · ${record.usage.outputTokens.toLocaleString()} output · ${record.usage.modelCalls ?? "?"} calls`,
 									icon: "symbol-method",
-									children: [
-										{
-											id: `tokens:${record.runId}`,
-											label: "Token breakdown",
-											description: `${record.usage.inputTokens.toLocaleString()} in · ${record.usage.outputTokens.toLocaleString()} out`,
-											icon: "symbol-number",
-										},
-										...(record.usage.cachedInputTokens !== undefined
-											? [
-													{
-														id: `cache:${record.runId}`,
-														label: "Prompt cache",
-														description: `${record.usage.inputTokens ? Math.round((record.usage.cachedInputTokens / record.usage.inputTokens) * 100) : 0}% read from cache`,
-														icon: "database",
-													},
-												]
-											: []),
-										{
-											id: `model:${record.runId}`,
-											label: "Model calls",
-											description: `${record.usage.modelCalls ?? "?"} · ${record.model ?? "unknown call model"}`,
-											icon: "server-process",
-										},
-										...(record.callEstimates ?? []).map((call, callIndex) => ({
-											id: `call:${record.runId}:${callIndex}`,
-											...callMetrics(facts.get(record)?.calls[callIndex]),
-											label: `Call ${callIndex + 1} · ${call.model}`,
-											description: `${call.estimatedCostUsd === null ? "list-rate estimate" : `~${usd(call.estimatedCostUsd)} estimated`} | ${compactTokens(call.inputTokens + call.outputTokens)} tokens`,
-											icon: "symbol-number",
-										})),
-										{
-											id: `audit:${record.sessionId}:${record.runId}`,
-											label: "Open audit record",
-											description: new Date(record.startedAt).toLocaleString(),
-											icon: "json",
-											command: { command: "reveal" },
-										},
-									],
+									...(details
+										? { children: usageRunRows(record, facts.get(record)) }
+										: { children: [auditRow(record)], more: true }),
 								})),
 							};
 						}),

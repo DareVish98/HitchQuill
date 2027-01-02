@@ -4624,6 +4624,7 @@ export function createApp(
 		tenantId: string,
 		ownerUserId: string,
 		taskId: string,
+		why?: { error?: string; paused?: boolean },
 	) => Promise<void> = async () => undefined;
 	/** Records how each started run's cloud task ended: the one retry for a
 	 * run that never reached its agent, and the pause after failures in a row. */
@@ -4679,6 +4680,12 @@ export function createApp(
 					item.tenantId,
 					item.ownerUserId,
 					item.run.taskId,
+					{
+						...(typeof remote.error === "string"
+							? { error: remote.error }
+							: {}),
+						paused: result.paused,
+					},
 				).catch(() => undefined);
 			if (item.run.trigger === "slack" && item.run.slack)
 				await answerInSlack(
@@ -5540,7 +5547,7 @@ export function createApp(
 		now,
 		log: app.log,
 	});
-	onScheduledFailed = async (tenantId, ownerUserId, taskId) => {
+	onScheduledFailed = async (tenantId, ownerUserId, taskId, why) => {
 		const task = await scheduledTasks
 			?.get(tenantId, ownerUserId, taskId)
 			.catch(() => undefined);
@@ -5548,6 +5555,7 @@ export function createApp(
 			await slackHub.scheduledFailed(
 				{ tenantId, userId: ownerUserId },
 				{ id: task.id, name: task.name },
+				why,
 			);
 	};
 	app.get("/v1/admin/slack-policy", async (request, reply) => {

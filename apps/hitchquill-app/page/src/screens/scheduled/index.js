@@ -395,7 +395,11 @@ class ScheduledScreen {
 	/** A run ended the way its task asked to be told. */
 	heard(message) {
 		if (!message || typeof message.message !== "string") return;
-		this.notice(message.message, message.warn ? "error" : "ok");
+		// The bell has it already (account/index.js): here only the page's
+		// own line, when it is showing.
+		const box = this.shadow.getElementById("lib-notice");
+		if (box && !this.run)
+			this.notice(message.message, message.warn ? "error" : "ok");
 		void this.load();
 	}
 

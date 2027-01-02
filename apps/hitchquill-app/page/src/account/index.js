@@ -111,6 +111,38 @@ export async function startAccount(screenContext) {
 	onNotices(changed);
 	await refreshAccount().catch(() => undefined);
 	applyThemeColours(status?.themeColours);
+	// A scheduled run's note (failed, paused itself, something new) goes in
+	// the bell wherever the person is, not only on the Scheduled page.
+	ctx.on("scheduled.note", (message) => {
+		if (!message || typeof message.message !== "string") return;
+		const sessionId =
+			typeof message.sessionId === "string" ? message.sessionId : undefined;
+		const folder =
+			typeof message.folder === "string" ? message.folder : undefined;
+		addNotice(message.message, {
+			tone: message.warn ? "warning" : "info",
+			source: "Scheduled",
+			...(message.warn ? { popup: true, sticky: true } : {}),
+			...(typeof message.taskId === "string"
+				? { key: `scheduled:${message.taskId}:${message.message}` }
+				: {}),
+			actions: [
+				sessionId
+					? {
+							label: "Open the run",
+							run: () =>
+								ctx.navigate("workspace", {
+									sessionId,
+									...(folder ? { folder } : {}),
+								}),
+						}
+					: {
+							label: "Open Scheduled",
+							run: () => ctx.navigate("scheduled"),
+						},
+			],
+		});
+	});
 	ctx.on("account", (message) => {
 		if (message.change === "status") void refreshAccount();
 		if (message.change === "connection") void pollConnection();

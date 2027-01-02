@@ -13,6 +13,7 @@
  * and sends a 6-digit code there; they type it in HitchQuill. Only someone who
  * holds both the HitchQuill sign-in and the Slack account can link them.
  */
+
 import {
 	createHash,
 	randomInt,
@@ -22,6 +23,7 @@ import {
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AuthContext } from "./auth.js";
+import { FAILED_RUNS_BEFORE_PAUSE } from "./scheduled-task-store.js";
 import { markdownToSlack, type SlackClient, slackEscape } from "./slack-app.js";
 import {
 	DM_THREAD,
@@ -520,7 +522,11 @@ export type SlackHub = {
 	/** `/hq …`. */
 	onSlash(payload: Record<string, unknown>): Promise<void>;
 	/** A scheduled run of the person's own task failed. */
-	scheduledFailed(who: Who, task: { name: string; id: string }): Promise<void>;
+	scheduledFailed(
+		who: Who,
+		task: { name: string; id: string },
+		why?: { error?: string; paused?: boolean },
+	): Promise<void>;
 	/** Requests past their time are answered (tests call it directly). */
 	sweep(): Promise<void>;
 };
@@ -1801,19 +1807,28 @@ export function registerSlackHub(
 					"To ask for a team task, tag @HQ in the merge request's thread.",
 				);
 		},
-		async scheduledFailed(who, task) {
+		async scheduledFailed(who, task, why = {}) {
 			if (!client) return;
 			const policy = await deps.policy(who.tenantId);
 			if (!policy.enabled || !policy.notifications) return;
 			const link = await store.link(who);
 			if (!link?.slackUserId) return;
 			const prefs = readSlackPrefs(link.prefs);
-			if (!prefs.notify.scheduled || inQuietHours(prefs, deps.now())) return;
+			// A task that paused itself has stopped: that is always said, even
+			// with scheduled runs' messages off or in quiet hours.
+			if (
+				!why.paused &&
+				(!prefs.notify.scheduled || inQuietHours(prefs, deps.now()))
+			)
+				return;
+			const reason = why.error
+				? ` ${slackEscape(readableFailure(why.error)).slice(0, 400)}`
+				: "";
+			const text = why.paused
+				? `*${slackEscape(task.name)}* · scheduled\nIt paused itself after ${FAILED_RUNS_BEFORE_PAUSE} failed runs in a row, so it won't run again until you turn it back on in Scheduled.${reason ? ` The last one failed:${reason}` : ""}`
+				: `*${slackEscape(task.name)}* · scheduled\nA scheduled run failed.${reason || " Open Scheduled in HitchQuill for details."}`;
 			await client
-				.postDirect(
-					link.slackUserId,
-					`*${slackEscape(task.name)}* · scheduled\nA scheduled run failed. Open Scheduled in HitchQuill for details.`,
-				)
+				.postDirect(link.slackUserId, text)
 				.catch((error) => fail(error, "slack scheduled message failed"));
 		},
 		sweep,

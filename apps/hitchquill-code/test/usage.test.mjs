@@ -178,6 +178,47 @@ test("Library usage snapshot carries the tree as plain data and renders it as te
 	assert.match(view, /act\("usageNode", \{ id: node\.id \}\)/);
 });
 
+test("a usage row that could not be read says so and asks again", async () => {
+	const view = await readFile(
+		new URL("../extension/media/library.js", import.meta.url),
+		"utf8",
+	);
+	const from = view.indexOf("function usageRunLoading(");
+	const to = view.indexOf("function fillUsageRun(");
+	assert.ok(from > 0 && to > from);
+	const shown = [];
+	const asked = [];
+	const h = (tag, props, ...children) => ({
+		tag,
+		props,
+		children,
+		dataset: { usageRun: props["data-usage-run"] },
+		addEventListener(_type, run) {
+			this.click = run;
+		},
+		replaceWith(next) {
+			shown[shown.indexOf(this)] = next;
+		},
+	});
+	const page = {
+		querySelectorAll: () => shown.filter((row) => row.dataset.usageRun),
+	};
+	const { usageRunLoading, failUsageRun } = new Function(
+		"h",
+		"document",
+		"act",
+		`${view.slice(from, to)}; return { usageRunLoading, failUsageRun };`,
+	)(h, page, (action, fields) => asked.push([action, fields]));
+	shown.push(usageRunLoading("run:1"), usageRunLoading("run:2"));
+	failUsageRun("run:1");
+	const [retry] = shown[0].children;
+	assert.equal(retry.props.text, "Couldn't load. Try again");
+	assert.deepEqual(shown[1].children, ["Loading…"], "others keep waiting");
+	retry.click();
+	assert.deepEqual(shown[0].children, ["Loading…"]);
+	assert.deepEqual(asked, [["usageRun", { id: "run:1" }]]);
+});
+
 test("Library usage summary totals months, workspaces, models and days", () => {
 	const record = (overrides) => ({
 		version: 1,

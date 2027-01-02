@@ -14,6 +14,7 @@ import {
 	plainActivitySummary,
 	renderMarkdown,
 	renderMcpResponse,
+	stableMarkdownBoundary,
 	worklogTally,
 	worklogTitle,
 	worktreeStepTitle,
@@ -986,7 +987,9 @@ export class Transcript {
 	toolOutput(event) {
 		const record = this.toolCards.get(event.requestId);
 		if (!record?.liveOutput) return;
-		record.liveOutput.textContent += event.data;
+		// Added to the end: setting the whole text again for each piece made a
+		// long build's output slower and slower.
+		record.liveOutput.append(event.data);
 		record.streamed = (record.streamed ?? "") + event.data;
 	}
 
@@ -1088,10 +1091,7 @@ export class Transcript {
 		if (!stream) return;
 		if (stream.kind === "reasoning") stream.content.textContent = stream.text;
 		else {
-			stream.content.innerHTML = renderMarkdown(
-				stream.text.replace(/^\n+/, ""),
-			);
-			stream.element.dataset.searchText = stream.text;
+			streamMarkdown(stream, stream.text.replace(/^\n+/, ""));
 		}
 		this.scrollToLatest();
 	}
@@ -1100,8 +1100,15 @@ export class Transcript {
 	finishStream() {
 		if (this.frame) cancelAnimationFrame(this.frame);
 		this.frame = 0;
-		this.flushRender();
 		const stream = this.stream;
+		if (stream && stream.kind !== "reasoning") {
+			// Once more in one piece, exactly as a reopened chat shows it.
+			stream.content.innerHTML = renderMarkdown(
+				stream.text.replace(/^\n+/, ""),
+			);
+			stream.element.dataset.searchText = stream.text;
+			this.scrollToLatest();
+		} else this.flushRender();
 		this.stream = undefined;
 		if (stream && stream.kind !== "reasoning" && stream.text.trim())
 			this.messageActions(stream.element, stream.text, false);
@@ -1415,6 +1422,33 @@ export class Transcript {
 		if (this.olderMarker) holder.prepend(this.olderMarker);
 		this.messages.scrollTop += this.messages.scrollHeight - before;
 	}
+}
+
+/**
+ * Draws an answer that is still being written. Its finished blocks are drawn
+ * once and only the open one again, so a frame costs the same at the end of a
+ * long answer as at its start.
+ * @param {any} stream @param {string} text
+ */
+export function streamMarkdown(stream, text) {
+	if (!stream.live) {
+		stream.stable = el("div", "md-stable");
+		stream.live = el("div", "md-live");
+		stream.drawn = 0;
+		stream.content.replaceChildren(stream.stable, stream.live);
+	}
+	// `drawn` is the start of a block, so looking on from there finds the same
+	// boundary as looking from the top.
+	const boundary =
+		stream.drawn + stableMarkdownBoundary(text.slice(stream.drawn));
+	if (boundary > stream.drawn) {
+		stream.stable.insertAdjacentHTML(
+			"beforeend",
+			renderMarkdown(text.slice(stream.drawn, boundary)),
+		);
+		stream.drawn = boundary;
+	}
+	stream.live.innerHTML = renderMarkdown(text.slice(boundary));
 }
 
 /** "+369 −3". @param {{ added: number, deleted: number }} diff */

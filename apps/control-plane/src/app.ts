@@ -2776,9 +2776,9 @@ export function createApp(
 				code: "env",
 				error: `these variables cannot be sent with a task: ${notAllowed.join(", ")}`,
 			};
-		const running = (await operationalStore.listRuns(context.tenantId)).filter(
-			(run) => run.createdBy === context.userId && isLiveRemoteTask(run),
-		).length;
+		const running = (
+			await operationalStore.listRunsCreatedBy(context.tenantId, context.userId)
+		).filter(isLiveRemoteTask).length;
 		if (running >= maxRemoteTasksPerUser)
 			return {
 				ok: false,
@@ -3228,11 +3228,9 @@ export function createApp(
 		const { chatId } = z
 			.object({ chatId: z.string().min(1).max(200).optional() })
 			.parse(request.query);
-		const own = (await operationalStore.listRuns(context.tenantId)).filter(
-			(run) =>
-				run.createdBy === context.userId &&
-				(chatId === undefined || run.chatId === chatId),
-		);
+		const own = (
+			await operationalStore.listRunsCreatedBy(context.tenantId, context.userId)
+		).filter((run) => chatId === undefined || run.chatId === chatId);
 		const settled = await Promise.all(
 			own.map((run) =>
 				run.status === "queued" ? settleStartupFailure(context, run) : run,

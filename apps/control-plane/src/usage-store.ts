@@ -395,20 +395,12 @@ export class UsageStore implements PriceAdmin {
 					],
 				);
 			}
-			const usageRetention = positiveInteger(
-				process.env.HITCHQUILL_USAGE_RETENTION_DAYS,
-				400,
-			);
-			const deletedUsage = await client.query(
-				`DELETE FROM usage_events
-				  WHERE occurred_at < now()-($1::text||' days')::interval`,
-				[usageRetention],
-			);
 			await client.query("COMMIT");
+			const deletedUsage = await deleteExpiredUsage(client);
 			return {
 				expiredReservations: reservations.rowCount ?? 0,
 				expiredBumps: bumps.rowCount ?? 0,
-				deletedUsage: deletedUsage.rowCount ?? 0,
+				deletedUsage,
 				// Audit rows are WORM. Destruction must happen through an externally
 				// governed archive/partition lifecycle, not the online application role.
 				deletedAudit: 0,
@@ -3181,6 +3173,38 @@ function tokenCost(
 			cacheWrite1hTokens: cacheWrite1h,
 		},
 	);
+}
+
+/** Usage past retention goes in short transactions, so a large backlog never
+ * holds its locks (or one long snapshot) for the whole delete. */
+const USAGE_RETENTION_BATCH = 5_000;
+/** Batches one maintenance tick may take; the next tick goes on from there. */
+const USAGE_RETENTION_BATCHES_PER_TICK = 20;
+
+/** Deletes expired usage oldest first and returns how many rows went. Call it
+ * outside a transaction: each batch commits by itself. */
+async function deleteExpiredUsage(client: pg.PoolClient): Promise<number> {
+	const days = positiveInteger(
+		process.env.HITCHQUILL_USAGE_RETENTION_DAYS,
+		400,
+	);
+	let deleted = 0;
+	for (let batch = 0; batch < USAGE_RETENTION_BATCHES_PER_TICK; batch += 1) {
+		// Every replica does this each minute: one skips the rows another is
+		// already deleting instead of waiting for them.
+		const result = await client.query(
+			`DELETE FROM usage_events WHERE ctid = ANY(ARRAY(
+			   SELECT ctid FROM usage_events
+			    WHERE occurred_at < now()-($1::text||' days')::interval
+			    ORDER BY occurred_at LIMIT $2
+			    FOR UPDATE SKIP LOCKED))`,
+			[days, USAGE_RETENTION_BATCH],
+		);
+		const count = result.rowCount ?? 0;
+		deleted += count;
+		if (count < USAGE_RETENTION_BATCH) break;
+	}
+	return deleted;
 }
 
 async function ensureTenant(

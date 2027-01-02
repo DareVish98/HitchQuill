@@ -97,6 +97,8 @@ export interface OperationalRepository {
 		actorId: string,
 	): Promise<{ run: RunRecord; duplicate: boolean }>;
 	listRuns(tenantId: string): Promise<RunRecord[]>;
+	/** The runs one person created, in the same order as `listRuns`. */
+	listRunsCreatedBy(tenantId: string, userId: string): Promise<RunRecord[]>;
 	getRun(tenantId: string, id: string): Promise<RunRecord>;
 	appendRunEvent(
 		tenantId: string,
@@ -445,13 +447,26 @@ export class PostgresOperationalRepository implements OperationalRepository {
 	}
 
 	async listRuns(tenantId: string): Promise<RunRecord[]> {
-		const ids = (
-			await this.pool.query(
-				"SELECT id FROM agent_runs WHERE tenant_id=$1 AND deleted_at IS NULL ORDER BY created_at",
-				[tenantId],
-			)
-		).rows;
-		return Promise.all(ids.map((row) => this.getRun(tenantId, String(row.id))));
+		const result = await this.pool.query(
+			`${RUN_SELECT} WHERE r.tenant_id=$1 AND r.deleted_at IS NULL
+			  ORDER BY r.created_at`,
+			[tenantId],
+		);
+		return result.rows.map((row) => runRow(tenantId, row));
+	}
+
+	async listRunsCreatedBy(
+		tenantId: string,
+		userId: string,
+	): Promise<RunRecord[]> {
+		// Spelled as in the agent_runs_created_by index, or it is not used.
+		const result = await this.pool.query(
+			`${RUN_SELECT} WHERE r.tenant_id=$1 AND r.deleted_at IS NULL
+			    AND r.operational_state->>'createdBy'=$2
+			  ORDER BY r.created_at`,
+			[tenantId, userId],
+		);
+		return result.rows.map((row) => runRow(tenantId, row));
 	}
 
 	async getRun(tenantId: string, id: string): Promise<RunRecord> {
@@ -1227,6 +1242,11 @@ export class InMemoryOperationalRepository implements OperationalRepository {
 	async listRuns(tenantId: string) {
 		return [...this.runs.values()].filter((run) => run.tenantId === tenantId);
 	}
+	async listRunsCreatedBy(tenantId: string, userId: string) {
+		return (await this.listRuns(tenantId)).filter(
+			(run) => run.createdBy === userId,
+		);
+	}
 	async getRun(tenantId: string, id: string) {
 		const run = this.runs.get(this.key(tenantId, id));
 		if (!run) throw new StoreError(404, "agent run not found");
@@ -1445,6 +1465,24 @@ export class InMemoryOperationalRepository implements OperationalRepository {
 	}
 }
 
+/** A run with the cursor of its latest event (an index lookup per run). */
+const RUN_SELECT = `SELECT r.id,r.operational_state,r.status,r.version,
+        COALESCE((SELECT max(e.cursor) FROM operational_events e
+          WHERE e.tenant_id=r.tenant_id AND e.aggregate_type='agent-run'
+            AND e.aggregate_id=r.id::text),0) cursor
+   FROM agent_runs r`;
+
+function runRow(tenantId: string, row: Record<string, unknown>): RunRecord {
+	return {
+		...(row.operational_state as Record<string, unknown>),
+		id: String(row.id),
+		tenantId,
+		status: row.status,
+		version: Number(row.version),
+		cursor: Number(row.cursor),
+	} as RunRecord;
+}
+
 async function loadRun(
 	queryable: Pick<pg.Pool, "query"> | Pick<pg.PoolClient, "query">,
 	tenantId: string,
@@ -1452,22 +1490,12 @@ async function loadRun(
 ): Promise<RunRecord> {
 	const row = (
 		await queryable.query(
-			`SELECT operational_state,status,version,
-			        COALESCE((SELECT max(cursor) FROM operational_events
-			          WHERE tenant_id=$1 AND aggregate_type='agent-run' AND aggregate_id=$2::text),0) cursor
-			   FROM agent_runs WHERE tenant_id=$1 AND id=$2::uuid AND deleted_at IS NULL`,
+			`${RUN_SELECT} WHERE r.tenant_id=$1 AND r.id=$2::uuid AND r.deleted_at IS NULL`,
 			[tenantId, id],
 		)
 	).rows[0];
 	if (!row) throw new StoreError(404, "agent run not found");
-	return {
-		...row.operational_state,
-		id,
-		tenantId,
-		status: row.status,
-		version: Number(row.version),
-		cursor: Number(row.cursor),
-	} as RunRecord;
+	return runRow(tenantId, row);
 }
 
 function decorate<T>(

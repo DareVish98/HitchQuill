@@ -353,8 +353,13 @@ export function isNotMadeForPerson(
 	const normal = path.replaceAll("\\", "/");
 	const parts = normal.split("/");
 	const name = parts.at(-1)?.toLowerCase() ?? "";
+	// A worktree HitchQuill keeps in its own folder is a repository: only the
+	// folders inside it count.
+	const inside = normal
+		.replace(/^.*\/\.hitchquill\/worktrees\/[^/]+\//, "")
+		.split("/");
 	if (
-		parts.slice(0, -1).some((part) => NOT_MADE_FOLDERS.has(part)) ||
+		inside.slice(0, -1).some((part) => NOT_MADE_FOLDERS.has(part)) ||
 		name === "memory.md" ||
 		name === "agents.md" ||
 		name === "claude.md" ||

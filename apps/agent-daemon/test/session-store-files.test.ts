@@ -101,3 +101,49 @@ describe("the session lock", () => {
 		expect(age).toBeLessThan(5_000);
 	});
 });
+
+describe("a large chat kept in memory", () => {
+	const words = "x".repeat(100_000);
+	const large = async () => {
+		const made = await store();
+		const { id } = await made.store.create({});
+		for (let n = 0; n < 30; n++)
+			await made.store.addMessage(id, { role: "user", content: words });
+		return { ...made, id };
+	};
+
+	it("is read again once another daemon has changed it", async () => {
+		const { path, store: instance, id } = await large();
+		expect((await instance.get(id))?.messages).toHaveLength(30);
+		await new SessionStore(path).addMessage(id, {
+			role: "user",
+			content: "from elsewhere",
+		});
+		expect((await instance.get(id))?.messages.at(-1)?.content).toBe(
+			"from elsewhere",
+		);
+	});
+
+	it("forgets a change that never reached the disk", async () => {
+		const { store: instance, id } = await large();
+		const internals = instance as unknown as {
+			saveTextAtomic: (...args: unknown[]) => Promise<unknown>;
+		};
+		const save = internals.saveTextAtomic;
+		internals.saveTextAtomic = async () => {
+			throw new Error("disk full");
+		};
+		await expect(instance.rename(id, "Never saved")).rejects.toThrow(
+			"disk full",
+		);
+		internals.saveTextAtomic = save;
+		expect((await instance.get(id))?.title).toBe("New conversation");
+	});
+
+	it("keeps its caller's copy apart from its own", async () => {
+		const { store: instance, id } = await large();
+		const copy = await instance.get(id);
+		if (copy) copy.messages.length = 0;
+		expect((await instance.get(id))?.messages).toHaveLength(30);
+	});
+});

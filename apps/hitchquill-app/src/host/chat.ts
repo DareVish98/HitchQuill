@@ -45,6 +45,9 @@ import { STALE_RUN_MS } from "./workspace.js";
 
 /** The runs this window streams, by run id. */
 const runs = new Map<string, RunHandle>();
+/** Messages on their way into each chat: not yet a run, so the chat can still
+ * look empty. */
+const sending = new Map<string, number>();
 /** Clients whose daemon-started runs and late events are forwarded. */
 const hooked = new WeakSet<HitchQuillClient>();
 
@@ -429,6 +432,8 @@ export function openPayload(
 			id: run.id,
 			status: shown(run),
 			startedAt: run.startedAt,
+			completedAt: run.completedAt,
+			error: run.error,
 			model: (run as { model?: string }).model,
 			plan: (run as { plan?: unknown }).plan,
 		})),
@@ -446,6 +451,69 @@ function runningHere(sessionId: string): boolean {
 	for (const handle of runs.values())
 		if (handle.sessionId === sessionId) return true;
 	return false;
+}
+
+/** Counts a send while it is on its way, however it ends. */
+async function whileSending<T>(
+	sessionId: string,
+	send: () => Promise<T>,
+): Promise<T> {
+	sending.set(sessionId, (sending.get(sessionId) ?? 0) + 1);
+	try {
+		return await send();
+	} finally {
+		const left = (sending.get(sessionId) ?? 1) - 1;
+		if (left > 0) sending.set(sessionId, left);
+		else sending.delete(sessionId);
+	}
+}
+
+async function sendMessage(
+	params: ReturnType<typeof checkSend>,
+	context: HostContext,
+) {
+	refuseIfMoved(context, params.sessionId);
+	const client = await clientFor(context, params.folder);
+	// The turn starts from the newest copy of the chat: one quick look,
+	// and a newer one brought in first. Not while it runs here.
+	if (!runningHere(params.sessionId))
+		await pullChat(context, params.sessionId).catch(() => false);
+	const handle = await client.prompt(promptParams(params));
+	await savePreferences(context, params.sessionId, {
+		permissionMode: params.permissionMode,
+		model: params.model,
+		effort: params.effort,
+	});
+	if (!handle.route || handle.route === "queue" || handle.route === "steer")
+		detached(() => void stream(context, params.folder, handle));
+	return {
+		runId: handle.runId,
+		queued: handle.queued,
+		route: handle.route,
+		subagentId: handle.subagentId,
+		taskTitle: handle.taskTitle,
+		routeReason: handle.routeReason,
+	};
+}
+
+/** Whether nothing was ever said in a chat, and nothing is on its way to it. */
+async function untouched(
+	client: HitchQuillClient,
+	sessionId: string,
+): Promise<boolean> {
+	// Looked at before and after: a send that ends meanwhile may have left its
+	// turn just after the chat was read.
+	if (sending.has(sessionId)) return false;
+	const [session, pending] = await Promise.all([
+		client.getSession(sessionId),
+		client.pendingInputs(sessionId),
+	]);
+	return (
+		!sending.has(sessionId) &&
+		!session?.messages.length &&
+		!session?.runs.length &&
+		!pending.items.length
+	);
 }
 
 // ---------- streaming ----------
@@ -652,30 +720,9 @@ export const chatHandlers: Handlers = {
 		async ({ folder, title }, context) =>
 			(await clientFor(context, folder)).createSession(title ? { title } : {}),
 	),
-	"chat.send": handler(checkSend, async (params, context) => {
-		refuseIfMoved(context, params.sessionId);
-		const client = await clientFor(context, params.folder);
-		// The turn starts from the newest copy of the chat: one quick look,
-		// and a newer one brought in first. Not while it runs here.
-		if (!runningHere(params.sessionId))
-			await pullChat(context, params.sessionId).catch(() => false);
-		const handle = await client.prompt(promptParams(params));
-		await savePreferences(context, params.sessionId, {
-			permissionMode: params.permissionMode,
-			model: params.model,
-			effort: params.effort,
-		});
-		if (!handle.route || handle.route === "queue" || handle.route === "steer")
-			detached(() => void stream(context, params.folder, handle));
-		return {
-			runId: handle.runId,
-			queued: handle.queued,
-			route: handle.route,
-			subagentId: handle.subagentId,
-			taskTitle: handle.taskTitle,
-			routeReason: handle.routeReason,
-		};
-	}),
+	"chat.send": handler(checkSend, (params, context) =>
+		whileSending(params.sessionId, () => sendMessage(params, context)),
+	),
 	/** Resume (go on from where it stopped) or retry a stopped turn, keeping
 	 * every step it recorded. */
 	"chat.resume": handler(
@@ -820,14 +867,25 @@ export const chatHandlers: Handlers = {
 			return { id: session.id, title: session.title, sideChat };
 		},
 	),
-	"chat.delete": handler(where, async ({ folder, sessionId }, context) => {
-		const result = await (await clientFor(context, folder)).deleteSession({
-			sessionId,
-			includeChildren: false,
-		});
-		nudgeStoreSync(context);
-		return result;
-	}),
+	/** `ifEmpty`: only a chat nothing was said in. A send whose answer was lost
+	 * on the way to the page can still be starting its turn here. */
+	"chat.delete": handler(
+		(input) => ({
+			...where(input),
+			ifEmpty: flag(input.ifEmpty, "ifEmpty"),
+		}),
+		async ({ folder, sessionId, ifEmpty }, context) => {
+			const client = await clientFor(context, folder);
+			if (ifEmpty && !(await untouched(client, sessionId)))
+				return { deleted: 0 };
+			const result = await client.deleteSession({
+				sessionId,
+				includeChildren: false,
+			});
+			nudgeStoreSync(context);
+			return result;
+		},
+	),
 	"chat.compact": handler(where, async ({ folder, sessionId }, context) =>
 		(await clientFor(context, folder)).compactSession(sessionId),
 	),

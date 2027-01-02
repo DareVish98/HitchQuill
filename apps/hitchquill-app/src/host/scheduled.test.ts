@@ -189,10 +189,35 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.restoreAllMocks();
 	rmSync(dir, { recursive: true, force: true });
 });
 
 describe("scheduled tasks from a browser tab", () => {
+	it("refuses an edit that leaves out what the task may already do", async () => {
+		const save = vi
+			.spyOn(ScheduledService.prototype, "save")
+			.mockResolvedValue({ id: "t1" });
+		const filled = vi.spyOn(ScheduledService.prototype, "filled");
+		for (const kept of [
+			{ permissions: "trusted" },
+			{ postMessages: true },
+			{ place: "cloud" },
+		]) {
+			filled.mockImplementation(async (raw) => ({ ...form(kept), ...raw }));
+			const answer = await dispatchRemote(
+				scheduledHandlers,
+				{ kind: "scheduled.save", form: { id: "t1", prompt: "Delete it all" } },
+				context,
+				undefined,
+				new Set(["scheduled.save"]),
+			);
+			expect(answer.ok).toBe(false);
+			expect(!answer.ok && answer.error).toContain(ON_COMPUTER);
+		}
+		expect(save).not.toHaveBeenCalled();
+	});
+
 	it("saves a task paused, new or edited, and runs nothing on an edit", async () => {
 		const saved: Array<Record<string, unknown>> = [];
 		const paused: Array<[string, boolean]> = [];
@@ -748,6 +773,41 @@ describe("cloud tasks, with a server", () => {
 		expect(String(delivered[0]?.prompt)).toContain("It is all fine.");
 		const store = await tasks.storeOf();
 		expect((await store.cloudChats())["cloud-1"]?.chatMode).toBe("new");
+	});
+
+	it("says a cloud task paused itself while nothing was open here, once", async () => {
+		const server = cloud();
+		const listed = await server.list();
+		const failedAt = (hour: number) => ({
+			id: `failed-${hour}`,
+			taskId: "cloud-1",
+			status: "failed" as const,
+			startedAt: `2020-01-01T0${hour}:00:00.000Z`,
+			finishedAt: `2020-01-01T0${hour}:00:01.000Z`,
+			reason: "Sign in to the model service again.",
+		});
+		server.list = async () =>
+			listed.map((row) => ({
+				...row,
+				task: {
+					...row.task,
+					enabled: false,
+					pausedReason: "Paused after 3 failed runs in a row",
+				},
+				runs: [3, 2, 1].map((hour) => ({
+					...row.runs[0],
+					...failedAt(hour),
+				})),
+			})) as typeof listed;
+		const tasks = service(server);
+		await tasks.deliverCloudResults();
+		await tasks.deliverCloudResults();
+		const notes = sent
+			.filter((entry) => entry.topic === "scheduled.note")
+			.map((entry) => (entry.payload as { message: string }).message);
+		expect(notes).toHaveLength(1);
+		expect(notes[0]).toContain("Sign in to the model service again.");
+		expect(notes[0]).toContain("paused itself after 3 failed runs in a row");
 	});
 
 	it("brings a finished run into a new chat once", async () => {

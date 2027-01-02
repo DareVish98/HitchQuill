@@ -519,7 +519,11 @@ function fakeLine() {
 	return { made, log, makeLine };
 }
 
-function service(user: { now: string | undefined }, clock = { at: 1_000_000 }) {
+function service(
+	user: { now: string | undefined },
+	clock = { at: 1_000_000 },
+	retired = false,
+) {
 	const context = contextFor();
 	const line = fakeLine();
 	const shown: string[] = [];
@@ -528,6 +532,7 @@ function service(user: { now: string | undefined }, clock = { at: 1_000_000 }) {
 		handlers,
 		log: (message) => shown.push(message),
 		name: "Studio Mac",
+		retired,
 		makeLine: line.makeLine,
 		now: () => clock.at,
 		user: async () => user.now,
@@ -579,6 +584,18 @@ describe("using this computer from the browser", () => {
 		expect(
 			Object.keys(context.settings.get<object>(REMOTE_USERS) ?? {}),
 		).toEqual(["tenant/alice"]);
+	});
+
+	it("opens nothing once retired, even for someone who had turned it on", async () => {
+		const user = { now: "tenant/alice" as string | undefined };
+		const { remote, line, context } = service(user, undefined, true);
+		await context.settings.set(REMOTE_USERS, {
+			"tenant/alice": { enabled: true, browsers: {} },
+		});
+		await remote.accountChanged();
+		expect((await remote.state()).enabled).toBe(false);
+		await expect(remote.set(true)).rejects.toThrow(/cloud workspace/);
+		expect(line.log.started).toBe(0);
 	});
 
 	it("lets a browser in only after it types the code shown on the computer", async () => {

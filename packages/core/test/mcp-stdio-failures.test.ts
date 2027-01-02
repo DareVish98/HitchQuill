@@ -1,5 +1,5 @@
 import { tmpdir } from "node:os";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { McpClient, StdioMcpTransport } from "../src/mcp.js";
 
 /* An MCP child that closes its input or dies while we write raised an 'error'
@@ -13,7 +13,7 @@ describe("stdio MCP servers that go away mid-write", () => {
 	it("rejects the write and reports the disconnect, without an uncaught error", async () => {
 		const transport = new StdioMcpTransport({
 			command: "sh",
-			args: ["-c", "exec 0<&-; sleep 2"],
+			args: ["-c", "exec 0<&-; sleep 12"],
 			cwd: tmpdir(),
 		});
 		const disconnects: Error[] = [];
@@ -21,8 +21,12 @@ describe("stdio MCP servers that go away mid-write", () => {
 			() => undefined,
 			(error) => error && disconnects.push(error),
 		);
-		await wait(200);
-		await expect(transport.send({ jsonrpc: "2.0", id: 1 })).rejects.toThrow();
+		// Until the child has closed its input a write still goes through; how
+		// soon that is depends on how busy the computer is.
+		await vi.waitFor(
+			() => expect(transport.send({ jsonrpc: "2.0", id: 1 })).rejects.toThrow(),
+			{ timeout: 10_000, interval: 100 },
+		);
 		// A second write, after the first failed, is also an error, not a crash.
 		await expect(transport.send({ jsonrpc: "2.0", id: 2 })).rejects.toThrow();
 		await wait(100);

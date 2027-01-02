@@ -1123,4 +1123,49 @@ suite("PostgreSQL usage, guardrails, and bump workflow", () => {
 		}
 		expect(overshoots).toBe(0);
 	});
+
+	it("deletes expired usage in batches, past rows another replica holds", async () => {
+		const tenantId = `retention-${randomUUID()}`;
+		await store.pool.query("INSERT INTO tenants(id,name) VALUES($1,$1)", [
+			tenantId,
+		]);
+		const add = (name: string, count: number, at: string) =>
+			store.pool.query(
+				`INSERT INTO usage_events
+				   (tenant_id,id,idempotency_key,occurred_at,user_id,run_id,model_id,provider_id,source)
+				 SELECT $1,gen_random_uuid(),$2||g,$4,'u','r','m','p','agent'
+				   FROM generate_series(1,$3::int) g`,
+				[tenantId, name, count, at],
+			);
+		// One more than a batch, and dated so only these rows are past the
+		// retention set here: other tests share the database.
+		await add("old-", 5_001, "1960-01-01T00:00:00Z");
+		await add("held-", 1, "1960-01-02T00:00:00Z");
+		await add("new-", 3, new Date().toISOString());
+		const before = process.env.HITCHQUILL_USAGE_RETENTION_DAYS;
+		process.env.HITCHQUILL_USAGE_RETENTION_DAYS = "20000";
+		const other = await store.pool.connect();
+		try {
+			await other.query("BEGIN");
+			await other.query(
+				"SELECT 1 FROM usage_events WHERE tenant_id=$1 AND idempotency_key='held-1' FOR UPDATE",
+				[tenantId],
+			);
+			expect((await store.reconcileMaintenance()).deletedUsage).toBe(5_001);
+			await other.query("ROLLBACK");
+			expect((await store.reconcileMaintenance()).deletedUsage).toBe(1);
+			expect((await store.reconcileMaintenance()).deletedUsage).toBe(0);
+		} finally {
+			await other.query("ROLLBACK");
+			other.release();
+			if (before === undefined)
+				delete process.env.HITCHQUILL_USAGE_RETENTION_DAYS;
+			else process.env.HITCHQUILL_USAGE_RETENTION_DAYS = before;
+		}
+		const left = await store.pool.query(
+			"SELECT count(*)::int AS n FROM usage_events WHERE tenant_id=$1",
+			[tenantId],
+		);
+		expect(left.rows[0].n).toBe(3);
+	});
 });

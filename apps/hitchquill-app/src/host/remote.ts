@@ -193,6 +193,7 @@ export const ALLOWED_REMOTELY: ReadonlySet<string> = new Set([
 	"library.toggleSkill",
 	"library.updateArtifact",
 	"library.usageNode",
+	"library.usageRun",
 	"orchestrations.answer",
 	"orchestrations.decide",
 	"orchestrations.dismiss",

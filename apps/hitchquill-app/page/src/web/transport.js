@@ -106,6 +106,12 @@ export class Line {
 		this.watchers = new Set();
 		this.failures = 0;
 		this.stopped = false;
+		/** The next redial, while one is planned. */
+		/** @type {ReturnType<typeof setTimeout> | undefined} */
+		this.redial = undefined;
+		/** Which `open` is the newest: an older one still waiting for its
+		 * ticket dials nothing. */
+		this.opening = 0;
 		/** Requests made before the line is up wait for it. */
 		/** @type {Array<() => void>} */
 		this.waiting = [];
@@ -159,11 +165,15 @@ export class Line {
 
 	async open() {
 		if (this.stopped) return;
+		clearTimeout(this.redial);
+		this.redial = undefined;
+		const turn = ++this.opening;
 		this.set("connecting");
 		let target;
 		try {
 			target = await this.ticket();
 		} catch (error) {
+			if (this.stopped || turn !== this.opening) return;
 			const status = /** @type {any} */ (error)?.status;
 			// Signed out at the gateway: loading the page again signs in.
 			if (status === 401) {
@@ -173,6 +183,7 @@ export class Line {
 			this.retry(String(/** @type {any} */ (error)?.message ?? error));
 			return;
 		}
+		if (this.stopped || turn !== this.opening) return;
 		const socket = this.dial(target.url, target.protocols);
 		this.socket = socket;
 		this.listen(socket);
@@ -289,7 +300,7 @@ export class Line {
 		const waits = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
 		const wait = waits[Math.min(this.failures, waits.length - 1)];
 		this.failures++;
-		setTimeout(() => void this.open(), wait);
+		this.redial = setTimeout(() => void this.open(), wait);
 	}
 
 	/** Tries again now (the "Try again" button). */
@@ -301,8 +312,11 @@ export class Line {
 
 	stop() {
 		this.stopped = true;
-		this.socket?.close(1000);
+		clearTimeout(this.redial);
+		this.redial = undefined;
+		const socket = this.socket;
 		this.socket = undefined;
+		socket?.close(1000);
 		this.renewing?.close(1000);
 		this.renewing = undefined;
 		this.retiring?.close(1000);

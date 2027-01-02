@@ -138,4 +138,28 @@ suite("PostgreSQL chat copies and Library items", () => {
 			{ name: "MEMORY.md", content: "- keep notes" },
 		]);
 	});
+
+	it("narrows the list to a computer, a chat and moved chats", async () => {
+		const owner = { tenantId, userId: `narrow-${randomUUID()}` };
+		const second = randomUUID();
+		await copies.put({ ...copy("a", 1), ...owner }, 10);
+		await copies.put({ ...copy("b", 2), ...owner }, 10);
+		await copies.put({ ...copy("a", 3), ...owner, computerId: second }, 10);
+		await copies.setMoved({ ...owner, computerId, sessionId: "b" }, "moved");
+		await copies.setMoved(
+			{ ...owner, computerId: second, sessionId: "a" },
+			"moved",
+		);
+		const ids = async (only?: Parameters<typeof copies.list>[1]) =>
+			(await copies.list(owner, only)).map(
+				(row) =>
+					`${row.computerId === second ? "second" : "first"}/${row.sessionId}`,
+			);
+		expect(await ids()).toEqual(["second/a", "first/b", "first/a"]);
+		expect(await ids({ computerId })).toEqual(["first/b", "first/a"]);
+		expect(await ids({ sessionId: "a" })).toEqual(["second/a", "first/a"]);
+		expect(await ids({ computerId, sessionId: "a" })).toEqual(["first/a"]);
+		expect(await ids({ computerId, moved: true })).toEqual(["first/b"]);
+		expect(await ids({ computerId, sessionId: "nope" })).toEqual([]);
+	});
 });

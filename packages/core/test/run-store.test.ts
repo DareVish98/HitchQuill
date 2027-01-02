@@ -54,6 +54,91 @@ describe("RunStore", () => {
 		store.close();
 	});
 
+	it("pages a run's agent events the same from any cursor", async () => {
+		const root = await mkdtemp(join(tmpdir(), "hitchquill-run-store-"));
+		const path = join(root, "runs.sqlite");
+		const store = new RunStore(path);
+		store.append("start", [{ kind: "run.started", identity }]);
+		const expected: string[] = [];
+		for (let index = 0; index < 60; index++) {
+			expected.push(`piece ${index}`);
+			store.append(`piece-${index}`, [
+				{
+					kind: "run.output",
+					identity,
+					payload: { agentEvent: { type: "text", text: `piece ${index}` } },
+				},
+			]);
+			// Rows that are no agent event must not shift the numbering.
+			if (index % 7 === 0)
+				store.append(`child-${index}`, [
+					{
+						kind: "run.child-linked",
+						identity,
+						payload: { childRunId: `child-${index}` },
+					},
+				]);
+		}
+		const check = (reader: RunStore, cursor: number, limit: number) => {
+			const page = reader.readAgentEvents("run", cursor, limit, 50);
+			const start = Math.max(cursor, 10);
+			expect(page.truncatedBefore).toBe(10);
+			expect(
+				page.events.map(({ sequence, event }) => [
+					sequence,
+					(event as { text: string }).text,
+				]),
+			).toEqual(
+				expected
+					.slice(start, start + limit)
+					.map((text, offset) => [start + offset, text]),
+			);
+			expect(page.nextCursor).toBe(start + page.events.length);
+		};
+		for (const cursor of [0, 30, 55, 12, 59, 60, 61, 10, 45, 11])
+			for (const limit of [1, 7, 100]) check(store, cursor, limit);
+		// Each from a store that remembers nothing.
+		for (const cursor of [0, 30, 55, 60]) {
+			const fresh = new RunStore(path);
+			check(fresh, cursor, 7);
+			fresh.close();
+		}
+		store.close();
+	});
+
+	it("sees what another connection wrote to the same run", async () => {
+		const root = await mkdtemp(join(tmpdir(), "hitchquill-run-store-"));
+		const path = join(root, "runs.sqlite");
+		const one = new RunStore(path);
+		const two = new RunStore(path);
+		const say = (store: RunStore, text: string) =>
+			store.append(text, [
+				{
+					kind: "run.output",
+					identity,
+					payload: { agentEvent: { type: "text", text } },
+				},
+			]);
+		one.append("start", [{ kind: "run.started", identity }]);
+		say(one, "a");
+		say(two, "b");
+		say(one, "c");
+		say(two, "d");
+		expect(one.get("run")).toMatchObject({ cursor: 5, outputEventCount: 4 });
+		expect(
+			one
+				.readAgentEvents("run")
+				.events.map(({ event }) => (event as { text: string }).text),
+		).toEqual(["a", "b", "c", "d"]);
+		expect(one.verify("run")).toEqual({ valid: true, sequence: 5 });
+		// What a caller does with its copy never reaches the store's own.
+		const copy = one.get("run");
+		if (copy) copy.status = "failed";
+		expect(one.get("run")?.status).toBe("running");
+		one.close();
+		two.close();
+	});
+
 	it("projects waiting, recovery, children, artifacts, terminal states and restart replay", async () => {
 		const root = await mkdtemp(join(tmpdir(), "hitchquill-run-store-"));
 		const path = join(root, "runs.sqlite");

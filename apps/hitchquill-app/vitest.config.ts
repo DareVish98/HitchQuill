@@ -3,6 +3,12 @@ import { defineConfig } from "vitest/config";
 
 /** The same shared paths the build uses (scripts/build.mjs). */
 export default defineConfig({
+	test: {
+		// Many tests start servers, daemons and repositories, which takes
+		// longer than the 5 s default while every package's suite runs at once.
+		testTimeout: 30_000,
+		hookTimeout: 30_000,
+	},
 	resolve: {
 		alias: [
 			// As tsconfig.json maps it (esbuild reads that; vitest does not).

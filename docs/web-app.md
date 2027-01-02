@@ -1,7 +1,9 @@
 # HitchQuill in the browser
 
-Status: remote control (A) and the headless host are built. The cloud
-workspace (B) is being built behind `HITCHQUILL_WORKSPACES_ENABLED`; its
+Status: the browser uses the cloud workspace (B). Remote control (A) was built
+first and is retired in the desktop app since 2.0.30: the app opens no line to
+the server, even where it had been turned on. The headless host still has one.
+The cloud workspace is behind `HITCHQUILL_WORKSPACES_ENABLED`; its
 design and decisions are in [design/cloud-workspace.md](design/cloud-workspace.md)
 and its server settings in [Kubernetes](kubernetes.md#cloud-workspaces). See
 "What is built" and "How to use it" at the end; the design below is what A
@@ -298,10 +300,9 @@ Each is one PR, tests passing and the full lint clean.
 
 ## How to use it
 
-- **From the desktop app**: profile menu → "Use this computer from the
-  browser", then open `<your server>/app/` (or "Open the app" on the
-  website) and pick the computer.
-- **Without the app**:
+- **In the browser**: open `<your server>/app/` (or "Open the app" on the
+  website). Chats there run in your cloud workspace.
+- **A computer without the app**:
 
   ```sh
   HITCHQUILL_ARTIFACT_SERVER_URL=https://<your server> \

@@ -221,20 +221,14 @@ export function registerChatCopyRoutes(deps: ChatCopyRouteDeps): void {
 			).map((computer) => [computer.computerId, computer]),
 		);
 		return {
-			copies: (await me.copies.list(me.who))
-				.filter(
-					(copy) =>
-						(!only.computerId || copy.computerId === only.computerId) &&
-						(!only.sessionId || copy.sessionId === only.sessionId),
-				)
-				.map((copy) => {
-					const computer = computers.get(copy.computerId);
-					return {
-						...copy,
-						computerName: computer?.name ?? "A computer",
-						online: computer?.online ?? false,
-					};
-				}),
+			copies: (await me.copies.list(me.who, only)).map((copy) => {
+				const computer = computers.get(copy.computerId);
+				return {
+					...copy,
+					computerName: computer?.name ?? "A computer",
+					online: computer?.online ?? false,
+				};
+			}),
 		};
 	});
 

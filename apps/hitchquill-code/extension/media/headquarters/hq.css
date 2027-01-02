@@ -1611,3 +1611,71 @@ body.vscode-light #experiences button.warn {
 body.vscode-light * {
 	--ok: #13804a;
 }
+
+/* The side panel, the page head and the controls sit on the light surface:
+   their greys, oranges and reds are darker there. The map keeps its night
+   scene, so nothing in it is named here. */
+body.vscode-light aside {
+	--alert: #b4232b;
+}
+
+body.vscode-light aside .sub.live {
+	color: #a83410;
+}
+
+/* The counts in "While you were away" and its icons. */
+body.vscode-light #away .stat b,
+body.vscode-light #away .stat svg,
+body.vscode-light #away .badge {
+	color: color-mix(in srgb, var(--c, var(--tone)) 45%, #1b1206);
+}
+
+body.vscode-light .hq-city aside .approve {
+	color: #a83410;
+}
+
+body.vscode-light .head small b,
+body.vscode-light .count {
+	color: #a83410;
+}
+
+body.vscode-light em.state,
+body.vscode-light aside .connections .conn em.way-chip,
+body.vscode-light aside .cityrow .chip:not(.run, .wait),
+body.vscode-light aside .cityrow .sub:not(.live),
+body.vscode-light aside .cityrow .here {
+	color: var(--dim);
+}
+
+body.vscode-light aside .cityrow .here {
+	border-color: var(--line);
+}
+
+body.vscode-light em.state,
+body.vscode-light aside .connections .conn em.way-chip,
+body.vscode-light aside .cityrow .chip:not(.run, .wait) {
+	background: #0000000a;
+}
+
+body.vscode-light aside .connections .conn em.way-chip.live {
+	color: var(--t-fg);
+	background: #00000014;
+}
+
+body.vscode-light em.state.working,
+body.vscode-light aside .cityrow .chip.run {
+	color: #a83410;
+}
+
+body.vscode-light em.state.waiting {
+	color: #b4232b;
+}
+
+body.vscode-light em.state.failed,
+body.vscode-light em.state.blocked {
+	color: #96490a;
+}
+
+body.vscode-light em.state.complete {
+	color: #0f6b3d;
+}

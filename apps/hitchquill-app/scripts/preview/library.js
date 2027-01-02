@@ -9,7 +9,7 @@ import {
 	summarizeUsageMonths,
 	summarizeUsageRanges,
 } from "../../src/host/library-usage-core.ts";
-import { usageNodes } from "../../src/host/library-usage-tree.ts";
+import { usageNodes, usageRunRows } from "../../src/host/library-usage-tree.ts";
 import { ago, emit, wait } from "./bus.js";
 
 const flags = new Set(location.hash.slice(1).split(","));
@@ -410,8 +410,12 @@ function usageRecords() {
 	return records;
 }
 
+/** The records last shown, for the rows of a run that is opened. */
+let usageShown = [];
+
 function usageData() {
 	const records = usageRecords();
+	usageShown = records;
 	const plain = records.map(({ record }) => record);
 	const now = new Date();
 	const { ranges, seriesModels } = summarizeUsageRanges(plain, now, [], 0);
@@ -437,6 +441,7 @@ function usageData() {
 			[],
 			`${HOME}/.hitchquill/usage-audit/v1`,
 			now,
+			false,
 		).map(snapshotNode),
 	};
 }
@@ -971,6 +976,20 @@ export const libraryHandlers = {
 	"library.openWebsite": () => ok("Opened in your browser."),
 	// Usage
 	"library.usageNode": () => ok("Shown in Finder."),
+	"library.usageRun": ({ id }) => {
+		const shown = usageShown.find(
+			({ record }) => `run:${record.sessionId}:${record.runId}` === id,
+		);
+		return {
+			messages: [
+				{
+					type: "usageRun",
+					id,
+					nodes: shown ? usageRunRows(shown.record).map(snapshotNode) : [],
+				},
+			],
+		};
+	},
 	// Activity
 	"library.approve": ({ requestId }) => {
 		state.approvals = state.approvals.filter(

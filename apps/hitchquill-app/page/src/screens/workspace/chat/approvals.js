@@ -111,6 +111,7 @@ export class Approvals {
 			// The diff card is the approval for a write.
 			t.setStepState(diff, "waiting");
 			diff.meta.textContent = "Needs approval";
+			this.titleDiff(diff, false);
 			this.promote(diff);
 			this.view.setActivity(
 				`Waiting for approval: edit ${diff.paths?.[0] || "files"}`,
@@ -487,6 +488,7 @@ export class Approvals {
 			toolRecord: existing,
 			turn,
 			diffSlot,
+			reason: event.reason,
 		};
 		t.approvalCards.set(key, record);
 		if (diff) this.embedDiff(diff, record);
@@ -512,6 +514,7 @@ export class Approvals {
 		approval.diffSlot.hidden = false;
 		diff.content.querySelector(".card-actions")?.remove();
 		diff.meta.textContent = "Needs approval";
+		this.titleDiff(diff, false);
 		this.t.setStepState(diff, "waiting");
 	}
 
@@ -534,12 +537,14 @@ export class Approvals {
 				icon(approved ? "check" : "close", { size: "sm" }),
 				approved
 					? "Allowed"
-					: event.reason
+					: // Without feedback the daemon repeats why it asked.
+						event.reason && event.reason !== record.reason
 						? `Denied · “${event.reason}”`
 						: "Denied",
 			);
 			record.block.append(outcome);
 			record.block.dataset.stepKind = "approval";
+			record.block.dataset.requestId = event.requestId;
 			record.block.dataset.state = approved ? "done" : "failed";
 			t.addStep(record.block, record.turn);
 			if (record.toolRecord) {
@@ -559,6 +564,7 @@ export class Approvals {
 		if (diff) {
 			diff.applied = approved;
 			diff.meta.textContent = approved ? "Applied" : "Rejected";
+			this.titleDiff(diff, approved);
 			t.setStepState(diff, approved ? "done" : "failed");
 			diff.content.querySelector(".card-actions")?.remove();
 			if (diff.details.closest(".turn-attention")) {
@@ -611,15 +617,11 @@ export class Approvals {
 			.map((/** @type {any} */ file) => file.path)
 			.filter(Boolean);
 		const primary = paths[0] || preview.path || "Proposed changes";
-		const record = /** @type {any} */ (
-			t.card("Edited", "", "diff-card", false)
-		);
+		const record = /** @type {any} */ (t.card("Edit", "", "diff-card", false));
 		record.meta.textContent = preview.checkpointId ? "Checkpointed" : "Pending";
-		t.stepTitle(
-			record.title,
-			"Edited",
-			files.length > 1 ? `${files.length} files` : primary,
-		);
+		record.creates = files.length > 0 && files.every(diffCreatesFile);
+		record.target = files.length > 1 ? `${files.length} files` : primary;
+		this.titleDiff(record, true);
 		const heading = el("div", "diff-heading");
 		heading.append(
 			el(
@@ -680,6 +682,17 @@ export class Approvals {
 			this.checkpoint({ id: preview.checkpointId }, record);
 		const waiting = t.approvalCards.get(preview.requestId);
 		if (waiting && !record.applied) this.embedDiff(record, waiting);
+	}
+
+	/** "Create notes.md" while it waits or once denied, "Created notes.md" when
+	 * it is done. @param {any} record @param {boolean} done */
+	titleDiff(record, done) {
+		const verb = record.creates ? "Create" : "Edit";
+		this.t.stepTitle(
+			record.title,
+			done ? `${verb}${record.creates ? "d" : "ed"}` : verb,
+			record.target,
+		);
 	}
 
 	/** "Checkpoint saved · Restore". @param {any} checkpoint @param {any} [record] */

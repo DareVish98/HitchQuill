@@ -61,6 +61,8 @@ export type UsageNode = {
 	icon?: string;
 	metrics?: UsageNodeMetrics;
 	children?: UsageNode[];
+	/** Its other rows are left out here and asked for when it is opened. */
+	more?: boolean;
 	command?: { command: string; arguments?: unknown[] };
 };
 
@@ -140,6 +142,14 @@ export function databricksCost(record: AuditRecord): number | null {
 	return calls.reduce((sum, call) => sum + (call.estimatedCostUsd ?? 0), 0);
 }
 
+/** The rates saved beside a run. */
+function savedPrices(record: AuditRecord) {
+	return [
+		...(record.priceSnapshots?.map((entry) => entry.price) ?? []),
+		...(record.priceSnapshot ? [record.priceSnapshot] : []),
+	];
+}
+
 /**
  * What a run cost when its saved estimate is missing (the rate table had no row
  * when it was recorded, or the saved calls could not be priced together): the
@@ -152,10 +162,7 @@ export function fallbackRunCost(record: AuditRecord): {
 	amount: number;
 	listRate: boolean;
 } {
-	const saved = [
-		...(record.priceSnapshots?.map((entry) => entry.price) ?? []),
-		...(record.priceSnapshot ? [record.priceSnapshot] : []),
-	];
+	const saved = savedPrices(record);
 	const model = record.model ?? record.usage.model;
 	const calls = record.usage.calls ?? [];
 	if (calls.length === 0) {
@@ -232,16 +239,23 @@ export function startedMs(record: { startedAt: string }): number {
 }
 
 /** "Oct 22, 14:05": when a request ran, so the order can be checked at a glance. */
-export function runTime(record: { startedAt: string }): string {
+export function runTime(
+	record: { startedAt: string },
+	format = runTimeFormat(),
+): string {
 	const date = new Date(record.startedAt);
-	return Number.isNaN(date.getTime())
-		? "time unknown"
-		: date.toLocaleString(undefined, {
-				month: "short",
-				day: "numeric",
-				hour: "2-digit",
-				minute: "2-digit",
-			});
+	return Number.isNaN(date.getTime()) ? "time unknown" : format.format(date);
+}
+
+/** Made once for a list of runs, and not for longer: it keeps the time zone
+ * it was made in. */
+export function runTimeFormat(): Intl.DateTimeFormat {
+	return new Intl.DateTimeFormat(undefined, {
+		month: "short",
+		day: "numeric",
+		hour: "2-digit",
+		minute: "2-digit",
+	});
 }
 
 export function monthKey(timestamp: string): string {
@@ -360,20 +374,33 @@ export function estimateAggregateCost(
 	);
 }
 
+/** Number formats by their digits: making one costs far more than using it. */
+const dollarFormats = new Map<string, Intl.NumberFormat>();
+
 export function usd(value: number): string {
-	return new Intl.NumberFormat("en-US", {
-		style: "currency",
-		currency: "USD",
-		minimumFractionDigits: value < 0.01 ? 4 : 2,
-		maximumFractionDigits: value < 0.01 ? 6 : value < 1 ? 4 : 2,
-	}).format(value);
+	const least = value < 0.01 ? 4 : 2;
+	const most = value < 0.01 ? 6 : value < 1 ? 4 : 2;
+	const key = `${least}-${most}`;
+	let format = dollarFormats.get(key);
+	if (!format) {
+		format = new Intl.NumberFormat("en-US", {
+			style: "currency",
+			currency: "USD",
+			minimumFractionDigits: least,
+			maximumFractionDigits: most,
+		});
+		dollarFormats.set(key, format);
+	}
+	return format.format(value);
 }
 
+const compactTokenFormat = new Intl.NumberFormat("en-US", {
+	notation: "compact",
+	maximumFractionDigits: 1,
+});
+
 export function compactTokens(value: number): string {
-	return new Intl.NumberFormat("en-US", {
-		notation: "compact",
-		maximumFractionDigits: 1,
-	}).format(value);
+	return compactTokenFormat.format(value);
 }
 
 export function costSummary(records: AuditRecord[]): {
@@ -426,6 +453,7 @@ export type UsageSnapshotNode = {
 	/** Cost, cache read/write cost, cache hit rate and tokens for the row. */
 	metrics?: UsageNodeMetrics;
 	children?: UsageSnapshotNode[];
+	more?: boolean;
 };
 
 type UsageCostBreakdown = {
@@ -558,13 +586,25 @@ export function summarizeUsageMonths(
 				const day = localDay(record.startedAt);
 				days.set(day, [...(days.get(day) ?? []), record]);
 				if (record.callEstimates?.length) {
-					for (const call of record.callEstimates)
+					// A call with no saved figure is priced again, as its run is
+					// (fallbackRunCost): the same model never shows a price in
+					// one table and none in another.
+					record.callEstimates.forEach((call, index) => {
+						const saved = call.estimatedCostUsd;
 						addModel(
 							call.model,
-							call.estimatedCostUsd,
+							saved !== null && Number.isFinite(saved)
+								? saved
+								: priceCall(
+										record.usage.calls?.[index] ?? call,
+										record.model ?? record.usage.model,
+										savedPrices(record),
+										record.startedAt,
+									).usd,
 							call.inputTokens + call.outputTokens,
 							1,
 						);
+					});
 				} else {
 					addModel(
 						record.model ?? record.selectedModel ?? "Model not recorded",
@@ -1725,11 +1765,17 @@ export function rankCostKillers(
 		if (prompt !== undefined)
 			for (const run of group) promptOf.set(run.runId, prompt);
 	}
-	const top = <T extends { costUsd: number }>(items: T[]) =>
+	// Ranked by cost first: what is said about one (its reason, its advice) is
+	// dear to work out, and only the few that are shown need it.
+	const top = <T extends { costUsd: number }>(
+		items: T[],
+		describe: (item: T) => UsageCostKiller,
+	) =>
 		items
 			.filter((item) => item.costUsd > 0)
 			.sort((a, b) => b.costUsd - a.costUsd)
-			.slice(0, limit);
+			.slice(0, limit)
+			.map(describe);
 	// "Typical" needs enough turns or prompts to mean something.
 	const typicalOf = (costs: number[]) =>
 		costs.length >= 5 ? medianOf(costs.filter((cost) => cost > 0)) : undefined;
@@ -1742,12 +1788,16 @@ export function rankCostKillers(
 	const typicalTurn = typicalOf(priced.map((run) => run.costUsd ?? 0));
 	return {
 		prompts: top(
-			promptGroups.map((group) =>
+			promptGroups.map((group) => ({
+				group,
+				costUsd: group.reduce((sum, run) => sum + (run.costUsd ?? 0), 0),
+			})),
+			({ group, costUsd }) =>
 				killer(
 					"prompt",
 					group,
 					group.flatMap((run) => run.calls),
-					group.reduce((sum, run) => sum + (run.costUsd ?? 0), 0),
+					costUsd,
 					group.reduce((sum, run) => addSplit(sum, run.split), {
 						...ZERO_SPLIT,
 					}),
@@ -1755,36 +1805,35 @@ export function rankCostKillers(
 					undefined,
 					typicalPrompt,
 				),
-			),
 		),
 		turns: top(
-			priced.map((run) =>
+			priced.map((run) => ({ run, costUsd: run.costUsd ?? 0 })),
+			({ run, costUsd }) =>
 				killer(
 					"turn",
 					[run],
 					run.calls,
-					run.costUsd ?? 0,
+					costUsd,
 					run.split,
 					undefined,
 					promptOf.get(run.runId),
 					typicalTurn,
 				),
-			),
 		),
 		calls: top(
 			priced.flatMap((run) =>
-				run.calls.map((call) =>
-					killer(
-						"call",
-						[run],
-						[call],
-						call.costUsd ?? 0,
-						call.split,
-						run.calls.length > 1 ? call.index : undefined,
-						promptOf.get(run.runId),
-					),
-				),
+				run.calls.map((call) => ({ run, call, costUsd: call.costUsd ?? 0 })),
 			),
+			({ run, call, costUsd }) =>
+				killer(
+					"call",
+					[run],
+					[call],
+					costUsd,
+					call.split,
+					run.calls.length > 1 ? call.index : undefined,
+					promptOf.get(run.runId),
+				),
 		),
 	};
 }
@@ -2033,6 +2082,7 @@ export function snapshotNode(node: UsageNode): UsageSnapshotNode {
 		actionable: node.command ? true : undefined,
 		...(node.metrics ? { metrics: node.metrics } : {}),
 		children: node.children?.map(snapshotNode),
+		...(node.more ? { more: true } : {}),
 	};
 }
 

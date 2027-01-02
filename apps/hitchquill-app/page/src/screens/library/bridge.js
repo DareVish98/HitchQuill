@@ -489,6 +489,9 @@ export class LibraryBridge {
 				await this.request(`library.${action}`, { ...fields, ...extra }),
 			);
 		} catch (error) {
+			// The opened row stops saying Loading… and offers another go.
+			if (action === "usageRun")
+				this.deliver({ type: "usageRun", id: fields.id, failed: true });
 			this.deliver({
 				type: "notice",
 				text: String(error?.message ?? error),

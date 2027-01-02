@@ -79,12 +79,20 @@ export type ItemRow = {
 
 type Person = { tenantId: string; userId: string };
 type CopyKey = Person & { computerId: string; sessionId: string };
+export type CopyFilter = {
+	computerId?: string;
+	sessionId?: string;
+	/** Only chats that were carried on somewhere else. */
+	moved?: boolean;
+};
 
 export interface ChatCopyStore {
 	/** Keeps the copy (a moved mark stays), then drops the person's least
 	 * recently updated copies past `max`. */
 	put(row: CopyRow, max: number): Promise<void>;
-	list(person: Person): Promise<CopyMeta[]>;
+	/** The person's copies, newest first; `only` narrows them to a computer,
+	 * a chat or both. */
+	list(person: Person, only?: CopyFilter): Promise<CopyMeta[]>;
 	get(key: CopyKey): Promise<CopyRow | undefined>;
 	delete(key: CopyKey): Promise<boolean>;
 	deleteComputer(person: Person, computerId: string): Promise<number>;
@@ -158,9 +166,15 @@ export class InMemoryChatCopyStore implements ChatCopyStore {
 		for (const extra of mine.slice(max)) this.rows.delete(copyKey(extra));
 	}
 
-	async list(person: Person): Promise<CopyMeta[]> {
+	async list(person: Person, only: CopyFilter = {}): Promise<CopyMeta[]> {
 		return [...this.rows.values()]
-			.filter((row) => personOf(row) === personOf(person))
+			.filter(
+				(row) =>
+					personOf(row) === personOf(person) &&
+					(!only.computerId || row.computerId === only.computerId) &&
+					(!only.sessionId || row.sessionId === only.sessionId) &&
+					(!only.moved || row.movedSealed !== undefined),
+			)
 			.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
 			.map(({ bundleSealed: _bundle, ...meta }) => meta);
 	}
@@ -357,11 +371,18 @@ export class PostgresChatCopyStore implements ChatCopyStore {
 		}
 	}
 
-	async list(person: Person): Promise<CopyMeta[]> {
+	async list(person: Person, only: CopyFilter = {}): Promise<CopyMeta[]> {
+		const values = [person.tenantId, person.userId];
+		let where = "tenant_id=$1 AND user_id=$2";
+		if (only.computerId)
+			where += ` AND computer_id=$${values.push(only.computerId)}`;
+		if (only.sessionId)
+			where += ` AND session_id=$${values.push(only.sessionId)}`;
+		if (only.moved) where += " AND moved_sealed IS NOT NULL";
 		const result = await this.pool.query(
 			`SELECT tenant_id,user_id,computer_id,session_id,summary_sealed,moved_sealed,bytes,updated_at
-			 FROM chat_copies WHERE tenant_id=$1 AND user_id=$2 ORDER BY updated_at DESC`,
-			[person.tenantId, person.userId],
+			 FROM chat_copies WHERE ${where} ORDER BY updated_at DESC`,
+			values,
 		);
 		return result.rows.map((row) => {
 			const { bundleSealed: _bundle, ...meta } = copyFromDb(row);
@@ -686,9 +707,9 @@ export class ChatCopyService {
 			: undefined;
 	}
 
-	async list(person: Person): Promise<CopyView[]> {
+	async list(person: Person, only?: CopyFilter): Promise<CopyView[]> {
 		const out: CopyView[] = [];
-		for (const row of await this.deps.copies.list(person)) {
+		for (const row of await this.deps.copies.list(person, only)) {
 			try {
 				const movedTo = this.moved(row, row.movedSealed);
 				out.push({
@@ -742,8 +763,11 @@ export class ChatCopyService {
 
 	async movedOn(person: Person, computerId: string) {
 		const out: Array<{ sessionId: string; to: MovedTo }> = [];
-		for (const row of await this.deps.copies.list(person)) {
-			if (row.computerId !== computerId || !row.movedSealed) continue;
+		for (const row of await this.deps.copies.list(person, {
+			computerId,
+			moved: true,
+		})) {
+			if (!row.movedSealed) continue;
 			try {
 				const to = this.moved(row, row.movedSealed);
 				if (to) out.push({ sessionId: row.sessionId, to });

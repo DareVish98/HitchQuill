@@ -660,11 +660,11 @@ export class ContextService {
 	private async files(extraExclusions: string[]): Promise<string[]> {
 		const root = await realpath(resolve(this.workspaceRoot));
 		const ignorePatterns = await this.ignorePatterns(root);
-		const exclusions = [
+		const exclusions = compileIgnore([
 			...this.exclusions,
 			...extraExclusions,
 			...ignorePatterns,
-		];
+		]);
 		const result: string[] = [];
 		const walk = async (directory: string): Promise<void> => {
 			let entries: Dirent[];
@@ -960,32 +960,60 @@ function classifySensitivity(
 	return "normal";
 }
 
+type IgnoreRule = {
+	negated: boolean;
+	directoryOnly: boolean;
+	/** A rule with no `*`: this path, anything under it, or a folder or file of
+	 * this name anywhere. */
+	literal?: string;
+	file?: RegExp;
+	directory?: RegExp;
+};
+
+/** The ignore lines, ready to test. Done once for a walk: building each
+ * line's expression again for every path was most of the walk's time. */
+function compileIgnore(patterns: readonly string[]): IgnoreRule[] {
+	return patterns.flatMap((raw): IgnoreRule[] => {
+		const pattern = raw.replace(/^!/, "").replace(/^\/|\/$/g, "");
+		if (!pattern) return [];
+		const rule = {
+			negated: raw.startsWith("!"),
+			directoryOnly: raw.endsWith("/"),
+		};
+		if (!pattern.includes("*")) return [{ ...rule, literal: pattern }];
+		const source = `(?:^|/)${pattern
+			.replace(/[.+^${}()|[\]\\]/g, "\\$&")
+			.replace(/\*\*/g, "__DOUBLE_STAR__")
+			.replace(/\*/g, "[^/]*")
+			.replaceAll("__DOUBLE_STAR__", ".*")}`;
+		return [
+			{
+				...rule,
+				file: new RegExp(`${source}$`),
+				directory: new RegExp(`${source}(?:/|$)`),
+			},
+		];
+	});
+}
+
 function ignored(
 	path: string,
 	directory: boolean,
-	patterns: string[],
+	rules: readonly IgnoreRule[],
 ): boolean {
 	let excluded = false;
-	for (const raw of patterns) {
-		const negated = raw.startsWith("!");
-		const directoryOnly = raw.endsWith("/");
-		const pattern = raw.replace(/^!/, "").replace(/^\/|\/$/g, "");
-		if (!pattern) continue;
-		const matches = !pattern.includes("*")
-			? path === pattern ||
-				path.startsWith(`${pattern}/`) ||
-				path.split("/").includes(pattern)
-			: new RegExp(
-					`(?:^|/)${pattern
-						.replace(/[.+^${}()|[\]\\]/g, "\\$&")
-						.replace(/\*\*/g, "__DOUBLE_STAR__")
-						.replace(/\*/g, "[^/]*")
-						.replaceAll(
-							"__DOUBLE_STAR__",
-							".*",
-						)}${directory ? "(?:/|$)" : "$"}`,
-				).test(path);
-		if (matches && (!directoryOnly || directory)) excluded = !negated;
+	// "/a/b/" holds "/name/" exactly when one of its parts is that name.
+	const parts = `/${path}/`;
+	for (const rule of rules) {
+		if (rule.directoryOnly && !directory) continue;
+		const { literal } = rule;
+		const matches =
+			literal !== undefined
+				? literal.includes("/")
+					? path === literal || path.startsWith(`${literal}/`)
+					: parts.includes(`/${literal}/`)
+				: ((directory ? rule.directory : rule.file)?.test(path) ?? false);
+		if (matches) excluded = !rule.negated;
 	}
 	return excluded;
 }

@@ -454,8 +454,81 @@ describe("chat handlers", () => {
 		};
 		const run = (kind: string, fields: Record<string, unknown>) =>
 			dispatch(chatHandlers, { kind, ...fields }, context);
-		return { calls, settings, folders, run };
+		return { calls, settings, folders, run, client };
 	}
+
+	describe("taking away a chat that looks empty", () => {
+		function chat(over: Record<string, unknown> = {}) {
+			const base = setup();
+			const deleted: string[] = [];
+			let refuse: (error: Error) => void = () => {};
+			let started: () => void = () => {};
+			const arrived = new Promise<void>((resolve) => {
+				started = resolve;
+			});
+			Object.assign(base.client, {
+				async getSession() {
+					return { id: "s1", messages: [], runs: [], ...over };
+				},
+				async pendingInputs() {
+					return { items: over.pending ?? [] };
+				},
+				async deleteSession({ sessionId }: { sessionId: string }) {
+					deleted.push(sessionId);
+					return { deleted: 1 };
+				},
+				prompt() {
+					started();
+					return new Promise((_, reject) => {
+						refuse = reject;
+					});
+				},
+			});
+			return {
+				...base,
+				deleted,
+				arrived,
+				refuse: () => refuse(new Error("no")),
+			};
+		}
+		const fields = { sessionId: "s1", ifEmpty: true };
+
+		it("deletes it when nothing was said", async () => {
+			const { run, deleted } = chat();
+			expect(await run("chat.delete", fields)).toEqual({ deleted: 1 });
+			expect(deleted).toEqual(["s1"]);
+		});
+
+		it("keeps it while a message is on its way in", async () => {
+			const { run, deleted, arrived, refuse } = chat();
+			const send = run("chat.send", { sessionId: "s1", prompt: "hello" });
+			const settled = expect(send).rejects.toThrow("no");
+			await arrived;
+			expect(await run("chat.delete", fields)).toEqual({ deleted: 0 });
+			expect(deleted).toEqual([]);
+			// The send failed for good: now it is just an empty chat.
+			refuse();
+			await settled;
+			expect(await run("chat.delete", fields)).toEqual({ deleted: 1 });
+		});
+
+		it.each([
+			["a message", { messages: [{ id: "m1" }] }],
+			["a run", { runs: [{ id: "r1" }] }],
+			["a waiting message", { pending: [{ id: "p1" }] }],
+		])("keeps one with %s", async (_name, over) => {
+			const { run, deleted } = chat(over);
+			expect(await run("chat.delete", fields)).toEqual({ deleted: 0 });
+			expect(deleted).toEqual([]);
+		});
+
+		it("still deletes any chat the person asked to delete", async () => {
+			const { run } = chat({ messages: [{ id: "m1" }] });
+			expect(await run("chat.delete", { sessionId: "s1" })).toEqual({
+				deleted: 1,
+			});
+		});
+	});
 
 	it("keeps Make default's model and effort for new chats", async () => {
 		const { run } = setup();

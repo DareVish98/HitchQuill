@@ -1,7 +1,7 @@
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fileLog } from "./file-log.js";
 
 describe("a log kept on disk", () => {
@@ -10,9 +10,16 @@ describe("a log kept on disk", () => {
 		const log = fileLog(path);
 		log("first");
 		log("second\nline");
-		await new Promise((resolve) => setTimeout(resolve, 50));
-		const lines = (await readFile(path, "utf8")).trim().split("\n");
-		expect(lines).toHaveLength(2);
+		// Lines are written in the background: wait for both, however busy the
+		// computer is.
+		const lines = await vi.waitFor(
+			async () => {
+				const read = (await readFile(path, "utf8")).trim().split("\n");
+				expect(read).toHaveLength(2);
+				return read;
+			},
+			{ timeout: 10_000 },
+		);
 		expect(lines[0]).toMatch(/^\d{4}-\d\d-\d\dT.* first$/);
 		expect(lines[1]).toMatch(/ second line$/);
 	});

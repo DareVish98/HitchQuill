@@ -250,7 +250,11 @@ describe("the one store, from a computer", () => {
 				.toBe(true);
 		} finally {
 			stop();
-			// A pass under way finishes before the next test changes the server.
+			// A pass under way ends here: on a busy computer it would still be
+			// going in the next tests, and send this chat to their server.
+			context.settings.get = () => {
+				throw new Error("this test is over");
+			};
 			await new Promise((resolve) => setTimeout(resolve, 300));
 		}
 		expect(lines.some((line) => line.includes("ran over"))).toBe(true);

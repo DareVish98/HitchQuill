@@ -38,7 +38,8 @@ export function dropSnapshot(key) {
 	kept.delete(key);
 }
 
-/** What a snapshot draws: its messages, tasks and compactions. Two answers
+/** What a snapshot draws: its messages, tasks, compactions and how
+ * each turn ended. Two answers
  * with the same history draw the same conversation. @param {any} chat */
 export function historyText(chat) {
 	return JSON.stringify([
@@ -47,6 +48,7 @@ export function historyText(chat) {
 		chat?.messages ?? [],
 		chat?.tasks ?? [],
 		chat?.compactions ?? [],
+		(chat?.runs ?? []).map((run) => [run.id, run.status, run.error ?? ""]),
 	]);
 }
 

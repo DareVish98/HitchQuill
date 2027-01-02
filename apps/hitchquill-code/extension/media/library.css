@@ -1799,6 +1799,12 @@ body.vscode-light .library {
 	text-align: left;
 }
 
+/* A long chat title is cut short, never wider than the page. */
+.lib-u-table td.lib-u-name-cell {
+	min-width: 120px;
+	max-width: 0;
+}
+
 .lib-u-name {
 	display: flex;
 	align-items: center;
@@ -1807,6 +1813,7 @@ body.vscode-light .library {
 }
 
 .lib-u-name span:last-child {
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
@@ -3972,4 +3979,11 @@ body.vscode-light .crew-layout {
 
 .lib-auto-amount {
 	width: 110px;
+}
+
+/* A tag on a line of its own in a row is as wide as its words. */
+.lib-tag-fit {
+	justify-self: start;
+	align-self: flex-start;
+	width: fit-content;
 }

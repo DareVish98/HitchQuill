@@ -825,9 +825,6 @@ function runAccountCommand(id) {
 export function footerParts(runCommand) {
 	const parts = [];
 	if (statusLine) parts.push(element("span", "hq-footer-status", statusLine));
-	// Browser use is shown and turned off in the profile menu ("Stop using
-	// this computer from the browser", with how many tabs are connected),
-	// not in the footer.
 	const line = footerConnection({
 		status: connection,
 		workAccount: Boolean(status?.workAccount),

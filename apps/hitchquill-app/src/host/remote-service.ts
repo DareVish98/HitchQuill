@@ -153,6 +153,9 @@ export function remoteControlService(options: {
 	 * it for its one owner and lets only their tabs reach it, so there is no
 	 * pairing code, and the tab is the host's keyboard (remote.ts "cloud"). */
 	cloud?: boolean;
+	/** This host no longer offers its computer to browsers (the app, since
+	 * chats moved to the cloud): a setting left on from before opens nothing. */
+	retired?: boolean;
 	/** The id the line claims, when the server chose it (a workspace's). */
 	computerId?: string;
 	/** Test seams. */
@@ -208,7 +211,9 @@ export function remoteControlService(options: {
 	const users = () =>
 		context.settings.get<Record<string, UserSetting>>(REMOTE_USERS) ?? {};
 	const settingOf = (user: string | undefined): UserSetting =>
-		(user && own(users(), user) ? users()[user] : undefined) ?? {
+		(!options.retired && user && own(users(), user)
+			? users()[user]
+			: undefined) ?? {
 			enabled: false,
 			browsers: {},
 		};
@@ -476,6 +481,10 @@ export function remoteControlService(options: {
 		state: read,
 		answer,
 		async set(on) {
+			if (on && options.retired)
+				throw new RequestError(
+					"This computer can't be used from the browser any more; chats there run in your cloud workspace",
+				);
 			const user = await currentUser();
 			if (!user)
 				throw new RequestError(

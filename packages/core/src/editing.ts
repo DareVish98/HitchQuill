@@ -100,9 +100,13 @@ export function applyUnifiedPatch(source: string, patch: string): string {
 	}
 	if (!hunks.length) throw new Error("patch contains no valid hunks");
 
-	const sourceHasNewline = source.endsWith("\n");
+	// A new file ends with a newline unless the patch says otherwise.
+	const sourceHasNewline =
+		source === ""
+			? !lines.includes("\\ No newline at end of file")
+			: source.endsWith("\n");
 	const sourceLines = normalizeNewlines(source).split("\n");
-	if (sourceHasNewline) sourceLines.pop();
+	if (sourceHasNewline || source === "") sourceLines.pop();
 	const output: string[] = [];
 	let cursor = 0;
 	for (const hunk of hunks) {

@@ -215,3 +215,9 @@
 :host-context(.ws-panes) #threadbar {
 	padding-right: 104px;
 }
+
+/* The pane's own buttons (Split right, Split down, Close) show over the top
+ * right on hover: the banner's buttons stop before them. */
+:host-context(.ws-panes) #banner.visible {
+	padding-right: 104px;
+}

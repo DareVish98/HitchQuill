@@ -288,9 +288,8 @@ describe("answering the agent", () => {
 			),
 		);
 		expect(check).toMatchObject({ kind: "act" });
-		expect(check.summary).toContain(
-			"chat.rename (sessionId: c1, title: Better)",
-		);
+		// In the person's words, not the request's name and ids.
+		expect(check.summary).toBe('Rename a chat to "Better".');
 		expect(calls).toEqual([]);
 		const ran = await answerAppAction(
 			handlers,

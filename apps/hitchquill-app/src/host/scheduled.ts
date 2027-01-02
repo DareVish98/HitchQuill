@@ -74,6 +74,7 @@ import {
 	isRemote,
 	isRemoteOnComputer,
 	refuseOnComputer,
+	remoteProblem,
 } from "./remote.js";
 import type { Folder, Handlers, HostContext } from "./types.js";
 import { handler } from "./types.js";
@@ -2284,10 +2285,20 @@ export class ScheduledService {
 				...row.task,
 				...(notify ? { notify } : {}),
 			};
+			// A task that paused itself while nothing was open here has stopped
+			// until someone turns it on: its last failure is told however long
+			// ago it was.
+			const stopped =
+				!task.enabled && task.pausedReason
+					? row.runs
+							.filter((entry) => entry.status === "failed")
+							.sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]?.id
+					: undefined;
 			for (const run of row.runs.filter(
 				(entry) =>
-					(entry.status === "completed" || entry.status === "failed") &&
-					(entry.finishedAt ?? entry.startedAt) >= since,
+					entry.id === stopped ||
+					((entry.status === "completed" || entry.status === "failed") &&
+						(entry.finishedAt ?? entry.startedAt) >= since),
 			)) {
 				if (!(await store.claimDelivery(`notify:${run.id}`))) continue;
 				const previous = row.runs.find(
@@ -2296,10 +2307,8 @@ export class ScheduledService {
 						entry.status === "completed" &&
 						entry.startedAt < run.startedAt,
 				);
-				const paused =
-					run.status === "failed" && !task.enabled && task.pausedReason
-						? "paused"
-						: undefined;
+				// Only the failure that stopped it says so, not each before it.
+				const paused = run.id === stopped ? "paused" : undefined;
 				await this.tell(task, run, paused, previous);
 			}
 		}
@@ -2448,6 +2457,10 @@ export const scheduledHandlers: Handlers = {
 			const service = scheduledService(context);
 			const form = whole ?? checkForm(await service.filled(raw ?? {}));
 			if (!isRemoteOnComputer()) return service.save(form, consent);
+			// An edit that leaves out what the task may do still edits a task
+			// that may do it: the filled-in form is held to the same rules.
+			const problem = remoteProblem("scheduled.save", { form });
+			if (problem) throw new RequestError(problem);
 			// From a browser tab a task is saved paused, new or edited: only
 			// the person at the computer turns it on (scheduled.setEnabled).
 			if (!form.id) return service.save({ ...form, enabled: false }, consent);

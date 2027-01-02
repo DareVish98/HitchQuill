@@ -152,6 +152,37 @@ describe("chat copies (service)", () => {
 		).toBe(false);
 	});
 
+	it("opens only the chat asked for, not every copy the person keeps", async () => {
+		const sealer = box();
+		let opened = 0;
+		const copies = new ChatCopyService({
+			copies: new InMemoryChatCopyStore(),
+			items: new InMemoryLibraryItemStore(),
+			box: {
+				seal: sealer.seal.bind(sealer),
+				open: (...args: Parameters<SecretBox["open"]>) => {
+					opened += 1;
+					return sealer.open(...args);
+				},
+			} as unknown as SecretBox,
+			now,
+		});
+		for (const sessionId of ["a", "b", "c"])
+			for (const computerId of [MAC, OTHER])
+				await copies.put(
+					{ ...alice, computerId, sessionId },
+					summary(sessionId),
+					"{}",
+				);
+		expect(
+			await copies.list(alice, { computerId: MAC, sessionId: "b" }),
+		).toMatchObject([{ computerId: MAC, sessionId: "b" }]);
+		expect(opened).toBe(1);
+		expect(await copies.list(alice, { sessionId: "b" })).toHaveLength(2);
+		expect(await copies.list(alice, { computerId: MAC })).toHaveLength(3);
+		expect(await copies.list(alice)).toHaveLength(6);
+	});
+
 	it("drops the least recently updated copies past the cap", async () => {
 		const copies = service({ maxCopies: 2 });
 		for (const [index, id] of ["a", "b", "c"].entries()) {

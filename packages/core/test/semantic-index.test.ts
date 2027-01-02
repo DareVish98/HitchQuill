@@ -1,5 +1,9 @@
+import { mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+	ContextService,
 	chunkFile,
 	cosineSimilarity,
 	HashingEmbedder,
@@ -155,5 +159,90 @@ describe("LocalSemanticIndex", () => {
 	it("returns an empty result set for an empty index instead of erroring", async () => {
 		const index = new LocalSemanticIndex(new HashingEmbedder(16));
 		expect(await index.search("anything")).toEqual([]);
+	});
+
+	it("starts empty from an older or damaged saved index", async () => {
+		const embedder = new HashingEmbedder(32);
+		const otherSize = new LocalSemanticIndex(new HashingEmbedder(64));
+		await otherSize.indexFile("a.ts", "function one() {}");
+		const older = JSON.stringify({
+			path: "a.ts",
+			startLine: 1,
+			endLine: 1,
+			content: "function one() {}",
+			contentHash: "0",
+			vector: new Array(32).fill(0),
+		});
+		for (const data of [
+			"",
+			older,
+			`${new LocalSemanticIndex(embedder).serialize()}\n{"path":"a.ts","chu`,
+			otherSize.serialize(),
+		])
+			expect(
+				LocalSemanticIndex.deserialize(embedder, data).indexedFiles(),
+			).toEqual([]);
+	});
+});
+
+describe("LocalSemanticIndex.refresh", () => {
+	const embedder = new HashingEmbedder(32);
+
+	async function workspace() {
+		const root = await mkdtemp(join(tmpdir(), "hitchquill-semantic-refresh-"));
+		const context = new ContextService(root);
+		const reads: string[] = [];
+		return {
+			root,
+			/** Files read since the last call, sorted. */
+			takeReads: () => reads.splice(0).sort(),
+			source: {
+				listFileStamps: () => context.listFileStamps(),
+				readFileSafe: (path: string) => {
+					reads.push(path);
+					return context.readFileSafe(path);
+				},
+			},
+		};
+	}
+
+	it("reads only new and changed files, also after a save and load", async () => {
+		const { root, source, takeReads } = await workspace();
+		await writeFile(join(root, "a.ts"), "function one() {}");
+		await writeFile(join(root, "b.ts"), "function two() {}");
+		await writeFile(join(root, "picture.bin"), Buffer.from([0, 1, 2]));
+		await writeFile(join(root, "empty.ts"), "");
+		const built = new LocalSemanticIndex(embedder);
+		expect(await built.refresh(source)).toBe(true);
+		expect(takeReads()).toEqual(["a.ts", "b.ts", "empty.ts", "picture.bin"]);
+
+		const index = LocalSemanticIndex.deserialize(embedder, built.serialize());
+		expect(await index.refresh(source)).toBe(false);
+		expect(takeReads()).toEqual([]);
+
+		await writeFile(join(root, "b.ts"), "function three() {}");
+		await writeFile(join(root, "c.ts"), "function four() {}");
+		await rm(join(root, "a.ts"));
+		expect(await index.refresh(source)).toBe(true);
+		expect(takeReads()).toEqual(["b.ts", "c.ts"]);
+		expect(index.indexedFiles().sort()).toEqual(["b.ts", "c.ts"]);
+		const found = await index.search("three", 5);
+		expect(found[0]?.content).toBe("function three() {}");
+	});
+
+	it("sees an edit that keeps the size and puts the old time back", async () => {
+		const { root, source } = await workspace();
+		const path = join(root, "a.ts");
+		const time = new Date("2026-01-01T00:00:00Z");
+		await writeFile(path, "function one() {}");
+		await utimes(path, time, time);
+		const index = new LocalSemanticIndex(embedder);
+		await index.refresh(source);
+		await writeFile(path, "function two() {}");
+		await utimes(path, time, time);
+		expect(await index.refresh(source)).toBe(true);
+		expect((await index.search("two", 1))[0]?.content).toBe(
+			"function two() {}",
+		);
 	});
 });

@@ -68,6 +68,14 @@ export function watchServerModels(context: HostContext): void {
 }
 
 export const serverModelHandlers: Handlers = {
+	/** Whether the server has a working Databricks sign-in now: the app's
+	 * notice goes once one is added anywhere else (the browser). */
+	"account.serverModels": handler(
+		() => ({}),
+		async (_input, context) => ({
+			state: (await serverModels(context).catch(() => undefined)) ?? "unknown",
+		}),
+	),
 	/** Signs in to Databricks in the browser for the team server, and says
 	 * whether the server now has a working sign-in. */
 	"account.serverModelsSignIn": handler(

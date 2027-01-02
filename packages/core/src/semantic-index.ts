@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { extractWorkspaceSymbols } from "./context.js";
+import { extractWorkspaceSymbols, type FileStamp } from "./context.js";
 
 export type CodeChunk = {
 	path: string;
@@ -110,7 +110,10 @@ export class HashingEmbedder implements Embedder {
 // product already equals cosine similarity -- kept as its own named export
 // so a future Embedder that doesn't normalize internally still has a
 // correct similarity function to call.
-export function cosineSimilarity(a: number[], b: number[]): number {
+export function cosineSimilarity(
+	a: ArrayLike<number>,
+	b: ArrayLike<number>,
+): number {
 	let dot = 0;
 	let normA = 0;
 	let normB = 0;
@@ -126,7 +129,55 @@ export function cosineSimilarity(a: number[], b: number[]): number {
 	return denominator === 0 ? 0 : dot / denominator;
 }
 
-type IndexedChunk = CodeChunk & { vector: number[] };
+type IndexedChunk = CodeChunk & { vector: Int8Array };
+
+/** What refresh() needs to see of a workspace. ContextService provides it. */
+export type IndexSource = {
+	listFileStamps(): Promise<Map<string, FileStamp>>;
+	readFileSafe(path: string): Promise<{ content: string } | undefined>;
+};
+
+// First line of a saved index. Deliberately not JSON: a daemon from before
+// this format parses every line as a chunk, so it fails here and rebuilds
+// instead of answering from vectors it can't read. Raise the number whenever
+// chunking, embedding or the layout below changes.
+const FORMAT = "#hitchquill-semantic-index 2";
+
+/** One line per file, so its path is stored once and a file with nothing to
+ * index (binary, empty) is still remembered as seen. */
+type SavedFile = {
+	path: string;
+	stamp?: FileStamp;
+	/** startLine, endLine, content, contentHash, vector as base64 */
+	chunks: Array<[number, number, string, string, string]>;
+};
+
+// Cosine similarity ignores a vector's length, so each one can be scaled to
+// use the whole signed-byte range. A third of the size of JSON numbers on
+// disk and an eighth in memory, for scores within about 0.005.
+function packVector(vector: number[]): Int8Array {
+	let max = 0;
+	for (const value of vector) max = Math.max(max, Math.abs(value));
+	const scale = max === 0 ? 0 : 127 / max;
+	return Int8Array.from(vector, (value) => Math.round(value * scale));
+}
+
+function encodeVector(vector: Int8Array): string {
+	return Buffer.from(
+		vector.buffer,
+		vector.byteOffset,
+		vector.byteLength,
+	).toString("base64");
+}
+
+function sameStamp(a: FileStamp | undefined, b: FileStamp): boolean {
+	return (
+		a !== undefined &&
+		a.size === b.size &&
+		a.mtimeMs === b.mtimeMs &&
+		a.ctimeMs === b.ctimeMs
+	);
+}
 
 export type SemanticSearchResult = CodeChunk & { score: number };
 
@@ -138,6 +189,7 @@ export type SemanticSearchResult = CodeChunk & { score: number };
 // class's public shape.
 export class LocalSemanticIndex {
 	private readonly chunksByPath = new Map<string, IndexedChunk[]>();
+	private readonly stamps = new Map<string, FileStamp>();
 
 	constructor(private readonly embedder: Embedder) {}
 
@@ -151,11 +203,7 @@ export class LocalSemanticIndex {
 		return [...this.chunksByPath.keys()];
 	}
 
-	/** A single hash summarizing everything currently indexed for `path` --
-	 * lets a caller (see the daemon's index manager) skip re-chunking and
-	 * re-embedding a file whose content hasn't changed since it was last
-	 * indexed, without this class needing to know anything about mtimes or
-	 * where the file actually lives on disk. */
+	/** A single hash summarizing everything currently indexed for `path`. */
 	fileHash(path: string): string | undefined {
 		const chunks = this.chunksByPath.get(path);
 		if (!chunks || chunks.length === 0) return undefined;
@@ -164,8 +212,9 @@ export class LocalSemanticIndex {
 
 	/** Re-chunks and re-embeds one file's content, replacing whatever was
 	 * indexed for it before. This class doesn't cache or dedupe across
-	 * calls itself -- pair with fileHash() to skip unchanged files. */
+	 * calls itself -- refresh() is what skips unchanged files. */
 	async indexFile(path: string, content: string): Promise<number> {
+		this.stamps.delete(path);
 		const chunks = chunkFile(path, content);
 		if (chunks.length === 0) {
 			this.chunksByPath.delete(path);
@@ -176,7 +225,7 @@ export class LocalSemanticIndex {
 		);
 		const indexed = chunks.map((chunk, i) => ({
 			...chunk,
-			vector: vectors[i] ?? [],
+			vector: packVector(vectors[i] ?? []),
 		}));
 		this.chunksByPath.set(path, indexed);
 		return indexed.length;
@@ -184,6 +233,34 @@ export class LocalSemanticIndex {
 
 	removeFile(path: string): void {
 		this.chunksByPath.delete(path);
+		this.stamps.delete(path);
+	}
+
+	/** Brings the index up to date with `source`, reading only files that are
+	 * new or whose stamp changed and dropping those no longer listed. Returns
+	 * whether anything changed, which is when it is worth saving again. */
+	async refresh(source: IndexSource): Promise<boolean> {
+		const current = await source.listFileStamps();
+		let changed = false;
+		for (const path of new Set([
+			...this.chunksByPath.keys(),
+			...this.stamps.keys(),
+		])) {
+			if (current.has(path)) continue;
+			this.removeFile(path);
+			changed = true;
+		}
+		for (const [path, stamp] of current) {
+			if (sameStamp(this.stamps.get(path), stamp)) continue;
+			const loaded = await source.readFileSafe(path);
+			if (loaded) await this.indexFile(path, loaded.content);
+			else this.removeFile(path);
+			// The stamp is from before the read: a write in between leaves it
+			// out of date, so the next refresh reads the file again.
+			this.stamps.set(path, stamp);
+			changed = true;
+		}
+		return changed;
 	}
 
 	async search(query: string, topK = 10): Promise<SemanticSearchResult[]> {
@@ -206,28 +283,58 @@ export class LocalSemanticIndex {
 		return scored.slice(0, topK);
 	}
 
-	/** One JSON object per line -- plain text, diff-friendly, and readable
-	 * without any tooling. Deliberately not a database: this whole design
-	 * is meant to stay "store it locally, nothing special" until an actual
-	 * repo's scale demands otherwise. */
+	/** A format line, then one JSON object per file -- still plain text.
+	 * Deliberately not a database: this whole design is meant to stay "store
+	 * it locally, nothing special" until an actual repo's scale demands
+	 * otherwise. */
 	serialize(): string {
-		const lines: string[] = [];
-		for (const chunks of this.chunksByPath.values()) {
-			for (const chunk of chunks) lines.push(JSON.stringify(chunk));
+		const lines = [`${FORMAT} ${this.embedder.dimensions}`];
+		for (const path of new Set([
+			...this.chunksByPath.keys(),
+			...this.stamps.keys(),
+		])) {
+			const file: SavedFile = {
+				path,
+				stamp: this.stamps.get(path),
+				chunks: (this.chunksByPath.get(path) ?? []).map((chunk) => [
+					chunk.startLine,
+					chunk.endLine,
+					chunk.content,
+					chunk.contentHash,
+					encodeVector(chunk.vector),
+				]),
+			};
+			lines.push(JSON.stringify(file));
 		}
 		return lines.join("\n");
 	}
 
+	/** Loads what serialize() wrote. Anything else -- an older format, other
+	 * vector dimensions, a damaged file -- gives an empty index, which
+	 * refresh() then fills from the workspace. */
 	static deserialize(embedder: Embedder, data: string): LocalSemanticIndex {
 		const index = new LocalSemanticIndex(embedder);
-		if (!data.trim()) return index;
-		for (const line of data.split("\n")) {
-			if (!line.trim()) continue;
-			const chunk = JSON.parse(line) as IndexedChunk;
-			const existing = index.chunksByPath.get(chunk.path) ?? [];
-			existing.push(chunk);
-			index.chunksByPath.set(chunk.path, existing);
+		const [format, ...lines] = data.split("\n");
+		if (format !== `${FORMAT} ${embedder.dimensions}`) return index;
+		try {
+			for (const line of lines) {
+				const file = JSON.parse(line) as SavedFile;
+				const chunks = file.chunks.map(
+					([startLine, endLine, content, contentHash, vector]) => ({
+						path: file.path,
+						startLine,
+						endLine,
+						content,
+						contentHash,
+						vector: new Int8Array(Buffer.from(vector, "base64")),
+					}),
+				);
+				if (chunks.length > 0) index.chunksByPath.set(file.path, chunks);
+				if (file.stamp) index.stamps.set(file.path, file.stamp);
+			}
+			return index;
+		} catch {
+			return new LocalSemanticIndex(embedder);
 		}
-		return index;
 	}
 }

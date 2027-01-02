@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import type { Dirent } from "node:fs";
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { extname, relative, resolve, sep } from "node:path";
 import type {
@@ -45,6 +46,10 @@ export type ContextServiceOptions = {
 	embeddingProvider?: EmbeddingProvider;
 	embeddingsEnabled?: boolean;
 };
+
+/** Tells whether a file changed without reading it. ctime is there for edits
+ * that keep the size and put the old mtime back (`cp -p`, archives). */
+export type FileStamp = { size: number; mtimeMs: number; ctimeMs: number };
 
 export interface EmbeddingProvider {
 	embed(texts: string[], signal?: AbortSignal): Promise<number[][]>;
@@ -466,6 +471,31 @@ export class ContextService {
 		return this.files(extraExclusions);
 	}
 
+	/** listFiles() with each file's stamp. A file that goes away between the
+	 * two steps is left out. */
+	async listFileStamps(): Promise<Map<string, FileStamp>> {
+		const root = await realpath(resolve(this.workspaceRoot));
+		const paths = await this.files([]);
+		const stamps = new Map<string, FileStamp>();
+		const batch = 64;
+		for (let start = 0; start < paths.length; start += batch) {
+			const group = paths.slice(start, start + batch);
+			const found = await Promise.all(
+				group.map((path) => lstat(resolve(root, path)).catch(() => undefined)),
+			);
+			group.forEach((path, i) => {
+				const file = found[i];
+				if (!file?.isFile()) return;
+				stamps.set(path, {
+					size: file.size,
+					mtimeMs: file.mtimeMs,
+					ctimeMs: file.ctimeMs,
+				});
+			});
+		}
+		return stamps;
+	}
+
 	/** Public wrapper around search()'s own safe file read (workspace-root
 	 * containment, size cap, binary-content sniffing) -- same reuse rationale
 	 * as listFiles() above. */
@@ -637,7 +667,20 @@ export class ContextService {
 		];
 		const result: string[] = [];
 		const walk = async (directory: string): Promise<void> => {
-			const entries = await readdir(directory, { withFileTypes: true });
+			let entries: Dirent[];
+			try {
+				entries = await readdir(directory, { withFileTypes: true });
+			} catch (error) {
+				// A folder deleted while walking, or one we may not open, has no
+				// files for us. That the workspace itself can't be read is an error.
+				const code = (error as NodeJS.ErrnoException).code ?? "";
+				if (
+					directory !== root &&
+					["ENOENT", "ENOTDIR", "EACCES", "EPERM"].includes(code)
+				)
+					return;
+				throw error;
+			}
 			entries.sort((a, b) => a.name.localeCompare(b.name));
 			for (const entry of entries) {
 				if (result.length >= this.maxFiles) return;

@@ -10,6 +10,7 @@ import {
 	readlink,
 	realpath,
 	rename,
+	rm,
 	stat,
 	writeFile,
 } from "node:fs/promises";
@@ -1430,13 +1431,17 @@ export class AgentServer {
 	private recoveryFinished = false;
 	private readonly providerRuntime: ProviderRuntime;
 	private readonly context: ContextService;
-	// Lazily built on first `semantic_search` call, then kept for the rest of
-	// this daemon process's lifetime -- see ensureSemanticIndex(). Rebuilding
-	// on every file edit (M2's job, not this MVP's) isn't done yet, so this
-	// can drift from disk over a long session; still far better than nothing
-	// for "where is X handled"-style questions the exact-match `run`
-	// grep/rg path can't answer.
-	private readonly semanticIndexes = new Map<string, LocalSemanticIndex>();
+	// One per checkout, loaded or built on the first `semantic_search` call and
+	// brought up to date before each one -- see freshSemanticIndex().
+	private readonly semanticIndexes = new Map<
+		string,
+		{ index: LocalSemanticIndex; unsaved: boolean }
+	>();
+	/** The last refresh asked for per checkout; the next one waits for it. */
+	private readonly semanticRefreshes = new Map<
+		string,
+		Promise<LocalSemanticIndex>
+	>();
 	private readonly secretPatterns: Array<string | RegExp>;
 	private readonly contextLimitLayers: Pick<
 		ContextLimitLayers,
@@ -16319,39 +16324,59 @@ export class AgentServer {
 				);
 	}
 
-	// Builds once per checkout (or loads its persisted index from the main
-	// project's .hitchquill directory). Do not use the main checkout's file index
-	// to answer searches against an isolated chat worktree.
-	private async ensureSemanticIndex(
+	// Searches in one checkout refresh one after the other: two at once would
+	// read and save the same files twice. Each does its own refresh rather than
+	// share a running one, which may have passed a file edited since.
+	private freshSemanticIndex(
 		workspaceRoot = this.workspaceRoot,
 	): Promise<LocalSemanticIndex> {
-		const cached = this.semanticIndexes.get(workspaceRoot);
-		if (cached) return cached;
-		const embedder = new HashingEmbedder();
+		const before = this.semanticRefreshes.get(workspaceRoot);
+		const refreshed = (before ?? Promise.resolve())
+			.catch(() => undefined)
+			.then(() => this.refreshSemanticIndex(workspaceRoot));
+		this.semanticRefreshes.set(workspaceRoot, refreshed);
+		return refreshed;
+	}
+
+	// The index is kept in the main project's .hitchquill directory. Do not use
+	// the main checkout's file index to answer searches against an isolated chat
+	// worktree.
+	private async refreshSemanticIndex(
+		workspaceRoot: string,
+	): Promise<LocalSemanticIndex> {
 		const indexPath = this.semanticIndexPath(workspaceRoot);
-		try {
-			const persisted = await readFile(indexPath, "utf8");
-			const index = LocalSemanticIndex.deserialize(embedder, persisted);
-			this.semanticIndexes.set(workspaceRoot, index);
-			return index;
-		} catch {
-			// No persisted index yet (first run, or a workspace whose
-			// .hitchquill/index/ was never written) -- build fresh below.
+		let entry = this.semanticIndexes.get(workspaceRoot);
+		if (!entry) {
+			// Nothing saved yet reads as an empty index; the refresh fills it.
+			const saved = await readFile(indexPath, "utf8").catch(() => "");
+			entry = {
+				index: LocalSemanticIndex.deserialize(new HashingEmbedder(), saved),
+				unsaved: false,
+			};
+			this.semanticIndexes.set(workspaceRoot, entry);
 		}
-		const index = new LocalSemanticIndex(embedder);
 		const context =
 			workspaceRoot === this.workspaceRoot
 				? this.context
 				: new ContextService(workspaceRoot);
-		for (const path of await context.listFiles()) {
-			const loaded = await context.readFileSafe(path);
-			if (!loaded) continue;
-			await index.indexFile(path, loaded.content);
+		if (await entry.index.refresh(context)) entry.unsaved = true;
+		if (entry.unsaved) {
+			// The index in memory is right either way, so a full or read-only disk
+			// does not fail the search; the next one tries to save again.
+			const temporary = `${indexPath}.${process.pid}.tmp`;
+			try {
+				await mkdir(dirname(indexPath), { recursive: true });
+				await writeFile(temporary, entry.index.serialize(), "utf8");
+				await rename(temporary, indexPath);
+				entry.unsaved = false;
+			} catch (error) {
+				await rm(temporary, { force: true }).catch(() => undefined);
+				console.error(
+					`[hitchquill-daemon] could not save the semantic index: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
 		}
-		await mkdir(dirname(indexPath), { recursive: true });
-		await writeFile(indexPath, index.serialize(), "utf8");
-		this.semanticIndexes.set(workspaceRoot, index);
-		return index;
+		return entry.index;
 	}
 
 	private async executeSemanticSearchTool(
@@ -16365,7 +16390,7 @@ export class AgentServer {
 			request,
 			reason,
 		});
-		const index = await this.ensureSemanticIndex(workspaceRoot);
+		const index = await this.freshSemanticIndex(workspaceRoot);
 		const matches = await index.search(request.query, request.limit);
 		const result = JSON.stringify(
 			{
